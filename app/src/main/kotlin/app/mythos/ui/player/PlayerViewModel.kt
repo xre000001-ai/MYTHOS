@@ -4,9 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
+import app.mythos.core.model.SeekPrecision
+import app.mythos.core.model.TransportMode
 import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.player.MythosPlayerController
 import app.mythos.core.player.QualityOption
@@ -36,6 +39,10 @@ class PlayerViewModel @Inject constructor(
 
     val playerFlow = controller.playerFlow
     val decoderMode: StateFlow<DecoderMode> = controller.decoderMode
+    val seekPrecision: StateFlow<SeekPrecision> = controller.seekPrecision
+    val bufferProfile: StateFlow<BufferProfile> = controller.bufferProfile
+    val transportMode: StateFlow<TransportMode> = controller.transportMode
+    val skipSilence: StateFlow<Boolean> = controller.skipSilence
     val decoderNotice: StateFlow<String?> = controller.decoderNotice
     val ffmpegAvailable: Boolean get() = controller.ffmpegAvailable
     val ffmpegVersion: String get() = controller.ffmpegVersion
@@ -54,6 +61,10 @@ class PlayerViewModel @Inject constructor(
         preferredAudioLanguage: String,
         preferredSubtitleLanguage: String,
         decoderMode: DecoderMode,
+        seekPrecision: SeekPrecision,
+        bufferProfile: BufferProfile,
+        transportMode: TransportMode,
+        skipSilence: Boolean,
     ) {
         val s = sessionStore.current ?: return
         controller.loadStream(
@@ -65,15 +76,39 @@ class PlayerViewModel @Inject constructor(
             preferredAudioLanguage = preferredAudioLanguage,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
             decoderMode = decoderMode,
+            seekPrecision = seekPrecision,
+            bufferProfile = bufferProfile,
+            transportMode = transportMode,
+            skipSilence = skipSilence,
         )
     }
 
     fun switchDecoderMode(mode: DecoderMode, persist: Boolean = true) {
         controller.switchDecoderMode(mode)
-        if (persist) {
-            viewModelScope.launch { prefsRepo.setDecoderMode(mode) }
-        }
+        if (persist) viewModelScope.launch { prefsRepo.setDecoderMode(mode) }
     }
+
+    fun setSeekPrecision(precision: SeekPrecision, persist: Boolean = true) {
+        controller.setSeekPrecision(precision)
+        if (persist) viewModelScope.launch { prefsRepo.setSeekPrecision(precision) }
+    }
+
+    fun setBufferProfile(profile: BufferProfile, persist: Boolean = true) {
+        controller.setBufferProfile(profile)
+        if (persist) viewModelScope.launch { prefsRepo.setBufferProfile(profile) }
+    }
+
+    fun setTransportMode(mode: TransportMode, persist: Boolean = true) {
+        controller.setTransportMode(mode)
+        if (persist) viewModelScope.launch { prefsRepo.setTransportMode(mode) }
+    }
+
+    fun setSkipSilence(enabled: Boolean, persist: Boolean = true) {
+        controller.setSkipSilence(enabled)
+        if (persist) viewModelScope.launch { prefsRepo.setSkipSilence(enabled) }
+    }
+
+    fun switchHttpTransportFallback() = controller.forceSwitchHttpTransport()
 
     fun clearDecoderNotice() = controller.clearDecoderNotice()
 

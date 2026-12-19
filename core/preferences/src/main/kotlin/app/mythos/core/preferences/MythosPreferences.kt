@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
@@ -18,9 +19,11 @@ import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerControlConfig
+import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.model.SubtitleStyleConfig
+import app.mythos.core.model.TransportMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -162,6 +165,10 @@ class MythosPreferencesRepository @Inject constructor(
         val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
         val DEFAULT_RESIZE = intPreferencesKey("player_default_resize")
         val DECODER_MODE = stringPreferencesKey("player_decoder_mode")
+        val SEEK_PRECISION = stringPreferencesKey("player_seek_precision")
+        val BUFFER_PROFILE = stringPreferencesKey("player_buffer_profile")
+        val TRANSPORT_MODE = stringPreferencesKey("player_transport_mode")
+        val SKIP_SILENCE = booleanPreferencesKey("player_skip_silence")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
@@ -237,6 +244,10 @@ class MythosPreferencesRepository @Inject constructor(
                 volumeBoostPercent = (p[Keys.VOLUME_BOOST] ?: 100).coerceIn(100, 200),
                 externalPlayerPackage = p[Keys.EXT_PLAYER_PKG]?.takeIf { it.isNotBlank() },
                 decoderMode = DecoderMode.entries.firstOrNull { it.name == p[Keys.DECODER_MODE] } ?: DecoderMode.AUTO,
+                seekPrecision = SeekPrecision.entries.firstOrNull { it.name == p[Keys.SEEK_PRECISION] } ?: SeekPrecision.FAST,
+                bufferProfile = BufferProfile.entries.firstOrNull { it.name == p[Keys.BUFFER_PROFILE] } ?: BufferProfile.BALANCED,
+                transportMode = TransportMode.entries.firstOrNull { it.name == p[Keys.TRANSPORT_MODE] } ?: TransportMode.AUTO,
+                skipSilence = p[Keys.SKIP_SILENCE] ?: false,
             ),
             subtitles = SubtitleStyleConfig(
                 fontSizeSp = (p[Keys.SUB_FONT_SP] ?: 20f).coerceIn(12f, 38f),
@@ -306,6 +317,10 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setDefaultSpeed(speed: Float) { context.mythosDataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.25f, 3.0f) } }
     suspend fun setDefaultResizeMode(mode: Int) { context.mythosDataStore.edit { it[Keys.DEFAULT_RESIZE] = mode.coerceIn(0, 2) } }
     suspend fun setDecoderMode(mode: DecoderMode) { context.mythosDataStore.edit { it[Keys.DECODER_MODE] = mode.name } }
+    suspend fun setSeekPrecision(precision: SeekPrecision) { context.mythosDataStore.edit { it[Keys.SEEK_PRECISION] = precision.name } }
+    suspend fun setBufferProfile(profile: BufferProfile) { context.mythosDataStore.edit { it[Keys.BUFFER_PROFILE] = profile.name } }
+    suspend fun setTransportMode(mode: TransportMode) { context.mythosDataStore.edit { it[Keys.TRANSPORT_MODE] = mode.name } }
+    suspend fun setSkipSilence(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SKIP_SILENCE] = enabled } }
 
     suspend fun setTmdbApiKey(key: String) { context.mythosDataStore.edit { it[Keys.TMDB_KEY] = key.trim() } }
     suspend fun setTraktClientId(id: String) { context.mythosDataStore.edit { it[Keys.TRAKT_CLIENT_ID] = id.trim() } }

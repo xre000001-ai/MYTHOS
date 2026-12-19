@@ -87,6 +87,35 @@ enum class DecoderMode(val label: String, val shortLabel: String) {
 }
 
 @Serializable
+enum class SeekPrecision(val label: String, val shortLabel: String) {
+    FAST("Fast (Nearest Keyframe)", "FAST"),
+    PREVIOUS("Keyframe (Before)", "KEY"),
+    EXACT("Exact (Frame-Accurate)", "EXACT"),
+}
+
+@Serializable
+enum class BufferProfile(
+    val label: String,
+    val shortLabel: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val startPlaybackMs: Int,
+    val rebufferMs: Int,
+    val backBufferMs: Int,
+) {
+    LOW_LATENCY("Low Latency (Live/Fast)", "LOW", 5_000, 30_000, 1_000, 2_000, 15_000),
+    BALANCED("Balanced (Default)", "BAL", 15_000, 90_000, 2_000, 4_500, 30_000),
+    CINEMA_CACHE("Cinema Cache (4K/Slow ISP)", "PRO", 30_000, 180_000, 3_000, 6_000, 60_000),
+}
+
+@Serializable
+enum class TransportMode(val label: String, val shortLabel: String) {
+    AUTO("Auto (OkHttp H1 → Native)", "AUTO"),
+    OKHTTP_H1("OkHttp HTTP/1.1", "H1"),
+    ANDROID_HTTP("Android HttpURLConnection", "SYS"),
+}
+
+@Serializable
 data class PlayerControlConfig(
     val glassButtons: Boolean = true,
     val showSkipButtons: Boolean = true,
@@ -103,6 +132,10 @@ data class PlayerControlConfig(
     val volumeBoostPercent: Int = 100,
     val externalPlayerPackage: String? = null,
     val decoderMode: DecoderMode = DecoderMode.AUTO,
+    val seekPrecision: SeekPrecision = SeekPrecision.FAST,
+    val bufferProfile: BufferProfile = BufferProfile.BALANCED,
+    val transportMode: TransportMode = TransportMode.AUTO,
+    val skipSilence: Boolean = false,
 )
 
 @Serializable
@@ -133,4 +166,11 @@ data class PlaybackInfoSnapshot(
     val videoDecoderName: String = "—",
     val audioDecoderName: String = "—",
     val ffmpegVersion: String = "",
+    val transportEngine: String = "—",
+    val recoveryCount: Int = 0,
+    val seekPrecision: String = "FAST",
+    val bufferProfile: String = "BAL",
+    val backBufferSec: Float = 0f,
+    val skipSilence: Boolean = false,
+    val containerMime: String = "auto",
 )

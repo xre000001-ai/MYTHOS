@@ -1,0 +1,148 @@
+package app.mythos.core.player
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class StreamPlaybackPolicyTest {
+
+    @Test
+    fun sanitizeHeaders_stripsBlockedAndHopByHopHeaders() {
+        val result = StreamPlaybackPolicy.sanitizeHeaders(
+            mapOf(
+                "Range" to "bytes=0-100",
+                "Host" to "evil.example",
+                "Content-Length" to "999",
+                "Accept-Encoding" to "gzip",
+                "Connection" to "close",
+                "Transfer-Encoding" to "chunked",
+                "Keep-Alive" to "timeout=5",
+                "Upgrade" to "h2c",
+                "Referer" to "https://cdn.example.com/",
+                "Authorization" to "Bearer abc",
+                "User-Agent" to "CustomPlayer/2.0",
+            ),
+        )
+        assertThat(result.userAgent).isEqualTo("CustomPlayer/2.0")
+        assertThat(result.headers.keys).containsExactly("Referer", "Authorization")
+        assertThat(result.headers["Referer"]).isEqualTo("https://cdn.example.com/")
+    }
+
+    @Test
+    fun sanitizeHeaders_blocksCrlfInjectionAndDeduplicatesCaseInsensitively() {
+        val result = StreamPlaybackPolicy.sanitizeHeaders(
+            mapOf(
+                "X-Bad" to "val\r\nInjected: 1",
+                "X-Bad\nName" to "nope",
+                "referer" to "https://first.example",
+                "Referer" to "https://second.example",
+                "   " to "ignored",
+            ),
+        )
+        assertThat(result.headers.keys).containsExactly("Referer")
+        assertThat(result.headers["Referer"]).isEqualTo("https://second.example")
+    }
+
+    @Test
+    fun guessContainerMimeType_detectsPathsSchemesAndQueryHints() {
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/live/master.m3u8?token=xyz"))
+            .isEqualTo("application/x-mpegURL")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/stream?ext=m3u8"))
+            .isEqualTo("application/x-mpegURL")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/manifest.mpd"))
+            .isEqualTo("application/dash+xml")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/stream?format=dash"))
+            .isEqualTo("application/dash+xml")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/video.ism/Manifest"))
+            .isEqualTo("application/vnd.ms-sstr+xml")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("rtsp://cam.local:554/stream1"))
+            .isEqualTo("application/x-rtsp")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/iptv/user/pass/99.ts"))
+            .isEqualTo("video/mp2t")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/dl/movie.mkv?sig=1"))
+            .isEqualTo("video/x-matroska")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/dl/movie.mp4"))
+            .isEqualTo("video/mp4")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/dl/clip.webm"))
+            .isEqualTo("video/webm")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/dl/legacy.flv"))
+            .isEqualTo("video/x-flv")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/opaque/stream123?id=42"))
+            .isNull()
+    }
+
+    @Test
+    fun guessSubtitleMimeType_handlesAllCommonFormatsAndQueryStrings() {
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.vtt?t=1")).isEqualTo("text/vtt")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ass")).isEqualTo("text/x-ssa")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ssa")).isEqualTo("text/x-ssa")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ttml")).isEqualTo("application/ttml+xml")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.srt?dl=1")).isEqualTo("application/x-subrip")
+    }
+
+    @Test
+    fun retryAndBackoffPolicies_handleTransientVsPermanentCodes() {
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(408)).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(429)).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(502)).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(503)).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(401)).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(403)).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(404)).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(416)).isFalse()
+        assertThat(StreamPlaybackPolicy.isRecoverableHttpStatus(416)).isTrue()
+
+        assertThat(StreamPlaybackPolicy.backoffDelayMs(1)).isEqualTo(400L)
+        assertThat(StreamPlaybackPolicy.backoffDelayMs(6)).isEqualTo(3_500L)
+        assertThat(StreamPlaybackPolicy.backoffDelayMs(99)).isEqualTo(3_500L)
+    }
+
+    @Test
+    fun isDecoderError_neverTriggersOnIoOrParsingErrors() {
+        assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_IO_UNSPECIFIED, "Range unsupported")).isFalse()
+        assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, "codec unsupported")).isFalse()
+        assertThat(StreamPlaybackPolicy.isDecoderError(3001, "unsupported container")).isFalse()
+        assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_DECODING_FAILED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_AUDIO_OFFLOAD_INIT_FAILED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isDecoderError(9999, "NO_EXCEEDS_CAPABILITIES")).isTrue()
+    }
+
+    @Test
+    fun isRecoverableIoError_handles416AndTransientStatusesOnly() {
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_UNSPECIFIED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_NETWORK_TIMEOUT, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_READ_OUT_OF_RANGE, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, 416)).isTrue()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, 503)).isTrue()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, 404)).isFalse()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, 403)).isFalse()
+        assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_DECODING_FAILED, null)).isFalse()
+    }
+
+    @Test
+    fun clampSeekPosition_guardsAgainstEofSeekAndHandlesLiveAndShortClips() {
+        assertThat(StreamPlaybackPolicy.clampSeekPosition(-500L, 60_000L)).isEqualTo(0L)
+        assertThat(StreamPlaybackPolicy.clampSeekPosition(60_000L, 60_000L)).isEqualTo(58_500L)
+        assertThat(StreamPlaybackPolicy.clampSeekPosition(30_000L, 60_000L)).isEqualTo(30_000L)
+        assertThat(StreamPlaybackPolicy.clampSeekPosition(2_500L, 2_800L)).isEqualTo(2_500L)
+        assertThat(StreamPlaybackPolicy.clampSeekPosition(90_000L, 0L, isLive = true)).isEqualTo(90_000L)
+    }
+
+    @Test
+    fun classifyEngineBadge_reportsExactVideoAndAudioCombination() {
+        assertThat(StreamPlaybackPolicy.classifyEngineBadge("ffmpeghevc", "ffmpegdca", "SW+")).isEqualTo("FFmpeg V+A")
+        assertThat(StreamPlaybackPolicy.classifyEngineBadge("ffmpeghevc", "c2.android.aac.decoder", "SW+")).isEqualTo("FFmpeg Video")
+        assertThat(StreamPlaybackPolicy.classifyEngineBadge("c2.qti.hevc.decoder", "ffmpegeac3", "AUTO")).isEqualTo("HW + FFmpeg Audio")
+        assertThat(StreamPlaybackPolicy.classifyEngineBadge("c2.qti.hevc.decoder", "c2.android.aac.decoder", "AUTO")).isEqualTo("HW")
+        assertThat(StreamPlaybackPolicy.classifyEngineBadge("c2.android.av1.decoder", "ffmpegtruehd", "AUTO")).isEqualTo("SW + FFmpeg Audio")
+        assertThat(StreamPlaybackPolicy.classifyEngineBadge("", "", "AUTO")).isEqualTo("AUTO")
+    }
+
+    @Test
+    fun formatHelpers_formatAbLoopAndSleepTimerCleanly() {
+        assertThat(StreamPlaybackPolicy.formatAbLoopLabel(null, null)).isEqualTo("A–B Off")
+        assertThat(StreamPlaybackPolicy.formatAbLoopLabel(65_000L, null)).isEqualTo("A: 01:05 → ?")
+        assertThat(StreamPlaybackPolicy.formatAbLoopLabel(65_000L, 125_000L)).isEqualTo("Loop 01:05–02:05")
+        assertThat(StreamPlaybackPolicy.formatRemainingTimer(95_000L)).isEqualTo("1:35")
+        assertThat(StreamPlaybackPolicy.formatRemainingTimer(3_720_000L)).isEqualTo("1h02m")
+    }
+}

@@ -1,0 +1,247 @@
+package app.mythos.core.player
+
+import java.util.Locale
+
+data class SanitizedHeaders(
+    val userAgent: String,
+    val headers: Map<String, String>,
+)
+
+/**
+ * Pure-Kotlin playback policy & resilience helpers (zero Android/Media3 dependencies,
+ * fully unit-tested on JVM). Shared by [MythosPlayerController] and [PlayerScreen].
+ */
+object StreamPlaybackPolicy {
+
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.4 (Android; Media3; FFmpeg)"
+
+    val RETRY_BACKOFF_MS: LongArray = longArrayOf(400L, 800L, 1_200L, 1_800L, 2_500L, 3_500L)
+    val TRANSIENT_HTTP_CODES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
+    val BLOCKED_HEADERS: Set<String> = setOf(
+        "range",
+        "host",
+        "content-length",
+        "accept-encoding",
+        "connection",
+        "keep-alive",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    )
+
+    // Media3 PlaybackException error code values (mirrored here to keep policy pure-JVM testable)
+    const val CODE_IO_UNSPECIFIED = 2000
+    const val CODE_IO_NETWORK_FAILED = 2001
+    const val CODE_IO_NETWORK_TIMEOUT = 2002
+    const val CODE_IO_BAD_HTTP_STATUS = 2004
+    const val CODE_IO_READ_OUT_OF_RANGE = 2008
+
+    const val CODE_DECODER_INIT_FAILED = 4001
+    const val CODE_DECODER_QUERY_FAILED = 4002
+    const val CODE_DECODING_FAILED = 4003
+    const val CODE_DECODING_EXCEEDS_CAPS = 4004
+    const val CODE_DECODING_UNSUPPORTED = 4005
+    const val CODE_AUDIO_TRACK_INIT_FAILED = 5001
+    const val CODE_AUDIO_TRACK_WRITE_FAILED = 5002
+    const val CODE_AUDIO_OFFLOAD_WRITE_FAILED = 5003
+    const val CODE_AUDIO_OFFLOAD_INIT_FAILED = 5004
+
+    /**
+     * Strips hop-by-hop & range-clobbering headers and CR/LF header-injection attempts,
+     * extracting any custom User-Agent cleanly.
+     */
+    fun sanitizeHeaders(
+        raw: Map<String, String>,
+        defaultUserAgent: String = DEFAULT_USER_AGENT,
+    ): SanitizedHeaders {
+        val cleaned = LinkedHashMap<String, String>()
+        var userAgent = defaultUserAgent
+        for ((rawKey, rawVal) in raw) {
+            val k = rawKey.trim()
+            val v = rawVal.trim()
+            if (k.isBlank() || v.isBlank()) continue
+            if (k.contains('\r') || k.contains('\n') || v.contains('\r') || v.contains('\n')) continue
+            val lower = k.lowercase(Locale.ROOT)
+            if (lower in BLOCKED_HEADERS) continue
+            if (lower == "user-agent") {
+                userAgent = v
+                continue
+            }
+            // Deduplicate case-insensitively keeping latest value
+            val existingKey = cleaned.keys.firstOrNull { it.equals(k, ignoreCase = true) }
+            if (existingKey != null) cleaned.remove(existingKey)
+            cleaned[k] = v
+        }
+        return SanitizedHeaders(userAgent = userAgent, headers = cleaned)
+    }
+
+    /**
+     * Guesses explicit Media3 container MIME type when the URL (path or query hint) is unambiguous.
+     * Returns null when ambiguous so Media3 falls back to normal progressive sniffing.
+     */
+    fun guessContainerMimeType(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.startsWith("rtsp://") || lower.startsWith("rtsps://")) return "application/x-rtsp"
+
+        val withoutFragment = lower.substringBefore('#')
+        val path = withoutFragment.substringBefore('?')
+        val query = if ('?' in withoutFragment) withoutFragment.substringAfter('?') else ""
+
+        mimeFromToken(path)?.let { return it }
+        if (path.contains(".ism/manifest") || path.endsWith(".isml/manifest")) {
+            return "application/vnd.ms-sstr+xml"
+        }
+        if (query.isNotBlank()) {
+            // Check explicit query hints like ?ext=m3u8, ?format=mpd, ?type=ts, ?file=video.mkv
+            for (pair in query.split('&')) {
+                val value = pair.substringAfter('=', "").trim()
+                if (value.isBlank()) continue
+                mimeFromToken(value)?.let { return it }
+                when (value) {
+                    "m3u8", "hls" -> return "application/x-mpegURL"
+                    "mpd", "dash" -> return "application/dash+xml"
+                    "ism", "smooth" -> return "application/vnd.ms-sstr+xml"
+                    "ts", "m2ts", "mpegts" -> return "video/mp2t"
+                    "mkv", "matroska" -> return "video/x-matroska"
+                    "webm" -> return "video/webm"
+                    "mp4", "m4v" -> return "video/mp4"
+                    "flv" -> return "video/x-flv"
+                }
+            }
+        }
+        return null
+    }
+
+    private fun mimeFromToken(token: String): String? = when {
+        token.endsWith(".m3u8") || token.endsWith(".m3u8/") -> "application/x-mpegURL"
+        token.endsWith(".mpd") -> "application/dash+xml"
+        token.endsWith(".ism") || token.endsWith(".isml") -> "application/vnd.ms-sstr+xml"
+        token.endsWith(".ts") || token.endsWith(".m2ts") || token.endsWith(".mts") -> "video/mp2t"
+        token.endsWith(".mkv") -> "video/x-matroska"
+        token.endsWith(".webm") -> "video/webm"
+        token.endsWith(".mp4") || token.endsWith(".m4v") || token.endsWith(".mov") -> "video/mp4"
+        token.endsWith(".flv") -> "video/x-flv"
+        else -> null
+    }
+
+    fun guessSubtitleMimeType(url: String): String {
+        val path = url.trim().lowercase(Locale.ROOT).substringBefore('#').substringBefore('?')
+        return when {
+            path.endsWith(".vtt") || path.endsWith(".webvtt") -> "text/vtt"
+            path.endsWith(".ass") || path.endsWith(".ssa") -> "text/x-ssa"
+            path.endsWith(".ttml") || path.endsWith(".xml") || path.endsWith(".dfxp") -> "application/ttml+xml"
+            else -> "application/x-subrip"
+        }
+    }
+
+    fun shouldRetryHttpStatus(code: Int): Boolean = code in TRANSIENT_HTTP_CODES
+
+    fun isRecoverableHttpStatus(code: Int): Boolean = code in TRANSIENT_HTTP_CODES || code == 416
+
+    fun backoffDelayMs(errorCount: Int): Long {
+        val idx = (errorCount - 1).coerceIn(0, RETRY_BACKOFF_MS.lastIndex)
+        return RETRY_BACKOFF_MS[idx]
+    }
+
+    fun isRecoverableIoError(errorCode: Int, httpStatusCode: Int?): Boolean = when (errorCode) {
+        CODE_IO_UNSPECIFIED,
+        CODE_IO_NETWORK_FAILED,
+        CODE_IO_NETWORK_TIMEOUT,
+        CODE_IO_READ_OUT_OF_RANGE,
+        -> true
+        CODE_IO_BAD_HTTP_STATUS -> httpStatusCode == null || isRecoverableHttpStatus(httpStatusCode)
+        else -> false
+    }
+
+    fun isDecoderError(errorCode: Int, causeMessage: String?): Boolean = when (errorCode) {
+        CODE_DECODER_INIT_FAILED,
+        CODE_DECODER_QUERY_FAILED,
+        CODE_DECODING_FAILED,
+        CODE_DECODING_EXCEEDS_CAPS,
+        CODE_DECODING_UNSUPPORTED,
+        CODE_AUDIO_TRACK_INIT_FAILED,
+        CODE_AUDIO_TRACK_WRITE_FAILED,
+        CODE_AUDIO_OFFLOAD_INIT_FAILED,
+        CODE_AUDIO_OFFLOAD_WRITE_FAILED,
+        -> true
+        in 2000..3999 -> false
+        else -> {
+            val msg = causeMessage.orEmpty().lowercase(Locale.ROOT)
+            msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds")
+        }
+    }
+
+    /**
+     * Clamps seek target safely before EOF on VOD streams (prevents Range: bytes=EOF- HTTP 416 errors).
+     */
+    fun clampSeekPosition(
+        targetMs: Long,
+        durationMs: Long,
+        isLive: Boolean = false,
+        eofGuardMs: Long = 1_500L,
+    ): Long {
+        if (targetMs <= 0L) return 0L
+        if (isLive || durationMs <= 0L) return targetMs
+        val maxSeek = if (durationMs > eofGuardMs * 2L) durationMs - eofGuardMs else durationMs
+        return targetMs.coerceIn(0L, maxSeek)
+    }
+
+    fun isHardwareDecoderName(decoderName: String): Boolean {
+        val lower = decoderName.lowercase(Locale.ROOT)
+        return lower.isNotBlank() &&
+            !lower.startsWith("c2.android.") &&
+            !lower.startsWith("omx.google.") &&
+            !lower.contains("ffmpeg")
+    }
+
+    fun classifyEngineBadge(
+        videoDecoderName: String,
+        audioDecoderName: String,
+        fallbackShortLabel: String,
+    ): String {
+        val vFfmpeg = videoDecoderName.contains("ffmpeg", ignoreCase = true)
+        val aFfmpeg = audioDecoderName.contains("ffmpeg", ignoreCase = true)
+        val isHw = isHardwareDecoderName(videoDecoderName)
+        return when {
+            vFfmpeg && aFfmpeg -> "FFmpeg V+A"
+            vFfmpeg -> "FFmpeg Video"
+            isHw && aFfmpeg -> "HW + FFmpeg Audio"
+            isHw -> "HW"
+            aFfmpeg -> "SW + FFmpeg Audio"
+            else -> fallbackShortLabel
+        }
+    }
+
+    fun formatAbLoopLabel(startMs: Long?, endMs: Long?): String = when {
+        startMs == null -> "A–B Off"
+        endMs == null -> "A: ${formatCompactClock(startMs)} → ?"
+        else -> "Loop ${formatCompactClock(startMs)}–${formatCompactClock(endMs)}"
+    }
+
+    fun formatRemainingTimer(remainingMs: Long): String {
+        val totalSec = (remainingMs / 1_000L).coerceAtLeast(0L)
+        val m = totalSec / 60L
+        val s = totalSec % 60L
+        return if (m >= 60L) {
+            val h = m / 60L
+            String.format(Locale.US, "%dh%02dm", h, m % 60L)
+        } else {
+            String.format(Locale.US, "%d:%02d", m, s)
+        }
+    }
+
+    fun formatCompactClock(ms: Long): String {
+        val totalSec = (ms / 1_000L).coerceAtLeast(0L)
+        val h = totalSec / 3_600L
+        val m = (totalSec % 3_600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
+    }
+}
