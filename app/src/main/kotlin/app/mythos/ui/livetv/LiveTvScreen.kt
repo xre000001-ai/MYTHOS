@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -49,28 +53,41 @@ import app.mythos.core.database.LiveChannelDao
 import app.mythos.core.database.LiveChannelEntity
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.EpgProgram
 import app.mythos.core.model.LiveSourceConfig
+import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.core.sources.livetv.M3uParser
+import app.mythos.core.sources.livetv.XmltvParser
 import app.mythos.core.sources.livetv.XtreamClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import javax.inject.Inject
 
 @HiltViewModel
 class LiveTvViewModel @Inject constructor(
     private val dao: LiveChannelDao,
     private val httpClient: HttpClient,
+    private val prefsRepo: MythosPreferencesRepository,
 ) : ViewModel() {
     val channels: StateFlow<List<LiveChannelEntity>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _epgByChannel = MutableStateFlow<Map<String, List<EpgProgram>>>(emptyMap())
+    val epgByChannel: StateFlow<Map<String, List<EpgProgram>>> = _epgByChannel.asStateFlow()
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -82,7 +99,14 @@ class LiveTvViewModel @Inject constructor(
         viewModelScope.launch { dao.setFavorite(id, !current) }
     }
 
-    fun importM3u(url: String) {
+    fun deleteSource(sourceId: String) {
+        viewModelScope.launch {
+            dao.deleteBySource(sourceId)
+            _message.value = "Removed playlist source."
+        }
+    }
+
+    fun importM3u(url: String, autoDetectEpg: Boolean) {
         viewModelScope.launch {
             val clean = url.trim()
             if (!clean.startsWith("http")) {
@@ -95,41 +119,55 @@ class LiveTvViewModel @Inject constructor(
                 val raw = httpClient.get(clean).bodyAsText()
                 val parsed = M3uParser.parse(raw, sourceId = clean)
                 require(parsed.channels.isNotEmpty()) { "No channels found in playlist." }
+                // Preserve existing favorites across playlist refresh!
+                val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
                 dao.deleteBySource(clean)
                 dao.upsertAll(
                     parsed.channels.map { ch ->
-                        LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, false)
+                        LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, ch.id in favIds)
                     },
                 )
-                parsed.channels.size
+                if (autoDetectEpg && parsed.epgUrls.isNotEmpty()) {
+                    loadEpgInternal(parsed.epgUrls.first())
+                }
+                parsed.channels.size to parsed.epgUrls.size
             }.fold(
-                onSuccess = { _message.value = "Imported $it channels." },
+                onSuccess = { (count, epgCount) ->
+                    _message.value = "Imported $count channels" + if (epgCount > 0 && autoDetectEpg) " + EPG auto-loaded." else "."
+                },
                 onFailure = { _message.value = it.message ?: "Playlist import failed." },
             )
             _busy.value = false
         }
     }
 
-    fun importXtream(server: String, user: String, pass: String) {
+    fun importXtream(server: String, user: String, pass: String, autoDetectEpg: Boolean) {
         viewModelScope.launch {
+            val cleanServer = server.trim()
+            if (!cleanServer.startsWith("http")) {
+                _message.value = "Enter a valid http(s):// Xtream server URL."
+                return@launch
+            }
             _busy.value = true
             _message.value = "Connecting Xtream server..."
             val client = XtreamClient(httpClient)
             val cfg = LiveSourceConfig.XtreamServer(
-                id = server.trim(),
-                name = server.trim(),
-                serverUrl = server.trim(),
+                id = cleanServer,
+                label = cleanServer,
+                serverUrl = cleanServer,
                 username = user.trim(),
                 password = pass,
             )
             client.fetchLiveChannels(cfg).fold(
                 onSuccess = { list ->
-                    dao.deleteBySource(server.trim())
+                    val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
+                    dao.deleteBySource(cleanServer)
                     dao.upsertAll(
                         list.map { ch ->
-                            LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, false)
+                            LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, ch.id in favIds)
                         },
                     )
+                    if (autoDetectEpg) loadEpgInternal(client.xmltvUrl(cfg))
                     _message.value = "Imported ${list.size} Xtream channels."
                 },
                 onFailure = { _message.value = it.message ?: "Xtream login failed." },
@@ -137,29 +175,62 @@ class LiveTvViewModel @Inject constructor(
             _busy.value = false
         }
     }
+
+    fun importEpg(url: String) {
+        viewModelScope.launch {
+            val clean = url.trim()
+            if (!clean.startsWith("http")) {
+                _message.value = "Enter a valid http(s):// XMLTV (.xml / .xml.gz) URL."
+                return@launch
+            }
+            _busy.value = true
+            _message.value = "Fetching TV guide..."
+            prefsRepo.setCustomEpgUrl(clean)
+            runCatching { loadEpgInternal(clean) }.fold(
+                onSuccess = { n -> _message.value = "Loaded $n EPG programmes." },
+                onFailure = { _message.value = it.message ?: "EPG import failed." },
+            )
+            _busy.value = false
+        }
+    }
+
+    private suspend fun loadEpgInternal(epgUrl: String): Int = withContext(Dispatchers.IO) {
+        val bytes = httpClient.get(epgUrl).bodyAsBytes()
+        val isGz = epgUrl.endsWith(".gz", ignoreCase = true) || (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
+        val programs = XmltvParser.parse(ByteArrayInputStream(bytes), isGzipped = isGz)
+        _epgByChannel.value = programs.groupBy { it.channelTvgId }
+        programs.size
+    }
 }
 
-/**
- * Full Nuvio-grade Live TV: M3U/M3U8, Xtream Codes, Category Search & Favorites (ZERO demo channels).
- */
 @Composable
 fun LiveTvScreen(
+    prefs: MythosAppPreferences,
     onPlayChannel: (name: String, url: String) -> Unit,
     viewModel: LiveTvViewModel = hiltViewModel(),
 ) {
     val tokens = LocalMythosTokens.current
     val allChannels by viewModel.channels.collectAsState()
+    val epgMap by viewModel.epgByChannel.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val message by viewModel.message.collectAsState()
 
     var mode by remember { mutableStateOf("m3u") }
     var playlistUrl by remember { mutableStateOf("") }
+    var epgUrl by remember(prefs.customEpgUrl) { mutableStateOf(prefs.customEpgUrl) }
     var xtreamServer by remember { mutableStateOf("") }
     var xtreamUser by remember { mutableStateOf("") }
     var xtreamPass by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var selectedGroup by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(prefs.customEpgUrl) {
+        if (prefs.customEpgUrl.startsWith("http") && epgMap.isEmpty()) {
+            viewModel.importEpg(prefs.customEpgUrl)
+        }
+    }
+
+    val sources = remember(allChannels) { allChannels.map { it.sourceId }.distinct() }
     val groups = remember(allChannels) { allChannels.map { it.groupTitle }.distinct().sorted() }
     val filtered = remember(allChannels, search, selectedGroup) {
         allChannels.filter { ch ->
@@ -168,6 +239,7 @@ fun LiveTvScreen(
             groupOk && qOk
         }
     }
+    val nowMs = System.currentTimeMillis()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MythosColors.Void).statusBarsPadding(),
@@ -181,7 +253,7 @@ fun LiveTvScreen(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("m3u" to "M3U / M3U8", "xtream" to "Xtream Codes").forEach { (id, lbl) ->
+                listOf("m3u" to "M3U / M3U8", "xtream" to "Xtream", "epg" to "EPG Guide").forEach { (id, lbl) ->
                     val sel = mode == id
                     Text(
                         lbl,
@@ -197,19 +269,29 @@ fun LiveTvScreen(
             }
             Spacer(Modifier.height(10.dp))
 
-            if (mode == "m3u") {
-                OutlinedTextField(value = playlistUrl, onValueChange = { playlistUrl = it }, placeholder = { Text("https://.../playlist.m3u8") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { viewModel.importM3u(playlistUrl) }, enabled = !busy && playlistUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
-                    if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Import M3U Playlist")
+            when (mode) {
+                "m3u" -> {
+                    OutlinedTextField(value = playlistUrl, onValueChange = { playlistUrl = it }, placeholder = { Text("https://.../playlist.m3u8") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { viewModel.importM3u(playlistUrl, prefs.epgAutoDetect) }, enabled = !busy && playlistUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
+                        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Import M3U Playlist")
+                    }
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = xtreamServer, onValueChange = { xtreamServer = it }, placeholder = { Text("https://server:port") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = xtreamUser, onValueChange = { xtreamUser = it }, placeholder = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = xtreamPass, onValueChange = { xtreamPass = it }, placeholder = { Text("Password") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    Button(onClick = { viewModel.importXtream(xtreamServer, xtreamUser, xtreamPass) }, enabled = !busy && xtreamServer.isNotBlank() && xtreamUser.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
-                        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Connect Xtream")
+                "xtream" -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = xtreamServer, onValueChange = { xtreamServer = it }, placeholder = { Text("https://server:port") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = xtreamUser, onValueChange = { xtreamUser = it }, placeholder = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = xtreamPass, onValueChange = { xtreamPass = it }, placeholder = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                        Button(onClick = { viewModel.importXtream(xtreamServer, xtreamUser, xtreamPass, prefs.epgAutoDetect) }, enabled = !busy && xtreamServer.isNotBlank() && xtreamUser.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
+                            if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Connect Xtream")
+                        }
+                    }
+                }
+                else -> {
+                    OutlinedTextField(value = epgUrl, onValueChange = { epgUrl = it }, placeholder = { Text("https://.../guide.xml or .xml.gz") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { viewModel.importEpg(epgUrl) }, enabled = !busy && epgUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
+                        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Load XMLTV Guide")
                     }
                 }
             }
@@ -219,20 +301,31 @@ fun LiveTvScreen(
             }
         }
 
+        if (sources.isNotEmpty()) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(sources) { src ->
+                        Row(
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(MythosColors.Abyss).padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(src.removePrefix("https://").removePrefix("http://").take(26), style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary, maxLines = 1)
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete source", tint = Color(0xFFFF6B6B), modifier = Modifier.size(14.dp).clickable { viewModel.deleteSource(src) })
+                        }
+                    }
+                }
+            }
+        }
+
         if (allChannels.isNotEmpty()) {
             item {
-                OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Search ${allChannels.size} channels...") }, leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Search ${allChannels.size} channels or categories...") }, leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        GroupChip("All", selectedGroup == null, tokens.accent) { selectedGroup = null }
-                    }
-                    item {
-                        GroupChip("★ Favorites", selectedGroup == "★ Favorites", tokens.accent) { selectedGroup = "★ Favorites" }
-                    }
-                    items(groups) { g ->
-                        GroupChip(g, selectedGroup == g, tokens.accent) { selectedGroup = g }
-                    }
+                    item { GroupChip("All", selectedGroup == null, tokens.accent) { selectedGroup = null } }
+                    item { GroupChip("★ Favorites", selectedGroup == "★ Favorites", tokens.accent) { selectedGroup = "★ Favorites" } }
+                    items(groups) { g -> GroupChip(g, selectedGroup == g, tokens.accent) { selectedGroup = g } }
                 }
             }
         }
@@ -245,14 +338,22 @@ fun LiveTvScreen(
             }
         } else {
             items(filtered, key = { it.id }) { ch ->
+                val nowProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.isLiveAt(nowMs) } }
+                val nextProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.startEpochMs > nowMs } }
                 Row(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MythosColors.Abyss).clickable { onPlayChannel(ch.name, ch.streamUrl) }.padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("${ch.number}. ${ch.name}", style = MaterialTheme.typography.titleMedium)
+                        Text("${ch.number}. ${ch.name}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(ch.groupTitle, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                        nowProg?.let { p ->
+                            Text("NOW: ${p.title}", style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        nextProg?.let { p ->
+                            Text("NEXT: ${p.title}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Icon(
                         if (ch.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,

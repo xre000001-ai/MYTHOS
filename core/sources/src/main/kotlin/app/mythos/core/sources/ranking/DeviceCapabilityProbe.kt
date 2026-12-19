@@ -11,6 +11,7 @@ import android.view.WindowManager
 import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.NetworkType
+import app.mythos.core.model.VideoResolution
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
@@ -20,7 +21,11 @@ import javax.inject.Singleton
 class DeviceCapabilityProbe @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    fun probe(preferredLanguages: List<String> = listOf(Locale.getDefault().language)): DeviceCapabilities {
+    fun probe(
+        preferredLanguages: List<String> = listOf(Locale.getDefault().language),
+        maxResolutionCap: VideoResolution = VideoResolution.UHD_4K,
+        saveDataOnCellular: Boolean = true,
+    ): DeviceCapabilities {
         val metrics = context.resources.displayMetrics
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
@@ -42,7 +47,9 @@ class DeviceCapabilityProbe @Inject constructor(
             supportsAv1Hardware = hwAv1,
             supportedHdrFormats = detectHdrFormats(),
             networkType = detectNetworkType(),
-            preferredAudioLanguages = preferredLanguages,
+            preferredAudioLanguages = preferredLanguages.filter { it.isNotBlank() }.ifEmpty { listOf("en") },
+            maxResolutionCap = maxResolutionCap,
+            saveDataOnCellular = saveDataOnCellular,
         )
     }
 

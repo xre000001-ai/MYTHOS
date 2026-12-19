@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,14 +24,21 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,12 +65,24 @@ import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.StreamCandidate
+import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.preferences.MythosPreferencesRepository
+import app.mythos.core.sources.remote.JellyfinClient
+import app.mythos.core.sources.remote.WebDavClient
+import app.mythos.data.InstalledAddonRepository
 import coil3.compose.AsyncImage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 private data class DownloadEntry(
@@ -76,38 +96,107 @@ private enum class LibraryTab(val label: String) {
     LIST("My List"),
     CONTINUE("Continue"),
     HISTORY("History"),
+    CLOUD("Cloud"),
     DOWNLOADS("Downloads"),
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val libraryDao: LibraryDao,
-    watchProgressDao: WatchProgressDao,
+    private val watchProgressDao: WatchProgressDao,
+    private val addonRepo: InstalledAddonRepository,
+    private val prefsRepo: MythosPreferencesRepository,
+    private val okHttpClient: OkHttpClient,
+    private val httpClient: HttpClient,
 ) : ViewModel() {
-    val items: StateFlow<List<LibraryItemEntity>> = libraryDao
-        .observeLibrary("default")
+    private val _profileId = MutableStateFlow("default")
+
+    val items: StateFlow<List<LibraryItemEntity>> = _profileId
+        .flatMapLatest { libraryDao.observeLibrary(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val continueWatching: StateFlow<List<WatchProgressEntity>> = watchProgressDao
-        .observeContinueWatching("default", 30)
+    val continueWatching: StateFlow<List<WatchProgressEntity>> = _profileId
+        .flatMapLatest { watchProgressDao.observeContinueWatching(it, 40) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val history: StateFlow<List<WatchProgressEntity>> = watchProgressDao
-        .observeHistory("default")
+    val history: StateFlow<List<WatchProgressEntity>> = _profileId
+        .flatMapLatest { watchProgressDao.observeHistory(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun remove(mediaId: String) {
-        viewModelScope.launch { libraryDao.remove("default", mediaId) }
+    private val _cloudStreams = MutableStateFlow<List<StreamCandidate>>(emptyList())
+    val cloudStreams: StateFlow<List<StreamCandidate>> = _cloudStreams.asStateFlow()
+
+    private val _cloudLoading = MutableStateFlow(false)
+    val cloudLoading: StateFlow<Boolean> = _cloudLoading.asStateFlow()
+
+    private val _cloudMessage = MutableStateFlow<String?>(null)
+    val cloudMessage: StateFlow<String?> = _cloudMessage.asStateFlow()
+
+    fun setProfile(profileId: String) {
+        val clean = profileId.ifBlank { "default" }
+        if (_profileId.value != clean) _profileId.value = clean
+    }
+
+    fun resolveCachedTitle(mediaId: String): String =
+        addonRepo.getCachedItem(mediaId)?.title ?: mediaId
+
+    fun removeFromList(mediaId: String) {
+        viewModelScope.launch { libraryDao.remove(_profileId.value, mediaId) }
+    }
+
+    fun removeProgress(rec: WatchProgressEntity) {
+        viewModelScope.launch { watchProgressDao.deleteEntry(rec.profileId, rec.mediaId, rec.episodeKey) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch { watchProgressDao.clearHistory(_profileId.value) }
+    }
+
+    fun setWifiOnlyDownloads(wifiOnly: Boolean) {
+        viewModelScope.launch { prefsRepo.setWifiOnlyDownloads(wifiOnly) }
+    }
+
+    fun loadCloud(prefs: MythosAppPreferences) {
+        viewModelScope.launch {
+            val found = mutableListOf<StreamCandidate>()
+            val notes = mutableListOf<String>()
+            _cloudLoading.value = true
+            _cloudMessage.value = null
+
+            if (prefs.webDavUrl.startsWith("http")) {
+                val dav = WebDavClient(okHttpClient, "webdav", prefs.webDavUrl, prefs.webDavUsername, prefs.webDavPassword)
+                dav.listVideoFiles().fold(
+                    onSuccess = { found += it },
+                    onFailure = { notes += "WebDAV: ${it.message}" },
+                )
+            }
+            if (prefs.jellyfinUrl.startsWith("http") && prefs.jellyfinUserId.isNotBlank() && prefs.jellyfinAccessToken.isNotBlank()) {
+                val jf = JellyfinClient(httpClient, "jellyfin", prefs.jellyfinUrl, prefs.jellyfinUserId, prefs.jellyfinAccessToken)
+                jf.fetchLibrary().fold(
+                    onSuccess = { list -> found += list.map { jf.directStreamCandidate(it.id, it.title) } },
+                    onFailure = { notes += "Jellyfin: ${it.message}" },
+                )
+            }
+
+            _cloudStreams.value = found
+            _cloudMessage.value = notes.joinToString(" | ").ifBlank {
+                if (found.isEmpty() && !prefs.webDavUrl.startsWith("http") && !prefs.jellyfinUrl.startsWith("http")) {
+                    "Configure WebDAV or Jellyfin in Settings → Self-Hosted Cloud."
+                } else if (found.isEmpty()) {
+                    "No playable media files found."
+                } else null
+            }
+            _cloudLoading.value = false
+        }
     }
 }
 
-/**
- * Full Nuvio-grade Library: My List, Continue Watching, History & Android DownloadManager Queue.
- * 100% real SQLite Room & system downloads — zero demo data.
- */
 @Composable
 fun LibraryScreen(
+    prefs: MythosAppPreferences,
     onOpenDetails: (type: String, id: String) -> Unit,
+    onPlayDirect: (title: String, url: String, headers: Map<String, String>) -> Unit,
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -115,15 +204,43 @@ fun LibraryScreen(
     val items by viewModel.items.collectAsState()
     val cw by viewModel.continueWatching.collectAsState()
     val history by viewModel.history.collectAsState()
+    val cloudStreams by viewModel.cloudStreams.collectAsState()
+    val cloudLoading by viewModel.cloudLoading.collectAsState()
+    val cloudMsg by viewModel.cloudMessage.collectAsState()
+
     var activeTab by remember { mutableStateOf(LibraryTab.LIST) }
     var downloads by remember { mutableStateOf<List<DownloadEntry>>(emptyList()) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+
+    LaunchedEffect(prefs.activeProfileId) {
+        viewModel.setProfile(prefs.activeProfileId)
+    }
 
     fun refreshDownloads() {
         downloads = querySystemDownloads(context)
     }
 
     LaunchedEffect(activeTab) {
-        if (activeTab == LibraryTab.DOWNLOADS) refreshDownloads()
+        when (activeTab) {
+            LibraryTab.DOWNLOADS -> refreshDownloads()
+            LibraryTab.CLOUD -> viewModel.loadCloud(prefs)
+            else -> Unit
+        }
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            containerColor = MythosColors.Abyss,
+            title = { Text("Clear Watch History?") },
+            text = { Text("Removes all resume points and watched flags for this profile.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.clearHistory(); confirmClearHistory = false }) {
+                    Text("Clear", color = Color(0xFFFF6B6B))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") } },
+        )
     }
 
     Column(
@@ -136,12 +253,24 @@ fun LibraryScreen(
         Spacer(Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Library", style = MaterialTheme.typography.displaySmall)
-            if (activeTab == LibraryTab.DOWNLOADS) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = tokens.accent, modifier = Modifier.clickable { refreshDownloads() })
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (activeTab == LibraryTab.HISTORY && history.isNotEmpty()) {
+                    Text("Clear", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF6B6B), modifier = Modifier.clickable { confirmClearHistory = true })
+                }
+                if (activeTab == LibraryTab.DOWNLOADS || activeTab == LibraryTab.CLOUD) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "Refresh",
+                        tint = tokens.accent,
+                        modifier = Modifier.clickable {
+                            if (activeTab == LibraryTab.DOWNLOADS) refreshDownloads() else viewModel.loadCloud(prefs)
+                        },
+                    )
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LibraryTab.entries.forEach { tab ->
                 val sel = activeTab == tab
                 Text(
@@ -164,7 +293,7 @@ fun LibraryScreen(
                     EmptyBlock("Your list is empty", "Tap + My List on any title to save it here.")
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Fixed(if (prefs.landscapeGrid) 2 else 3),
                         contentPadding = PaddingValues(bottom = 112.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -174,7 +303,7 @@ fun LibraryScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(2f / 3f)
+                                        .aspectRatio(if (prefs.landscapeGrid) 16f / 9f else 2f / 3f)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(MythosColors.Mist)
                                         .clickable { onOpenDetails(entry.kind, entry.mediaId) },
@@ -186,7 +315,7 @@ fun LibraryScreen(
                                             .padding(4.dp)
                                             .clip(RoundedCornerShape(50))
                                             .background(Color.Black.copy(alpha = 0.6f))
-                                            .clickable { viewModel.remove(entry.mediaId) }
+                                            .clickable { viewModel.removeFromList(entry.mediaId) }
                                             .padding(4.dp),
                                     ) {
                                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(14.dp))
@@ -201,20 +330,59 @@ fun LibraryScreen(
                 }
             }
             LibraryTab.CONTINUE -> {
-                if (cw.isEmpty()) {
-                    EmptyBlock("Nothing to resume", "Titles you start watching appear here automatically.")
-                } else {
-                    ProgressList(cw, onOpenDetails)
-                }
+                if (cw.isEmpty()) EmptyBlock("Nothing to resume", "Titles you start watching appear here automatically.")
+                else ProgressList(cw, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
             }
             LibraryTab.HISTORY -> {
-                if (history.isEmpty()) {
-                    EmptyBlock("No watch history", "Private Viewing mode keeps playback out of history.")
-                } else {
-                    ProgressList(history, onOpenDetails)
+                if (history.isEmpty()) EmptyBlock("No watch history", "Private Viewing mode keeps playback out of history.")
+                else ProgressList(history, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
+            }
+            LibraryTab.CLOUD -> {
+                when {
+                    cloudLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = tokens.accent) }
+                    cloudStreams.isEmpty() -> EmptyBlock("Cloud Library", cloudMsg ?: "Connect WebDAV or Jellyfin in Settings → Self-Hosted Cloud.", icon = Icons.Rounded.Cloud)
+                    else -> {
+                        LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(cloudStreams, key = { it.id }) { stream ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MythosColors.Abyss)
+                                        .clickable { onPlayDirect(stream.title, stream.url, stream.headers) }
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(stream.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${stream.providerName} · ${stream.resolution.label}", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                                    }
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.White)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             LibraryTab.DOWNLOADS -> {
+                // Nuvio-style Wi-Fi / Mobile Data toggle right at the top of Downloads!
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MythosColors.Abyss)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Allow Mobile Data", style = MaterialTheme.typography.titleMedium)
+                        Text("Folder: Movies/${prefs.downloadSubfolder}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                    }
+                    Switch(checked = !prefs.wifiOnlyDownloads, onCheckedChange = { allow -> viewModel.setWifiOnlyDownloads(!allow) })
+                }
+                Spacer(Modifier.height(12.dp))
                 if (downloads.isEmpty()) {
                     EmptyBlock("No downloads queued", "Tap the download icon inside any title's Sources sheet.")
                 } else {
@@ -255,10 +423,16 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun ProgressList(records: List<WatchProgressEntity>, onOpenDetails: (String, String) -> Unit) {
+private fun ProgressList(
+    records: List<WatchProgressEntity>,
+    resolveTitle: (String) -> String,
+    onOpenDetails: (String, String) -> Unit,
+    onRemove: (WatchProgressEntity) -> Unit,
+) {
     LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(records, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
             val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            val label = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") rec.episodeKey else resolveTitle(rec.mediaId)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -267,12 +441,13 @@ private fun ProgressList(records: List<WatchProgressEntity>, onOpenDetails: (Str
                     .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId) }
                     .padding(14.dp),
             ) {
-                Text(rec.episodeKey.ifBlank { rec.mediaId }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (rec.isWatched) "Watched" else "${(pct * 100).toInt()}% watched",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MythosColors.TextMuted,
-                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (rec.isWatched) "Watched" else "${(pct * 100).toInt()}% watched", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                    }
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp).clickable { onRemove(rec) })
+                }
                 Spacer(Modifier.height(8.dp))
                 HairlineProgressBar(progress = if (rec.isWatched) 1f else pct, height = 3.dp)
             }
@@ -281,10 +456,10 @@ private fun ProgressList(records: List<WatchProgressEntity>, onOpenDetails: (Str
 }
 
 @Composable
-private fun EmptyBlock(title: String, subtitle: String) {
+private fun EmptyBlock(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.BookmarkBorder) {
     Box(Modifier.fillMaxSize().padding(bottom = 112.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Rounded.BookmarkBorder, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(40.dp))
+            Icon(icon, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(40.dp))
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextMuted)
         }

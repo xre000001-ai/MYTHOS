@@ -35,7 +35,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var preferencesRepository: MythosPreferencesRepository
     val keyCommands = MutableSharedFlow<PlayerKeyCommand>(extraBufferCapacity = 8)
-    var isPlayerActive: Boolean = false
+    @Volatile var isPlayerActive: Boolean = false
+    @Volatile var autoPipEnabled: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -49,6 +50,9 @@ class MainActivity : ComponentActivity() {
             val prefs by preferencesRepository.preferences.collectAsState(initial = MythosAppPreferences())
             LaunchedEffect(prefs.dohProvider) {
                 DynamicDohResolver.setProvider(prefs.dohProvider)
+            }
+            LaunchedEffect(prefs.player.autoPipOnMinimize) {
+                autoPipEnabled = prefs.player.autoPipOnMinimize
             }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
@@ -67,7 +71,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (isPlayerActive) enterMythosPip()
+        if (isPlayerActive && autoPipEnabled) enterMythosPip()
     }
 
     fun enterMythosPip() {
@@ -76,11 +80,11 @@ class MainActivity : ComponentActivity() {
                 .setAspectRatio(Rational(16, 9))
                 .apply {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        setAutoEnterEnabled(isPlayerActive)
+                        setAutoEnterEnabled(isPlayerActive && autoPipEnabled)
                     }
                 }
                 .build()
-            enterPictureInPictureMode(params)
+            runCatching { enterPictureInPictureMode(params) }
         }
     }
 

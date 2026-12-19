@@ -13,9 +13,12 @@ import app.mythos.core.model.AccentTheme
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
+import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerControlConfig
+import app.mythos.core.model.StreamSortMode
+import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.model.SubtitleStyleConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -26,29 +29,61 @@ import javax.inject.Singleton
 private val Context.mythosDataStore: DataStore<Preferences> by preferencesDataStore(name = "mythos_prefs")
 
 data class MythosAppPreferences(
+    // Appearance & Home
     val accentTheme: AccentTheme = AccentTheme.CRIMSON,
     val glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     val heroStyle: HeroStyle = HeroStyle.FULL_BLEED,
+    val heroAutoAdvance: Boolean = true,
     val dynamicBackground: Boolean = true,
     val catalogAccentUnderline: Boolean = false,
     val landscapeGrid: Boolean = false,
+    val appBackgroundUrl: String = "",
     val navBarPosition: NavBarPosition = NavBarPosition.BOTTOM,
+    val showLiveTvInDock: Boolean = false,
     val cwShowTitle: Boolean = true,
     val cwShowBadge: Boolean = true,
+
+    // Details & Streams
+    val iconActionRow: Boolean = true,
+    val showDownloadButton: Boolean = true,
     val smartSortingEnabled: Boolean = true,
+    val showStreamSearchBar: Boolean = true,
+    val hideLowQualityStreams: Boolean = true,
+    val maxResolutionCap: MaxResolutionCap = MaxResolutionCap.AUTO,
+    val saveDataOnCellular: Boolean = true,
+    val defaultStreamSortMode: StreamSortMode = StreamSortMode.BEST_MATCH,
+    val smartAutoPlay: Boolean = false,
+    val fallbackToNextSource: Boolean = true,
     val preferredAudioLanguage: String = "en",
+    val secondaryAudioLanguage: String = "",
+
+    // Downloads
     val wifiOnlyDownloads: Boolean = true,
     val smartDownloads: Boolean = false,
+    val downloadSubfolder: String = "MYTHOS",
+
+    // Network & Live TV
     val dohProvider: DohProvider = DohProvider.SYSTEM,
-    val showLiveTvInDock: Boolean = false,
+    val epgAutoDetect: Boolean = true,
+    val customEpgUrl: String = "",
+
+    // Profiles & BYO Integrations
     val activeProfileId: String = "default",
     val tmdbApiKey: String = "",
     val traktClientId: String = "",
     val anilistToken: String = "",
     val wetrakrKey: String = "",
     val publicMetaDbKey: String = "",
+
+    // Self-Hosted Cloud
     val webDavUrl: String = "",
+    val webDavUsername: String = "",
+    val webDavPassword: String = "",
     val jellyfinUrl: String = "",
+    val jellyfinUserId: String = "",
+    val jellyfinAccessToken: String = "",
+
+    // Player & Subtitles
     val defaultPlaybackSpeed: Float = 1.0f,
     val defaultResizeMode: Int = 0, // 0=Fit, 1=Crop/Zoom, 2=Fill
     val player: PlayerControlConfig = PlayerControlConfig(),
@@ -63,47 +98,79 @@ class MythosPreferencesRepository @Inject constructor(
         val ACCENT = stringPreferencesKey("accent_theme")
         val GLASS = stringPreferencesKey("glass_intensity")
         val HERO_STYLE = stringPreferencesKey("hero_style")
+        val HERO_AUTO_ADVANCE = booleanPreferencesKey("hero_auto_advance")
         val DYNAMIC_BG = booleanPreferencesKey("dynamic_bg")
         val ACCENT_UNDERLINE = booleanPreferencesKey("catalog_accent_underline")
         val LANDSCAPE_GRID = booleanPreferencesKey("landscape_grid")
+        val APP_BG_URL = stringPreferencesKey("app_background_url")
         val NAV_POS = stringPreferencesKey("nav_bar_position")
+        val SHOW_LIVETV_DOCK = booleanPreferencesKey("show_livetv_dock")
         val CW_SHOW_TITLE = booleanPreferencesKey("cw_show_title")
         val CW_SHOW_BADGE = booleanPreferencesKey("cw_show_badge")
+
+        val ICON_ACTION_ROW = booleanPreferencesKey("icon_action_row")
+        val SHOW_DL_BUTTON = booleanPreferencesKey("show_download_button")
         val SMART_SORT = booleanPreferencesKey("smart_sorting_enabled")
+        val SHOW_STREAM_SEARCH = booleanPreferencesKey("show_stream_search_bar")
+        val HIDE_LOW_QUALITY = booleanPreferencesKey("hide_low_quality_streams")
+        val MAX_RES_CAP = stringPreferencesKey("max_resolution_cap")
+        val SAVE_DATA_CELL = booleanPreferencesKey("save_data_cellular")
+        val DEFAULT_STREAM_SORT = stringPreferencesKey("default_stream_sort")
+        val SMART_AUTOPLAY = booleanPreferencesKey("smart_auto_play")
+        val FALLBACK_NEXT = booleanPreferencesKey("fallback_next_source")
         val PREF_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
+        val SEC_AUDIO_LANG = stringPreferencesKey("secondary_audio_lang")
+
         val WIFI_ONLY_DL = booleanPreferencesKey("wifi_only_downloads")
         val SMART_DL = booleanPreferencesKey("smart_downloads")
+        val DL_SUBFOLDER = stringPreferencesKey("download_subfolder")
+
         val DOH_PROVIDER = stringPreferencesKey("doh_provider")
-        val SHOW_LIVETV_DOCK = booleanPreferencesKey("show_livetv_dock")
+        val EPG_AUTO_DETECT = booleanPreferencesKey("epg_auto_detect")
+        val CUSTOM_EPG_URL = stringPreferencesKey("custom_epg_url")
+
         val ACTIVE_PROFILE = stringPreferencesKey("active_profile_id")
         val TMDB_KEY = stringPreferencesKey("tmdb_api_key")
         val TRAKT_CLIENT_ID = stringPreferencesKey("trakt_client_id")
         val ANILIST_TOKEN = stringPreferencesKey("anilist_token")
         val WETRAKR_KEY = stringPreferencesKey("wetrakr_key")
         val PMDB_KEY = stringPreferencesKey("public_meta_db_key")
+
         val WEBDAV_URL = stringPreferencesKey("webdav_url")
+        val WEBDAV_USER = stringPreferencesKey("webdav_username")
+        val WEBDAV_PASS = stringPreferencesKey("webdav_password")
         val JELLYFIN_URL = stringPreferencesKey("jellyfin_url")
+        val JELLYFIN_USER_ID = stringPreferencesKey("jellyfin_user_id")
+        val JELLYFIN_TOKEN = stringPreferencesKey("jellyfin_access_token")
 
         // Player & Audio
         val GLASS_CONTROLS = booleanPreferencesKey("player_glass_controls")
         val SHOW_SKIP_BUTTONS = booleanPreferencesKey("player_show_skip_buttons")
+        val SHOW_END_TIME = booleanPreferencesKey("player_show_end_time")
+        val SHOW_TITLE_LOGO = booleanPreferencesKey("player_show_title_logo")
         val SWIPE_SEEK = booleanPreferencesKey("player_swipe_to_seek")
+        val AVOID_NOTCH = booleanPreferencesKey("player_avoid_notch")
         val AUTO_PIP = booleanPreferencesKey("player_auto_pip")
         val SKIP_INTRO_SEC = intPreferencesKey("player_skip_intro_sec")
         val WATCHED_THRESHOLD = intPreferencesKey("watched_threshold_pct")
         val PRIVATE_VIEWING = booleanPreferencesKey("private_viewing")
+        val MOVIE_RECS = booleanPreferencesKey("movie_recommendations")
         val NIGHT_MODE = stringPreferencesKey("night_mode_level")
         val VOLUME_BOOST = intPreferencesKey("player_volume_boost")
+        val EXT_PLAYER_PKG = stringPreferencesKey("external_player_pkg")
         val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
         val DEFAULT_RESIZE = intPreferencesKey("player_default_resize")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
+        val SUB_TEXT_COLOR = stringPreferencesKey("sub_text_color")
+        val SUB_EDGE_STYLE = stringPreferencesKey("sub_edge_style")
         val SUB_BG_ALPHA = floatPreferencesKey("sub_bg_alpha")
         val SUB_PER_LINE = booleanPreferencesKey("sub_per_line")
         val SUB_SHADOW = floatPreferencesKey("sub_shadow")
         val SUB_OUTLINE_BLUR = floatPreferencesKey("sub_outline_blur")
         val SUB_BOTTOM_FRAC = floatPreferencesKey("sub_bottom_frac")
+        val SUB_PREF_LANG = stringPreferencesKey("sub_pref_lang")
     }
 
     val preferences: Flow<MythosAppPreferences> = context.mythosDataStore.data.map { p ->
@@ -111,18 +178,33 @@ class MythosPreferencesRepository @Inject constructor(
             accentTheme = AccentTheme.entries.firstOrNull { it.id == p[Keys.ACCENT] } ?: AccentTheme.CRIMSON,
             glassIntensity = GlassUiIntensity.entries.firstOrNull { it.name == p[Keys.GLASS] } ?: GlassUiIntensity.BALANCED,
             heroStyle = HeroStyle.entries.firstOrNull { it.name == p[Keys.HERO_STYLE] } ?: HeroStyle.FULL_BLEED,
+            heroAutoAdvance = p[Keys.HERO_AUTO_ADVANCE] ?: true,
             dynamicBackground = p[Keys.DYNAMIC_BG] ?: true,
             catalogAccentUnderline = p[Keys.ACCENT_UNDERLINE] ?: false,
             landscapeGrid = p[Keys.LANDSCAPE_GRID] ?: false,
+            appBackgroundUrl = p[Keys.APP_BG_URL] ?: "",
             navBarPosition = NavBarPosition.entries.firstOrNull { it.name == p[Keys.NAV_POS] } ?: NavBarPosition.BOTTOM,
+            showLiveTvInDock = p[Keys.SHOW_LIVETV_DOCK] ?: false,
             cwShowTitle = p[Keys.CW_SHOW_TITLE] ?: true,
             cwShowBadge = p[Keys.CW_SHOW_BADGE] ?: true,
+            iconActionRow = p[Keys.ICON_ACTION_ROW] ?: true,
+            showDownloadButton = p[Keys.SHOW_DL_BUTTON] ?: true,
             smartSortingEnabled = p[Keys.SMART_SORT] ?: true,
+            showStreamSearchBar = p[Keys.SHOW_STREAM_SEARCH] ?: true,
+            hideLowQualityStreams = p[Keys.HIDE_LOW_QUALITY] ?: true,
+            maxResolutionCap = MaxResolutionCap.entries.firstOrNull { it.name == p[Keys.MAX_RES_CAP] } ?: MaxResolutionCap.AUTO,
+            saveDataOnCellular = p[Keys.SAVE_DATA_CELL] ?: true,
+            defaultStreamSortMode = StreamSortMode.entries.firstOrNull { it.name == p[Keys.DEFAULT_STREAM_SORT] } ?: StreamSortMode.BEST_MATCH,
+            smartAutoPlay = p[Keys.SMART_AUTOPLAY] ?: false,
+            fallbackToNextSource = p[Keys.FALLBACK_NEXT] ?: true,
             preferredAudioLanguage = p[Keys.PREF_AUDIO_LANG] ?: "en",
+            secondaryAudioLanguage = p[Keys.SEC_AUDIO_LANG] ?: "",
             wifiOnlyDownloads = p[Keys.WIFI_ONLY_DL] ?: true,
             smartDownloads = p[Keys.SMART_DL] ?: false,
+            downloadSubfolder = p[Keys.DL_SUBFOLDER]?.ifBlank { "MYTHOS" } ?: "MYTHOS",
             dohProvider = DohProvider.entries.firstOrNull { it.name == p[Keys.DOH_PROVIDER] } ?: DohProvider.SYSTEM,
-            showLiveTvInDock = p[Keys.SHOW_LIVETV_DOCK] ?: false,
+            epgAutoDetect = p[Keys.EPG_AUTO_DETECT] ?: true,
+            customEpgUrl = p[Keys.CUSTOM_EPG_URL] ?: "",
             activeProfileId = p[Keys.ACTIVE_PROFILE] ?: "default",
             tmdbApiKey = p[Keys.TMDB_KEY] ?: "",
             traktClientId = p[Keys.TRAKT_CLIENT_ID] ?: "",
@@ -130,27 +212,39 @@ class MythosPreferencesRepository @Inject constructor(
             wetrakrKey = p[Keys.WETRAKR_KEY] ?: "",
             publicMetaDbKey = p[Keys.PMDB_KEY] ?: "",
             webDavUrl = p[Keys.WEBDAV_URL] ?: "",
+            webDavUsername = p[Keys.WEBDAV_USER] ?: "",
+            webDavPassword = p[Keys.WEBDAV_PASS] ?: "",
             jellyfinUrl = p[Keys.JELLYFIN_URL] ?: "",
+            jellyfinUserId = p[Keys.JELLYFIN_USER_ID] ?: "",
+            jellyfinAccessToken = p[Keys.JELLYFIN_TOKEN] ?: "",
             defaultPlaybackSpeed = (p[Keys.DEFAULT_SPEED] ?: 1.0f).coerceIn(0.25f, 3.0f),
             defaultResizeMode = (p[Keys.DEFAULT_RESIZE] ?: 0).coerceIn(0, 2),
             player = PlayerControlConfig(
                 glassButtons = p[Keys.GLASS_CONTROLS] ?: true,
                 showSkipButtons = p[Keys.SHOW_SKIP_BUTTONS] ?: true,
+                showEndTime = p[Keys.SHOW_END_TIME] ?: true,
+                showTitleLogo = p[Keys.SHOW_TITLE_LOGO] ?: true,
                 swipeToSeek = p[Keys.SWIPE_SEEK] ?: true,
+                avoidNotchAndCorners = p[Keys.AVOID_NOTCH] ?: false,
                 skipIntroOffsetSec = (p[Keys.SKIP_INTRO_SEC] ?: 85).coerceIn(10, 300),
                 autoPipOnMinimize = p[Keys.AUTO_PIP] ?: true,
                 watchedThresholdPercent = (p[Keys.WATCHED_THRESHOLD] ?: 90).coerceIn(80, 99),
                 privateViewing = p[Keys.PRIVATE_VIEWING] ?: false,
+                movieRecommendations = p[Keys.MOVIE_RECS] ?: true,
                 nightMode = NightModeLevel.entries.firstOrNull { it.name == p[Keys.NIGHT_MODE] } ?: NightModeLevel.OFF,
                 volumeBoostPercent = (p[Keys.VOLUME_BOOST] ?: 100).coerceIn(100, 200),
+                externalPlayerPackage = p[Keys.EXT_PLAYER_PKG]?.takeIf { it.isNotBlank() },
             ),
             subtitles = SubtitleStyleConfig(
                 fontSizeSp = (p[Keys.SUB_FONT_SP] ?: 20f).coerceIn(12f, 38f),
+                textColorArgb = p[Keys.SUB_TEXT_COLOR]?.toLongOrNull() ?: 0xFFFFFFFFL,
+                edgeStyle = SubtitleEdgeStyle.entries.firstOrNull { it.name == p[Keys.SUB_EDGE_STYLE] } ?: SubtitleEdgeStyle.DROP_SHADOW,
                 backgroundOpacity = (p[Keys.SUB_BG_ALPHA] ?: 0.45f).coerceIn(0f, 1f),
                 backgroundPerLine = p[Keys.SUB_PER_LINE] ?: true,
                 shadowStrength = (p[Keys.SUB_SHADOW] ?: 0.65f).coerceIn(0f, 1f),
                 outlineBlurRadius = (p[Keys.SUB_OUTLINE_BLUR] ?: 2.0f).coerceIn(0f, 8f),
                 bottomPaddingFraction = (p[Keys.SUB_BOTTOM_FRAC] ?: 0.08f).coerceIn(0.02f, 0.30f),
+                preferredLanguage = p[Keys.SUB_PREF_LANG] ?: "en",
             ),
         )
     }
@@ -158,46 +252,98 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setAccentTheme(theme: AccentTheme) { context.mythosDataStore.edit { it[Keys.ACCENT] = theme.id } }
     suspend fun setGlassIntensity(intensity: GlassUiIntensity) { context.mythosDataStore.edit { it[Keys.GLASS] = intensity.name } }
     suspend fun setHeroStyle(style: HeroStyle) { context.mythosDataStore.edit { it[Keys.HERO_STYLE] = style.name } }
+    suspend fun setHeroAutoAdvance(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.HERO_AUTO_ADVANCE] = enabled } }
     suspend fun setDynamicBackground(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.DYNAMIC_BG] = enabled } }
     suspend fun setCatalogAccentUnderline(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.ACCENT_UNDERLINE] = enabled } }
     suspend fun setLandscapeGrid(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.LANDSCAPE_GRID] = enabled } }
+    suspend fun setAppBackgroundUrl(url: String) { context.mythosDataStore.edit { it[Keys.APP_BG_URL] = url.trim() } }
     suspend fun setNavBarPosition(pos: NavBarPosition) { context.mythosDataStore.edit { it[Keys.NAV_POS] = pos.name } }
+    suspend fun setShowLiveTvInDock(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_LIVETV_DOCK] = enabled } }
     suspend fun setCwShowTitle(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.CW_SHOW_TITLE] = enabled } }
     suspend fun setCwShowBadge(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.CW_SHOW_BADGE] = enabled } }
+
+    suspend fun setIconActionRow(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.ICON_ACTION_ROW] = enabled } }
+    suspend fun setShowDownloadButton(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_DL_BUTTON] = enabled } }
     suspend fun setSmartSorting(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SMART_SORT] = enabled } }
+    suspend fun setShowStreamSearchBar(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_STREAM_SEARCH] = enabled } }
+    suspend fun setHideLowQualityStreams(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.HIDE_LOW_QUALITY] = enabled } }
+    suspend fun setMaxResolutionCap(cap: MaxResolutionCap) { context.mythosDataStore.edit { it[Keys.MAX_RES_CAP] = cap.name } }
+    suspend fun setSaveDataOnCellular(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SAVE_DATA_CELL] = enabled } }
+    suspend fun setDefaultStreamSortMode(mode: StreamSortMode) { context.mythosDataStore.edit { it[Keys.DEFAULT_STREAM_SORT] = mode.name } }
+    suspend fun setSmartAutoPlay(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SMART_AUTOPLAY] = enabled } }
+    suspend fun setFallbackToNextSource(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.FALLBACK_NEXT] = enabled } }
     suspend fun setPreferredAudioLanguage(lang: String) { context.mythosDataStore.edit { it[Keys.PREF_AUDIO_LANG] = lang.trim().lowercase().ifBlank { "en" } } }
+    suspend fun setSecondaryAudioLanguage(lang: String) { context.mythosDataStore.edit { it[Keys.SEC_AUDIO_LANG] = lang.trim().lowercase() } }
+
     suspend fun setWifiOnlyDownloads(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.WIFI_ONLY_DL] = enabled } }
     suspend fun setSmartDownloads(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SMART_DL] = enabled } }
+    suspend fun setDownloadSubfolder(folder: String) {
+        val clean = folder.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "MYTHOS" }
+        context.mythosDataStore.edit { it[Keys.DL_SUBFOLDER] = clean }
+    }
+
     suspend fun setDohProvider(provider: DohProvider) { context.mythosDataStore.edit { it[Keys.DOH_PROVIDER] = provider.name } }
-    suspend fun setShowLiveTvInDock(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_LIVETV_DOCK] = enabled } }
+    suspend fun setEpgAutoDetect(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.EPG_AUTO_DETECT] = enabled } }
+    suspend fun setCustomEpgUrl(url: String) { context.mythosDataStore.edit { it[Keys.CUSTOM_EPG_URL] = url.trim() } }
+
     suspend fun setSwipeToSeek(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SWIPE_SEEK] = enabled } }
     suspend fun setAutoPip(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AUTO_PIP] = enabled } }
     suspend fun setShowSkipButtons(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_SKIP_BUTTONS] = enabled } }
+    suspend fun setShowEndTime(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_END_TIME] = enabled } }
+    suspend fun setShowTitleLogo(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_TITLE_LOGO] = enabled } }
+    suspend fun setAvoidNotch(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AVOID_NOTCH] = enabled } }
     suspend fun setGlassControls(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.GLASS_CONTROLS] = enabled } }
+    suspend fun setMovieRecommendations(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.MOVIE_RECS] = enabled } }
     suspend fun setSkipIntroOffset(sec: Int) { context.mythosDataStore.edit { it[Keys.SKIP_INTRO_SEC] = sec.coerceIn(10, 300) } }
     suspend fun setWatchedThreshold(percent: Int) { context.mythosDataStore.edit { it[Keys.WATCHED_THRESHOLD] = percent.coerceIn(80, 99) } }
     suspend fun setPrivateViewing(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.PRIVATE_VIEWING] = enabled } }
     suspend fun setNightMode(level: NightModeLevel) { context.mythosDataStore.edit { it[Keys.NIGHT_MODE] = level.name } }
     suspend fun setVolumeBoost(percent: Int) { context.mythosDataStore.edit { it[Keys.VOLUME_BOOST] = percent.coerceIn(100, 200) } }
+    suspend fun setExternalPlayerPackage(pkg: String?) { context.mythosDataStore.edit { it[Keys.EXT_PLAYER_PKG] = pkg?.trim().orEmpty() } }
     suspend fun setDefaultSpeed(speed: Float) { context.mythosDataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.25f, 3.0f) } }
     suspend fun setDefaultResizeMode(mode: Int) { context.mythosDataStore.edit { it[Keys.DEFAULT_RESIZE] = mode.coerceIn(0, 2) } }
+
     suspend fun setTmdbApiKey(key: String) { context.mythosDataStore.edit { it[Keys.TMDB_KEY] = key.trim() } }
     suspend fun setTraktClientId(id: String) { context.mythosDataStore.edit { it[Keys.TRAKT_CLIENT_ID] = id.trim() } }
     suspend fun setAnilistToken(token: String) { context.mythosDataStore.edit { it[Keys.ANILIST_TOKEN] = token.trim() } }
     suspend fun setWetrakrKey(key: String) { context.mythosDataStore.edit { it[Keys.WETRAKR_KEY] = key.trim() } }
     suspend fun setPublicMetaDbKey(key: String) { context.mythosDataStore.edit { it[Keys.PMDB_KEY] = key.trim() } }
-    suspend fun setWebDavUrl(url: String) { context.mythosDataStore.edit { it[Keys.WEBDAV_URL] = url.trim() } }
-    suspend fun setJellyfinUrl(url: String) { context.mythosDataStore.edit { it[Keys.JELLYFIN_URL] = url.trim() } }
-    suspend fun setActiveProfile(profileId: String) { context.mythosDataStore.edit { it[Keys.ACTIVE_PROFILE] = profileId } }
+
+    suspend fun setWebDavConfig(url: String, username: String, password: String) {
+        context.mythosDataStore.edit {
+            it[Keys.WEBDAV_URL] = url.trim()
+            it[Keys.WEBDAV_USER] = username.trim()
+            it[Keys.WEBDAV_PASS] = password
+        }
+    }
+
+    suspend fun setJellyfinConfig(url: String, userId: String, token: String) {
+        context.mythosDataStore.edit {
+            it[Keys.JELLYFIN_URL] = url.trim()
+            it[Keys.JELLYFIN_USER_ID] = userId.trim()
+            it[Keys.JELLYFIN_TOKEN] = token.trim()
+        }
+    }
+
+    suspend fun setActiveProfile(profileId: String) {
+        context.mythosDataStore.edit { it[Keys.ACTIVE_PROFILE] = profileId.ifBlank { "default" } }
+    }
 
     suspend fun updateSubtitleStyle(config: SubtitleStyleConfig) {
         context.mythosDataStore.edit {
             it[Keys.SUB_FONT_SP] = config.fontSizeSp.coerceIn(12f, 38f)
+            it[Keys.SUB_TEXT_COLOR] = config.textColorArgb.toString()
+            it[Keys.SUB_EDGE_STYLE] = config.edgeStyle.name
             it[Keys.SUB_BG_ALPHA] = config.backgroundOpacity.coerceIn(0f, 1f)
             it[Keys.SUB_PER_LINE] = config.backgroundPerLine
             it[Keys.SUB_SHADOW] = config.shadowStrength.coerceIn(0f, 1f)
             it[Keys.SUB_OUTLINE_BLUR] = config.outlineBlurRadius.coerceIn(0f, 8f)
             it[Keys.SUB_BOTTOM_FRAC] = config.bottomPaddingFraction.coerceIn(0.02f, 0.30f)
+            it[Keys.SUB_PREF_LANG] = config.preferredLanguage.trim().lowercase()
         }
+    }
+
+    suspend fun resetAll() {
+        context.mythosDataStore.edit { it.clear() }
     }
 }

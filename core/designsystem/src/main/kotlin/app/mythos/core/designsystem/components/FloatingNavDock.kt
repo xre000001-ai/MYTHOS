@@ -51,11 +51,12 @@ fun FloatingNavDock(
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalMythosTokens.current.accent
+    val compact = destinations.size > 5
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         GlassSurface(
@@ -64,8 +65,8 @@ fun FloatingNavDock(
         ) {
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 destinations.forEach { dest ->
@@ -89,7 +90,7 @@ fun FloatingNavDock(
                                 indication = null,
                                 onClick = { onSelect(dest.route) },
                             )
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                            .padding(horizontal = if (compact) 9.dp else 11.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

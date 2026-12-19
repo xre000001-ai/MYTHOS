@@ -78,6 +78,9 @@ class InstalledAddonRepository @Inject constructor(
         val client = AddonManifestClient(httpClient, cleanUrl, json)
         val manifest = client.fetchManifest().getOrThrow()
         val encodedManifest = json.encodeToString(manifest)
+        val existingRow = runCatching {
+            sourceDao.observeSources().first().firstOrNull { it.id == manifest.id }
+        }.getOrNull()
         val entity = SourceProviderEntity(
             id = manifest.id,
             type = SourceProviderType.ADDON_MANIFEST.name,
@@ -85,11 +88,11 @@ class InstalledAddonRepository @Inject constructor(
             baseUrl = cleanUrl,
             username = manifest.version,
             authTokenRef = encodedManifest,
-            isPinned = false,
-            enabled = true,
+            isPinned = existingRow?.isPinned ?: false,
+            enabled = existingRow?.enabled ?: true,
         )
         sourceDao.upsert(entity)
-        InstalledAddon(id = manifest.id, manifestUrl = cleanUrl, enabled = true, manifest = manifest)
+        InstalledAddon(id = manifest.id, manifestUrl = cleanUrl, enabled = entity.enabled, manifest = manifest)
     }
 
     suspend fun refreshAddon(addon: InstalledAddon): Result<InstalledAddon> =
@@ -97,6 +100,9 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun setEnabled(addon: InstalledAddon, enabled: Boolean) {
         val encodedManifest = json.encodeToString(addon.manifest)
+        val isPinned = runCatching {
+            sourceDao.observeSources().first().firstOrNull { it.id == addon.id }?.isPinned ?: false
+        }.getOrDefault(false)
         sourceDao.upsert(
             SourceProviderEntity(
                 id = addon.id,
@@ -105,7 +111,7 @@ class InstalledAddonRepository @Inject constructor(
                 baseUrl = addon.manifestUrl,
                 username = addon.manifest.version,
                 authTokenRef = encodedManifest,
-                isPinned = false,
+                isPinned = isPinned,
                 enabled = enabled,
             ),
         )
@@ -164,7 +170,45 @@ class InstalledAddonRepository @Inject constructor(
         return HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
     }
 
-    suspend fun search(query: String): List<MediaItem> {
+    suspend fun getAvailableGenres(): List<String> {
+        val addons = installedAddons.first().filter { it.enabled }
+        return addons.flatMap { addon ->
+            addon.manifest.catalogs.flatMap { cat ->
+                cat.extra.filter { it.name.equals("genre", true) }.flatMap { it.options }
+            }
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(24)
+    }
+
+    suspend fun fetchBrowseItems(typeFilter: String? = null, genre: String? = null): List<MediaItem> {
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) return emptyList()
+        return coroutineScope {
+            addons.flatMap { addon ->
+                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                addon.manifest.catalogs
+                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
+                    .filter { cat ->
+                        if (genre.isNullOrBlank()) !cat.requiresExtra()
+                        else cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
+                    }
+                    .take(2)
+                    .map { cat ->
+                        async {
+                            client.fetchCatalog(
+                                type = cat.type,
+                                catalogId = cat.id,
+                                genre = genre,
+                                sourceId = addon.id,
+                            ).getOrDefault(emptyList())
+                        }
+                    }
+            }.awaitAll().flatten().distinctBy { "${it.kind}_${it.id}" }.also { list ->
+                list.forEach { cacheItem(it) }
+            }
+        }
+    }
+
+    suspend fun search(query: String, typeFilter: String? = null): List<MediaItem> {
         val clean = query.trim()
         if (clean.isEmpty()) return emptyList()
         val addons = installedAddons.first().filter { it.enabled }
@@ -175,6 +219,7 @@ class InstalledAddonRepository @Inject constructor(
                 val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
                 addon.manifest.catalogs
                     .filter { it.supportsSearch() }
+                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
                     .map { catalog ->
                         async {
                             client.fetchCatalog(
@@ -214,7 +259,12 @@ class InstalledAddonRepository @Inject constructor(
                 .map { addon ->
                     async {
                         val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                        client.fetchStreamBundle(type, id, addon.manifest.name).getOrDefault(AddonStreamBundle())
+                        client.fetchStreamBundle(
+                            type = type,
+                            id = id,
+                            addonName = addon.manifest.name,
+                            providerId = addon.id,
+                        ).getOrDefault(AddonStreamBundle())
                     }
                 }.awaitAll()
         }

@@ -6,11 +6,13 @@ import app.mythos.core.model.AddonManifest
 import app.mythos.core.model.AddonResourceSpec
 import app.mythos.core.model.CastMember
 import app.mythos.core.model.Episode
+import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.Season
 import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
+import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -224,15 +226,25 @@ class AddonManifestClient(
         requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId)
     }
 
-    suspend fun fetchStreamBundle(type: String, id: String, addonName: String): Result<AddonStreamBundle> = runCatching {
+    suspend fun fetchStreamBundle(
+        type: String,
+        id: String,
+        addonName: String,
+        providerId: String = rootUrl,
+    ): Result<AddonStreamBundle> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
         val raw = httpClient.get("$rootUrl/stream/$type/$encodedId.json").bodyAsText()
         val resp = json.decodeFromString<AddonStreamResponse>(raw)
-        parseStreamBundle(resp, rootUrl, addonName)
+        parseStreamBundle(resp, providerId, addonName)
     }
 
-    suspend fun fetchStreams(type: String, id: String, addonName: String): Result<List<StreamCandidate>> =
-        fetchStreamBundle(type, id, addonName).map { it.directPlayable }
+    suspend fun fetchStreams(
+        type: String,
+        id: String,
+        addonName: String,
+        providerId: String = rootUrl,
+    ): Result<List<StreamCandidate>> =
+        fetchStreamBundle(type, id, addonName, providerId).map { it.directPlayable }
 
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
@@ -386,15 +398,22 @@ class AddonManifestClient(
                 when {
                     !streamUrl.isNullOrBlank() && (streamUrl.startsWith("https://") || streamUrl.startsWith("http://")) -> {
                         val reqHeaders = dto.behaviorHints?.proxyHeaders?.request.orEmpty()
+                        val filename = dto.behaviorHints?.filename.orEmpty()
+                        val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
                         playable += StreamCandidate(
                             id = dto.id ?: "${providerId}_${idx}_${streamUrl.hashCode()}",
                             url = streamUrl,
                             title = displayTitle,
                             providerId = providerId,
                             providerName = addonName,
-                            filename = dto.behaviorHints?.filename.orEmpty(),
-                            resolution = parseResolution(dto.resolution ?: displayTitle),
-                            releaseType = if (streamUrl.contains(".m3u8", true)) SourceReleaseType.HLS_ADAPTIVE else SourceReleaseType.WEB_DL,
+                            filename = filename,
+                            resolution = parseResolution(inspect),
+                            hdr = parseHdr(inspect),
+                            codec = parseCodec(inspect),
+                            audioLayout = parseAudioLayout(inspect),
+                            audioLanguages = parseAudioLanguages(inspect),
+                            releaseType = parseReleaseType(inspect, streamUrl),
+                            fileSizeBytes = parseFileSizeBytes(inspect),
                             headers = reqHeaders,
                         )
                     }
@@ -412,11 +431,77 @@ class AddonManifestClient(
         }
 
         private fun parseResolution(text: String): VideoResolution = when {
-            text.contains("2160", true) || text.contains("4k", true) -> VideoResolution.UHD_4K
-            text.contains("1080", true) -> VideoResolution.FHD_1080
+            text.contains("2160", true) || Regex("""\b4k\b|\buhd\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.UHD_4K
+            text.contains("1080", true) || text.contains("fhd", true) -> VideoResolution.FHD_1080
             text.contains("720", true) -> VideoResolution.HD_720
-            text.contains("480", true) -> VideoResolution.SD_480
+            text.contains("480", true) || text.contains("360", true) -> VideoResolution.SD_480
             else -> VideoResolution.UNKNOWN
+        }
+
+        private fun parseHdr(text: String): HdrFormat = when {
+            Regex("""dolby\s*vision|\bdv\b|\bdovi\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> HdrFormat.DOLBY_VISION
+            text.contains("hdr10+", true) || text.contains("hdr10plus", true) -> HdrFormat.HDR10_PLUS
+            text.contains("hdr10", true) || Regex("""\bhdr\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> HdrFormat.HDR10
+            Regex("""\bhlg\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> HdrFormat.HLG
+            else -> HdrFormat.SDR
+        }
+
+        private fun parseCodec(text: String): VideoCodec = when {
+            Regex("""\bav1\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.AV1
+            Regex("""\bhevc\b|\bx265\b|\bh\.?265\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.HEVC
+            Regex("""\bvp9\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.VP9
+            Regex("""\bavc\b|\bx264\b|\bh\.?264\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.H264
+            else -> VideoCodec.UNKNOWN
+        }
+
+        private fun parseReleaseType(text: String, url: String): SourceReleaseType = when {
+            url.contains(".m3u8", true) || url.contains(".mpd", true) -> SourceReleaseType.HLS_ADAPTIVE
+            Regex("""\bremux\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.REMUX
+            Regex("""\bblu-?ray\b|\bbdrip\b|\bbrrip\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.BLURAY
+            Regex("""\bweb-?dl\b|\bwebdl\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.WEB_DL
+            Regex("""\bweb-?rip\b|\bwebrip\b|\bhdtv\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.WEB_RIP
+            Regex("""\bhdcam\b|\bcamrip\b|\bcam\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.CAM
+            Regex("""\btelesync\b|\bhdts\b|\bts\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.TS
+            else -> SourceReleaseType.WEB_DL
+        }
+
+        private fun parseAudioLayout(text: String): String = when {
+            text.contains("atmos", true) -> "Atmos"
+            text.contains("7.1") -> "7.1"
+            text.contains("5.1") -> "5.1"
+            text.contains("2.0") || text.contains("stereo", true) -> "2.0"
+            else -> "Stereo"
+        }
+
+        private fun parseAudioLanguages(text: String): List<String> {
+            val found = mutableListOf<String>()
+            val checks = listOf(
+                "en" to Regex("""\b(eng|english)\b""", RegexOption.IGNORE_CASE),
+                "bn" to Regex("""\b(ben|bangla|bengali)\b""", RegexOption.IGNORE_CASE),
+                "hi" to Regex("""\b(hin|hindi)\b""", RegexOption.IGNORE_CASE),
+                "ja" to Regex("""\b(jpn|jap|japanese)\b""", RegexOption.IGNORE_CASE),
+                "ko" to Regex("""\b(kor|korean)\b""", RegexOption.IGNORE_CASE),
+                "es" to Regex("""\b(esp|spa|spanish|latino)\b""", RegexOption.IGNORE_CASE),
+                "fr" to Regex("""\b(fre|fra|french)\b""", RegexOption.IGNORE_CASE),
+                "de" to Regex("""\b(ger|deu|german)\b""", RegexOption.IGNORE_CASE),
+                "it" to Regex("""\b(ita|italian)\b""", RegexOption.IGNORE_CASE),
+                "ar" to Regex("""\b(ara|arabic)\b""", RegexOption.IGNORE_CASE),
+            )
+            checks.forEach { (code, rx) -> if (rx.containsMatchIn(text)) found += code }
+            if (Regex("""\b(multi|dual[\s.-]?audio)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+                if ("en" !in found) found += "en"
+                if (found.size == 1) found += "multi"
+            }
+            return found.distinct()
+        }
+
+        private val sizeRegex = Regex("""(\d+(?:\.\d+)?)\s*(gb|gib|mb|mib)\b""", RegexOption.IGNORE_CASE)
+        private fun parseFileSizeBytes(text: String): Long? {
+            val m = sizeRegex.find(text) ?: return null
+            val value = m.groupValues[1].toDoubleOrNull() ?: return null
+            val unit = m.groupValues[2].lowercase()
+            return if (unit.startsWith("g")) (value * 1024 * 1024 * 1024).toLong()
+            else (value * 1024 * 1024).toLong()
         }
     }
 }

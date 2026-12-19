@@ -38,15 +38,44 @@ enum class AccentTheme(
 }
 
 @Serializable
+enum class SubtitleEdgeStyle(val label: String) {
+    DROP_SHADOW("Drop Shadow"),
+    OUTLINE("Outline"),
+    RAISED("Raised"),
+    DEPRESSED("Depressed"),
+    NONE("None"),
+}
+
+@Serializable
+enum class SubtitleTextColor(val label: String, val argb: Long) {
+    WHITE("White", 0xFFFFFFFF),
+    YELLOW("Cinema Yellow", 0xFFFFE066),
+    CYAN("Cyan", 0xFF67E8F9),
+    GREEN("Soft Green", 0xFF86EFAC),
+    SILVER("Silver", 0xFFD1D5DB),
+}
+
+@Serializable
+enum class MaxResolutionCap(val label: String, val resolution: VideoResolution) {
+    AUTO("Auto (Screen)", VideoResolution.UHD_4K),
+    UHD_4K("4K (2160p)", VideoResolution.UHD_4K),
+    FHD_1080("1080p Full HD", VideoResolution.FHD_1080),
+    HD_720("720p HD", VideoResolution.HD_720),
+    SD_480("480p Data Saver", VideoResolution.SD_480),
+}
+
+@Serializable
 data class SubtitleStyleConfig(
     val fontSizeSp: Float = 20f,
     val textColorArgb: Long = 0xFFFFFFFF,
+    val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.DROP_SHADOW,
     val backgroundOpacity: Float = 0.45f,
     val backgroundPerLine: Boolean = true,
     val shadowStrength: Float = 0.65f,
     val outlineBlurRadius: Float = 2.0f,
     val bottomPaddingFraction: Float = 0.08f,
     val customFontPath: String? = null,
+    val preferredLanguage: String = "en",
     val offsetMs: Long = 0L,
 )
 
@@ -58,10 +87,11 @@ data class PlayerControlConfig(
     val showTitleLogo: Boolean = true,
     val swipeToSeek: Boolean = true,
     val avoidNotchAndCorners: Boolean = false,
-    val skipIntroOffsetSec: Int = 0,
+    val skipIntroOffsetSec: Int = 85,
     val autoPipOnMinimize: Boolean = true,
     val watchedThresholdPercent: Int = 90,
     val privateViewing: Boolean = false,
+    val movieRecommendations: Boolean = true,
     val nightMode: NightModeLevel = NightModeLevel.OFF,
     val volumeBoostPercent: Int = 100,
     val externalPlayerPackage: String? = null,

@@ -1,7 +1,10 @@
 package app.mythos.core.player
 
 import android.content.Context
+import android.net.TrafficStats
 import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,10 +25,14 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,12 +69,13 @@ data class ExternalSubtitleInput(
 
 /**
  * Production Media3 ExoPlayer controller powering MYTHOS playback:
- * - Accurate multi-bitrate HLS/DASH/MP4 quality override (by exact group+track index + support check)
- * - Full Audio & Subtitle track selection (embedded + external SRT/VTT/ASS)
- * - Custom HTTP headers per stream (Referer / User-Agent / Origin / Cookie)
- * - Live playback state (buffering, playing, ended, real error messages)
- * - Real Audio DSP (LoudnessEnhancer >100% + Night Mode DynamicsProcessing)
- * - Playback speed, resize safety, live telemetry snapshot, decoder fallback
+ * - Accurate multi-bitrate HLS/DASH/MP4 quality override
+ * - Preferred audio & subtitle language selection via DefaultTrackSelector
+ * - Real Sync-by-Ear / offset shifting for external SRT/VTT subtitles
+ * - Live download speed (Mbps) telemetry via TrafficStats delta
+ * - Custom HTTP headers per stream cleanly reset on stream switch
+ * - Runtime external subtitle injection without losing playback position
+ * - Real Audio DSP (LoudnessEnhancer >100% + DynamicsProcessing Night Mode)
  */
 @OptIn(UnstableApi::class)
 @Singleton
@@ -80,14 +88,19 @@ class MythosPlayerController @Inject constructor(
 
     private val trackSelector = DefaultTrackSelector(context)
     private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-        .setUserAgent("MYTHOS/1.0 (Android; Media3)")
+        .setUserAgent("MYTHOS/1.2 (Android; Media3)")
     private var exoPlayer: ExoPlayer? = null
     private var currentQualityId: String = "auto"
     private var lastUrl: String = ""
     private var lastHeaders: Map<String, String> = emptyMap()
-    private var lastSubtitles: List<ExternalSubtitleInput> = emptyList()
-    private var decoderFallbackEnabled: Boolean = true
+    private var originalSubtitles: List<ExternalSubtitleInput> = emptyList()
+    private var activeSubtitles: List<ExternalSubtitleInput> = emptyList()
     private var currentSpeed: Float = 1.0f
+    private var lastPreferredAudio: String = "en"
+    private var lastPreferredSub: String = ""
+    private var lastRxBytes: Long = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+    private var lastSampleElapsedMs: Long = SystemClock.elapsedRealtime()
+    private var smoothedSpeedMbps: Float = 0f
 
     private val _playbackInfo = MutableStateFlow(PlaybackInfoSnapshot())
     val playbackInfo: StateFlow<PlaybackInfoSnapshot> = _playbackInfo.asStateFlow()
@@ -120,7 +133,7 @@ class MythosPlayerController @Inject constructor(
         exoPlayer?.let { return it }
 
         val renderersFactory = DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(decoderFallbackEnabled)
+            .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
         val loadControl = DefaultLoadControl.Builder()
@@ -165,7 +178,7 @@ class MythosPlayerController @Inject constructor(
 
             override fun onPlayerError(error: PlaybackException) {
                 _isBuffering.value = false
-                val cause = error.cause?.message?.take(120)
+                val cause = error.cause?.message?.take(140)
                 _errorMessage.value = buildString {
                     append(error.errorCodeName)
                     if (!cause.isNullOrBlank()) {
@@ -186,10 +199,15 @@ class MythosPlayerController @Inject constructor(
         headers: Map<String, String> = emptyMap(),
         subtitles: List<ExternalSubtitleInput> = emptyList(),
         initialSpeed: Float = 1.0f,
+        preferredAudioLanguage: String = "en",
+        preferredSubtitleLanguage: String = "",
     ) {
         lastUrl = url
         lastHeaders = headers
-        lastSubtitles = subtitles
+        originalSubtitles = subtitles
+        activeSubtitles = subtitles
+        lastPreferredAudio = preferredAudioLanguage
+        lastPreferredSub = preferredSubtitleLanguage
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
         _selectedSpeed.value = currentSpeed
@@ -200,29 +218,23 @@ class MythosPlayerController @Inject constructor(
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
 
+        // Explicitly replace headers so previous stream credentials never leak
         dataSourceFactory.setDefaultRequestProperties(headers)
-        // Reset previous track overrides so the new stream starts cleanly on Auto
-        trackSelector.setParameters(
-            trackSelector.buildUponParameters()
-                .clearOverrides()
-                .clearVideoSizeConstraints()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false),
-        )
+
+        val paramsBuilder = trackSelector.buildUponParameters()
+            .clearOverrides()
+            .clearVideoSizeConstraints()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, preferredSubtitleLanguage.isBlank())
+        if (preferredAudioLanguage.isNotBlank()) {
+            paramsBuilder.setPreferredAudioLanguage(preferredAudioLanguage)
+        }
+        if (preferredSubtitleLanguage.isNotBlank()) {
+            paramsBuilder.setPreferredTextLanguage(preferredSubtitleLanguage)
+        }
+        trackSelector.setParameters(paramsBuilder)
 
         val player = getOrCreatePlayer(headers)
-        val subConfigs = subtitles.mapNotNull { sub ->
-            if (!sub.url.startsWith("http")) return@mapNotNull null
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                .setMimeType(guessSubtitleMime(sub.url))
-                .setLanguage(sub.language)
-                .setLabel(sub.label.ifBlank { sub.language.uppercase() })
-                .build()
-        }
-
-        val mediaItem = MediaItem.Builder()
-            .setUri(url)
-            .setSubtitleConfigurations(subConfigs)
-            .build()
+        val mediaItem = buildMediaItem(url, activeSubtitles)
 
         player.setMediaItem(mediaItem)
         player.playbackParameters = PlaybackParameters(currentSpeed)
@@ -231,10 +243,85 @@ class MythosPlayerController @Inject constructor(
         player.playWhenReady = true
     }
 
+    fun addExternalSubtitleAtRuntime(sub: ExternalSubtitleInput) {
+        val player = exoPlayer ?: return
+        val cleanUrl = sub.url.trim()
+        if (!cleanUrl.startsWith("http") && !cleanUrl.startsWith("file://")) return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        originalSubtitles = (originalSubtitles + sub).distinctBy { it.url }
+        activeSubtitles = (activeSubtitles + sub).distinctBy { it.url }
+        player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
+        player.prepare()
+        player.playWhenReady = wasPlaying
+    }
+
+    /**
+     * Fetches external SRT/VTT subtitles, shifts timestamps by [offsetMs] using [SubtitleOffsetHelper],
+     * writes to app cache, and seamlessly reloads MediaItem at the exact same position.
+     * Returns number of external subtitles successfully shifted.
+     */
+    suspend fun applyExternalSubtitleOffset(offsetMs: Long): Int = withContext(Dispatchers.IO) {
+        if (originalSubtitles.isEmpty()) return@withContext 0
+        if (offsetMs == 0L) {
+            activeSubtitles = originalSubtitles
+        } else {
+            val cacheDir = File(context.cacheDir, "mythos_subs").apply { mkdirs() }
+            val updated = mutableListOf<ExternalSubtitleInput>()
+            var shiftedCount = 0
+            for ((idx, sub) in originalSubtitles.withIndex()) {
+                if (!sub.url.startsWith("http")) {
+                    updated += sub
+                    continue
+                }
+                val result = runCatching {
+                    val req = Request.Builder().url(sub.url).build()
+                    val body = okHttpClient.newCall(req).execute().use { r ->
+                        if (!r.isSuccessful) error("HTTP ${r.code}")
+                        r.body?.string().orEmpty()
+                    }
+                    val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
+                    val ext = if (sub.url.contains(".vtt", true)) "vtt" else "srt"
+                    val out = File(cacheDir, "sub_${idx}_${offsetMs}.$ext")
+                    out.writeText(shifted)
+                    shiftedCount++
+                    sub.copy(url = Uri.fromFile(out).toString())
+                }.getOrElse { sub }
+                updated += result
+            }
+            if (shiftedCount == 0) return@withContext 0
+            activeSubtitles = updated
+        }
+        withContext(Dispatchers.Main) {
+            val player = exoPlayer ?: return@withContext
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = player.playWhenReady
+            player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
+            player.prepare()
+            player.playWhenReady = wasPlaying
+        }
+        originalSubtitles.size
+    }
+
+    private fun buildMediaItem(url: String, subtitles: List<ExternalSubtitleInput>): MediaItem {
+        val subConfigs = subtitles.mapNotNull { sub ->
+            if (!sub.url.startsWith("http") && !sub.url.startsWith("file://")) return@mapNotNull null
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(guessSubtitleMime(sub.url))
+                .setLanguage(sub.language)
+                .setLabel(sub.label.ifBlank { sub.language.uppercase() })
+                .build()
+        }
+        return MediaItem.Builder()
+            .setUri(url)
+            .setSubtitleConfigurations(subConfigs)
+            .build()
+    }
+
     fun retry() {
         if (lastUrl.isBlank()) return
         val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
-        loadStream(lastUrl, pos, lastHeaders, lastSubtitles, currentSpeed)
+        loadStream(lastUrl, pos, lastHeaders, originalSubtitles, currentSpeed, lastPreferredAudio, lastPreferredSub)
     }
 
     fun selectQuality(option: QualityOption) {
@@ -257,7 +344,7 @@ class MythosPlayerController @Inject constructor(
             }
         }
         trackSelector.setParameters(builder)
-        refreshTracks(player.currentTracks)
+        _availableQualities.value = _availableQualities.value.map { it.copy(isSelected = it.id == currentQualityId) }
     }
 
     fun selectAudioTrack(option: TrackOption) {
@@ -270,7 +357,7 @@ class MythosPlayerController @Inject constructor(
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
         }
         trackSelector.setParameters(builder)
-        refreshTracks(player.currentTracks)
+        _audioTracks.value = _audioTracks.value.map { it.copy(isSelected = it.id == option.id) }
     }
 
     fun selectSubtitleTrack(option: TrackOption) {
@@ -288,7 +375,7 @@ class MythosPlayerController @Inject constructor(
             }
         }
         trackSelector.setParameters(builder)
-        refreshTracks(player.currentTracks)
+        _subtitleTracks.value = _subtitleTracks.value.map { it.copy(isSelected = it.id == option.id) }
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -323,6 +410,16 @@ class MythosPlayerController @Inject constructor(
 
     fun refreshPlaybackInfo() {
         val player = exoPlayer ?: return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowRx = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+        val dtSec = ((nowElapsed - lastSampleElapsedMs) / 1000f).coerceAtLeast(0.1f)
+        if (nowRx >= lastRxBytes && dtSec >= 0.4f) {
+            val instantMbps = ((nowRx - lastRxBytes) * 8f) / (dtSec * 1_000_000f)
+            smoothedSpeedMbps = smoothedSpeedMbps * 0.6f + instantMbps * 0.4f
+            lastRxBytes = nowRx
+            lastSampleElapsedMs = nowElapsed
+        }
+
         val vFormat = player.videoFormat
         val aFormat = player.audioFormat
         val counters = player.videoDecoderCounters
@@ -336,13 +433,13 @@ class MythosPlayerController @Inject constructor(
             fps = vFormat?.frameRate?.takeIf { it > 0f } ?: 0f,
             bitrateKbps = bitrateKbps,
             droppedFrames = dropped,
+            downloadSpeedMbps = smoothedSpeedMbps.coerceAtLeast(0f),
             bufferAheadSec = bufferedSec,
-            isHardwareDecoded = decoderFallbackEnabled,
+            isHardwareDecoded = true,
         )
     }
 
     private fun refreshTracks(tracks: Tracks) {
-        // 1. Video qualities — preserve distinct bitrates & exact indices!
         val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         val qList = mutableListOf(
             QualityOption(
@@ -387,7 +484,6 @@ class MythosPlayerController @Inject constructor(
                 .thenByDescending { it.bitrateKbps },
         )
 
-        // 2. Audio tracks
         val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         val aList = mutableListOf<TrackOption>()
         audioGroups.forEachIndexed { gIdx, group ->
@@ -409,7 +505,6 @@ class MythosPlayerController @Inject constructor(
         }
         _audioTracks.value = aList
 
-        // 3. Subtitle / Text tracks
         val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         val anyTextSelected = textGroups.any { it.isSelected }
         val sList = mutableListOf(

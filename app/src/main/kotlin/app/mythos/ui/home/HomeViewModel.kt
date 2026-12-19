@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -33,28 +34,41 @@ enum class HomeFilter(val label: String, val typeArg: String?) {
     SERIES("Series", "series"),
 }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
-    watchProgressDao: WatchProgressDao,
+    private val watchProgressDao: WatchProgressDao,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
-    val continueWatching: StateFlow<List<WatchProgressEntity>> = watchProgressDao
-        .observeContinueWatching("default", 15)
+    private val _activeProfileId = MutableStateFlow("default")
+
+    val continueWatching: StateFlow<List<WatchProgressEntity>> = _activeProfileId
+        .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         viewModelScope.launch {
-            // Automatically reload Home whenever user installs, removes, or toggles an addon
             addonRepo.installedAddons
                 .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
                 .distinctUntilChanged()
-                .collect {
-                    refresh()
-                }
+                .collect { refresh() }
+        }
+    }
+
+    fun setProfile(profileId: String) {
+        val clean = profileId.ifBlank { "default" }
+        if (_activeProfileId.value != clean) _activeProfileId.value = clean
+    }
+
+    fun resolveCachedItem(mediaId: String): MediaItem? = addonRepo.getCachedItem(mediaId)
+
+    fun removeFromContinueWatching(rec: WatchProgressEntity) {
+        viewModelScope.launch {
+            watchProgressDao.deleteEntry(rec.profileId, rec.mediaId, rec.episodeKey)
         }
     }
 

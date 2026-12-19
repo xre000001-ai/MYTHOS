@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
@@ -21,6 +22,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.navigation.NavType
@@ -45,6 +49,7 @@ import app.mythos.ui.livetv.LiveTvScreen
 import app.mythos.ui.player.PlayerScreen
 import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
+import coil3.compose.AsyncImage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -52,10 +57,11 @@ import javax.inject.Inject
 class NavSessionViewModel @Inject constructor(
     private val sessionStore: PlaybackSessionStore,
 ) : ViewModel() {
-    fun setDirectSession(title: String, url: String) {
+    fun setDirectSession(title: String, url: String, headers: Map<String, String> = emptyMap()) {
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = url,
+            headers = headers,
             mediaType = "live",
         )
     }
@@ -84,13 +90,15 @@ fun MythosNavHost(
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: MythosRoutes.HOME
 
-    val showDock = route in setOf(
-        MythosRoutes.HOME,
-        MythosRoutes.SEARCH,
-        MythosRoutes.ADDONS,
-        MythosRoutes.LIBRARY,
-        MythosRoutes.SETTINGS,
-    )
+    // Keep dock visible on LIVE_TV too when it is toggled into the dock!
+    val showDock = route in buildSet {
+        add(MythosRoutes.HOME)
+        add(MythosRoutes.SEARCH)
+        add(MythosRoutes.ADDONS)
+        add(MythosRoutes.LIBRARY)
+        add(MythosRoutes.SETTINGS)
+        if (prefs.showLiveTvInDock) add(MythosRoutes.LIVE_TV)
+    }
 
     LaunchedEffect(route) {
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)
@@ -113,14 +121,29 @@ fun MythosNavHost(
         navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources")
     }
 
+    // Reserve clean top space when nav dock sits at the top so headers never collide
+    val topDockClearance = if (showDock && prefs.navBarPosition == NavBarPosition.TOP) 72.dp else 0.dp
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MythosColors.Void),
     ) {
+        if (prefs.appBackgroundUrl.isNotBlank() && route != MythosRoutes.PLAYER) {
+            AsyncImage(
+                model = prefs.appBackgroundUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.22f),
+            )
+        }
+
         NavHost(
             navController = navController,
             startDestination = MythosRoutes.HOME,
+            modifier = Modifier.padding(top = topDockClearance),
             enterTransition = { fadeIn() },
             exitTransition = { fadeOut() },
         ) {
@@ -141,6 +164,7 @@ fun MythosNavHost(
             }
             composable(MythosRoutes.SEARCH) {
                 DiscoverScreen(
+                    prefs = prefs,
                     onOpenDetails = { type, id -> openDetails(type, id, false) },
                     onOpenAddons = { navController.navigate(MythosRoutes.ADDONS) },
                 )
@@ -150,6 +174,7 @@ fun MythosNavHost(
             }
             composable(MythosRoutes.LIVE_TV) {
                 LiveTvScreen(
+                    prefs = prefs,
                     onPlayChannel = { name, url ->
                         navSessionViewModel.setDirectSession(name, url)
                         navController.navigate(MythosRoutes.PLAYER)
@@ -157,15 +182,26 @@ fun MythosNavHost(
                 )
             }
             composable(MythosRoutes.LIBRARY) {
-                LibraryScreen(onOpenDetails = { type, id -> openDetails(type, id, false) })
+                LibraryScreen(
+                    prefs = prefs,
+                    onOpenDetails = { type, id -> openDetails(type, id, false) },
+                    onPlayDirect = { title, url, headers ->
+                        navSessionViewModel.setDirectSession(title, url, headers)
+                        navController.navigate(MythosRoutes.PLAYER)
+                    },
+                )
             }
             composable(MythosRoutes.PROFILES) {
-                ProfilesScreen(onBack = { navController.popBackStack() })
+                ProfilesScreen(
+                    prefs = prefs,
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(MythosRoutes.SETTINGS) {
                 SettingsScreen(
                     prefs = prefs,
-                    onToggleLiveTvDemo = { navController.navigate(MythosRoutes.LIVE_TV) },
+                    onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) },
+                    onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
                 )
             }
             composable(

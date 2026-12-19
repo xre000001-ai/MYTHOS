@@ -25,6 +25,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
@@ -38,9 +39,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -53,14 +56,17 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
+import app.mythos.core.designsystem.components.SmartHeroFraming
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.CatalogRail
+import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.RailStyle
 import app.mythos.core.preferences.MythosAppPreferences
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 
 /**
  * 100% user-driven Netflix-style Home Screen.
@@ -78,6 +84,10 @@ fun HomeScreen(
     val ui by viewModel.state.collectAsState()
     val cwItems by viewModel.continueWatching.collectAsState()
     val tokens = LocalMythosTokens.current
+
+    LaunchedEffect(prefs.activeProfileId) {
+        viewModel.setProfile(prefs.activeProfileId)
+    }
 
     Box(
         modifier = Modifier
@@ -139,18 +149,32 @@ fun HomeScreen(
                     val pagerState = rememberPagerState(pageCount = { ui.heroes.size })
                     val active = ui.heroes[pagerState.currentPage.coerceIn(ui.heroes.indices)]
                     val activeType = if (active.kind == MediaKind.SERIES) "series" else "movie"
+                    val roundedHero = prefs.heroStyle == HeroStyle.ROUNDED_CARD
+
+                    LaunchedEffect(prefs.heroAutoAdvance, ui.heroes.size) {
+                        if (prefs.heroAutoAdvance && ui.heroes.size > 1) {
+                            while (true) {
+                                delay(7_000)
+                                val next = (pagerState.currentPage + 1) % ui.heroes.size
+                                pagerState.animateScrollToPage(next)
+                            }
+                        }
+                    }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(520.dp),
+                            .then(if (roundedHero) Modifier.statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)) else Modifier)
+                            .height(if (roundedHero) 450.dp else 520.dp),
                     ) {
                         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
                             val item = ui.heroes[idx]
+                            val bias = SmartHeroFraming.computeAlignmentBias(16, 9)
                             AsyncImage(
                                 model = item.backdropUrl ?: item.posterUrl,
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
+                                alignment = BiasAlignment(bias, 0f),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(MythosColors.Abyss),
@@ -344,32 +368,66 @@ fun HomeScreen(
                         ) {
                             items(cwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
                                 val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                Column(
+                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId)
+                                val displayLabel = when {
+                                    rec.episodeKey.isNotBlank() && rec.episodeKey != "main" -> rec.episodeKey
+                                    cachedMeta != null -> cachedMeta.title
+                                    else -> rec.mediaId
+                                }
+                                Box(
                                     modifier = Modifier
-                                        .width(190.dp)
+                                        .width(204.dp)
+                                        .height(118.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(MythosColors.Abyss)
-                                        .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false) }
-                                        .padding(12.dp),
+                                        .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false) },
                                 ) {
-                                    if (prefs.cwShowBadge) {
-                                        Text(
-                                            text = if (rec.episodeKey.isNotBlank()) "UP NEXT · ${(pct * 100).toInt()}%" else "RESUME · ${(pct * 100).toInt()}%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tokens.accent,
+                                    cachedMeta?.let { m ->
+                                        AsyncImage(
+                                            model = m.backdropUrl ?: m.posterUrl,
+                                            contentDescription = m.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
                                         )
-                                        Spacer(Modifier.height(4.dp))
-                                    }
-                                    if (prefs.cwShowTitle) {
-                                        Text(
-                                            text = rec.episodeKey.ifBlank { rec.mediaId },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                        Box(
+                                            Modifier.fillMaxSize().background(
+                                                Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.2f), 1f to Color.Black.copy(alpha = 0.86f)),
+                                            ),
                                         )
-                                        Spacer(Modifier.height(8.dp))
                                     }
-                                    HairlineProgressBar(progress = pct, height = 3.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .clickable { viewModel.removeFromContinueWatching(rec) }
+                                            .padding(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(12.dp))
+                                    }
+                                    Column(
+                                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                                    ) {
+                                        if (prefs.cwShowBadge) {
+                                            Text(
+                                                text = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") "UP NEXT · ${(pct * 100).toInt()}%" else "RESUME · ${(pct * 100).toInt()}%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.accent,
+                                            )
+                                        }
+                                        if (prefs.cwShowTitle) {
+                                            Text(
+                                                text = displayLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                        }
+                                        HairlineProgressBar(progress = pct, height = 3.dp)
+                                    }
                                 }
                             }
                         }

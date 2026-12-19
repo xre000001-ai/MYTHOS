@@ -34,12 +34,21 @@ interface WatchProgressDao {
 
     @Query("SELECT lastStreamUrl FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId LIMIT 1")
     suspend fun getLastStreamUrl(profileId: String, mediaId: String): String?
+
+    @Query("DELETE FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId AND episodeKey = :episodeKey")
+    suspend fun deleteEntry(profileId: String, mediaId: String, episodeKey: String)
+
+    @Query("DELETE FROM watch_progress WHERE profileId = :profileId")
+    suspend fun clearHistory(profileId: String)
 }
 
 @Dao
 interface LibraryDao {
     @Query("SELECT * FROM library_items WHERE profileId = :profileId ORDER BY addedAtEpochMs DESC")
     fun observeLibrary(profileId: String): Flow<List<LibraryItemEntity>>
+
+    @Query("SELECT * FROM library_items WHERE profileId = :profileId AND mediaId = :mediaId LIMIT 1")
+    suspend fun getItem(profileId: String, mediaId: String): LibraryItemEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: LibraryItemEntity)

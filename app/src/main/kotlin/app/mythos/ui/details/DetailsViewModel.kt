@@ -10,15 +10,20 @@ import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.WatchProgressDao
+import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.EpisodeSortOrder
+import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.RankedStream
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.StreamFilter
 import app.mythos.core.model.StreamSortMode
+import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
 import app.mythos.core.player.ExternalSubtitleInput
+import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
@@ -40,23 +45,33 @@ data class DetailsUiState(
     val loading: Boolean = true,
     val streamsLoading: Boolean = false,
     val item: MediaItem? = null,
+    val isSaved: Boolean = false,
+    val userRating: Int = 0,
     val legalLinks: List<AddonExternalLink> = emptyList(),
     val subtitles: List<AddonSubtitleDto> = emptyList(),
     val allRawStreams: List<StreamCandidate> = emptyList(),
     val rankedStreams: List<RankedStream> = emptyList(),
+    val deviceCaps: DeviceCapabilities = DeviceCapabilities(),
     val pinnedSourceIds: Set<String> = emptySet(),
     val streamQuery: String = "",
     val selectedResolution: VideoResolution? = null,
+    val selectedHdr: HdrFormat? = null,
+    val selectedCodec: VideoCodec? = null,
+    val instantOnly: Boolean = false,
+    val hideLowQuality: Boolean = true,
     val selectedProviderId: String? = null,
     val sortMode: StreamSortMode = StreamSortMode.BEST_MATCH,
     val episodeQuery: String = "",
     val episodeSort: EpisodeSortOrder = EpisodeSortOrder.EPISODE_ASC,
     val lastStreamUrl: String? = null,
+    val lastEpisodeKey: String? = null,
     val resumePositionMs: Long = 0L,
     val watchedEpisodeKeys: Set<String> = emptySet(),
+    val episodeProgressMap: Map<String, Float> = emptyMap(),
     val skippedP2pCount: Int = 0,
     val streamsError: String? = null,
     val downloadNotice: String? = null,
+    val smartAutoPlayTriggered: Boolean = false,
 )
 
 @HiltViewModel
@@ -74,21 +89,32 @@ class DetailsViewModel @Inject constructor(
     private val _state = MutableStateFlow(DetailsUiState())
     val state: StateFlow<DetailsUiState> = _state.asStateFlow()
 
-    fun load(mediaId: String, mediaType: String) {
+    fun load(mediaId: String, mediaType: String, prefs: MythosAppPreferences) {
+        val profileId = prefs.activeProfileId.ifBlank { "default" }
         viewModelScope.launch {
             val cached = addonRepo.getCachedItem(mediaId)
-            _state.value = DetailsUiState(loading = cached == null, item = cached)
+            _state.value = DetailsUiState(
+                loading = cached == null,
+                item = cached,
+                hideLowQuality = prefs.hideLowQualityStreams,
+                sortMode = prefs.defaultStreamSortMode,
+            )
 
             val metaJob = async { addonRepo.fetchMeta(mediaType, mediaId) }
             val subsJob = async { addonRepo.fetchSubtitles(mediaType, mediaId) }
-            val lastUrl = runCatching { watchProgressDao.getLastStreamUrl("default", mediaId) }.getOrNull()
+            val savedRow = runCatching { libraryDao.getItem(profileId, mediaId) }.getOrNull()
+            val lastUrl = runCatching { watchProgressDao.getLastStreamUrl(profileId, mediaId) }.getOrNull()
             val pinned = runCatching {
                 sourceDao.observeSources().first().filter { it.isPinned }.map { it.id }.toSet()
             }.getOrDefault(emptySet())
             val history = runCatching {
-                watchProgressDao.observeHistory("default").first().filter { it.mediaId == mediaId }
+                watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
             }.getOrDefault(emptyList())
             val latest = history.maxByOrNull { it.updatedAtEpochMs }
+            val progressMap = history.associate { rec ->
+                val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                rec.episodeKey to pct
+            }
 
             val meta = metaJob.await() ?: cached ?: MediaItem(
                 id = mediaId,
@@ -100,18 +126,27 @@ class DetailsViewModel @Inject constructor(
             _state.value = _state.value.copy(
                 loading = false,
                 item = meta,
+                isSaved = savedRow != null,
+                userRating = savedRow?.userRating ?: 0,
                 subtitles = subs,
                 pinnedSourceIds = pinned,
                 lastStreamUrl = lastUrl,
+                lastEpisodeKey = latest?.episodeKey,
                 resumePositionMs = latest?.positionMs ?: 0L,
                 watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                episodeProgressMap = progressMap,
             )
         }
     }
 
-    fun loadStreams(streamId: String, mediaType: String, preferredAudioLang: String = "en", smartSort: Boolean = true) {
+    fun loadStreams(streamId: String, mediaType: String, prefs: MythosAppPreferences) {
         viewModelScope.launch {
-            _state.value = _state.value.copy(streamsLoading = true, streamsError = null, downloadNotice = null)
+            _state.value = _state.value.copy(
+                streamsLoading = true,
+                streamsError = null,
+                downloadNotice = null,
+                smartAutoPlayTriggered = false,
+            )
             val bundle = addonRepo.fetchStreams(mediaType, streamId)
             val marked = bundle.directPlayable.map { cand ->
                 cand.copy(isLastUsed = cand.url == _state.value.lastStreamUrl)
@@ -122,7 +157,7 @@ class DetailsViewModel @Inject constructor(
                 legalLinks = bundle.externalLinks,
                 skippedP2pCount = bundle.skippedP2pHashes.size,
             )
-            reRank(preferredAudioLang, smartSort)
+            reRank(prefs)
             val s = _state.value
             val err = when {
                 s.rankedStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
@@ -135,27 +170,47 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    fun updateStreamQuery(q: String, preferredAudioLang: String, smartSort: Boolean) {
+    fun updateStreamQuery(q: String, prefs: MythosAppPreferences) {
         _state.value = _state.value.copy(streamQuery = q)
-        reRank(preferredAudioLang, smartSort)
+        reRank(prefs)
     }
 
-    fun setResolutionFilter(res: VideoResolution?, preferredAudioLang: String, smartSort: Boolean) {
+    fun setResolutionFilter(res: VideoResolution?, prefs: MythosAppPreferences) {
         _state.value = _state.value.copy(selectedResolution = res)
-        reRank(preferredAudioLang, smartSort)
+        reRank(prefs)
     }
 
-    fun setProviderFilter(providerId: String?, preferredAudioLang: String, smartSort: Boolean) {
+    fun setHdrFilter(hdr: HdrFormat?, prefs: MythosAppPreferences) {
+        _state.value = _state.value.copy(selectedHdr = hdr)
+        reRank(prefs)
+    }
+
+    fun setCodecFilter(codec: VideoCodec?, prefs: MythosAppPreferences) {
+        _state.value = _state.value.copy(selectedCodec = codec)
+        reRank(prefs)
+    }
+
+    fun toggleInstantOnly(prefs: MythosAppPreferences) {
+        _state.value = _state.value.copy(instantOnly = !_state.value.instantOnly)
+        reRank(prefs)
+    }
+
+    fun toggleHideLowQuality(prefs: MythosAppPreferences) {
+        _state.value = _state.value.copy(hideLowQuality = !_state.value.hideLowQuality)
+        reRank(prefs)
+    }
+
+    fun setProviderFilter(providerId: String?, prefs: MythosAppPreferences) {
         _state.value = _state.value.copy(selectedProviderId = providerId)
-        reRank(preferredAudioLang, smartSort)
+        reRank(prefs)
     }
 
-    fun setSortMode(mode: StreamSortMode, preferredAudioLang: String, smartSort: Boolean) {
+    fun setSortMode(mode: StreamSortMode, prefs: MythosAppPreferences) {
         _state.value = _state.value.copy(sortMode = mode)
-        reRank(preferredAudioLang, smartSort)
+        reRank(prefs)
     }
 
-    fun togglePinSource(providerId: String, preferredAudioLang: String, smartSort: Boolean) {
+    fun togglePinSource(providerId: String, prefs: MythosAppPreferences) {
         val current = _state.value.pinnedSourceIds
         val pin = providerId !in current
         viewModelScope.launch {
@@ -163,7 +218,7 @@ class DetailsViewModel @Inject constructor(
             _state.value = _state.value.copy(
                 pinnedSourceIds = if (pin) current + providerId else current - providerId,
             )
-            reRank(preferredAudioLang, smartSort)
+            reRank(prefs)
         }
     }
 
@@ -176,41 +231,62 @@ class DetailsViewModel @Inject constructor(
         _state.value = _state.value.copy(episodeSort = next)
     }
 
-    fun enqueueDownload(title: String, stream: StreamCandidate, wifiOnly: Boolean) {
+    fun markSmartAutoPlayDone() {
+        _state.value = _state.value.copy(smartAutoPlayTriggered = true)
+    }
+
+    fun enqueueDownload(title: String, stream: StreamCandidate, wifiOnly: Boolean, subfolder: String) {
+        if (!stream.url.startsWith("http")) {
+            _state.value = _state.value.copy(downloadNotice = "Download requires a direct http(s) URL.")
+            return
+        }
         runCatching {
+            val safeFolder = subfolder.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "MYTHOS" }
+            val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val req = DownloadManager.Request(Uri.parse(stream.url))
                 .setTitle(title)
                 .setDescription("${stream.providerName} · ${stream.resolution.label}")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setAllowedOverMetered(!wifiOnly)
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "MYTHOS_${title.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.mp4")
+                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "$safeFolder/${safeName}.mp4")
             stream.headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
             dm.enqueue(req)
         }.fold(
-            onSuccess = { _state.value = _state.value.copy(downloadNotice = "Queued download: $title (${if (wifiOnly) "Wi-Fi only" else "Any network"})") },
+            onSuccess = { _state.value = _state.value.copy(downloadNotice = "Queued: $title (${if (wifiOnly) "Wi-Fi only" else "Any network"})") },
             onFailure = { err -> _state.value = _state.value.copy(downloadNotice = "Download failed: ${err.message}") },
         )
     }
 
-    private fun reRank(preferredAudioLang: String, smartSort: Boolean) {
+    private fun reRank(prefs: MythosAppPreferences) {
         val s = _state.value
         val byProvider = if (s.selectedProviderId == null) s.allRawStreams else s.allRawStreams.filter { it.providerId == s.selectedProviderId }
         val filter = StreamFilter(
-            resolutions = if (s.selectedResolution != null) setOf(s.selectedResolution) else emptySet(),
-            hideLowQuality = false,
+            resolutions = s.selectedResolution?.let { setOf(it) } ?: emptySet(),
+            hdrFormats = s.selectedHdr?.let { setOf(it) } ?: emptySet(),
+            codecs = s.selectedCodec?.let { setOf(it) } ?: emptySet(),
+            instantOnly = s.instantOnly,
+            hideLowQuality = s.hideLowQuality,
             query = s.streamQuery,
             pinnedProviderIds = s.pinnedSourceIds,
         )
-        val effectiveSort = if (smartSort) s.sortMode else StreamSortMode.PROVIDER_ORDER
-        val caps = capabilityProbe.probe(preferredLanguages = listOf(preferredAudioLang))
+        val effectiveSort = if (prefs.smartSortingEnabled) s.sortMode else StreamSortMode.PROVIDER_ORDER
+        val langs = listOfNotNull(
+            prefs.preferredAudioLanguage.takeIf { it.isNotBlank() },
+            prefs.secondaryAudioLanguage.takeIf { it.isNotBlank() },
+        )
+        val caps = capabilityProbe.probe(
+            preferredLanguages = langs,
+            maxResolutionCap = prefs.maxResolutionCap.resolution,
+            saveDataOnCellular = prefs.saveDataOnCellular,
+        )
         val ranked = ranker.filterAndRank(
             candidates = byProvider,
             capabilities = caps,
             filter = filter,
             sortMode = effectiveSort,
         )
-        _state.value = s.copy(rankedStreams = ranked)
+        _state.value = s.copy(rankedStreams = ranked, deviceCaps = caps)
     }
 
     fun preparePlaybackSession(
@@ -219,6 +295,7 @@ class DetailsViewModel @Inject constructor(
         mediaId: String,
         mediaType: String,
         episodeKey: String,
+        forceStartFromBeginning: Boolean = false,
     ) {
         val extSubs = _state.value.subtitles.map { sub ->
             ExternalSubtitleInput(
@@ -227,7 +304,11 @@ class DetailsViewModel @Inject constructor(
                 label = sub.subtitleFileName ?: sub.lang.uppercase(),
             )
         }
-        val resumeMs = if (stream.url == _state.value.lastStreamUrl) _state.value.resumePositionMs else 0L
+        val resumeMs = if (!forceStartFromBeginning && stream.url == _state.value.lastStreamUrl && episodeKey == (_state.value.lastEpisodeKey ?: episodeKey)) {
+            _state.value.resumePositionMs
+        } else {
+            0L
+        }
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = stream.url,
@@ -240,43 +321,79 @@ class DetailsViewModel @Inject constructor(
         )
     }
 
-    fun toggleSave(item: MediaItem, currentlySaved: Boolean) {
+    fun toggleSave(profileId: String, item: MediaItem) {
+        val currentlySaved = _state.value.isSaved
         viewModelScope.launch {
             if (currentlySaved) {
-                libraryDao.remove("default", item.id)
+                libraryDao.remove(profileId.ifBlank { "default" }, item.id)
+                _state.value = _state.value.copy(isSaved = false)
             } else {
                 libraryDao.upsert(
                     LibraryItemEntity(
-                        profileId = "default",
+                        profileId = profileId.ifBlank { "default" },
                         mediaId = item.id,
                         title = item.title,
                         kind = if (item.kind == MediaKind.SERIES) "series" else "movie",
                         posterUrl = item.posterUrl ?: item.backdropUrl,
                         year = item.year,
                         rating = item.rating,
-                        userRating = null,
+                        userRating = _state.value.userRating.takeIf { it > 0 },
                         addedAtEpochMs = System.currentTimeMillis(),
                     ),
                 )
+                _state.value = _state.value.copy(isSaved = true)
             }
         }
     }
 
-    fun setRating(item: MediaItem, rating: Int) {
+    fun setRating(profileId: String, item: MediaItem, rating: Int) {
         viewModelScope.launch {
             libraryDao.upsert(
                 LibraryItemEntity(
-                    profileId = "default",
+                    profileId = profileId.ifBlank { "default" },
                     mediaId = item.id,
                     title = item.title,
                     kind = if (item.kind == MediaKind.SERIES) "series" else "movie",
                     posterUrl = item.posterUrl ?: item.backdropUrl,
                     year = item.year,
                     rating = item.rating,
-                    userRating = rating.coerceIn(1, 10),
+                    userRating = rating,
                     addedAtEpochMs = System.currentTimeMillis(),
                 ),
             )
+            _state.value = _state.value.copy(isSaved = true, userRating = rating)
+        }
+    }
+
+    fun toggleWatched(profileId: String, item: MediaItem, mediaType: String, episodeKey: String) {
+        val pId = profileId.ifBlank { "default" }
+        val isWatched = episodeKey in _state.value.watchedEpisodeKeys
+        viewModelScope.launch {
+            if (isWatched) {
+                watchProgressDao.deleteEntry(pId, item.id, episodeKey)
+                _state.value = _state.value.copy(
+                    watchedEpisodeKeys = _state.value.watchedEpisodeKeys - episodeKey,
+                    episodeProgressMap = _state.value.episodeProgressMap - episodeKey,
+                )
+            } else {
+                watchProgressDao.upsert(
+                    WatchProgressEntity(
+                        profileId = pId,
+                        mediaId = item.id,
+                        episodeKey = episodeKey,
+                        positionMs = 1L,
+                        durationMs = 1L,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                        isWatched = true,
+                        lastStreamUrl = _state.value.lastStreamUrl,
+                        genreTag = mediaType,
+                    ),
+                )
+                _state.value = _state.value.copy(
+                    watchedEpisodeKeys = _state.value.watchedEpisodeKeys + episodeKey,
+                    episodeProgressMap = _state.value.episodeProgressMap + (episodeKey to 1f),
+                )
+            }
         }
     }
 }
