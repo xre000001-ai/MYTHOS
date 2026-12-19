@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,23 +62,21 @@ import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
-import app.mythos.core.model.EpisodeSortOrder
-import app.mythos.core.model.MediaKind
 import coil3.compose.AsyncImage
 
 /**
- * Pure Netflix-style Show/Movie Details Screen powered live by Cinemeta.
- * Clicking a poster opens full real metadata, Episodes, Cast, and More Like This.
- * Streams NEVER dump underneath — they open cleanly inside a ModalBottomSheet ONLY when tapping "Sources".
+ * 100% Addon-Driven Show/Movie Details Screen.
+ * - Zero demo streams, zero hardcoded catalogs.
+ * - Streams are fetched strictly on demand inside the Sources ModalBottomSheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailsScreen(
     mediaId: String,
     mediaType: String,
+    autoOpenSources: Boolean,
     onBack: () -> Unit,
-    onPlayUrl: (title: String, url: String) -> Unit,
-    onOpenRelated: (type: String, id: String) -> Unit,
+    onPlayStream: (title: String, url: String, headers: Map<String, String>) -> Unit,
     viewModel: DetailsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -87,20 +84,20 @@ fun DetailsScreen(
     val ui by viewModel.state.collectAsState()
 
     var showSourcesSheet by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf("overview") }
+    var activeStreamLabel by remember { mutableStateOf("") }
     var selectedSeason by remember { mutableIntStateOf(1) }
-    var sortOrder by remember { mutableStateOf(EpisodeSortOrder.EPISODE_ASC) }
     var saved by remember { mutableStateOf(false) }
     var userRating by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(mediaId, mediaType) {
         viewModel.load(mediaId, mediaType)
-        activeTab = if (mediaType.equals("series", true)) "episodes" else "overview"
+        if (autoOpenSources) {
+            showSourcesSheet = true
+            viewModel.loadStreams(mediaId, mediaType)
+        }
     }
 
     val item = ui.item
-    val defaultUrl = ui.rankedStreams.firstOrNull()?.candidate?.url
-        ?: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 
     Box(
         modifier = Modifier
@@ -114,16 +111,15 @@ fun DetailsScreen(
             return@Box
         }
 
-        val currentEpisodes = remember(item.seasons, selectedSeason, sortOrder) {
-            val eps = item.seasons.firstOrNull { it.number == selectedSeason }?.episodes
+        val currentEpisodes = remember(item.seasons, selectedSeason) {
+            item.seasons.firstOrNull { it.number == selectedSeason }?.episodes
                 ?: item.seasons.flatMap { it.episodes }
-            when (sortOrder) {
-                EpisodeSortOrder.EPISODE_ASC -> eps.sortedBy { it.episodeNumber }
-                EpisodeSortOrder.EPISODE_DESC -> eps.sortedByDescending { it.episodeNumber }
-                EpisodeSortOrder.HIGHEST_RATED -> eps.sortedByDescending { it.rating }
-                EpisodeSortOrder.NEWEST_AIRED -> eps.sortedByDescending { it.airDate }
-                EpisodeSortOrder.UNWATCHED_FIRST -> eps.sortedBy { it.watchedProgress >= 0.9f }
-            }
+        }
+
+        fun openSourcesFor(streamId: String, label: String) {
+            activeStreamLabel = label
+            showSourcesSheet = true
+            viewModel.loadStreams(streamId, mediaType)
         }
 
         LazyColumn(
@@ -163,26 +159,27 @@ fun DetailsScreen(
             item {
                 Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                     Text(item.title, style = MaterialTheme.typography.displaySmall)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = buildList {
-                            add(item.year.toString())
-                            add(item.ageRating)
-                            item.runtimeMinutes?.let { add("${it}m") }
-                            if (item.rating > 0f) add("★ ${"%.1f".format(item.rating)}")
-                        }.joinToString("  ·  "),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MythosColors.TextSecondary,
-                    )
+                    val metaText = buildList {
+                        if (item.year > 0) add(item.year.toString())
+                        item.runtimeMinutes?.let { add("${it}m") }
+                        if (item.rating > 0f) add("★ ${"%.1f".format(item.rating)}")
+                        addAll(item.genres.take(3))
+                    }.joinToString("  ·  ")
+                    if (metaText.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(metaText, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                    }
                     Spacer(Modifier.height(16.dp))
 
-                    // Full-width Netflix white Play button
+                    val defaultStreamId = currentEpisodes.firstOrNull()?.id ?: item.id
+                    val defaultLabel = currentEpisodes.firstOrNull()?.let { "${item.title} S${it.seasonNumber}E${it.episodeNumber}" } ?: item.title
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.White)
-                            .clickable { onPlayUrl(item.title, defaultUrl) }
+                            .clickable { openSourcesFor(defaultStreamId, defaultLabel) }
                             .padding(vertical = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
@@ -193,13 +190,12 @@ fun DetailsScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Secondary Sources Picker button (opens clean ModalBottomSheet!)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFF262629))
-                            .clickable { showSourcesSheet = true }
+                            .clickable { openSourcesFor(defaultStreamId, defaultLabel) }
                             .padding(vertical = 11.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
@@ -209,16 +205,15 @@ fun DetailsScreen(
                         Text("Sources & Watch Options", style = MaterialTheme.typography.titleMedium, color = Color.White)
                     }
 
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = item.overview.ifBlank { "Metadata synced from Cinemeta." },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    if (item.overview.isNotBlank()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(item.overview, style = MaterialTheme.typography.bodyMedium)
+                    }
 
                     if (item.cast.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Cast: ${item.cast.take(5).joinToString(", ") { it.name }}",
+                            text = "Cast: ${item.cast.take(6).joinToString(", ") { it.name }}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MythosColors.TextMuted,
                             maxLines = 2,
@@ -235,8 +230,9 @@ fun DetailsScreen(
                             viewModel.toggleSave(item, saved)
                             saved = !saved
                         }
-                        ActionIcon(Icons.Rounded.Download, "Download") { showSourcesSheet = true }
-                        ActionIcon(Icons.Rounded.Subtitles, "${ui.subtitles.size} Subs") { showSourcesSheet = true }
+                        ActionIcon(Icons.Rounded.Subtitles, "${ui.subtitles.size} Subs") {
+                            openSourcesFor(defaultStreamId, defaultLabel)
+                        }
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -259,21 +255,20 @@ fun DetailsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(22.dp))
-                    // Clean Netflix Section Tabs
-                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                        if (item.seasons.isNotEmpty()) {
-                            TabHeader("Episodes", activeTab == "episodes", tokens.accent) { activeTab = "episodes" }
-                        }
-                        TabHeader("More Like This", activeTab == "related" || (item.seasons.isEmpty() && activeTab == "overview"), tokens.accent) {
-                            activeTab = "related"
-                        }
+                    if (item.seasons.isNotEmpty()) {
+                        Spacer(Modifier.height(22.dp))
+                        Text(
+                            text = "Episodes",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(modifier = Modifier.width(48.dp).height(3.dp).background(tokens.accent))
+                        Spacer(Modifier.height(12.dp))
                     }
-                    Spacer(Modifier.height(14.dp))
                 }
             }
 
-            if (activeTab == "episodes" && item.seasons.isNotEmpty()) {
+            if (item.seasons.isNotEmpty()) {
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp),
@@ -300,7 +295,9 @@ fun DetailsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPlayUrl("${item.title} S${ep.seasonNumber}E${ep.episodeNumber}", defaultUrl) }
+                            .clickable {
+                                openSourcesFor(ep.id, "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}")
+                            }
                             .padding(horizontal = 18.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +310,7 @@ fun DetailsScreen(
                                 .background(MythosColors.Mist),
                         ) {
                             AsyncImage(
-                                model = ep.stillUrl ?: item.backdropUrl,
+                                model = ep.stillUrl ?: item.backdropUrl ?: item.posterUrl,
                                 contentDescription = ep.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -326,11 +323,9 @@ fun DetailsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = ep.airDate.ifBlank { "${ep.runtimeMinutes}m" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MythosColors.TextMuted,
-                            )
+                            if (ep.airDate.isNotBlank()) {
+                                Text(ep.airDate, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                            }
                             if (ep.overview.isNotBlank()) {
                                 Text(
                                     text = ep.overview,
@@ -343,107 +338,127 @@ fun DetailsScreen(
                         }
                     }
                 }
-            } else {
-                item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(ui.moreLikeThis, key = { it.id }) { rel ->
-                            val rType = if (rel.kind == MediaKind.SERIES) "series" else "movie"
-                            AsyncImage(
-                                model = rel.posterUrl ?: rel.backdropUrl,
-                                contentDescription = rel.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(116.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MythosColors.Mist)
-                                    .clickable { onOpenRelated(rType, rel.id) },
-                            )
-                        }
-                    }
-                }
             }
         }
 
-        // Clean Modal Bottom Sheet for Sources — NEVER dumped under the movie!
         if (showSourcesSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showSourcesSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 containerColor = MythosColors.Abyss,
             ) {
-                Column(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                        .padding(horizontal = 20.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Sources & Watch Options", style = MaterialTheme.typography.headlineSmall)
-                    Text("Direct HTTP/HLS Streams", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
-                    ui.rankedStreams.forEachIndexed { idx, ranked ->
-                        val s = ranked.candidate
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MythosColors.Mist)
-                                .clickable {
-                                    showSourcesSheet = false
-                                    onPlayUrl(item.title, s.url)
-                                }
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (idx == 0) "BEST MATCH · ${s.resolution.label}" else s.resolution.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.accent,
-                                )
-                                Text(s.title, style = MaterialTheme.typography.titleMedium)
-                                Text("${s.providerName} · ${s.releaseType.label}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
-                            }
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.White)
-                        }
+                    item {
+                        Text(
+                            text = activeStreamLabel.ifBlank { "Sources & Watch Options" },
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
-                    if (ui.legalLinks.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("Official Services (WatchHub)", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
-                        ui.legalLinks.forEach { link ->
+                    if (ui.streamsLoading) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = tokens.accent)
+                            }
+                        }
+                    } else {
+                        if (ui.streamsError != null) {
+                            item {
+                                Text(
+                                    text = ui.streamsError.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MythosColors.TextSecondary,
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                )
+                            }
+                        }
+
+                        items(ui.rankedStreams, key = { it.candidate.id }) { ranked ->
+                            val s = ranked.candidate
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MythosColors.Mist)
                                     .clickable {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUrl)))
-                                        }
+                                        showSourcesSheet = false
+                                        onPlayStream(activeStreamLabel.ifBlank { item.title }, s.url, s.headers)
                                     }
                                     .padding(14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("${link.name} · ${link.label}", style = MaterialTheme.typography.titleMedium)
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${s.providerName} · ${s.resolution.label} · ${s.releaseType.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.accent,
+                                    )
+                                    Text(
+                                        text = s.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.White)
+                            }
+                        }
+
+                        if (ui.legalLinks.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(4.dp))
+                                Text("External Links", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                            }
+                            items(ui.legalLinks) { link ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MythosColors.Mist)
+                                        .clickable {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUrl)))
+                                            }
+                                        }
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("${link.name} · ${link.label}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        if (ui.skippedP2pCount > 0 && ui.rankedStreams.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "${ui.skippedP2pCount} P2P/infoHash source(s) skipped (HTTP/HLS only).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MythosColors.TextMuted,
+                                )
+                            }
+                        }
+
+                        if (ui.subtitles.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "Subtitles: ${ui.subtitles.take(6).joinToString(", ") { it.lang.uppercase() }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MythosColors.TextSecondary,
+                                )
                             }
                         }
                     }
-
-                    if (ui.subtitles.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "OpenSubtitles v3: ${ui.subtitles.take(5).joinToString(", ") { it.lang.uppercase() }} SRT ready",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MythosColors.TextSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -462,25 +477,5 @@ private fun ActionIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
         Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(4.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-    }
-}
-
-@Composable
-private fun TabHeader(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
-    Column(modifier = Modifier.clickable(onClick = onClick)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            ),
-            color = if (selected) Color.White else MythosColors.TextMuted,
-        )
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .width(if (selected) 48.dp else 0.dp)
-                .height(3.dp)
-                .background(accent),
-        )
     }
 }

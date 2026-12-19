@@ -1,0 +1,245 @@
+package app.mythos.data
+
+import app.mythos.core.database.SourceDao
+import app.mythos.core.database.SourceProviderEntity
+import app.mythos.core.model.AddonManifest
+import app.mythos.core.model.CatalogRail
+import app.mythos.core.model.MediaItem
+import app.mythos.core.model.SourceProviderType
+import app.mythos.core.sources.remote.AddonManifestClient
+import app.mythos.core.sources.remote.AddonStreamBundle
+import app.mythos.core.sources.remote.AddonSubtitleDto
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class InstalledAddon(
+    val id: String,
+    val manifestUrl: String,
+    val enabled: Boolean,
+    val manifest: AddonManifest,
+)
+
+data class HomeAddonResult(
+    val installedCount: Int,
+    val rails: List<CatalogRail>,
+    val errors: List<String>,
+)
+
+/**
+ * 100% user-driven Stremio v3 Addon Repository backed by Room (SourceDao).
+ * - Ships with ZERO default/pre-installed addons.
+ * - Ships with ZERO demo movies, series, or fallback streams.
+ * - Persists every installed manifest in SQLite across app restarts.
+ */
+@Singleton
+class InstalledAddonRepository @Inject constructor(
+    private val sourceDao: SourceDao,
+    private val httpClient: HttpClient,
+    private val json: Json,
+) {
+    private val itemCache = ConcurrentHashMap<String, MediaItem>()
+
+    val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
+        rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
+            .mapNotNull { row ->
+                val raw = row.authTokenRef ?: return@mapNotNull null
+                runCatching {
+                    val manifest = json.decodeFromString<AddonManifest>(raw)
+                    InstalledAddon(
+                        id = row.id,
+                        manifestUrl = row.baseUrl,
+                        enabled = row.enabled,
+                        manifest = manifest,
+                    )
+                }.getOrNull()
+            }
+    }
+
+    fun cacheItem(item: MediaItem) {
+        itemCache[item.id] = item
+    }
+
+    fun getCachedItem(id: String): MediaItem? = itemCache[id]
+
+    suspend fun installAddon(inputUrl: String): Result<InstalledAddon> = runCatching {
+        val cleanUrl = normalizeManifestUrl(inputUrl)
+        require(cleanUrl.startsWith("https://")) { "Manifest URL must start with https://" }
+        val client = AddonManifestClient(httpClient, cleanUrl, json)
+        val manifest = client.fetchManifest().getOrThrow()
+        val encodedManifest = json.encodeToString(manifest)
+        val entity = SourceProviderEntity(
+            id = manifest.id,
+            type = SourceProviderType.ADDON_MANIFEST.name,
+            name = manifest.name,
+            baseUrl = cleanUrl,
+            username = manifest.version,
+            authTokenRef = encodedManifest,
+            isPinned = false,
+            enabled = true,
+        )
+        sourceDao.upsert(entity)
+        InstalledAddon(id = manifest.id, manifestUrl = cleanUrl, enabled = true, manifest = manifest)
+    }
+
+    suspend fun refreshAddon(addon: InstalledAddon): Result<InstalledAddon> =
+        installAddon(addon.manifestUrl)
+
+    suspend fun setEnabled(addon: InstalledAddon, enabled: Boolean) {
+        val encodedManifest = json.encodeToString(addon.manifest)
+        sourceDao.upsert(
+            SourceProviderEntity(
+                id = addon.id,
+                type = SourceProviderType.ADDON_MANIFEST.name,
+                name = addon.manifest.name,
+                baseUrl = addon.manifestUrl,
+                username = addon.manifest.version,
+                authTokenRef = encodedManifest,
+                isPinned = false,
+                enabled = enabled,
+            ),
+        )
+    }
+
+    suspend fun removeAddon(id: String) {
+        sourceDao.delete(id)
+    }
+
+    suspend fun fetchHomeRails(typeFilter: String? = null): HomeAddonResult {
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) {
+            return HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
+        }
+        val errors = ConcurrentHashMap.newKeySet<String>()
+        val rails = coroutineScope {
+            addons.flatMap { addon ->
+                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                addon.manifest.catalogs
+                    .filter { !it.requiresExtra() }
+                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
+                    .map { catalog ->
+                        async {
+                            val res = client.fetchCatalog(
+                                type = catalog.type,
+                                catalogId = catalog.id,
+                                sourceId = addon.id,
+                            )
+                            res.fold(
+                                onSuccess = { items ->
+                                    if (items.isEmpty()) null
+                                    else {
+                                        items.forEach { cacheItem(it) }
+                                        CatalogRail(
+                                            id = "${addon.id}_${catalog.type}_${catalog.id}",
+                                            title = "${catalog.name} · ${addon.manifest.name}",
+                                            subtitle = catalog.type.uppercase(),
+                                            items = items,
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    errors.add("${addon.manifest.name} (${catalog.name}): ${err.message ?: "failed"}")
+                                    null
+                                },
+                            )
+                        }
+                    }
+            }.awaitAll().filterNotNull()
+        }
+        return HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
+    }
+
+    suspend fun search(query: String): List<MediaItem> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) return emptyList()
+
+        return coroutineScope {
+            addons.flatMap { addon ->
+                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                addon.manifest.catalogs
+                    .filter { it.supportsSearch() }
+                    .map { catalog ->
+                        async {
+                            client.fetchCatalog(
+                                type = catalog.type,
+                                catalogId = catalog.id,
+                                searchQuery = clean,
+                                sourceId = addon.id,
+                            ).getOrDefault(emptyList())
+                        }
+                    }
+            }.awaitAll().flatten().distinctBy { "${it.kind}_${it.id}" }.also { list ->
+                list.forEach { cacheItem(it) }
+            }
+        }
+    }
+
+    suspend fun fetchMeta(type: String, id: String): MediaItem? {
+        val addons = installedAddons.first().filter { it.enabled }
+        for (addon in addons) {
+            if (!addon.manifest.supportsResource("meta", type, id)) continue
+            val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+            val result = client.fetchMeta(type, id, sourceId = addon.id).getOrNull()
+            if (result != null) {
+                cacheItem(result)
+                return result
+            }
+        }
+        return getCachedItem(id)
+    }
+
+    suspend fun fetchStreams(type: String, id: String): AddonStreamBundle {
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) return AddonStreamBundle()
+
+        val bundles = coroutineScope {
+            addons.filter { it.manifest.supportsResource("stream", type, id) }
+                .map { addon ->
+                    async {
+                        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                        client.fetchStreamBundle(type, id, addon.manifest.name).getOrDefault(AddonStreamBundle())
+                    }
+                }.awaitAll()
+        }
+        return AddonStreamBundle(
+            directPlayable = bundles.flatMap { it.directPlayable },
+            externalLinks = bundles.flatMap { it.externalLinks },
+            skippedP2pHashes = bundles.flatMap { it.skippedP2pHashes },
+        )
+    }
+
+    suspend fun fetchSubtitles(type: String, id: String): List<AddonSubtitleDto> {
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) return emptyList()
+
+        return coroutineScope {
+            addons.filter { it.manifest.supportsResource("subtitles", type, id) }
+                .map { addon ->
+                    async {
+                        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                        client.fetchSubtitles(type, id).getOrDefault(emptyList())
+                    }
+                }.awaitAll().flatten()
+        }
+    }
+
+    private fun normalizeManifestUrl(input: String): String {
+        val trimmed = input.trim()
+        return when {
+            trimmed.startsWith("stremio://") -> "https://" + trimmed.removePrefix("stremio://")
+            trimmed.endsWith("/manifest.json") -> trimmed
+            else -> trimmed.trimEnd('/') + "/manifest.json"
+        }
+    }
+}

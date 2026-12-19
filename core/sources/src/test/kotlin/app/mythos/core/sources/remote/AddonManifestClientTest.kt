@@ -1,6 +1,5 @@
 package app.mythos.core.sources.remote
 
-import app.mythos.core.model.AddonManifest
 import com.google.common.truth.Truth.assertThat
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.test.runTest
@@ -9,7 +8,7 @@ import org.junit.Test
 
 class AddonManifestClientTest {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
     @Test
     fun rejectsInsecureHttpManifestInDiagnostics() = runTest {
@@ -24,59 +23,86 @@ class AddonManifestClientTest {
     }
 
     @Test
-    fun decodesRealStremioV3CinemetaWatchHubPublicDomainAndOpenSubtitles() {
-        val cinemetaManifest = """
+    fun parsesPolymorphicStremioV3ResourcesAndExtras() {
+        val raw = """
             {
-              "id": "com.linvo.cinemeta",
-              "name": "Cinemeta",
-              "version": "3.0.14",
-              "description": "The official addon for movie and series catalogs",
-              "resources": ["catalog", "meta", "addon_catalog"],
+              "id": "example.addon",
+              "name": "Example Addon",
+              "version": "1.2.0",
               "types": ["movie", "series"],
-              "catalogs": [{ "type": "movie", "id": "top", "name": "Popular" }]
+              "idPrefixes": ["tt", "ex"],
+              "resources": [
+                "catalog",
+                { "name": "meta", "types": ["series"], "idPrefixes": ["ex"] },
+                "stream",
+                "subtitles"
+              ],
+              "catalogs": [
+                {
+                  "type": "movie",
+                  "id": "featured",
+                  "name": "Featured",
+                  "extra": [
+                    { "name": "search", "isRequired": false },
+                    { "name": "genre", "isRequired": false, "options": ["Action", "Drama"] }
+                  ]
+                },
+                {
+                  "type": "series",
+                  "id": "search-only",
+                  "name": "Search",
+                  "extra": [{ "name": "search", "isRequired": true }]
+                }
+              ]
             }
         """.trimIndent()
 
-        val watchHubStream = """
+        val manifest = AddonManifestClient.parseManifestJson(raw, json)
+        assertThat(manifest.id).isEqualTo("example.addon")
+        assertThat(manifest.resources).containsExactly("catalog", "meta", "stream", "subtitles")
+        assertThat(manifest.supportsResource("meta", "series", "ex:123")).isTrue()
+        assertThat(manifest.supportsResource("meta", "movie", "ex:123")).isFalse()
+        assertThat(manifest.supportsResource("meta", "series", "tt999")).isFalse()
+        assertThat(manifest.catalogs[0].requiresExtra()).isFalse()
+        assertThat(manifest.catalogs[0].supportsSearch()).isTrue()
+        assertThat(manifest.catalogs[1].requiresExtra()).isTrue()
+    }
+
+    @Test
+    fun parsesStreamProxyHeadersDescriptionAndSkipsP2p() {
+        val raw = """
             {
-              "streams": [{
-                "name": "Amazon Video",
-                "title": "Buy",
-                "externalUrl": "https://watch.amazon.com/detail?gti=amzn1.dv.gti.1770a3e3-7faf-4241-9230-69dc7b27f734"
-              }]
+              "streams": [
+                {
+                  "name": "1080p HLS",
+                  "description": "CDN Mirror\nEnglish",
+                  "url": "https://cdn.example.invalid/master.m3u8",
+                  "behaviorHints": {
+                    "filename": "movie.1080p.mkv",
+                    "proxyHeaders": {
+                      "request": { "Referer": "https://cdn.example.invalid/" }
+                    }
+                  }
+                },
+                {
+                  "name": "Official Link",
+                  "title": "Watch",
+                  "externalUrl": "https://example.invalid/watch/1"
+                },
+                {
+                  "infoHash": "11ea02584fa6351956f35671962ab46354d99060",
+                  "name": "P2P"
+                }
+              ]
             }
         """.trimIndent()
 
-        val publicDomainP2p = """
-            {
-              "streams": [{
-                "infoHash": "11ea02584fa6351956f35671962ab46354d99060",
-                "title": "1.51 GB",
-                "fileIdx": 0,
-                "name": "1080p"
-              }]
-            }
-        """.trimIndent()
-
-        val openSubs = """
-            {
-              "subtitles": [{
-                "id": "3614689",
-                "lang": "eng",
-                "subtitleFileName": "Title_02.srt",
-                "url": "https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1952251400"
-              }]
-            }
-        """.trimIndent()
-
-        val manifest = json.decodeFromString<AddonManifest>(cinemetaManifest)
-        val wh = json.decodeFromString<AddonStreamResponse>(watchHubStream)
-        val pd = json.decodeFromString<AddonStreamResponse>(publicDomainP2p)
-        val subs = json.decodeFromString<AddonSubtitlesResponse>(openSubs)
-
-        assertThat(manifest.id).isEqualTo("com.linvo.cinemeta")
-        assertThat(wh.streams.first().externalUrl).startsWith("https://watch.amazon.com/")
-        assertThat(pd.streams.first().infoHash).isEqualTo("11ea02584fa6351956f35671962ab46354d99060")
-        assertThat(subs.subtitles.first().lang).isEqualTo("eng")
+        val resp = json.decodeFromString<AddonStreamResponse>(raw)
+        val bundle = AddonManifestClient.parseStreamBundle(resp, "example", "Example")
+        assertThat(bundle.directPlayable).hasSize(1)
+        assertThat(bundle.directPlayable.first().headers).containsEntry("Referer", "https://cdn.example.invalid/")
+        assertThat(bundle.directPlayable.first().title).contains("CDN Mirror")
+        assertThat(bundle.externalLinks).hasSize(1)
+        assertThat(bundle.skippedP2pHashes).hasSize(1)
     }
 }

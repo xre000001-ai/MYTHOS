@@ -38,6 +38,8 @@ import app.mythos.ui.livetv.LiveTvScreen
 import app.mythos.ui.player.PlayerScreen
 import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 object MythosRoutes {
     const val HOME = "home"
@@ -47,11 +49,9 @@ object MythosRoutes {
     const val SETTINGS = "settings"
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
-    const val DETAILS = "details/{type}/{mediaId}"
-    const val PLAYER = "player/{title}/{url}"
+    const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}"
+    const val PLAYER = "player/{title}/{url}?headers={headers}"
 }
-
-private const val DEFAULT_OPEN_HLS = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 
 @Composable
 fun MythosNavHost(
@@ -85,8 +85,15 @@ fun MythosNavHost(
         )
     }
 
-    fun openPlayer(title: String, url: String = DEFAULT_OPEN_HLS) {
-        navController.navigate("player/${Uri.encode(title)}/${Uri.encode(url)}")
+    fun openDetails(type: String, id: String, autoSources: Boolean = false) {
+        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources")
+    }
+
+    fun openPlayer(title: String, url: String, headers: Map<String, String> = emptyMap()) {
+        val headersJson = Json.encodeToString(headers)
+        navController.navigate(
+            "player/${Uri.encode(title)}/${Uri.encode(url)}?headers=${Uri.encode(headersJson)}",
+        )
     }
 
     Box(
@@ -103,25 +110,34 @@ fun MythosNavHost(
             composable(MythosRoutes.HOME) {
                 HomeScreen(
                     prefs = prefs,
-                    onOpenDetails = { type, id -> navController.navigate("details/$type/$id") },
-                    onPlay = { title -> openPlayer(title) },
+                    onOpenDetails = { type, id, auto -> openDetails(type, id, auto) },
+                    onOpenAddons = {
+                        navController.navigate(MythosRoutes.ADDONS) {
+                            popUpTo(MythosRoutes.HOME) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                     onOpenSearch = { navController.navigate(MythosRoutes.SEARCH) },
                     onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
                 )
             }
             composable(MythosRoutes.SEARCH) {
                 DiscoverScreen(
-                    onOpenDetails = { type, id -> navController.navigate("details/$type/$id") },
+                    onOpenDetails = { type, id -> openDetails(type, id, false) },
+                    onOpenAddons = { navController.navigate(MythosRoutes.ADDONS) },
                 )
             }
             composable(MythosRoutes.ADDONS) {
                 AddonsScreen()
             }
             composable(MythosRoutes.LIVE_TV) {
-                LiveTvScreen(onPlayChannel = { openPlayer("Live TV") })
+                LiveTvScreen(
+                    onPlayChannel = { name, url -> openPlayer(name, url) },
+                )
             }
             composable(MythosRoutes.LIBRARY) {
-                LibraryScreen(onOpenDetails = { type, id -> navController.navigate("details/$type/$id") })
+                LibraryScreen(onOpenDetails = { type, id -> openDetails(type, id, false) })
             }
             composable(MythosRoutes.PROFILES) {
                 ProfilesScreen(onBack = { navController.popBackStack() })
@@ -137,16 +153,18 @@ fun MythosNavHost(
                 arguments = listOf(
                     navArgument("type") { type = NavType.StringType },
                     navArgument("mediaId") { type = NavType.StringType },
+                    navArgument("autoSources") { type = NavType.BoolType; defaultValue = false },
                 ),
             ) { entry ->
-                val type = entry.arguments?.getString("type") ?: "movie"
-                val mediaId = entry.arguments?.getString("mediaId").orEmpty()
+                val type = Uri.decode(entry.arguments?.getString("type") ?: "movie")
+                val mediaId = Uri.decode(entry.arguments?.getString("mediaId").orEmpty())
+                val autoSources = entry.arguments?.getBoolean("autoSources") ?: false
                 DetailsScreen(
                     mediaId = mediaId,
                     mediaType = type,
+                    autoOpenSources = autoSources,
                     onBack = { navController.popBackStack() },
-                    onPlayUrl = { title, url -> openPlayer(title, url) },
-                    onOpenRelated = { t, id -> navController.navigate("details/$t/$id") },
+                    onPlayStream = { title, url, headers -> openPlayer(title, url, headers) },
                 )
             }
             composable(
@@ -154,13 +172,17 @@ fun MythosNavHost(
                 arguments = listOf(
                     navArgument("title") { type = NavType.StringType },
                     navArgument("url") { type = NavType.StringType },
+                    navArgument("headers") { type = NavType.StringType; defaultValue = "{}" },
                 ),
             ) { entry ->
                 val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
-                val url = Uri.decode(entry.arguments?.getString("url").orEmpty()).ifBlank { DEFAULT_OPEN_HLS }
+                val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
+                val rawHeaders = Uri.decode(entry.arguments?.getString("headers") ?: "{}")
+                val headers = runCatching { Json.decodeFromString<Map<String, String>>(rawHeaders) }.getOrDefault(emptyMap())
                 PlayerScreen(
                     title = title,
                     streamUrl = url,
+                    headers = headers,
                     prefs = prefs,
                     onBack = { navController.popBackStack() },
                     onEnterPip = onEnterPip,

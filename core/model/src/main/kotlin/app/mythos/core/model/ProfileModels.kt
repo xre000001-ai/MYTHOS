@@ -69,19 +69,53 @@ data class SourceProviderConfig(
 )
 
 @Serializable
+data class AddonResourceSpec(
+    val name: String,
+    val types: List<String> = emptyList(),
+    val idPrefixes: List<String> = emptyList(),
+)
+
+@Serializable
+data class AddonCatalogExtra(
+    val name: String,
+    val isRequired: Boolean = false,
+    val options: List<String> = emptyList(),
+)
+
+@Serializable
 data class AddonManifest(
     val id: String,
     val name: String,
     val version: String,
-    val description: String,
-    val resources: List<String>,
-    val types: List<String>,
+    val description: String = "",
+    val logo: String? = null,
+    val resources: List<String> = emptyList(),
+    val resourceSpecs: List<AddonResourceSpec> = emptyList(),
+    val types: List<String> = emptyList(),
+    val idPrefixes: List<String> = emptyList(),
     val catalogs: List<AddonCatalogSpec> = emptyList(),
-)
+) {
+    fun supportsResource(resourceName: String, type: String? = null, mediaId: String? = null): Boolean {
+        if (resourceSpecs.isEmpty()) {
+            return resourceName in resources
+        }
+        return resourceSpecs.any { spec ->
+            if (spec.name != resourceName) return@any false
+            val typeOk = type == null || spec.types.isEmpty() || spec.types.any { it.equals(type, true) }
+            val prefixes = if (spec.idPrefixes.isNotEmpty()) spec.idPrefixes else idPrefixes
+            val idOk = mediaId == null || prefixes.isEmpty() || prefixes.any { mediaId.startsWith(it) }
+            typeOk && idOk
+        }
+    }
+}
 
 @Serializable
 data class AddonCatalogSpec(
     val id: String,
     val type: String,
-    val name: String,
-)
+    val name: String = id,
+    val extra: List<AddonCatalogExtra> = emptyList(),
+) {
+    fun requiresExtra(): Boolean = extra.any { it.isRequired }
+    fun supportsSearch(): Boolean = extra.any { it.name.equals("search", true) }
+}

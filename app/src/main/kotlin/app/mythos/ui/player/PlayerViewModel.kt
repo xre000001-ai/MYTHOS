@@ -17,8 +17,8 @@ class PlayerViewModel @Inject constructor(
     val playbackInfo: StateFlow<PlaybackInfoSnapshot> = controller.playbackInfo
     val availableQualities: StateFlow<List<QualityOption>> = controller.availableQualities
 
-    fun startStream(url: String) {
-        controller.loadStream(url)
+    fun startStream(url: String, headers: Map<String, String> = emptyMap()) {
+        controller.loadStream(url = url, headers = headers)
     }
 
     fun setVolumeBoost(percent: Int) = controller.setVolumeBoost(percent)

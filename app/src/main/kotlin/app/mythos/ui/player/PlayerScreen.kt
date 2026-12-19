@@ -79,6 +79,7 @@ import kotlin.math.roundToInt
 fun PlayerScreen(
     title: String,
     streamUrl: String,
+    headers: Map<String, String> = emptyMap(),
     prefs: MythosAppPreferences,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
@@ -102,8 +103,8 @@ fun PlayerScreen(
     var showInfoHud by remember { mutableStateOf(false) }
     var showQualityMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(streamUrl) {
-        viewModel.startStream(streamUrl)
+    LaunchedEffect(streamUrl, headers) {
+        viewModel.startStream(streamUrl, headers)
     }
 
     LaunchedEffect(exoPlayer) {

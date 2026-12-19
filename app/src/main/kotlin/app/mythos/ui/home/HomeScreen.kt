@@ -25,11 +25,14 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,14 +62,14 @@ import app.mythos.core.preferences.MythosAppPreferences
 import coil3.compose.AsyncImage
 
 /**
- * Modern Netflix-style Home Screen powered live by Cinemeta (Stremio v3).
- * Real movie/series posters, real ratings, clean brand-free header, zero box borders.
+ * 100% user-driven Netflix-style Home Screen.
+ * Loads strictly from user-installed enabled addons (ZERO default addons, ZERO demo content).
  */
 @Composable
 fun HomeScreen(
     prefs: MythosAppPreferences,
-    onOpenDetails: (type: String, id: String) -> Unit,
-    onPlay: (title: String) -> Unit,
+    onOpenDetails: (type: String, id: String, autoOpenSources: Boolean) -> Unit,
+    onOpenAddons: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenProfiles: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -79,9 +82,48 @@ fun HomeScreen(
             .fillMaxSize()
             .background(MythosColors.Void),
     ) {
-        if (ui.loading && ui.heroes.isEmpty()) {
+        if (ui.loading && ui.rails.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = tokens.accent)
+            }
+            return@Box
+        }
+
+        if (ui.installedAddonCount == 0) {
+            // Honest empty state — ZERO fake movies or pre-installed addons
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(MythosColors.Abyss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(30.dp))
+                }
+                Spacer(Modifier.height(18.dp))
+                Text("No addons installed", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Install your own Stremio v3 HTTPS addon manifest to populate Home, Search, Details, and playback. Nothing is pre-installed.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MythosColors.TextSecondary,
+                )
+                Spacer(Modifier.height(22.dp))
+                Button(
+                    onClick = onOpenAddons,
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text("Open Addons")
+                }
             }
             return@Box
         }
@@ -99,7 +141,7 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(540.dp),
+                            .height(520.dp),
                     ) {
                         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
                             val item = ui.heroes[idx]
@@ -115,7 +157,6 @@ fun HomeScreen(
 
                         HeroAtmosphericScrim(ambientTint = tokens.accent.copy(alpha = 0.25f))
 
-                        // Clean brand-free top bar: filter chips + Search + Profile avatar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -167,7 +208,6 @@ fun HomeScreen(
                             }
                         }
 
-                        // Bold Netflix-style Hero Actions at Bottom
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -181,16 +221,15 @@ fun HomeScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = buildList {
-                                    add(active.year.toString())
-                                    if (active.rating > 0f) add("★ ${"%.1f".format(active.rating)}")
-                                    addAll(active.genres.take(2))
-                                }.joinToString("  •  "),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MythosColors.TextSecondary,
-                            )
+                            val metaLine = buildList {
+                                if (active.year > 0) add(active.year.toString())
+                                if (active.rating > 0f) add("★ ${"%.1f".format(active.rating)}")
+                                addAll(active.genres.take(2))
+                            }.joinToString("  •  ")
+                            if (metaLine.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(metaLine, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                            }
                             Spacer(Modifier.height(16.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -201,7 +240,7 @@ fun HomeScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color.White)
-                                        .clickable { onPlay(active.title) }
+                                        .clickable { onOpenDetails(activeType, active.id, true) }
                                         .padding(vertical = 11.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically,
@@ -214,7 +253,7 @@ fun HomeScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color(0xFF262629).copy(alpha = 0.88f))
-                                        .clickable { onOpenDetails(activeType, active.id) }
+                                        .clickable { onOpenDetails(activeType, active.id, false) }
                                         .padding(vertical = 11.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically,
@@ -238,9 +277,37 @@ fun HomeScreen(
                         }
                     }
                 }
+            } else {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("No catalogs returned", style = MaterialTheme.typography.headlineSmall)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            ui.errorMessage ?: "Your installed addons did not return browseable catalogs for this filter.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MythosColors.TextMuted,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { viewModel.refresh() },
+                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry")
+                        }
+                    }
+                }
             }
 
-            if (ui.errorMessage != null) {
+            if (ui.errorMessage != null && ui.rails.isNotEmpty()) {
                 item {
                     Row(
                         modifier = Modifier
@@ -261,12 +328,12 @@ fun HomeScreen(
 
             items(ui.rails, key = { it.id }) { rail ->
                 Spacer(Modifier.height(22.dp))
-                NetflixRailSection(
+                AddonCatalogRail(
                     rail = rail,
                     showAccentUnderline = prefs.catalogAccentUnderline,
                     onItemClick = { item ->
                         val t = if (item.kind == MediaKind.SERIES) "series" else "movie"
-                        onOpenDetails(t, item.id)
+                        onOpenDetails(t, item.id, false)
                     },
                 )
             }
@@ -275,7 +342,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun NetflixRailSection(
+private fun AddonCatalogRail(
     rail: CatalogRail,
     showAccentUnderline: Boolean,
     onItemClick: (MediaItem) -> Unit,
@@ -283,15 +350,10 @@ private fun NetflixRailSection(
     val tokens = LocalMythosTokens.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Text(text = rail.title, style = MaterialTheme.typography.headlineSmall)
+            Text(text = rail.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (showAccentUnderline) {
                 Spacer(Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .width(30.dp)
-                        .height(2.dp)
-                        .background(tokens.accent),
-                )
+                Box(modifier = Modifier.width(30.dp).height(2.dp).background(tokens.accent))
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -304,11 +366,10 @@ private fun NetflixRailSection(
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = "${index + 1}",
-                            fontSize = 68.sp,
+                            fontSize = 64.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White.copy(alpha = 0.22f),
-                            lineHeight = 68.sp,
-                            modifier = Modifier.padding(end = 2.dp),
+                            lineHeight = 64.sp,
                         )
                         PosterTile(item = item, onClick = { onItemClick(item) })
                     }
@@ -322,19 +383,22 @@ private fun NetflixRailSection(
 
 @Composable
 private fun PosterTile(item: MediaItem, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .width(120.dp)
-            .aspectRatio(2f / 3f)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Brush.verticalGradient(listOf(MythosColors.Mist, MythosColors.Abyss)))
-            .clickable(onClick = onClick),
-    ) {
-        AsyncImage(
-            model = item.posterUrl ?: item.backdropUrl,
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+    Column(modifier = Modifier.width(120.dp).clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Brush.verticalGradient(listOf(MythosColors.Mist, MythosColors.Abyss))),
+        ) {
+            AsyncImage(
+                model = item.posterUrl ?: item.backdropUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(item.title, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

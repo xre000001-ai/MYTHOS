@@ -141,7 +141,7 @@ fun SettingsScreen(
 
         item { SettingSectionHeader("About") }
         item { SettingRow("Version", "1.0.0 — Clean-room MIT") }
-        item { SettingRow("Catalog Source", "Live Cinemeta v3 + BYO Addons") }
+        item { SettingRow("Catalog Source", "User-installed Stremio v3 addons only") }
     }
 }
 

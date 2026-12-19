@@ -50,6 +50,8 @@ class MythosPlayerController @Inject constructor(
     val syncCalculator = SubtitleSyncCalculator()
 
     private val trackSelector = DefaultTrackSelector(context)
+    private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        .setUserAgent("MYTHOS/1.0 (Android; Media3)")
     private var exoPlayer: ExoPlayer? = null
 
     private val _playbackInfo = MutableStateFlow(PlaybackInfoSnapshot())
@@ -59,11 +61,10 @@ class MythosPlayerController @Inject constructor(
     val availableQualities: StateFlow<List<QualityOption>> = _availableQualities.asStateFlow()
 
     fun getOrCreatePlayer(headers: Map<String, String> = emptyMap()): ExoPlayer {
+        if (headers.isNotEmpty()) {
+            dataSourceFactory.setDefaultRequestProperties(headers)
+        }
         exoPlayer?.let { return it }
-
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setDefaultRequestProperties(headers)
-            .setUserAgent("MYTHOS/1.0 (Android; Media3)")
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
@@ -98,6 +99,7 @@ class MythosPlayerController @Inject constructor(
     }
 
     fun loadStream(url: String, startPositionMs: Long = 0L, headers: Map<String, String> = emptyMap()) {
+        dataSourceFactory.setDefaultRequestProperties(headers)
         val player = getOrCreatePlayer(headers)
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()

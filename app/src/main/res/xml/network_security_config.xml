@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Users may connect self-hosted LAN media servers (Jellyfin/WebDAV/M3U) -->
-    <base-config cleartextTrafficPermitted="false">
+    <!-- Users may connect self-hosted LAN media servers, M3U playlists, or addon stream redirects -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
