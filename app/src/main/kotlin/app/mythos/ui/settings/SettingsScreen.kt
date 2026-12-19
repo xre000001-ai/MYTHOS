@@ -448,7 +448,7 @@ fun SettingsScreen(
                     }
                     SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true }
                     SettingRow("Version", "${BuildConfig.VERSION_NAME} — App: MIT · FFmpeg: GPL-3.0")
-                    SettingRow("Advanced Decoder", "NextLib FFmpeg (HEVC, Hi10P, AV1, AC3, DTS, TrueHD)")
+                    SettingRow("Advanced Decoder", "NextLib FFmpeg (H.264/HEVC, VP8/9, MPEG-2, AC3, DTS, TrueHD)")
                     SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
                 }
             }

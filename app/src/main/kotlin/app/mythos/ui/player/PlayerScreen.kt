@@ -23,6 +23,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -125,7 +127,7 @@ import kotlin.math.roundToInt
 
 private enum class PlayerSheet { NONE, QUALITY, TRACKS, SPEED_DSP }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
@@ -542,7 +544,10 @@ fun PlayerScreen(
                 ) {
                     Text("Playback Error", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFFF6B6B))
                     Text(err, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary, maxLines = 3)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Button(onClick = { viewModel.retry() }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White)) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -555,7 +560,7 @@ fun PlayerScreen(
                             ) {
                                 Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Try FFmpeg SW+")
+                                Text("Try SW+")
                             }
                         }
                         Button(onClick = { openExternalPlayer() }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White)) {
@@ -588,9 +593,14 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.TopEnd).then(safeMarginMod).padding(top = 62.dp, end = 22.dp),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val vFfmpeg = info.videoDecoderName.contains("ffmpeg", true)
+                    val aFfmpeg = info.audioDecoderName.contains("ffmpeg", true)
                     val engineBadge = when {
-                        info.videoDecoderName.contains("ffmpeg", true) -> "FFmpeg SW"
+                        vFfmpeg && aFfmpeg -> "FFmpeg V+A"
+                        vFfmpeg -> "FFmpeg Video"
+                        info.isHardwareDecoded && aFfmpeg -> "HW + FFmpeg Audio"
                         info.isHardwareDecoded -> "HW"
+                        aFfmpeg -> "SW + FFmpeg Audio"
                         else -> decoderMode.shortLabel
                     }
                     Text("Engine: $engineBadge (${decoderMode.shortLabel})${if (info.ffmpegVersion.isNotBlank()) " · FFmpeg ${info.ffmpegVersion}" else ""}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
@@ -1033,7 +1043,7 @@ fun PlayerScreen(
 
                     Text(
                         text = if (viewModel.ffmpegAvailable) {
-                            "Decoder Engine (FFmpeg ${viewModel.ffmpegVersion.ifBlank { "Ready" }} · HEVC/Hi10P/AC3/DTS/TrueHD/AV1)"
+                            "Decoder Engine (FFmpeg ${viewModel.ffmpegVersion.ifBlank { "Ready" }} · H.264/HEVC/VP8-9/AC3/DTS/TrueHD)"
                         } else {
                             "Decoder Engine (System MediaCodec)"
                         },

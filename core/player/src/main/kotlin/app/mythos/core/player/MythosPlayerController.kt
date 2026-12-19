@@ -77,12 +77,14 @@ data class ExternalSubtitleInput(
 
 /**
  * Production Media3 1.7.1 + NextLib FFmpeg ExoPlayer controller:
- * - Bundled FFmpeg decoders for HEVC 10-bit, H.264 Hi10P, VP8/VP9, AV1, MPEG-2/4, VC-1/WMV
- *   and AC-3, E-AC-3, DTS (DCA), TrueHD, MLP, FLAC, ALAC, Opus, Vorbis, MP3, AAC
+ * - Bundled FFmpeg video decoders: H.264/Hi10P, HEVC/Main10, MPEG-1/2, VP8, VP9
+ *   (AV1 continues to use system MediaCodec HW/SW decoders when available on device)
+ * - Bundled FFmpeg audio decoders: AC-3, E-AC-3/JOC, DTS/DTS-HD, TrueHD, FLAC, ALAC,
+ *   Opus, Vorbis, AMR-NB/WB, MP3, AAC, PCM u-law/A-law
  * - RTSP & SmoothStreaming + hardened MKV/TS/CBR extractors
  * - Configurable DecoderMode (AUTO HW+FFmpeg / SOFTWARE FFmpeg-first / HARDWARE only)
  * - Automatic runtime HW -> FFmpeg software fallback on decoder crash/unsupported errors
- * - Seamless player rebuild preserving position, speed, headers, subtitles & DSP
+ * - Fresh DefaultTrackSelector per rebuild (preserves API 32+ Spatializer) and deferred release
  * - Real Audio DSP (LoudnessEnhancer >100% + DynamicsProcessing Night Mode)
  */
 @OptIn(UnstableApi::class)
@@ -100,7 +102,7 @@ class MythosPlayerController @Inject constructor(
         if (ffmpegAvailable) FfmpegLibrary.getVersion().orEmpty() else ""
     }.getOrDefault("")
 
-    private val trackSelector = DefaultTrackSelector(context)
+    private var trackSelector = DefaultTrackSelector(context)
     private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
         .setUserAgent("MYTHOS/1.4 (Android; Media3; FFmpeg)")
     private val extractorsFactory = DefaultExtractorsFactory()
@@ -111,6 +113,7 @@ class MythosPlayerController @Inject constructor(
         )
 
     private var exoPlayer: ExoPlayer? = null
+    private var pendingFallbackRunnable: Runnable? = null
     private var builtForMode: DecoderMode = DecoderMode.AUTO
     private var triedSoftwareFallbackForStream: Boolean = false
 
@@ -195,11 +198,32 @@ class MythosPlayerController @Inject constructor(
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED,
         -> true
         else -> {
             val msg = error.cause?.message.orEmpty().lowercase()
             msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds") || msg.contains("unsupported")
         }
+    }
+
+    private fun applyLanguagePreferences(selector: DefaultTrackSelector) {
+        val paramsBuilder = selector.buildUponParameters()
+            .clearOverrides()
+            .clearVideoSizeConstraints()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, lastPreferredSub.isBlank())
+        if (lastPreferredAudio.isNotBlank()) {
+            paramsBuilder.setPreferredAudioLanguage(lastPreferredAudio)
+        }
+        if (lastPreferredSub.isNotBlank()) {
+            paramsBuilder.setPreferredTextLanguage(lastPreferredSub)
+        }
+        selector.setParameters(paramsBuilder)
+    }
+
+    private fun cancelPendingFallback() {
+        pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFallbackRunnable = null
     }
 
     fun getOrCreatePlayer(headers: Map<String, String> = emptyMap()): ExoPlayer {
@@ -212,40 +236,58 @@ class MythosPlayerController @Inject constructor(
     }
 
     private fun createPlayerInternal(mode: DecoderMode): ExoPlayer {
+        cancelPendingFallback()
         dsp.release()
-        exoPlayer?.release()
+        val oldPlayer = exoPlayer
         builtForMode = mode
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
 
-        val renderersFactory = buildRenderersFactory(mode)
+        // Fresh TrackSelector per ExoPlayer: release() tears down API 32+ SpatializerWrapperV32.
+        val newSelector = DefaultTrackSelector(context)
+        applyLanguagePreferences(newSelector)
+        trackSelector = newSelector
+
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 90_000, 2_000, 4_500)
             .build()
-
-        val player = ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
-            .setTrackSelector(trackSelector)
-            .setLoadControl(loadControl)
-            .setSeekBackIncrementMs(10_000L)
-            .setSeekForwardIncrementMs(10_000L)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                true,
-            )
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+
+        val player = runCatching {
+            ExoPlayer.Builder(context, buildRenderersFactory(mode))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+                .setTrackSelector(newSelector)
+                .setLoadControl(loadControl)
+                .setSeekBackIncrementMs(10_000L)
+                .setSeekForwardIncrementMs(10_000L)
+                .setAudioAttributes(audioAttributes, true)
+                .build()
+        }.getOrElse {
+            // NextRenderersFactory instantiates FFmpeg renderers inside build(); fall back safely.
+            builtForMode = DecoderMode.HARDWARE
+            ExoPlayer.Builder(context, buildRenderersFactory(DecoderMode.HARDWARE))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+                .setTrackSelector(newSelector)
+                .setLoadControl(loadControl)
+                .setSeekBackIncrementMs(10_000L)
+                .setSeekForwardIncrementMs(10_000L)
+                .setAudioAttributes(audioAttributes, true)
+                .build()
+        }
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (exoPlayer !== player) return
                 dsp.attachToSession(audioSessionId)
                 dsp.applyNightMode(lastNightMode)
                 dsp.applyVolumeBoost(lastVolumeBoost)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (exoPlayer !== player) return
                 _isBuffering.value = playbackState == Player.STATE_BUFFERING
                 _endedNaturally.value = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
@@ -259,11 +301,13 @@ class MythosPlayerController @Inject constructor(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if (exoPlayer !== player) return
                 refreshTracks(tracks)
                 refreshPlaybackInfo()
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (exoPlayer !== player) return
                 // Automatic runtime HW -> FFmpeg SW+ fallback on codec failures (posted off callback stack!)
                 if (
                     ffmpegAvailable &&
@@ -274,12 +318,16 @@ class MythosPlayerController @Inject constructor(
                 ) {
                     triedSoftwareFallbackForStream = true
                     val resumePos = player.currentPosition.coerceAtLeast(0L)
-                    mainHandler.post {
-                        if (exoPlayer !== player || lastUrl.isBlank()) return@post
+                    cancelPendingFallback()
+                    val runnable = Runnable {
+                        pendingFallbackRunnable = null
+                        if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
                         _decoderNotice.value = "Switched to FFmpeg Software Decoder"
                         // Update in-memory UI mode pill to SW+ without changing DataStore default
                         rebuildAndResume(DecoderMode.SOFTWARE, resumePos, wasPlaying = true, persistMode = true)
                     }
+                    pendingFallbackRunnable = runnable
+                    mainHandler.post(runnable)
                     return
                 }
 
@@ -302,7 +350,7 @@ class MythosPlayerController @Inject constructor(
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
-                activeVideoDecoderName = decoderName
+                if (exoPlayer === player) activeVideoDecoderName = decoderName
             }
 
             override fun onAudioDecoderInitialized(
@@ -311,12 +359,17 @@ class MythosPlayerController @Inject constructor(
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
-                activeAudioDecoderName = decoderName
+                if (exoPlayer === player) activeAudioDecoderName = decoderName
             }
         })
 
+        // Publish new player BEFORE releasing the old one so MediaSession / PlayerView never see a released instance.
         exoPlayer = player
         _playerFlow.value = player
+        if (oldPlayer != null) {
+            oldPlayer.playWhenReady = false
+            mainHandler.post { runCatching { oldPlayer.release() } }
+        }
         return player
     }
 
@@ -379,25 +432,15 @@ class MythosPlayerController @Inject constructor(
 
         dataSourceFactory.setDefaultRequestProperties(headers)
 
-        val paramsBuilder = trackSelector.buildUponParameters()
-            .clearOverrides()
-            .clearVideoSizeConstraints()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, preferredSubtitleLanguage.isBlank())
-        if (preferredAudioLanguage.isNotBlank()) {
-            paramsBuilder.setPreferredAudioLanguage(preferredAudioLanguage)
-        }
-        if (preferredSubtitleLanguage.isNotBlank()) {
-            paramsBuilder.setPreferredTextLanguage(preferredSubtitleLanguage)
-        }
-        trackSelector.setParameters(paramsBuilder)
-
         lastRxBytes = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
         lastSampleElapsedMs = SystemClock.elapsedRealtime()
         smoothedSpeedMbps = 0f
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
 
+        // Obtain/rebuild player FIRST so language preferences apply to the active TrackSelector.
         val player = getOrCreatePlayer(headers)
+        applyLanguagePreferences(trackSelector)
         val mediaItem = buildMediaItem(url, activeSubtitles)
 
         player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
@@ -725,7 +768,7 @@ class MythosPlayerController @Inject constructor(
     }
 
     fun stopPlayback() {
-        mainHandler.removeCallbacksAndMessages(null)
+        cancelPendingFallback()
         dsp.release()
         exoPlayer?.apply {
             playWhenReady = false

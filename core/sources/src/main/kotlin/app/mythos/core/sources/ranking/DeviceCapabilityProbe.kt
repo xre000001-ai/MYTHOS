@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.view.Display
 import android.view.WindowManager
 import app.mythos.core.model.DeviceCapabilities
@@ -61,11 +60,7 @@ class DeviceCapabilityProbe @Inject constructor(
     @Suppress("DEPRECATION")
     private fun detectHdrFormats(): Set<HdrFormat> {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            wm.defaultDisplay?.hdrCapabilities?.supportedHdrTypes
-        } else {
-            wm.defaultDisplay?.hdrCapabilities?.supportedHdrTypes
-        } ?: return emptySet()
+        val types = wm.defaultDisplay?.hdrCapabilities?.supportedHdrTypes ?: return emptySet()
 
         return buildSet {
             types.forEach { type ->
