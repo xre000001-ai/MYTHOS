@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -81,6 +84,7 @@ import app.mythos.core.model.RailStyle
 import app.mythos.core.preferences.MythosAppPreferences
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Cinema-grade Netflix Home Screen — adaptive across phone portrait, phone landscape,
@@ -88,6 +92,7 @@ import kotlinx.coroutines.delay
  * card/full-bleed hero on phone, clean borderless poster wall, real overlapping Top 10).
  * Loads strictly from user-installed enabled addons (ZERO default addons, ZERO demo content).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     prefs: MythosAppPreferences,
@@ -101,6 +106,7 @@ fun HomeScreen(
     val cwItems by viewModel.continueWatching.collectAsState()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
+    val heroScope = rememberCoroutineScope()
 
     LaunchedEffect(prefs.activeProfileId) {
         viewModel.setProfile(prefs.activeProfileId)
@@ -136,6 +142,20 @@ fun HomeScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(max = 420.dp),
                 )
+                Spacer(Modifier.height(18.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.widthIn(max = 420.dp),
+                ) {
+                    listOf("4K HDR Direct", "FFmpeg SW+", "Stremio v3", "Zero Tracking").forEach { tag ->
+                        NetflixBadge(
+                            label = tag,
+                            backgroundColor = MythosColors.Mist,
+                            borderColor = MythosColors.HairlineSubtle,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(24.dp))
                 Button(
                     onClick = onOpenAddons,
@@ -221,6 +241,20 @@ fun HomeScreen(
                         HeroAtmosphericScrim(
                             ambientTint = tokens.accent.copy(alpha = 0.24f),
                             isWideBillboard = isWide,
+                        )
+
+                        // Soft top-edge gradient keeps floating filter pills & icons razor-legible over bright posters
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(104.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black.copy(alpha = 0.68f),
+                                        1f to Color.Transparent,
+                                    ),
+                                ),
                         )
 
                         // Floating Top Header Bar
@@ -377,11 +411,20 @@ fun HomeScreen(
                                         val activeDot = i == pagerState.currentPage
                                         Box(
                                             modifier = Modifier
-                                                .height(4.dp)
-                                                .width(if (activeDot) 20.dp else 6.dp)
                                                 .clip(CircleShape)
-                                                .background(if (activeDot) Color.White else Color.White.copy(alpha = 0.34f)),
-                                        )
+                                                .clickable {
+                                                    heroScope.launch { pagerState.animateScrollToPage(i) }
+                                                }
+                                                .padding(vertical = 6.dp, horizontal = 1.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(4.dp)
+                                                    .width(if (activeDot) 22.dp else 6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (activeDot) tokens.accent else Color.White.copy(alpha = 0.34f)),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -394,6 +437,26 @@ fun HomeScreen(
                                     .padding(horizontal = 20.dp, vertical = 18.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    NetflixBadge(
+                                        label = if (active.kind == MediaKind.SERIES) "SERIES" else "FILM",
+                                        backgroundColor = tokens.accent.copy(alpha = 0.9f),
+                                        borderColor = Color.Transparent,
+                                    )
+                                    if (active.year > 0) {
+                                        NetflixBadge(label = active.year.toString())
+                                    }
+                                    if (active.rating > 0f) {
+                                        NetflixBadge(
+                                            label = "★ ${"%.1f".format(active.rating)}",
+                                            contentColor = MythosColors.GoldRating,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
                                 MythosTitleLogo(
                                     title = active.title,
                                     logoUrl = active.logoUrl,
@@ -402,15 +465,10 @@ fun HomeScreen(
                                     maxLogoHeight = 76.dp,
                                     modifier = Modifier.fillMaxWidth(0.84f),
                                 )
-                                val metaLine = buildList {
-                                    if (active.year > 0) add(active.year.toString())
-                                    if (active.rating > 0f) add("★ ${"%.1f".format(active.rating)}")
-                                    addAll(active.genres.take(2))
-                                }.joinToString("  •  ")
-                                if (metaLine.isNotEmpty()) {
+                                if (active.genres.isNotEmpty()) {
                                     Spacer(Modifier.height(8.dp))
                                     Text(
-                                        text = metaLine,
+                                        text = active.genres.take(3).joinToString("  •  "),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MythosColors.TextPrimary.copy(alpha = 0.86f),
                                         maxLines = 1,
@@ -442,11 +500,20 @@ fun HomeScreen(
                                             val activeDot = i == pagerState.currentPage
                                             Box(
                                                 modifier = Modifier
-                                                    .height(4.dp)
-                                                    .width(if (activeDot) 18.dp else 5.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (activeDot) Color.White else Color.White.copy(alpha = 0.34f)),
-                                            )
+                                                    .clickable {
+                                                        heroScope.launch { pagerState.animateScrollToPage(i) }
+                                                    }
+                                                    .padding(vertical = 4.dp, horizontal = 1.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .height(4.dp)
+                                                        .width(if (activeDot) 20.dp else 5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (activeDot) tokens.accent else Color.White.copy(alpha = 0.34f)),
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -71,11 +73,23 @@ fun FloatingNavDock(
         GlassSurface(
             shape = RoundedCornerShape(36.dp),
             tint = Color(0xFF0E0E13),
-            modifier = Modifier.widthIn(max = 500.dp),
+            modifier = Modifier
+                .widthIn(max = 500.dp)
+                .border(
+                    0.75.dp,
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.24f),
+                            Color.White.copy(alpha = 0.06f),
+                        ),
+                    ),
+                    RoundedCornerShape(36.dp),
+                ),
         ) {
             Row(
                 modifier = Modifier
-                    .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 8.dp),
+                    .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -84,6 +98,10 @@ fun FloatingNavDock(
                     val iconTint by animateColorAsState(
                         targetValue = if (selected) MythosColors.TextPrimary else MythosColors.TextMuted,
                         label = "dockTint",
+                    )
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
+                        label = "dockBg",
                     )
                     val indicatorWidth by animateDpAsState(
                         targetValue = if (selected) 16.dp else 0.dp,
@@ -95,6 +113,7 @@ fun FloatingNavDock(
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(24.dp))
+                            .background(pillBg)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
@@ -176,9 +195,16 @@ fun MythosSideRail(
                     )
                     val interaction = remember { MutableInteractionSource() }
 
+                    val railBg by animateColorAsState(
+                        targetValue = if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
+                        label = "railBg",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(railBg)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,

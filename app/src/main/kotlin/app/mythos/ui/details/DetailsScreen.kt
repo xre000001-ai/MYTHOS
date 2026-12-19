@@ -93,6 +93,7 @@ import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosLayout
+import coil3.compose.AsyncImage
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.Episode
@@ -471,31 +472,56 @@ fun DetailsScreen(
                             items(item.cast.take(12)) { member ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.width(68.dp),
+                                    modifier = Modifier.width(74.dp),
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(52.dp)
+                                            .size(56.dp)
                                             .clip(CircleShape)
                                             .background(MythosColors.Mist)
-                                            .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape),
+                                            .border(
+                                                1.dp,
+                                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                                    listOf(Color.White.copy(alpha = 0.24f), tokens.accent.copy(alpha = 0.32f)),
+                                                ),
+                                                CircleShape,
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = member.name.split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString(""),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MythosColors.TextPrimary,
-                                        )
+                                        if (!member.avatarUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = member.avatarUrl,
+                                                contentDescription = member.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                            )
+                                        } else {
+                                            Text(
+                                                text = member.name.split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString(""),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MythosColors.TextPrimary,
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         member.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MythosColors.TextSecondary,
-                                        maxLines = 2,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = MythosColors.TextPrimary,
+                                        maxLines = 1,
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (member.role.isNotBlank()) {
+                                        Text(
+                                            member.role,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = MythosColors.TextMuted,
+                                            maxLines = 1,
+                                            textAlign = TextAlign.Center,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -676,18 +702,36 @@ fun DetailsScreen(
                                     Text(statusLine, style = MaterialTheme.typography.labelSmall, color = if (ui.isStreamsFromCache) tokens.accent else MythosColors.TextMuted)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh streams",
-                                    tint = if (ui.streamsLoading) MythosColors.TextMuted else tokens.accent,
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MythosColors.Mist)
+                                        .border(0.75.dp, if (ui.streamsLoading) MythosColors.HairlineSubtle else tokens.accent.copy(alpha = 0.55f), CircleShape)
                                         .clickable(enabled = !ui.streamsLoading) {
                                             viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true)
                                         },
-                                )
-                                Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = MythosColors.TextSecondary, modifier = Modifier.size(22.dp).clickable { showDeviceCapsDialog = true })
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh streams",
+                                        tint = if (ui.streamsLoading) MythosColors.TextMuted else tokens.accent,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MythosColors.Mist)
+                                        .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
+                                        .clickable { showDeviceCapsDialog = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = MythosColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                }
                             }
                         }
                         if (ui.addonStreamErrors.isNotEmpty()) {
@@ -723,6 +767,12 @@ fun DetailsScreen(
                         if (ui.allRawStreams.isNotEmpty()) {
                             item {
                                 ui.rankedStreams.firstOrNull()?.let { best ->
+                                    val bestSize = best.candidate.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
+                                    val bestDetail = listOfNotNull(
+                                        best.candidate.resolution.label,
+                                        best.candidate.codec.label.takeIf { best.candidate.codec != VideoCodec.UNKNOWN },
+                                        bestSize,
+                                    ).joinToString(" · ")
                                     Button(
                                         onClick = {
                                             showSourcesSheet = false
@@ -730,12 +780,13 @@ fun DetailsScreen(
                                             onOpenPlayer()
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Play Best Match (${best.candidate.resolution.label})", fontWeight = FontWeight.Bold)
+                                        Text("Play Best Match · $bestDetail", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Spacer(Modifier.height(10.dp))
                                 }
@@ -809,15 +860,16 @@ fun DetailsScreen(
                             }
                         }
 
-                        itemsIndexed(ui.rankedStreams, key = { i, it -> "${it.candidate.providerId}_${i}_${it.candidate.id}" }) { _, ranked ->
+                        itemsIndexed(ui.rankedStreams, key = { i, it -> "${it.candidate.providerId}_${i}_${it.candidate.id}" }) { idx, ranked ->
                             val s = ranked.candidate
+                            val isBest = idx == 0 && ui.rankedStreams.size > 1
                             val sizeLabel = s.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(MythosColors.Mist)
-                                    .border(0.75.dp, if (ranked.isPinned || s.isLastUsed) tokens.accent.copy(alpha = 0.55f) else MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
+                                    .background(if (isBest) Color(0xFF1A1A23) else MythosColors.Mist)
+                                    .border(if (isBest || ranked.isPinned || s.isLastUsed) 1.dp else 0.75.dp, if (isBest || ranked.isPinned || s.isLastUsed) tokens.accent.copy(alpha = 0.65f) else MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                                     .combinedClickable(
                                         onClick = {
                                             showSourcesSheet = false
@@ -829,7 +881,8 @@ fun DetailsScreen(
                                     .padding(14.dp),
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(end = 8.dp)) {
+                                        if (isBest) NetflixBadge(label = "BEST MATCH", backgroundColor = tokens.accent, borderColor = Color.Transparent)
                                         NetflixBadge(label = s.resolution.label, backgroundColor = tokens.accent.copy(alpha = 0.22f), borderColor = tokens.accent.copy(alpha = 0.45f))
                                         if (s.hdr != HdrFormat.SDR) NetflixBadge(label = s.hdr.label)
                                         if (s.codec != VideoCodec.UNKNOWN) NetflixBadge(label = s.codec.label)

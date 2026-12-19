@@ -321,6 +321,48 @@ fun HomeLoadingSkeleton(modifier: Modifier = Modifier) {
 }
 
 /**
+ * Shimmer skeleton rows for Discover / Search so loading never shows a bare spinner in void.
+ */
+@Composable
+fun DiscoverLoadingSkeleton(modifier: Modifier = Modifier) {
+    val layout = LocalMythosLayout.current
+    val brush = rememberMythosShimmerBrush()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        repeat(3) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(156.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    repeat(if (layout.isExpanded) 6 else if (layout.isMediumOrWider) 4 else 3) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(brush),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Subtle section card container for grouped Settings & management screens.
  */
 @Composable
@@ -557,11 +599,17 @@ fun MythosPosterCard(
             .netflixPress(onClick = onClick)
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF1A1A22), Color(0xFF0C0C10)),
+                Brush.linearGradient(
+                    listOf(Color(0xFF1D1D27), Color(0xFF0C0C11)),
                 ),
             )
-            .border(0.75.dp, MythosColors.HairlineSubtle, shape),
+            .border(
+                0.75.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f)),
+                ),
+                shape,
+            ),
     ) {
         if (showImage && imageRequest != null) {
             if (fitInLandscape) {
@@ -620,12 +668,13 @@ fun MythosPosterCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(64.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.88f),
+                            0.5f to Color.Black.copy(alpha = 0.56f),
+                            1f to Color.Black.copy(alpha = 0.92f),
                         ),
                     ),
             )

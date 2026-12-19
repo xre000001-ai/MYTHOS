@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.mythos.core.designsystem.components.DiscoverLoadingSkeleton
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.NetflixBadge
@@ -189,7 +190,21 @@ fun DiscoverScreen(
             .padding(horizontal = layout.edgePadding),
     ) {
         Spacer(Modifier.height(14.dp))
-        Text("Search & Discover", style = MaterialTheme.typography.displaySmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Search & Discover", style = MaterialTheme.typography.displaySmall)
+            if (visibleSections.isNotEmpty() && !loading) {
+                val totalTitles = visibleSections.sumOf { it.items.size }
+                NetflixBadge(
+                    label = "${visibleSections.size} ${if (visibleSections.size == 1) "addon" else "addons"} · $totalTitles",
+                    backgroundColor = MythosColors.Mist,
+                    borderColor = MythosColors.HairlineSubtle,
+                )
+            }
+        }
         Spacer(Modifier.height(12.dp))
         MythosInputField(
             value = query,
@@ -327,9 +342,7 @@ fun DiscoverScreen(
                 }
             }
             loading -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = tokens.accent)
-                }
+                DiscoverLoadingSkeleton(modifier = Modifier.fillMaxSize())
             }
             visibleSections.isEmpty() -> {
                 Box(Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding), contentAlignment = Alignment.Center) {
