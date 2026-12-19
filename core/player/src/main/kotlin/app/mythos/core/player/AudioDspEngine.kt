@@ -6,18 +6,25 @@ import android.os.Build
 import app.mythos.core.model.NightModeLevel
 
 /**
- * Hardware-friendly Audio DSP controller for ExoPlayer audio sessions:
- * - Volume Boost past 100% up to 200% using Android LoudnessEnhancer
+ * Reliable Audio DSP controller for ExoPlayer audio sessions:
+ * - Volume Boost past 100% up to 200% using Android LoudnessEnhancer (up to +10 dB)
  * - Night Mode dialogue lift (+6 / +10 / +15 dB) using DynamicsProcessing on API 28+
+ * - Retains desired state so effects automatically re-apply whenever audioSessionId changes
  */
 class AudioDspEngine {
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var currentSessionId: Int = -1
+    private var desiredBoostPercent: Int = 100
+    private var desiredNightMode: NightModeLevel = NightModeLevel.OFF
 
     fun attachToSession(audioSessionId: Int) {
-        if (audioSessionId <= 0 || audioSessionId == currentSessionId) return
-        release()
+        if (audioSessionId <= 0) return
+        if (audioSessionId == currentSessionId && loudnessEnhancer != null) {
+            reapplyAll()
+            return
+        }
+        releaseEffectsOnly()
         currentSessionId = audioSessionId
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = false }
@@ -35,19 +42,20 @@ class AudioDspEngine {
                 dynamicsProcessing = DynamicsProcessing(0, audioSessionId, cfg).apply { enabled = false }
             }
         }
+        reapplyAll()
     }
 
-    /**
-     * @param boostPercent 100 = unity gain, 200 = +10 dB software loudness boost
-     */
     fun applyVolumeBoost(boostPercent: Int) {
-        val clamped = boostPercent.coerceIn(100, 200)
+        desiredBoostPercent = boostPercent.coerceIn(100, 200)
         val enhancer = loudnessEnhancer ?: return
-        if (clamped <= 100) {
-            enhancer.enabled = false
+        if (desiredBoostPercent <= 100) {
+            runCatching {
+                enhancer.setTargetGain(0)
+                enhancer.enabled = false
+            }
             return
         }
-        val gainMillibels = ((clamped - 100) * 10).coerceAtMost(1000)
+        val gainMillibels = ((desiredBoostPercent - 100) * 10).coerceAtMost(1000)
         runCatching {
             enhancer.setTargetGain(gainMillibels)
             enhancer.enabled = true
@@ -55,17 +63,17 @@ class AudioDspEngine {
     }
 
     fun applyNightMode(level: NightModeLevel) {
+        desiredNightMode = level
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val dp = dynamicsProcessing ?: return
         if (level == NightModeLevel.OFF) {
-            dp.enabled = false
+            runCatching { dp.enabled = false }
             return
         }
         runCatching {
             val liftDb = level.boostDb.toFloat()
             val limiter = DynamicsProcessing.Limiter(true, true, 0, 5f, 60f, 4f, -1.5f, 0f)
             dp.setLimiterAllChannelsTo(limiter)
-            // Emphasize vocal clarity band (250 Hz – 4 kHz) while gently taming sub/peaks
             dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(true, 180f, -2f))
             dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(true, 1600f, liftDb * 0.55f))
             dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(true, 6000f, liftDb * 0.25f))
@@ -74,13 +82,22 @@ class AudioDspEngine {
         }
     }
 
-    fun release() {
+    private fun reapplyAll() {
+        applyVolumeBoost(desiredBoostPercent)
+        applyNightMode(desiredNightMode)
+    }
+
+    private fun releaseEffectsOnly() {
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching { dynamicsProcessing?.release() }
         }
         dynamicsProcessing = null
+    }
+
+    fun release() {
+        releaseEffectsOnly()
         currentSessionId = -1
     }
 }

@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -29,6 +31,8 @@ import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.data.ActivePlaybackSession
+import app.mythos.data.PlaybackSessionStore
 import app.mythos.ui.addons.AddonsScreen
 import app.mythos.ui.details.DetailsScreen
 import app.mythos.ui.discover.DiscoverScreen
@@ -38,8 +42,21 @@ import app.mythos.ui.livetv.LiveTvScreen
 import app.mythos.ui.player.PlayerScreen
 import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
+@HiltViewModel
+class NavSessionViewModel @Inject constructor(
+    private val sessionStore: PlaybackSessionStore,
+) : ViewModel() {
+    fun setDirectSession(title: String, url: String) {
+        sessionStore.current = ActivePlaybackSession(
+            title = title,
+            streamUrl = url,
+            mediaType = "live",
+        )
+    }
+}
 
 object MythosRoutes {
     const val HOME = "home"
@@ -50,7 +67,7 @@ object MythosRoutes {
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
     const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}"
-    const val PLAYER = "player/{title}/{url}?headers={headers}"
+    const val PLAYER = "player"
 }
 
 @Composable
@@ -58,6 +75,7 @@ fun MythosNavHost(
     prefs: MythosAppPreferences,
     onEnterPip: () -> Unit,
     onPlayerActiveChanged: (Boolean) -> Unit,
+    navSessionViewModel: NavSessionViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
@@ -72,7 +90,7 @@ fun MythosNavHost(
     )
 
     LaunchedEffect(route) {
-        onPlayerActiveChanged(route.startsWith("player/"))
+        onPlayerActiveChanged(route == MythosRoutes.PLAYER)
     }
 
     val destinations = remember {
@@ -87,13 +105,6 @@ fun MythosNavHost(
 
     fun openDetails(type: String, id: String, autoSources: Boolean = false) {
         navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources")
-    }
-
-    fun openPlayer(title: String, url: String, headers: Map<String, String> = emptyMap()) {
-        val headersJson = Json.encodeToString(headers)
-        navController.navigate(
-            "player/${Uri.encode(title)}/${Uri.encode(url)}?headers=${Uri.encode(headersJson)}",
-        )
     }
 
     Box(
@@ -133,7 +144,10 @@ fun MythosNavHost(
             }
             composable(MythosRoutes.LIVE_TV) {
                 LiveTvScreen(
-                    onPlayChannel = { name, url -> openPlayer(name, url) },
+                    onPlayChannel = { name, url ->
+                        navSessionViewModel.setDirectSession(name, url)
+                        navController.navigate(MythosRoutes.PLAYER)
+                    },
                 )
             }
             composable(MythosRoutes.LIBRARY) {
@@ -164,25 +178,11 @@ fun MythosNavHost(
                     mediaType = type,
                     autoOpenSources = autoSources,
                     onBack = { navController.popBackStack() },
-                    onPlayStream = { title, url, headers -> openPlayer(title, url, headers) },
+                    onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) },
                 )
             }
-            composable(
-                route = MythosRoutes.PLAYER,
-                arguments = listOf(
-                    navArgument("title") { type = NavType.StringType },
-                    navArgument("url") { type = NavType.StringType },
-                    navArgument("headers") { type = NavType.StringType; defaultValue = "{}" },
-                ),
-            ) { entry ->
-                val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
-                val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
-                val rawHeaders = Uri.decode(entry.arguments?.getString("headers") ?: "{}")
-                val headers = runCatching { Json.decodeFromString<Map<String, String>>(rawHeaders) }.getOrDefault(emptyMap())
+            composable(route = MythosRoutes.PLAYER) {
                 PlayerScreen(
-                    title = title,
-                    streamUrl = url,
-                    headers = headers,
                     prefs = prefs,
                     onBack = { navController.popBackStack() },
                     onEnterPip = onEnterPip,

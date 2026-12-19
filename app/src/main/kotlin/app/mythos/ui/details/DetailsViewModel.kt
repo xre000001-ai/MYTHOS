@@ -7,13 +7,17 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.RankedStream
+import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.StreamFilter
 import app.mythos.core.model.StreamSortMode
+import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonSubtitleDto
+import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.InstalledAddonRepository
+import app.mythos.data.PlaybackSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +44,33 @@ class DetailsViewModel @Inject constructor(
     private val ranker: SmartStreamRanker,
     private val capabilityProbe: DeviceCapabilityProbe,
     private val libraryDao: LibraryDao,
+    private val sessionStore: PlaybackSessionStore,
 ) : ViewModel() {
+
+    fun preparePlaybackSession(
+        title: String,
+        stream: StreamCandidate,
+        mediaId: String,
+        mediaType: String,
+        episodeKey: String,
+    ) {
+        val extSubs = _state.value.subtitles.map { sub ->
+            ExternalSubtitleInput(
+                url = sub.url,
+                language = sub.lang,
+                label = sub.subtitleFileName ?: sub.lang.uppercase(),
+            )
+        }
+        sessionStore.current = ActivePlaybackSession(
+            title = title,
+            streamUrl = stream.url,
+            headers = stream.headers,
+            subtitles = extSubs,
+            mediaId = mediaId,
+            mediaType = mediaType,
+            episodeKey = episodeKey,
+        )
+    }
 
     private val _state = MutableStateFlow(DetailsUiState())
     val state: StateFlow<DetailsUiState> = _state.asStateFlow()

@@ -76,7 +76,7 @@ fun DetailsScreen(
     mediaType: String,
     autoOpenSources: Boolean,
     onBack: () -> Unit,
-    onPlayStream: (title: String, url: String, headers: Map<String, String>) -> Unit,
+    onOpenPlayer: () -> Unit,
     viewModel: DetailsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -390,7 +390,14 @@ fun DetailsScreen(
                                     .background(MythosColors.Mist)
                                     .clickable {
                                         showSourcesSheet = false
-                                        onPlayStream(activeStreamLabel.ifBlank { item.title }, s.url, s.headers)
+                                        viewModel.preparePlaybackSession(
+                                            title = activeStreamLabel.ifBlank { item.title },
+                                            stream = s,
+                                            mediaId = item.id,
+                                            mediaType = mediaType,
+                                            episodeKey = activeStreamLabel.ifBlank { "main" },
+                                        )
+                                        onOpenPlayer()
                                     }
                                     .padding(14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
