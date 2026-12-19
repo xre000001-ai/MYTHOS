@@ -1,0 +1,100 @@
+package app.mythos
+
+import android.app.PictureInPictureParams
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import app.mythos.core.designsystem.theme.MythosTheme
+import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.preferences.MythosPreferencesRepository
+import app.mythos.ui.navigation.MythosNavHost
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableSharedFlow
+import javax.inject.Inject
+
+sealed interface PlayerKeyCommand {
+    data object TogglePlayPause : PlayerKeyCommand
+    data class SeekDelta(val deltaMs: Long) : PlayerKeyCommand
+    data class VolumeStep(val deltaPercent: Int) : PlayerKeyCommand
+    data object ExitPlayer : PlayerKeyCommand
+}
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    @Inject lateinit var preferencesRepository: MythosPreferencesRepository
+    val keyCommands = MutableSharedFlow<PlayerKeyCommand>(extraBufferCapacity = 8)
+    var isPlayerActive: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+
+        setContent {
+            val prefs by preferencesRepository.preferences.collectAsState(initial = MythosAppPreferences())
+            MythosTheme(
+                accentTheme = prefs.accentTheme,
+                glassIntensity = prefs.glassIntensity,
+                dynamicBackgroundEnabled = prefs.dynamicBackground,
+                catalogAccentUnderline = prefs.catalogAccentUnderline,
+            ) {
+                MythosNavHost(
+                    prefs = prefs,
+                    onEnterPip = ::enterMythosPip,
+                    onPlayerActiveChanged = { isPlayerActive = it },
+                )
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isPlayerActive) enterMythosPip()
+    }
+
+    fun enterMythosPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setAutoEnterEnabled(isPlayerActive)
+                    }
+                }
+                .build()
+            enterPictureInPictureMode(params)
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isPlayerActive) {
+            val command = when (keyCode) {
+                KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> PlayerKeyCommand.TogglePlayPause
+                KeyEvent.KEYCODE_DPAD_RIGHT -> PlayerKeyCommand.SeekDelta(10_000L)
+                KeyEvent.KEYCODE_DPAD_LEFT -> PlayerKeyCommand.SeekDelta(-10_000L)
+                KeyEvent.KEYCODE_DPAD_UP -> PlayerKeyCommand.VolumeStep(10)
+                KeyEvent.KEYCODE_DPAD_DOWN -> PlayerKeyCommand.VolumeStep(-10)
+                KeyEvent.KEYCODE_ESCAPE -> PlayerKeyCommand.ExitPlayer
+                else -> null
+            }
+            if (command != null) {
+                keyCommands.tryEmit(command)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}

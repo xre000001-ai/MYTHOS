@@ -1,0 +1,104 @@
+package app.mythos.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MediaKind {
+    MOVIE,
+    SERIES,
+    ANIME,
+    DOCUMENTARY,
+    LOCAL_FILE,
+}
+
+@Serializable
+data class MediaItem(
+    val id: String,
+    val title: String,
+    val originalTitle: String? = null,
+    val tagline: String = "",
+    val overview: String = "",
+    val kind: MediaKind = MediaKind.MOVIE,
+    val year: Int = 2026,
+    val runtimeMinutes: Int? = null,
+    val rating: Float = 0f,
+    val ageRating: String = "PG-13",
+    val genres: List<String> = emptyList(),
+    val language: String = "en",
+    val backdropUrl: String? = null,
+    val posterUrl: String? = null,
+    val logoUrl: String? = null,
+    val trailerUrl: String? = null,
+    val dominantHex: String = "#E50914",
+    val secondaryHex: String = "#14161D",
+    val cast: List<CastMember> = emptyList(),
+    val seasons: List<Season> = emptyList(),
+    val budgetUsd: Long? = null,
+    val revenueUsd: Long? = null,
+    val sourceId: String = "local",
+    val hdrTags: List<String> = emptyList(),
+    val audioTags: List<String> = emptyList(),
+    val resumeProgress: Float = 0f,
+    val nextUpLabel: String? = null,
+    val isInLibrary: Boolean = false,
+    val userRating: Int? = null,
+)
+
+@Serializable
+data class CastMember(
+    val name: String,
+    val role: String,
+    val avatarUrl: String? = null,
+)
+
+@Serializable
+data class Season(
+    val number: Int,
+    val title: String,
+    val episodes: List<Episode>,
+)
+
+@Serializable
+data class Episode(
+    val id: String,
+    val seriesId: String,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String,
+    val overview: String,
+    val runtimeMinutes: Int,
+    val airDate: String,
+    val rating: Float = 0f,
+    val stillUrl: String? = null,
+    val watchedProgress: Float = 0f,
+    val introStartSec: Int? = null,
+    val introEndSec: Int? = null,
+    val recapEndSec: Int? = null,
+    val outroStartSec: Int? = null,
+)
+
+@Serializable
+enum class EpisodeSortOrder {
+    EPISODE_ASC,
+    EPISODE_DESC,
+    HIGHEST_RATED,
+    NEWEST_AIRED,
+    UNWATCHED_FIRST,
+}
+
+@Serializable
+data class CatalogRail(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val style: RailStyle = RailStyle.POSTER,
+    val items: List<MediaItem>,
+)
+
+@Serializable
+enum class RailStyle {
+    CONTINUE_WATCHING,
+    POSTER,
+    WIDE_SHOWCASE,
+    TOP_RANKED,
+}

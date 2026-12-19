@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new capability or enhancement for MYTHOS
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What workflow or experience would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the UX, behavior, and any relevant open standards.
+    validations:
+      required: true
+  - type: checkboxes
+    id: neutral
+    attributes:
+      label: Compliance check
+      options:
+        - label: This feature remains neutral and does not bundle copyrighted media or DRM circumvention.
+          required: true

@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --mythos-accent: #e50914;
+  --mythos-accent-deep: #8b0000;
+  --mythos-glass-bg: rgba(14, 16, 22, 0.56);
+  --mythos-glass-blur: 22px;
+}
+
+html,
+body {
+  background-color: #060608;
+  color: #f5f7fa;
+  overflow-x: hidden;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Match range sliders seamlessly to MYTHOS active accent theme */
+input[type='range'] {
+  accent-color: var(--mythos-accent);
+  cursor: pointer;
+}
+
+/* Invisible sleek horizontal scrollbars for Netflix-style borderless rails */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Borderless translucent glass pill surface */
+.mythos-glass {
+  background: var(--mythos-glass-bg);
+  backdrop-filter: blur(var(--mythos-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--mythos-glass-blur)) saturate(140%);
+}
+
+/* Subtle Ken Burns ambient trailer motion */
+@keyframes kenBurnsSlow {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.06) translate3d(-1.2%, -0.6%, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.animate-ken-burns {
+  animation: kenBurnsSlow 22s ease-in-out infinite;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
