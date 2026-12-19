@@ -72,12 +72,12 @@ class AudioDspEngine {
         }
         runCatching {
             val liftDb = level.boostDb.toFloat()
-            val limiter = DynamicsProcessing.Limiter(true, true, 0, 5f, 60f, 4f, -1.5f, 0f)
+            val limiter = DynamicsProcessing.Limiter(true, true, 0, 5f, 60f, 5f, -1.5f, 0f)
             dp.setLimiterAllChannelsTo(limiter)
             dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(true, 180f, -2f))
-            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(true, 1600f, liftDb * 0.55f))
-            dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(true, 6000f, liftDb * 0.25f))
-            dp.setInputGainAllChannelsTo(liftDb * 0.4f)
+            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(true, 1600f, liftDb * 0.50f))
+            dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(true, 6000f, liftDb * 0.22f))
+            dp.setInputGainAllChannelsTo(liftDb * 0.30f)
             dp.enabled = true
         }
     }

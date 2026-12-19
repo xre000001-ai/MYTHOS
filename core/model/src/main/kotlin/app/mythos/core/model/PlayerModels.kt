@@ -173,4 +173,9 @@ data class PlaybackInfoSnapshot(
     val backBufferSec: Float = 0f,
     val skipSilence: Boolean = false,
     val containerMime: String = "auto",
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+    val audioChannels: Int = 0,
+    val audioLanguage: String = "",
+    val dynamicRange: String = "",
 )

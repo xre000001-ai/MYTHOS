@@ -464,6 +464,8 @@ class DetailsViewModel @Inject constructor(
             mediaType = mediaType,
             episodeKey = episodeKey,
             startPositionMs = resumeMs,
+            providerName = stream.providerName,
+            streamLabel = stream.title,
         )
     }
 

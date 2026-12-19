@@ -13,6 +13,8 @@ data class ActivePlaybackSession(
     val mediaType: String = "movie",
     val episodeKey: String = "main",
     val startPositionMs: Long = 0L,
+    val providerName: String = "",
+    val streamLabel: String = "",
 )
 
 /**

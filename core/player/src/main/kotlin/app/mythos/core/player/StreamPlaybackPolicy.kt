@@ -319,4 +319,104 @@ object StreamPlaybackPolicy {
             String.format(Locale.US, "%02d:%02d", m, s)
         }
     }
+
+    /**
+     * Nuvio-style single runtime readout (`04:12 / 1:42:10` or remaining `-1:37:58 / 1:42:10`).
+     */
+    fun formatPlayerRuntime(
+        positionMs: Long,
+        durationMs: Long,
+        showRemaining: Boolean,
+        isLive: Boolean,
+    ): String {
+        if (isLive || durationMs <= 0L) return "● LIVE"
+        val pos = positionMs.coerceIn(0L, durationMs)
+        val primary = if (showRemaining) {
+            "-${formatCompactClock((durationMs - pos).coerceAtLeast(0L))}"
+        } else {
+            formatCompactClock(pos)
+        }
+        return "$primary / ${formatCompactClock(durationMs)}"
+    }
+
+    /**
+     * Detects Dolby Vision / HDR10 / HLG label from codec string & color transfer metadata.
+     */
+    fun classifyDynamicRange(
+        codecs: String?,
+        isPqTransfer: Boolean,
+        isHlgTransfer: Boolean,
+    ): String {
+        val c = codecs.orEmpty().lowercase(Locale.ROOT)
+        return when {
+            c.contains("dvhe") || c.contains("dvh1") || c.contains("dav1") || c.contains("dovi") -> "Dolby Vision"
+            isPqTransfer -> "HDR10"
+            isHlgTransfer -> "HLG"
+            else -> ""
+        }
+    }
+
+    /**
+     * Builds concise NuvioMobile-Enhanced paused-only metadata chips
+     * (e.g. `4K`, `Dolby Vision · Atmos`, `EN 5.1`, `HW`, `via Vidy`).
+     */
+    fun buildQualityChips(
+        widthPx: Int,
+        heightPx: Int,
+        videoCodec: String,
+        dynamicRange: String,
+        audioCodec: String,
+        audioChannels: Int,
+        audioLanguage: String,
+        decoderBadge: String,
+        providerName: String,
+    ): List<String> {
+        val chips = mutableListOf<String>()
+        when {
+            widthPx >= 3800 || heightPx >= 2100 -> chips += "4K"
+            widthPx >= 2500 || heightPx >= 1400 -> chips += "1440p"
+            widthPx >= 1900 || heightPx >= 1000 -> chips += "1080p"
+            widthPx >= 1260 || heightPx >= 700 -> chips += "720p"
+            widthPx > 0 || heightPx > 0 -> chips += "SD"
+        }
+        val audioUpper = audioCodec.uppercase(Locale.ROOT)
+        val hasAtmos = audioUpper.endsWith("JOC") || audioUpper.contains("ATMOS")
+        val hdrAtmos = listOfNotNull(
+            dynamicRange.takeIf { it.isNotBlank() },
+            "Atmos".takeIf { hasAtmos },
+        ).joinToString(" · ")
+        if (hdrAtmos.isNotBlank()) chips += hdrAtmos
+
+        val shortVCodec = videoCodec.substringAfter('/').uppercase(Locale.ROOT).takeIf {
+            it.isNotBlank() && it != "—"
+        }
+        if (chips.size < 3 && shortVCodec != null && hdrAtmos.isBlank()) {
+            chips += when (shortVCodec) {
+                "AVC", "H264" -> "H.264"
+                "HEVC", "H265" -> "HEVC"
+                "AV01" -> "AV1"
+                else -> shortVCodec
+            }
+        }
+
+        val layout = when (audioChannels) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> ""
+        }
+        val langOrCodec = audioLanguage.uppercase(Locale.ROOT).ifBlank {
+            audioCodec.substringAfter('/').uppercase(Locale.ROOT).takeIf { it.isNotBlank() && it != "—" }.orEmpty()
+        }
+        val audioChip = listOf(langOrCodec, layout).filter { it.isNotBlank() }.joinToString(" ")
+        if (audioChip.isNotBlank()) chips += audioChip
+
+        if (decoderBadge.isNotBlank() && decoderBadge != "—") chips += decoderBadge
+
+        val cleanProvider = providerName.trim().replace('\n', ' ')
+        if (cleanProvider.isNotBlank()) chips += "via $cleanProvider"
+
+        return chips
+    }
 }

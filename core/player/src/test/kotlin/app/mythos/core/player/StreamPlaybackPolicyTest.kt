@@ -182,4 +182,34 @@ class StreamPlaybackPolicyTest {
             ),
         ).isEqualTo("application/x-mpegURL")
     }
+
+    @Test
+    fun qualityChipsAndRuntime_matchNuvioEnhancedFormat() {
+        assertThat(StreamPlaybackPolicy.formatPlayerRuntime(65_000L, 600_000L, showRemaining = false, isLive = false))
+            .isEqualTo("01:05 / 10:00")
+        assertThat(StreamPlaybackPolicy.formatPlayerRuntime(65_000L, 600_000L, showRemaining = true, isLive = false))
+            .isEqualTo("-08:55 / 10:00")
+        assertThat(StreamPlaybackPolicy.formatPlayerRuntime(0L, 0L, showRemaining = false, isLive = true))
+            .isEqualTo("● LIVE")
+
+        assertThat(StreamPlaybackPolicy.classifyDynamicRange("dvhe.05.06", isPqTransfer = false, isHlgTransfer = false))
+            .isEqualTo("Dolby Vision")
+        assertThat(StreamPlaybackPolicy.classifyDynamicRange("hvc1", isPqTransfer = true, isHlgTransfer = false))
+            .isEqualTo("HDR10")
+        assertThat(StreamPlaybackPolicy.classifyDynamicRange("hvc1", isPqTransfer = false, isHlgTransfer = true))
+            .isEqualTo("HLG")
+
+        val chips = StreamPlaybackPolicy.buildQualityChips(
+            widthPx = 3840,
+            heightPx = 2160,
+            videoCodec = "video/hevc",
+            dynamicRange = "Dolby Vision",
+            audioCodec = "audio/eac3-joc",
+            audioChannels = 6,
+            audioLanguage = "en",
+            decoderBadge = "HW",
+            providerName = "Vidy",
+        )
+        assertThat(chips).containsExactly("4K", "Dolby Vision · Atmos", "EN 5.1", "HW", "via Vidy").inOrder()
+    }
 }

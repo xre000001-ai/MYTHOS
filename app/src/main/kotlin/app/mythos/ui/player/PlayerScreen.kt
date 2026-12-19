@@ -13,9 +13,15 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -23,6 +29,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,12 +38,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -49,7 +59,9 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -62,7 +74,6 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
@@ -97,8 +108,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -107,11 +123,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -135,6 +153,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class PlayerSheet { NONE, QUALITY, TRACKS, SPEED_DSP }
+private enum class SideSwipeKind { BRIGHTNESS, VOLUME }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
@@ -197,6 +216,10 @@ fun PlayerScreen(
     var resizeModeIdx by remember { mutableIntStateOf(prefs.defaultResizeMode) }
     var isLandscapeLocked by remember { mutableStateOf(true) }
     var gestureHud by remember { mutableStateOf<String?>(null) }
+    var sideSwipeKind by remember { mutableStateOf<SideSwipeKind?>(null) }
+    var lastSideSwipeKind by remember { mutableStateOf(SideSwipeKind.VOLUME) }
+    var showRemainingTime by remember { mutableStateOf(false) }
+    var bottomActionsExpanded by remember { mutableStateOf(false) }
     var showInfoHud by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf(PlayerSheet.NONE) }
     var subFontSp by remember { mutableFloatStateOf(prefs.subtitles.fontSizeSp) }
@@ -246,6 +269,18 @@ fun PlayerScreen(
         }
     }
 
+    // 0. Instant Player.Listener sync (eliminates 500ms lag on Bluetooth / notification / tap play-pause)
+    DisposableEffect(exoPlayer) {
+        isPlaying = exoPlayer.isPlaying
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+
     // 1. Lifecycle Effect — runs ONCE per PlayerScreen mount (rotating never pauses video!)
     DisposableEffect(activity) {
         val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -288,13 +323,18 @@ fun PlayerScreen(
         }
     }
 
-    fun applyVolume(newPercent: Float) {
+    fun applyVolume(newPercent: Float, showSideBar: Boolean = false) {
         val clamped = newPercent.coerceIn(0f, 200f)
         volumePercent = clamped
         val sysFrac = (clamped / 100f).coerceIn(0f, 1f)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (sysFrac * maxSystemVol).roundToInt(), 0)
         viewModel.setVolumeBoost(if (clamped > 100f) clamped.roundToInt() else 100)
-        gestureHud = "Volume ${clamped.roundToInt()}%" + if (clamped > 100f) " BOOST" else ""
+        if (showSideBar) {
+            lastSideSwipeKind = SideSwipeKind.VOLUME
+            sideSwipeKind = SideSwipeKind.VOLUME
+        } else {
+            gestureHud = "Volume ${clamped.roundToInt()}%" + if (clamped > 100f) " BOOST" else ""
+        }
     }
 
     // 3. Hardware keyboard / TV remote shortcuts wired to MainActivity.keyCommands
@@ -593,8 +633,14 @@ fun PlayerScreen(
                                 volumePercent = (curSys.toFloat() / maxSystemVol * 100f).coerceIn(0f, 100f)
                             }
                         },
-                        onDragEnd = { gestureHud = null },
-                        onDragCancel = { gestureHud = null },
+                        onDragEnd = {
+                            gestureHud = null
+                            sideSwipeKind = null
+                        },
+                        onDragCancel = {
+                            gestureHud = null
+                            sideSwipeKind = null
+                        },
                     ) { change, dragAmount ->
                         if (holdBoostActive) return@detectVerticalDragGestures
                         if (change.position.x < size.width / 2f) {
@@ -602,9 +648,10 @@ fun PlayerScreen(
                             activity?.window?.attributes = activity?.window?.attributes?.apply {
                                 screenBrightness = brightnessPercent / 100f
                             }
-                            gestureHud = "Brightness ${brightnessPercent.roundToInt()}%"
+                            lastSideSwipeKind = SideSwipeKind.BRIGHTNESS
+                            sideSwipeKind = SideSwipeKind.BRIGHTNESS
                         } else {
-                            applyVolume(volumePercent - dragAmount * 0.35f)
+                            applyVolume(volumePercent - dragAmount * 0.35f, showSideBar = true)
                         }
                     }
                 }
@@ -814,70 +861,141 @@ fun PlayerScreen(
             }
         }
 
-        // === NUVIO-STYLE MINIMAL PLAYER OVERLAY (PURE BARE ICONS — ZERO GLASS CIRCLES/PILLS) ===
-        AnimatedVisibility(visible = controlsVisible && !isLocked && !isInPipMode, enter = fadeIn(), exit = fadeOut()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.80f),
-                            0.26f to Color.Transparent,
-                            0.70f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.90f),
+        // Side-aligned brightness (LEFT) / volume (RIGHT) capsule indicators — exact NuvioMobile-Enhanced style
+        AnimatedVisibility(
+            visible = sideSwipeKind != null && !isInPipMode,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val isBright = lastSideSwipeKind == SideSwipeKind.BRIGHTNESS
+            val rawPct = if (isBright) brightnessPercent else volumePercent
+            val barLevel = if (isBright) (rawPct / 100f).coerceIn(0f, 1f) else (rawPct / 200f).coerceIn(0f, 1f)
+            val animLevel by animateFloatAsState(barLevel, tween(80), label = "sideSwipeBar")
+            val reading = if (!isBright && rawPct > 100f) "${rawPct.roundToInt()}%" else "${rawPct.roundToInt()}"
+            Box(Modifier.fillMaxSize().then(safeMarginMod)) {
+                Column(
+                    modifier = Modifier
+                        .align(if (isBright) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 24.dp)
+                        .width(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = reading,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 8f),
                         ),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.wrapContentWidth(unbounded = true),
                     )
-                    .then(safeMarginMod),
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(6.dp)
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.24f)),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(animLevel)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (!isBright && rawPct > 100f) tokens.accent else Color.White),
+                        )
+                    }
+                }
+            }
+        }
+
+        // === NUVIO MOBILE-ENHANCED (issue #258 / feature/player-ui-redesign) PLAYER OVERLAY ===
+        AnimatedVisibility(visible = controlsVisible && !isLocked && !isInPipMode, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            val decoderBadge = StreamPlaybackPolicy.classifyEngineBadge(
+                info.videoDecoderName,
+                info.audioDecoderName,
+                decoderMode.shortLabel,
+            )
+            val qualityChips = remember(
+                info.widthPx,
+                info.heightPx,
+                info.videoCodec,
+                info.dynamicRange,
+                info.audioCodec,
+                info.audioChannels,
+                info.audioLanguage,
+                decoderBadge,
+                session?.providerName,
             ) {
-                // TOP BAR — clean bare Back + Title (+ paused-only stream info) + bare right action icons
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                StreamPlaybackPolicy.buildQualityChips(
+                    widthPx = info.widthPx,
+                    heightPx = info.heightPx,
+                    videoCodec = info.videoCodec,
+                    dynamicRange = info.dynamicRange,
+                    audioCodec = info.audioCodec,
+                    audioChannels = info.audioChannels,
+                    audioLanguage = info.audioLanguage,
+                    decoderBadge = decoderBadge,
+                    providerName = session?.providerName.orEmpty(),
+                )
+            }
+            val bottomScroll = rememberScrollState()
+            LaunchedEffect(bottomActionsExpanded, bottomScroll.maxValue) {
+                if (bottomActionsExpanded) bottomScroll.animateScrollTo(bottomScroll.maxValue)
+                else bottomScroll.scrollTo(0)
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top scrim (160dp subtle fade, zero clutter)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.72f),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                )
+                // Bottom scrim (260dp smooth fade protecting title + quality chips + timeline + action row)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.84f),
+                            ),
+                        ),
+                )
+
+                Box(modifier = Modifier.fillMaxSize().then(safeMarginMod)) {
+                    // TOP TOOLBAR — NuvioMobile-Enhanced: right-aligned bare icons, NO title fighting at the top!
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(25.dp).clickable(onClick = onBack))
-                            Column {
-                                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (!isPlaying || prefs.player.privateViewing) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = listOf(
-                                                qualities.firstOrNull { it.isSelected }?.label?.substringBefore(" ") ?: "Auto",
-                                                decoderMode.shortLabel,
-                                                "${selectedSpeed}×",
-                                                resizeLabel,
-                                            ).joinToString(" · "),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (prefs.player.privateViewing) {
-                                            Icon(Icons.Rounded.VisibilityOff, contentDescription = "Private", tint = tokens.accent, modifier = Modifier.size(12.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TopIcon(Icons.Rounded.LockOpen, "Lock") { isLocked = true }
-                            TopIcon(Icons.Rounded.ScreenRotation, "Rotate") { isLandscapeLocked = !isLandscapeLocked }
-                            TopIcon(Icons.Rounded.Info, "Info", if (showInfoHud) tokens.accent else Color.White) { showInfoHud = !showInfoHud }
-                            TopIcon(Icons.Rounded.OpenInNew, "External") { openExternalPlayer() }
-                            TopIcon(Icons.Rounded.PictureInPictureAlt, "PiP") { onEnterPip() }
-                        }
-                    }
-
-                    if (sleepRemainingMs > 0L || sleepAtEndOfVideo || abStartMs != null) {
-                        Spacer(Modifier.height(6.dp))
+                        // Left slot reserved for active sleep/A-B/private indicator only
                         Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 39.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
                         ) {
+                            if (prefs.player.privateViewing) {
+                                Icon(Icons.Rounded.VisibilityOff, contentDescription = "Private", tint = tokens.accent, modifier = Modifier.size(16.dp))
+                            }
                             if (sleepRemainingMs > 0L) {
                                 Text(
                                     text = "Sleep ${StreamPlaybackPolicy.formatRemainingTimer(sleepRemainingMs)}",
@@ -899,238 +1017,324 @@ fun PlayerScreen(
                                 )
                             }
                         }
-                    }
-                }
 
-                // NUVIO-STYLE LEFT VERTICAL BARE SPEED RAIL (+ / 1.0× / −) — no glass container
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TopIcon(Icons.Rounded.PictureInPictureAlt, "PiP") { onEnterPip() }
+                            TopIcon(Icons.Rounded.ScreenRotation, "Rotate") { isLandscapeLocked = !isLandscapeLocked }
+                            TopIcon(Icons.Rounded.Info, "Info", if (showInfoHud) tokens.accent else Color.White) { showInfoHud = !showInfoHud }
+                            TopIcon(Icons.Rounded.OpenInNew, "External") { openExternalPlayer() }
+                            TopIcon(Icons.Rounded.LockOpen, "Lock") { isLocked = true }
+                            Spacer(Modifier.width(4.dp))
+                            TopIcon(Icons.Rounded.Close, "Close", onClick = onBack)
+                        }
+                    }
+
+                    // MIDDLE-LEFT VERTICAL SPEED RAIL (+ / 1.0× / −) — flat matte dark backing (zero glass!)
                     val stepSpeeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
-                    Text(
-                        "+",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier
-                            .clickable {
-                                val next = stepSpeeds.firstOrNull { it > selectedSpeed + 0.01f } ?: stepSpeeds.last()
-                                viewModel.setSpeed(next)
-                                gestureHud = "${next}×"
-                                interactionTick++
-                            }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                    Text(
-                        "${selectedSpeed}×",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (selectedSpeed != 1.0f) tokens.accent else Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.clickable { activeSheet = PlayerSheet.SPEED_DSP },
-                    )
-                    Text(
-                        "−",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier
-                            .clickable {
-                                val prev = stepSpeeds.lastOrNull { it < selectedSpeed - 0.01f } ?: stepSpeeds.first()
-                                viewModel.setSpeed(prev)
-                                gestureHud = "${prev}×"
-                                interactionTick++
-                            }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-
-                // CENTER — Nuvio-clean single bare Play/Pause glyph (double-tap zones handle -10s / play-pause / +10s!)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(80.dp)
-                        .clickable(
-                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                            indication = null,
+                    if (sideSwipeKind != SideSwipeKind.BRIGHTNESS) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 20.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            val p = latestPlayer
-                            if (p.isPlaying) {
-                                p.pause()
-                                isPlaying = false
-                            } else {
-                                p.play()
-                                isPlaying = true
-                            }
-                            interactionTick++
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = Color.White,
-                        modifier = Modifier.size(60.dp),
-                    )
-                }
-
-                // SKIP INTRO (clean flat matte button — zero glass rim)
-                if (prefs.player.showSkipButtons && isSeekable) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 22.dp, bottom = 108.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .clickable {
-                                val p = latestPlayer
-                                val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + prefs.player.skipIntroOffsetSec * 1_000L, latestDurationMs, latestIsLive)
-                                p.seekTo(target)
-                                interactionTick++
-                            },
-                    ) {
-                        Text("Skip +${prefs.player.skipIntroOffsetSec}s", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
-                    }
-                }
-
-                // BOTTOM SCRUBBER + BUFFER BAR + ENDS-AT + SCROLLABLE ACTION PILLS
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            if (isLiveStream) "● LIVE" else formatTime(displayPosMs),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isLiveStream) FontWeight.Bold else FontWeight.Normal),
-                            color = if (isLiveStream) tokens.accent else Color.White,
-                        )
-                        val safeDur = durationMs.coerceAtLeast(1L)
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            // Buffered track indicator behind slider
-                            val bufFrac = if (isSeekable) (bufferedMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
-                            Box(
+                            Text(
+                                "+",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.16f)),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(bufFrac)
-                                        .height(3.dp)
-                                        .background(Color.White.copy(alpha = 0.36f)),
-                                )
-                            }
-                            Slider(
-                                value = if (isSeekable) (displayPosMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 1f,
-                                enabled = isSeekable,
-                                onValueChange = { frac ->
-                                    if (!isSeekable) return@Slider
-                                    scrubPreviewMs = StreamPlaybackPolicy.clampSeekPosition((frac * safeDur).toLong(), durationMs, latestIsLive)
-                                    interactionTick++
-                                },
-                                onValueChangeFinished = {
-                                    scrubPreviewMs?.let { target ->
-                                        latestPlayer.seekTo(StreamPlaybackPolicy.clampSeekPosition(target, latestDurationMs, latestIsLive))
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val next = stepSpeeds.firstOrNull { it > selectedSpeed + 0.01f } ?: stepSpeeds.last()
+                                        viewModel.setSpeed(next)
+                                        gestureHud = "${next}×"
+                                        interactionTick++
                                     }
-                                    scrubPreviewMs = null
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = tokens.accent,
-                                    activeTrackColor = tokens.accent,
-                                    inactiveTrackColor = Color.Transparent,
-                                    disabledThumbColor = tokens.accent,
-                                    disabledActiveTrackColor = tokens.accent.copy(alpha = 0.65f),
-                                    disabledInactiveTrackColor = Color.Transparent,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                            Text(
+                                if (selectedSpeed == selectedSpeed.toInt().toFloat()) "${selectedSpeed.toInt()}.0×" else "${selectedSpeed}×",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                                color = if (selectedSpeed != 1.0f) tokens.accent else Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { activeSheet = PlayerSheet.SPEED_DSP }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                            Text(
+                                "−",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val prev = stepSpeeds.lastOrNull { it < selectedSpeed - 0.01f } ?: stepSpeeds.first()
+                                        viewModel.setSpeed(prev)
+                                        gestureHud = "${prev}×"
+                                        interactionTick++
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
-                        Text(
-                            if (isLiveStream || durationMs <= 0L) "LIVE" else formatTime(durationMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isLiveStream) tokens.accent else MythosColors.TextMuted,
-                        )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    // CENTER — Single plain bare Play/Pause glyph (hidden while buffering spinner runs!)
+                    if (!isBuffering || errorMsg != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(84.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    val p = latestPlayer
+                                    if (p.isPlaying) {
+                                        p.pause()
+                                        isPlaying = false
+                                    } else {
+                                        p.play()
+                                        isPlaying = true
+                                    }
+                                    interactionTick++
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            BottomBareAction(Icons.Rounded.Subtitles, "CC") { activeSheet = PlayerSheet.TRACKS }
-                            BottomBareAction(
-                                Icons.Rounded.HighQuality,
-                                qualities.firstOrNull { it.isSelected }?.label?.substringBefore(" ") ?: "Quality",
-                            ) { activeSheet = PlayerSheet.QUALITY }
-                            BottomBareAction(Icons.Rounded.Speed, "Audio & DSP") { activeSheet = PlayerSheet.SPEED_DSP }
-                            BottomBareAction(
-                                Icons.Rounded.Memory,
-                                decoderMode.shortLabel,
-                                tint = if (decoderMode == DecoderMode.SOFTWARE) tokens.accent else Color.White,
+                            Icon(
+                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = Color.White,
+                                modifier = Modifier.size(64.dp),
+                            )
+                        }
+                    }
+
+                    // SKIP INTRO — flat matte chip sitting cleanly above the title block
+                    if (prefs.player.showSkipButtons && isSeekable) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 22.dp, bottom = if (!isPlaying) 144.dp else 118.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val p = latestPlayer
+                                    val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + prefs.player.skipIntroOffsetSec * 1_000L, latestDurationMs, latestIsLive)
+                                    p.seekTo(target)
+                                    interactionTick++
+                                },
+                        ) {
+                            Text(
+                                "Skip +${prefs.player.skipIntroOffsetSec}s",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+
+                    // BOTTOM STACK — Exact NuvioMobile-Enhanced layout:
+                    // 1) Title (+ episode)  2) Paused-only quality chips  3) Thumbless capsule seekbar  4) Bare icon row + runtime
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom,
                             ) {
-                                val next = DecoderMode.entries[(decoderMode.ordinal + 1) % DecoderMode.entries.size]
-                                viewModel.switchDecoderMode(next, persist = false)
-                                interactionTick++
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 20.sp,
+                                        lineHeight = 24.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (endsAtText.isNotBlank()) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = endsAtText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.68f),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
-                            BottomBareAction(
-                                Icons.Rounded.Repeat,
-                                if (abStartMs == null) "A–B" else if (abEndMs == null) "Set B" else "Clear",
-                                tint = if (abStartMs != null) tokens.accent else Color.White,
+                            AnimatedVisibility(
+                                visible = !isPlaying && qualityChips.isNotEmpty(),
+                                enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                                exit = fadeOut(tween(160)) + shrinkVertically(tween(160)),
                             ) {
-                                val now = latestPlayer.currentPosition.coerceAtLeast(0L)
-                                when {
-                                    abStartMs == null -> {
-                                        abStartMs = now
-                                        gestureHud = "Loop A: ${formatTime(now)}"
-                                    }
-                                    abEndMs == null -> {
-                                        val start = abStartMs!!
-                                        if (now > start + 1_000L) {
-                                            abEndMs = now
-                                            gestureHud = StreamPlaybackPolicy.formatAbLoopLabel(start, now)
-                                        } else {
-                                            gestureHud = "Move ahead of A first"
-                                        }
-                                    }
-                                    else -> {
-                                        abStartMs = null
-                                        abEndMs = null
-                                        gestureHud = "A–B Loop Cleared"
+                                Row(
+                                    modifier = Modifier
+                                        .padding(top = 6.dp, bottom = 2.dp)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    qualityChips.forEach { chip ->
+                                        NuvioQualityChip(chip)
                                     }
                                 }
-                                interactionTick++
-                            }
-                            BottomBareAction(Icons.Rounded.AspectRatio, resizeLabel) {
-                                val nextIdx = (resizeModeIdx + 1) % 3
-                                val nextLabel = when (nextIdx) {
-                                    1 -> "Crop"
-                                    2 -> "Fill"
-                                    else -> "Fit"
-                                }
-                                resizeModeIdx = nextIdx
-                                gestureHud = "Aspect: $nextLabel"
-                                interactionTick++
-                            }
-                            BottomBareAction(
-                                Icons.Rounded.NightlightRound,
-                                if (nightMode == NightModeLevel.OFF) "Night" else nightMode.label.substringBefore(" "),
-                                tint = if (nightMode != NightModeLevel.OFF) tokens.accent else Color.White,
-                            ) {
-                                val next = NightModeLevel.entries[(nightMode.ordinal + 1) % NightModeLevel.entries.size]
-                                nightMode = next
-                                viewModel.setNightMode(next)
-                                gestureHud = "Night Mode: ${next.label}"
                             }
                         }
-                        if (endsAtText.isNotBlank()) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(endsAtText, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+
+                        // Thumbless sleek rounded capsule seekbar (6dp resting -> 10dp while scrubbing!)
+                        NuvioCapsuleTimeline(
+                            positionMs = displayPosMs,
+                            bufferedMs = bufferedMs,
+                            durationMs = durationMs,
+                            isSeekable = isSeekable,
+                            isLive = isLiveStream,
+                            accentColor = tokens.accent,
+                            onScrubChange = { target ->
+                                scrubPreviewMs = StreamPlaybackPolicy.clampSeekPosition(target, durationMs, latestIsLive)
+                                interactionTick++
+                            },
+                            onScrubFinished = { target ->
+                                latestPlayer.seekTo(StreamPlaybackPolicy.clampSeekPosition(target, latestDurationMs, latestIsLive))
+                                scrubPreviewMs = null
+                                interactionTick++
+                            },
+                        )
+
+                        // Bottom bare-icon action row (exact issue #258 order: CC, Audio, Quality, ›) + tappable runtime
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).horizontalScroll(bottomScroll),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BareToolbarIcon(Icons.Rounded.Subtitles, "Subtitles") {
+                                    interactionTick++
+                                    activeSheet = PlayerSheet.TRACKS
+                                }
+                                BareToolbarIcon(Icons.Rounded.Audiotrack, "Audio & DSP") {
+                                    interactionTick++
+                                    activeSheet = PlayerSheet.SPEED_DSP
+                                }
+                                BareToolbarIcon(Icons.Rounded.HighQuality, "Quality") {
+                                    interactionTick++
+                                    activeSheet = PlayerSheet.QUALITY
+                                }
+                                if (bottomActionsExpanded) {
+                                    BareToolbarIcon(Icons.Rounded.Speed, "Speed") {
+                                        interactionTick++
+                                        activeSheet = PlayerSheet.SPEED_DSP
+                                    }
+                                    BareToolbarIcon(
+                                        Icons.Rounded.Memory,
+                                        "Decoder ${decoderMode.shortLabel}",
+                                        tint = if (decoderMode == DecoderMode.SOFTWARE) tokens.accent else Color.White,
+                                    ) {
+                                        val next = DecoderMode.entries[(decoderMode.ordinal + 1) % DecoderMode.entries.size]
+                                        viewModel.switchDecoderMode(next, persist = false)
+                                        interactionTick++
+                                    }
+                                    BareToolbarIcon(
+                                        Icons.Rounded.Repeat,
+                                        "A–B Loop",
+                                        tint = if (abStartMs != null) tokens.accent else Color.White,
+                                    ) {
+                                        val now = latestPlayer.currentPosition.coerceAtLeast(0L)
+                                        when {
+                                            abStartMs == null -> {
+                                                abStartMs = now
+                                                gestureHud = "Loop A: ${formatTime(now)}"
+                                            }
+                                            abEndMs == null -> {
+                                                val start = abStartMs!!
+                                                if (now > start + 1_000L) {
+                                                    abEndMs = now
+                                                    gestureHud = StreamPlaybackPolicy.formatAbLoopLabel(start, now)
+                                                } else {
+                                                    gestureHud = "Move ahead of A first"
+                                                }
+                                            }
+                                            else -> {
+                                                abStartMs = null
+                                                abEndMs = null
+                                                gestureHud = "A–B Loop Cleared"
+                                            }
+                                        }
+                                        interactionTick++
+                                    }
+                                    BareToolbarIcon(Icons.Rounded.AspectRatio, "Aspect $resizeLabel") {
+                                        val nextIdx = (resizeModeIdx + 1) % 3
+                                        val nextLabel = when (nextIdx) {
+                                            1 -> "Crop"
+                                            2 -> "Fill"
+                                            else -> "Fit"
+                                        }
+                                        resizeModeIdx = nextIdx
+                                        gestureHud = "Aspect: $nextLabel"
+                                        interactionTick++
+                                    }
+                                    BareToolbarIcon(
+                                        Icons.Rounded.NightlightRound,
+                                        "Night Mode",
+                                        tint = if (nightMode != NightModeLevel.OFF) tokens.accent else Color.White,
+                                    ) {
+                                        val next = NightModeLevel.entries[(nightMode.ordinal + 1) % NightModeLevel.entries.size]
+                                        nightMode = next
+                                        viewModel.setNightMode(next)
+                                        gestureHud = "Night Mode: ${next.label}"
+                                        interactionTick++
+                                    }
+                                }
+                                BareToolbarIcon(
+                                    if (bottomActionsExpanded) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight,
+                                    if (bottomActionsExpanded) "Fewer controls" else "More controls",
+                                ) {
+                                    bottomActionsExpanded = !bottomActionsExpanded
+                                    interactionTick++
+                                }
+                            }
+
+                            // Tappable runtime readout (elapsed / total <-> remaining / total)
+                            Box(
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .widthIn(min = 48.dp)
+                                    .clickable {
+                                        if (!isLiveStream) showRemainingTime = !showRemainingTime
+                                        interactionTick++
+                                    }
+                                    .padding(start = 8.dp),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                Text(
+                                    text = StreamPlaybackPolicy.formatPlayerRuntime(
+                                        positionMs = displayPosMs,
+                                        durationMs = durationMs,
+                                        showRemaining = showRemainingTime,
+                                        isLive = isLiveStream,
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 0.1.sp,
+                                    ),
+                                    color = if (isLiveStream) tokens.accent else Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
@@ -1607,21 +1811,143 @@ fun PlayerScreen(
 
 @Composable
 private fun TopIcon(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp).clickable(onClick = onClick))
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp))
+    }
 }
 
 @Composable
-private fun BottomBareAction(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    Row(
+private fun BareToolbarIcon(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+    Box(
         modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = tint, maxLines = 1)
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp))
     }
+}
+
+@Composable
+private fun NuvioQualityChip(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .border(1.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Thumbless capsule seekbar matching devenchande/NuvioMobile-Enhanced PlayerTimeline.kt:
+ * 6dp resting track expanding smoothly to 10dp while dragging or pressing.
+ */
+@Composable
+private fun NuvioCapsuleTimeline(
+    positionMs: Long,
+    bufferedMs: Long,
+    durationMs: Long,
+    isSeekable: Boolean,
+    isLive: Boolean,
+    accentColor: Color,
+    onScrubChange: (Long) -> Unit,
+    onScrubFinished: (Long) -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragTargetMs by remember { mutableLongStateOf(0L) }
+    val trackThickness by animateDpAsState(
+        targetValue = if (dragging) 10.dp else 6.dp,
+        animationSpec = tween(if (dragging) 120 else 180),
+        label = "nuvioTimelineThickness",
+    )
+    val safeDur = durationMs.coerceAtLeast(1L)
+    val playedFrac = if (isLive) 1f else if (durationMs > 0L) (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
+    val bufferedFrac = if (isSeekable) (bufferedMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .pointerInput(isSeekable, safeDur) {
+                if (!isSeekable) return@pointerInput
+                detectTapGestures { offset ->
+                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onScrubFinished((frac * safeDur).toLong())
+                }
+            }
+            .pointerInput(isSeekable, safeDur) {
+                if (!isSeekable) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        dragTargetMs = (frac * safeDur).toLong()
+                        onScrubChange(dragTargetMs)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        dragTargetMs = (frac * safeDur).toLong()
+                        onScrubChange(dragTargetMs)
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        onScrubFinished(dragTargetMs)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        onScrubFinished(dragTargetMs)
+                    },
+                )
+            }
+            .drawBehind {
+                val th = trackThickness.toPx()
+                val topY = (size.height - th) / 2f
+                val r = CornerRadius(th / 2f, th / 2f)
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.24f),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, th),
+                    cornerRadius = r,
+                )
+                if (bufferedFrac > 0f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.44f),
+                        topLeft = Offset(0f, topY),
+                        size = Size(size.width * bufferedFrac, th),
+                        cornerRadius = r,
+                    )
+                }
+                if (playedFrac > 0f) {
+                    drawRoundRect(
+                        color = if (isLive) accentColor.copy(alpha = 0.85f) else accentColor,
+                        topLeft = Offset(0f, topY),
+                        size = Size(size.width * playedFrac, th),
+                        cornerRadius = r,
+                    )
+                }
+            },
+    )
 }
 
 @Composable

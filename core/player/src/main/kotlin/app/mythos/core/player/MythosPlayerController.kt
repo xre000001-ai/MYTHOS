@@ -53,6 +53,8 @@ import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.InputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -155,6 +157,10 @@ class MythosPlayerController @Inject constructor(
     private var exoPlayer: ExoPlayer? = null
     private var pendingFallbackRunnable: Runnable? = null
     private var pendingIoRecoveryRunnable: Runnable? = null
+    private val probeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "mythos-manifest-probe").apply { isDaemon = true }
+    }
+    @Volatile private var streamGeneration: Long = 0L
     private var builtForMode: DecoderMode = DecoderMode.AUTO
     private var builtForBufferProfile: BufferProfile = BufferProfile.BALANCED
     private var builtWithFallbackHttp: Boolean = false
@@ -329,6 +335,66 @@ class MythosPlayerController @Inject constructor(
         pendingIoRecoveryRunnable = null
     }
 
+    private fun readHeadUtf8(stream: InputStream, maxBytes: Int = 2048): String {
+        val out = ByteArray(maxBytes)
+        var total = 0
+        while (total < maxBytes) {
+            val n = stream.read(out, total, maxBytes - total)
+            if (n <= 0) break
+            total += n
+            // Fast-exit once we already see an unambiguous manifest header
+            if (total >= 128) {
+                val soFar = String(out, 0, total, Charsets.UTF_8)
+                val upper = soFar.uppercase()
+                if (upper.contains("<MPD") || upper.contains("#EXTM3U") || upper.contains("<SMOOTHSTREAMINGMEDIA")) {
+                    return soFar
+                }
+            }
+        }
+        return if (total > 0) String(out, 0, total, Charsets.UTF_8) else ""
+    }
+
+    private fun sniffRemoteManifestMime(
+        targetUrl: String,
+        headersSnap: Map<String, String>,
+        timeoutSec: Long = 4L,
+    ): String? = runCatching {
+        val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
+        val reqBuilder = Request.Builder().url(targetUrl)
+        sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        reqBuilder.header("User-Agent", sanitized.userAgent)
+        val client = streamingOkHttpClient.newBuilder()
+            .callTimeout(timeoutSec, TimeUnit.SECONDS)
+            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .build()
+        client.newCall(reqBuilder.build()).execute().use { r ->
+            if (!r.isSuccessful) return@use null
+            val ct = r.header("Content-Type")
+            val finalUrl = r.request.url.toString()
+            val bodyStream = r.body?.byteStream() ?: return@use StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl)
+            val head = readHeadUtf8(bodyStream, 2048)
+            StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
+        }
+    }.getOrNull()
+
+    private fun prepareWithCurrentSource(
+        player: ExoPlayer,
+        positionMs: Long,
+        playWhenReady: Boolean,
+    ) {
+        if (lastUrl.isBlank()) return
+        val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
+        val source = buildMediaSourceFactory(builtWithFallbackHttp, lastHeaders).createMediaSource(mediaItem)
+        if (positionMs == C.TIME_UNSET) {
+            player.setMediaSource(source)
+        } else {
+            player.setMediaSource(source, positionMs.coerceAtLeast(0L))
+        }
+        player.playbackParameters = PlaybackParameters(currentSpeed)
+        player.prepare()
+        player.playWhenReady = playWhenReady
+    }
+
     fun getOrCreatePlayer(headers: Map<String, String> = emptyMap()): ExoPlayer {
         if (headers.isNotEmpty()) {
             lastHeaders = headers
@@ -381,6 +447,8 @@ class MythosPlayerController @Inject constructor(
                 .setSeekBackIncrementMs(10_000L)
                 .setSeekForwardIncrementMs(10_000L)
                 .setAudioAttributes(audioAttributes, true)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
         }.getOrElse {
             builtForMode = DecoderMode.HARDWARE
@@ -391,6 +459,8 @@ class MythosPlayerController @Inject constructor(
                 .setSeekBackIncrementMs(10_000L)
                 .setSeekForwardIncrementMs(10_000L)
                 .setAudioAttributes(audioAttributes, true)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
         }
 
@@ -399,7 +469,7 @@ class MythosPlayerController @Inject constructor(
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (exoPlayer !== player) return
+                if (exoPlayer !== player || audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
                 dsp.attachToSession(audioSessionId)
                 dsp.applyNightMode(lastNightMode)
                 dsp.applyVolumeBoost(lastVolumeBoost)
@@ -473,14 +543,7 @@ class MythosPlayerController @Inject constructor(
                         if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
                         if (attempt == 1) {
                             _decoderNotice.value = "Reconnecting (${activeTransportLabel()})..."
-                            if (resumePos == C.TIME_UNSET) {
-                                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles))
-                            } else {
-                                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), resumePos)
-                            }
-                            player.playbackParameters = PlaybackParameters(currentSpeed)
-                            player.prepare()
-                            player.playWhenReady = wasPlaying
+                            prepareWithCurrentSource(player, resumePos, wasPlaying)
                         } else {
                             useFallbackHttp = !useFallbackHttp
                             _decoderNotice.value = if (useFallbackHttp) {
@@ -505,6 +568,7 @@ class MythosPlayerController @Inject constructor(
                 ) {
                     triedManifestSniffForStream = true
                     totalRecoveriesThisStream++
+                    val gen = streamGeneration
                     val targetUrl = lastUrl
                     val headersSnap = lastHeaders
                     val currentMime = lastContainerMime
@@ -514,50 +578,29 @@ class MythosPlayerController @Inject constructor(
                     _isBuffering.value = true
                     _errorMessage.value = null
                     _decoderNotice.value = "Detecting stream format..."
-                    Thread {
-                        val sniffed = runCatching {
-                            val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
-                            val reqBuilder = Request.Builder().url(targetUrl)
-                            sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-                            reqBuilder.header("User-Agent", sanitized.userAgent)
-                            val client = streamingOkHttpClient.newBuilder()
-                                .callTimeout(5, TimeUnit.SECONDS)
-                                .readTimeout(4, TimeUnit.SECONDS)
-                                .build()
-                            client.newCall(reqBuilder.build()).execute().use { r ->
-                                val ct = r.header("Content-Type")
-                                val finalUrl = r.request.url.toString()
-                                val buf = ByteArray(1024)
-                                val read = r.body?.byteStream()?.read(buf) ?: 0
-                                val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
-                                StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
-                            }
-                        }.getOrNull()
+                    probeExecutor.execute {
+                        if (gen != streamGeneration) return@execute
+                        val sniffed = sniffRemoteManifestMime(targetUrl, headersSnap, timeoutSec = 4L)
                         val nextMime = when {
                             sniffed != null && sniffed != currentMime -> sniffed
                             else -> StreamPlaybackPolicy.alternateManifestMime(currentMime, errDetail)
                         }
                         mainHandler.post {
-                            if (exoPlayer !== player || lastUrl != targetUrl) return@post
+                            if (gen != streamGeneration || exoPlayer !== player || lastUrl != targetUrl) return@post
                             if (nextMime != null) {
                                 mimeOverride = nextMime
-                                _decoderNotice.value = if (nextMime == "application/dash+xml") {
-                                    "Detected DASH stream"
-                                } else if (nextMime == "application/x-mpegURL") {
-                                    "Detected HLS stream"
-                                } else {
-                                    "Retrying with detected format"
+                                _decoderNotice.value = when (nextMime) {
+                                    "application/dash+xml" -> "Detected DASH stream"
+                                    "application/x-mpegURL" -> "Detected HLS stream"
+                                    else -> "Retrying with detected format"
                                 }
-                                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), resumePos)
-                                player.playbackParameters = PlaybackParameters(currentSpeed)
-                                player.prepare()
-                                player.playWhenReady = wasPlaying
+                                prepareWithCurrentSource(player, resumePos, wasPlaying)
                             } else {
                                 _isBuffering.value = false
                                 _errorMessage.value = formatPlaybackError(error)
                             }
                         }
-                    }.start()
+                    }
                     return
                 }
 
@@ -629,11 +672,7 @@ class MythosPlayerController @Inject constructor(
         _isBuffering.value = true
         val newPlayer = createPlayerInternal(targetMode)
         if (lastUrl.isNotBlank()) {
-            val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
-            newPlayer.setMediaItem(mediaItem, resumePositionMs.coerceAtLeast(0L))
-            newPlayer.playbackParameters = PlaybackParameters(currentSpeed)
-            newPlayer.prepare()
-            newPlayer.playWhenReady = wasPlaying
+            prepareWithCurrentSource(newPlayer, resumePositionMs.coerceAtLeast(0L), wasPlaying)
         }
     }
 
@@ -713,8 +752,8 @@ class MythosPlayerController @Inject constructor(
         transportMode: TransportMode = _transportMode.value,
         skipSilence: Boolean = _skipSilence.value,
     ) {
-        val headersChanged = headers != lastHeaders
         val urlChanged = url != lastUrl
+        val gen = ++streamGeneration
         lastUrl = url
         lastHeaders = headers
         originalSubtitles = subtitles
@@ -759,20 +798,32 @@ class MythosPlayerController @Inject constructor(
         val needsRebuild = exoPlayer == null ||
             builtForMode != decoderMode ||
             builtForBufferProfile != bufferProfile ||
-            builtWithFallbackHttp != useFallbackHttp ||
-            headersChanged ||
-            urlChanged
+            builtWithFallbackHttp != useFallbackHttp
 
         val player = if (needsRebuild) createPlayerInternal(decoderMode) else exoPlayer!!
         player.setSeekParameters(toMedia3SeekParameters(seekPrecision))
         player.skipSilenceEnabled = skipSilence
         applyLanguagePreferences(trackSelector)
-        val mediaItem = buildMediaItem(url, activeSubtitles)
 
-        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
-        player.playbackParameters = PlaybackParameters(currentSpeed)
-        player.prepare()
-        player.playWhenReady = true
+        val startPos = startPositionMs.coerceAtLeast(0L)
+        // Fast-path pre-probe relay URLs (e.g. Vidy Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>`)
+        // so playback starts with the exact real MIME on attempt #1 without a parser error flash!
+        if (StreamPlaybackPolicy.looksLikeManifestRelayUrl(url)) {
+            probeExecutor.execute {
+                if (gen != streamGeneration) return@execute
+                val sniffed = sniffRemoteManifestMime(url, headers, timeoutSec = 3L)
+                mainHandler.post {
+                    if (gen != streamGeneration || exoPlayer !== player || lastUrl != url) return@post
+                    if (sniffed != null) {
+                        mimeOverride = sniffed
+                        triedManifestSniffForStream = true
+                    }
+                    prepareWithCurrentSource(player, startPos, playWhenReady = true)
+                }
+            }
+        } else {
+            prepareWithCurrentSource(player, startPos, playWhenReady = true)
+        }
     }
 
     fun addExternalSubtitleAtRuntime(sub: ExternalSubtitleInput) {
@@ -784,16 +835,18 @@ class MythosPlayerController @Inject constructor(
         val wasPlaying = player.playWhenReady
         originalSubtitles = (originalSubtitles + sub).distinctBy { it.url }
         activeSubtitles = (activeSubtitles + sub).distinctBy { it.url }
-        player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
-        player.prepare()
-        player.playWhenReady = wasPlaying
+        prepareWithCurrentSource(player, pos, wasPlaying)
     }
 
     suspend fun applyExternalSubtitleOffset(offsetMs: Long): Int = withContext(Dispatchers.IO) {
+        val gen = streamGeneration
         val snapshotUrl = lastUrl
+        val headersSnap = lastHeaders
         if (snapshotUrl.isBlank() || originalSubtitles.isEmpty()) return@withContext 0
+        val countToApply: Int
         if (offsetMs == 0L) {
             activeSubtitles = originalSubtitles
+            countToApply = originalSubtitles.size
         } else {
             val cacheDir = File(context.cacheDir, "mythos_subs").apply { mkdirs() }
             // Prune shifted subtitle cache files older than 12 hours to avoid disk growth
@@ -810,11 +863,11 @@ class MythosPlayerController @Inject constructor(
                     continue
                 }
                 val result = runCatching {
-                    val sanitized = StreamPlaybackPolicy.sanitizeHeaders(lastHeaders)
+                    val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
                     val reqBuilder = Request.Builder().url(sub.url)
                     sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
                     reqBuilder.header("User-Agent", sanitized.userAgent)
-                    val body = okHttpClient.newCall(reqBuilder.build()).execute().use { r ->
+                    val body = streamingOkHttpClient.newCall(reqBuilder.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
@@ -828,28 +881,18 @@ class MythosPlayerController @Inject constructor(
                 updated += result
             }
             if (shiftedCount == 0) return@withContext 0
+            if (gen != streamGeneration) return@withContext 0
             activeSubtitles = updated
-            withContext(Dispatchers.Main) {
-                val player = exoPlayer ?: return@withContext
-                if (lastUrl != snapshotUrl || lastUrl.isBlank()) return@withContext
-                val pos = player.currentPosition.coerceAtLeast(0L)
-                val wasPlaying = player.playWhenReady
-                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
-                player.prepare()
-                player.playWhenReady = wasPlaying
-            }
-            return@withContext shiftedCount
+            countToApply = shiftedCount
         }
         withContext(Dispatchers.Main) {
             val player = exoPlayer ?: return@withContext
-            if (lastUrl != snapshotUrl || lastUrl.isBlank()) return@withContext
+            if (gen != streamGeneration || lastUrl != snapshotUrl || lastUrl.isBlank()) return@withContext
             val pos = player.currentPosition.coerceAtLeast(0L)
             val wasPlaying = player.playWhenReady
-            player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
-            player.prepare()
-            player.playWhenReady = wasPlaying
+            prepareWithCurrentSource(player, pos, wasPlaying)
         }
-        originalSubtitles.size
+        countToApply
     }
 
     private fun buildMediaItem(url: String, subtitles: List<ExternalSubtitleInput>): MediaItem {
@@ -993,6 +1036,12 @@ class MythosPlayerController @Inject constructor(
         val dropped = counters?.droppedBufferCount ?: 0
         val bufferedSec = ((player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)) / 1000f
         val bitrateKbps = (((vFormat?.bitrate ?: 0).coerceAtLeast(0)) + ((aFormat?.bitrate ?: 0).coerceAtLeast(0))) / 1000
+        val transfer = vFormat?.colorInfo?.colorTransfer ?: C.INDEX_UNSET
+        val dynRange = StreamPlaybackPolicy.classifyDynamicRange(
+            codecs = vFormat?.codecs,
+            isPqTransfer = transfer == C.COLOR_TRANSFER_ST2084,
+            isHlgTransfer = transfer == C.COLOR_TRANSFER_HLG,
+        )
         _playbackInfo.value = PlaybackInfoSnapshot(
             videoCodec = vFormat?.sampleMimeType ?: "—",
             audioCodec = aFormat?.sampleMimeType ?: "—",
@@ -1013,6 +1062,11 @@ class MythosPlayerController @Inject constructor(
             backBufferSec = _bufferProfile.value.backBufferMs / 1000f,
             skipSilence = _skipSilence.value,
             containerMime = lastContainerMime ?: "auto",
+            widthPx = vFormat?.width?.coerceAtLeast(0) ?: 0,
+            heightPx = vFormat?.height?.coerceAtLeast(0) ?: 0,
+            audioChannels = aFormat?.channelCount?.coerceAtLeast(0) ?: 0,
+            audioLanguage = aFormat?.language.orEmpty(),
+            dynamicRange = dynRange,
         )
     }
 
@@ -1113,6 +1167,7 @@ class MythosPlayerController @Inject constructor(
     }
 
     fun stopPlayback() {
+        streamGeneration++
         cancelPendingCallbacks()
         dsp.release()
         exoPlayer?.apply {

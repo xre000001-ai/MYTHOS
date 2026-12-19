@@ -184,8 +184,8 @@ fun HomeScreen(
                     val roundedHero = !isWide && prefs.heroStyle == HeroStyle.ROUNDED_CARD
                     val heroHeight = if (roundedHero) layout.heroHeight * 0.90f else layout.heroHeight
                     val (biasX, biasY) = SmartHeroFraming.computeAlignmentBias(
-                        aspectWidth = 16,
-                        aspectHeight = 9,
+                        aspectWidth = if (isWide) 16 else 2,
+                        aspectHeight = if (isWide) 9 else 3,
                         isWideViewport = isWide,
                     )
 
@@ -232,8 +232,9 @@ fun HomeScreen(
                                 posterUrl = item.posterUrl,
                                 contentDescription = item.title,
                                 isWideViewport = isWide,
+                                preferPosterInPortrait = true,
                                 alignmentBiasX = biasX,
-                                alignmentBiasY = biasY,
+                                alignmentBiasY = if (isWide) biasY else -0.35f,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

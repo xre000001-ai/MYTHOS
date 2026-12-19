@@ -130,7 +130,7 @@ fun MythosMonogram(
 }
 
 /**
- * Crisp high-contrast micro-badge (e.g., "4K", "HDR", "SERIES", "★ 8.4").
+ * Crisp high-contrast micro-badge (e.g., "4K", "HDR", "SERIES").
  */
 @Composable
 fun NetflixBadge(
@@ -479,12 +479,10 @@ fun MythosTitleLogo(
 
 /**
  * Full-resolution, aspect-ratio-safe hero artwork for Home & Details billboards.
- * - Upgrades Metahub / TMDB URLs to HD (`large` / `w1280`) and loads at `Size.ORIGINAL`
- *   so Coil never reuses a blurry downsampled thumbnail from the poster grid cache.
- * - Preserves top edge & faces via top-weighted BiasAlignment (`y = -0.78f`).
- * - When a portrait poster or extreme-aspect image loads inside a landscape hero,
- *   renders a dimmed atmospheric backing + crisp `ContentScale.Fit` full poster
- *   instead of hyper-zooming 2.6×–4.2× and chopping off the top!
+ * - Landscape / wide viewports: always loads HD widescreen backdrop (`large` / `w1280`, `Size.ORIGINAL`).
+ * - Tall portrait Home heroes (`preferPosterInPortrait = true`): loads crisp vertical `2:3` poster
+ *   so the portrait billboard fills edge-to-edge without letterboxing a 16:9 strip on black.
+ * - Fallback when a portrait hero only has a 16:9 backdrop: top-aligned instead of floating center.
  */
 @Composable
 fun MythosHeroArtwork(
@@ -492,14 +490,20 @@ fun MythosHeroArtwork(
     posterUrl: String?,
     contentDescription: String,
     isWideViewport: Boolean,
+    preferPosterInPortrait: Boolean = false,
     alignmentBiasX: Float = if (isWideViewport) 0.10f else 0f,
-    alignmentBiasY: Float = if (isWideViewport) -0.78f else -0.62f,
+    alignmentBiasY: Float = if (isWideViewport) -0.78f else if (preferPosterInPortrait) -0.35f else -0.62f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val resolvedUrl = remember(backdropUrl, posterUrl, isWideViewport) {
-        val raw = if (isWideViewport) (backdropUrl ?: posterUrl) else (backdropUrl ?: posterUrl)
-        ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = true)
+    val usingPosterForPortrait = !isWideViewport && preferPosterInPortrait && !posterUrl.isNullOrBlank()
+    val resolvedUrl = remember(backdropUrl, posterUrl, isWideViewport, preferPosterInPortrait) {
+        val raw = when {
+            isWideViewport -> backdropUrl ?: posterUrl
+            preferPosterInPortrait -> posterUrl ?: backdropUrl
+            else -> backdropUrl ?: posterUrl
+        }
+        ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = !usingPosterForPortrait)
     }
     var imgSize by remember(resolvedUrl) { mutableStateOf(IntSize.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
@@ -513,7 +517,7 @@ fun MythosHeroArtwork(
         }
     }
 
-    val useFit = remember(imgSize, boxSize, resolvedUrl) {
+    val useFit = remember(imgSize, boxSize, resolvedUrl, isWideViewport) {
         if (imgSize.width > 0 && imgSize.height > 0 && boxSize.width > 0 && boxSize.height > 0) {
             ImageUrlUpgrader.shouldFitInsteadOfCrop(
                 imageWidth = imgSize.width,
@@ -529,17 +533,17 @@ fun MythosHeroArtwork(
 
     Box(
         modifier = modifier
-            .background(MythosColors.Abyss)
+            .background(MythosColors.Void)
             .onSizeChanged { boxSize = it },
     ) {
         if (request != null) {
             if (useFit) {
-                // Single crisp artwork on pure OLED black — no duplicated faded copy behind the poster!
+                // Single crisp artwork on pure OLED black — landscape fits right, portrait anchors top cleanly.
                 AsyncImage(
                     model = request,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Fit,
-                    alignment = if (isWideViewport) Alignment.CenterEnd else Alignment.Center,
+                    alignment = if (isWideViewport) Alignment.CenterEnd else Alignment.TopCenter,
                     onSuccess = { state ->
                         val im = state.result.image
                         imgSize = IntSize(im.width, im.height)
