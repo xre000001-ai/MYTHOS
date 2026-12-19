@@ -3,6 +3,8 @@ package app.mythos.core.player
 import android.content.Context
 import android.net.TrafficStats
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -23,9 +25,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,13 +76,13 @@ data class ExternalSubtitleInput(
 )
 
 /**
- * Production Media3 ExoPlayer controller powering MYTHOS playback:
- * - Accurate multi-bitrate HLS/DASH/MP4 quality override
- * - Preferred audio & subtitle language selection via DefaultTrackSelector
- * - Real Sync-by-Ear / offset shifting for external SRT/VTT subtitles
- * - Live download speed (Mbps) telemetry via TrafficStats delta
- * - Custom HTTP headers per stream cleanly reset on stream switch
- * - Runtime external subtitle injection without losing playback position
+ * Production Media3 1.7.1 + NextLib FFmpeg ExoPlayer controller:
+ * - Bundled FFmpeg decoders for HEVC 10-bit, H.264 Hi10P, VP8/VP9, AV1, MPEG-2/4, VC-1/WMV
+ *   and AC-3, E-AC-3, DTS (DCA), TrueHD, MLP, FLAC, ALAC, Opus, Vorbis, MP3, AAC
+ * - RTSP & SmoothStreaming + hardened MKV/TS/CBR extractors
+ * - Configurable DecoderMode (AUTO HW+FFmpeg / SOFTWARE FFmpeg-first / HARDWARE only)
+ * - Automatic runtime HW -> FFmpeg software fallback on decoder crash/unsupported errors
+ * - Seamless player rebuild preserving position, speed, headers, subtitles & DSP
  * - Real Audio DSP (LoudnessEnhancer >100% + DynamicsProcessing Night Mode)
  */
 @OptIn(UnstableApi::class)
@@ -84,13 +91,29 @@ class MythosPlayerController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val okHttpClient: OkHttpClient,
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val dsp = AudioDspEngine()
     val syncCalculator = SubtitleSyncCalculator()
 
+    val ffmpegAvailable: Boolean = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
+    val ffmpegVersion: String = runCatching {
+        if (ffmpegAvailable) FfmpegLibrary.getVersion().orEmpty() else ""
+    }.getOrDefault("")
+
     private val trackSelector = DefaultTrackSelector(context)
     private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-        .setUserAgent("MYTHOS/1.2 (Android; Media3)")
+        .setUserAgent("MYTHOS/1.4 (Android; Media3; FFmpeg)")
+    private val extractorsFactory = DefaultExtractorsFactory()
+        .setConstantBitrateSeekingEnabled(true)
+        .setTsExtractorFlags(
+            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+        )
+
     private var exoPlayer: ExoPlayer? = null
+    private var builtForMode: DecoderMode = DecoderMode.AUTO
+    private var triedSoftwareFallbackForStream: Boolean = false
+
     private var currentQualityId: String = "auto"
     private var lastUrl: String = ""
     private var lastHeaders: Map<String, String> = emptyMap()
@@ -99,12 +122,24 @@ class MythosPlayerController @Inject constructor(
     private var currentSpeed: Float = 1.0f
     private var lastPreferredAudio: String = "en"
     private var lastPreferredSub: String = ""
+    private var lastNightMode: NightModeLevel = NightModeLevel.OFF
+    private var lastVolumeBoost: Int = 100
     private var lastRxBytes: Long = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
     private var lastSampleElapsedMs: Long = SystemClock.elapsedRealtime()
     private var smoothedSpeedMbps: Float = 0f
     private var activeVideoDecoderName: String = ""
+    private var activeAudioDecoderName: String = ""
 
-    private val _playbackInfo = MutableStateFlow(PlaybackInfoSnapshot())
+    private val _playerFlow = MutableStateFlow<ExoPlayer?>(null)
+    val playerFlow: StateFlow<ExoPlayer?> = _playerFlow.asStateFlow()
+
+    private val _decoderMode = MutableStateFlow(DecoderMode.AUTO)
+    val decoderMode: StateFlow<DecoderMode> = _decoderMode.asStateFlow()
+
+    private val _decoderNotice = MutableStateFlow<String?>(null)
+    val decoderNotice: StateFlow<String?> = _decoderNotice.asStateFlow()
+
+    private val _playbackInfo = MutableStateFlow(PlaybackInfoSnapshot(ffmpegVersion = ffmpegVersion))
     val playbackInfo: StateFlow<PlaybackInfoSnapshot> = _playbackInfo.asStateFlow()
 
     private val _availableQualities = MutableStateFlow<List<QualityOption>>(emptyList())
@@ -128,22 +163,68 @@ class MythosPlayerController @Inject constructor(
     private val _selectedSpeed = MutableStateFlow(1.0f)
     val selectedSpeed: StateFlow<Float> = _selectedSpeed.asStateFlow()
 
+    fun clearDecoderNotice() {
+        _decoderNotice.value = null
+    }
+
+    private fun buildRenderersFactory(mode: DecoderMode): DefaultRenderersFactory {
+        val extMode = when (mode) {
+            DecoderMode.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+        }
+        val factory: DefaultRenderersFactory = if (ffmpegAvailable && mode != DecoderMode.HARDWARE) {
+            runCatching {
+                NextRenderersFactory(context)
+            }.getOrElse {
+                DefaultRenderersFactory(context)
+            }
+        } else {
+            DefaultRenderersFactory(context)
+        }
+        return factory
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(extMode)
+    }
+
+    private fun isDecoderError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        -> true
+        else -> {
+            val msg = error.cause?.message.orEmpty().lowercase()
+            msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds") || msg.contains("unsupported")
+        }
+    }
+
     fun getOrCreatePlayer(headers: Map<String, String> = emptyMap()): ExoPlayer {
         if (headers.isNotEmpty()) {
             dataSourceFactory.setDefaultRequestProperties(headers)
         }
-        exoPlayer?.let { return it }
+        val existing = exoPlayer
+        if (existing != null && builtForMode == _decoderMode.value) return existing
+        return createPlayerInternal(_decoderMode.value)
+    }
 
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+    private fun createPlayerInternal(mode: DecoderMode): ExoPlayer {
+        dsp.release()
+        exoPlayer?.release()
+        builtForMode = mode
+        activeVideoDecoderName = ""
+        activeAudioDecoderName = ""
 
+        val renderersFactory = buildRenderersFactory(mode)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 90_000, 2_000, 4_500)
             .build()
 
         val player = ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(10_000L)
@@ -160,6 +241,8 @@ class MythosPlayerController @Inject constructor(
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 dsp.attachToSession(audioSessionId)
+                dsp.applyNightMode(lastNightMode)
+                dsp.applyVolumeBoost(lastVolumeBoost)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -168,6 +251,8 @@ class MythosPlayerController @Inject constructor(
                 if (playbackState == Player.STATE_READY) {
                     _errorMessage.value = null
                     dsp.attachToSession(player.audioSessionId)
+                    dsp.applyNightMode(lastNightMode)
+                    dsp.applyVolumeBoost(lastVolumeBoost)
                     refreshTracks(player.currentTracks)
                     refreshPlaybackInfo()
                 }
@@ -179,8 +264,27 @@ class MythosPlayerController @Inject constructor(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Automatic runtime HW -> FFmpeg SW+ fallback on codec failures (posted off callback stack!)
+                if (
+                    ffmpegAvailable &&
+                    builtForMode == DecoderMode.AUTO &&
+                    !triedSoftwareFallbackForStream &&
+                    isDecoderError(error) &&
+                    lastUrl.isNotBlank()
+                ) {
+                    triedSoftwareFallbackForStream = true
+                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    mainHandler.post {
+                        if (exoPlayer !== player || lastUrl.isBlank()) return@post
+                        _decoderNotice.value = "Switched to FFmpeg Software Decoder"
+                        // Update in-memory UI mode pill to SW+ without changing DataStore default
+                        rebuildAndResume(DecoderMode.SOFTWARE, resumePos, wasPlaying = true, persistMode = true)
+                    }
+                    return
+                }
+
                 _isBuffering.value = false
-                val cause = error.cause?.message?.take(140)
+                val cause = error.cause?.message?.take(160)
                 _errorMessage.value = buildString {
                     append(error.errorCodeName)
                     if (!cause.isNullOrBlank()) {
@@ -200,10 +304,49 @@ class MythosPlayerController @Inject constructor(
             ) {
                 activeVideoDecoderName = decoderName
             }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                activeAudioDecoderName = decoderName
+            }
         })
 
         exoPlayer = player
+        _playerFlow.value = player
         return player
+    }
+
+    private fun rebuildAndResume(
+        targetMode: DecoderMode,
+        resumePositionMs: Long,
+        wasPlaying: Boolean,
+        persistMode: Boolean = true,
+    ) {
+        if (persistMode) _decoderMode.value = targetMode
+        _errorMessage.value = null
+        _isBuffering.value = true
+        dataSourceFactory.setDefaultRequestProperties(lastHeaders)
+        val newPlayer = createPlayerInternal(targetMode)
+        if (lastUrl.isNotBlank()) {
+            val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
+            newPlayer.setMediaItem(mediaItem, resumePositionMs.coerceAtLeast(0L))
+            newPlayer.playbackParameters = PlaybackParameters(currentSpeed)
+            newPlayer.prepare()
+            newPlayer.playWhenReady = wasPlaying
+        }
+    }
+
+    fun switchDecoderMode(mode: DecoderMode) {
+        if (mode == builtForMode && _decoderMode.value == mode && _errorMessage.value == null) return
+        val curPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val wasPlaying = exoPlayer?.playWhenReady ?: true
+        triedSoftwareFallbackForStream = mode == DecoderMode.SOFTWARE
+        _decoderNotice.value = "Decoder: ${mode.label}"
+        rebuildAndResume(mode, curPos, wasPlaying, persistMode = true)
     }
 
     fun loadStream(
@@ -214,6 +357,7 @@ class MythosPlayerController @Inject constructor(
         initialSpeed: Float = 1.0f,
         preferredAudioLanguage: String = "en",
         preferredSubtitleLanguage: String = "",
+        decoderMode: DecoderMode = _decoderMode.value,
     ) {
         lastUrl = url
         lastHeaders = headers
@@ -223,6 +367,8 @@ class MythosPlayerController @Inject constructor(
         lastPreferredSub = preferredSubtitleLanguage
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
+        triedSoftwareFallbackForStream = false
+        _decoderMode.value = decoderMode
         _selectedSpeed.value = currentSpeed
         _errorMessage.value = null
         _endedNaturally.value = false
@@ -231,7 +377,6 @@ class MythosPlayerController @Inject constructor(
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
 
-        // Explicitly replace headers so previous stream credentials never leak
         dataSourceFactory.setDefaultRequestProperties(headers)
 
         val paramsBuilder = trackSelector.buildUponParameters()
@@ -250,6 +395,7 @@ class MythosPlayerController @Inject constructor(
         lastSampleElapsedMs = SystemClock.elapsedRealtime()
         smoothedSpeedMbps = 0f
         activeVideoDecoderName = ""
+        activeAudioDecoderName = ""
 
         val player = getOrCreatePlayer(headers)
         val mediaItem = buildMediaItem(url, activeSubtitles)
@@ -273,11 +419,6 @@ class MythosPlayerController @Inject constructor(
         player.playWhenReady = wasPlaying
     }
 
-    /**
-     * Fetches external SRT/VTT subtitles, shifts timestamps by [offsetMs] using [SubtitleOffsetHelper],
-     * writes to app cache, and seamlessly reloads MediaItem at the exact same position.
-     * Returns number of external subtitles successfully shifted.
-     */
     suspend fun applyExternalSubtitleOffset(offsetMs: Long): Int = withContext(Dispatchers.IO) {
         if (originalSubtitles.isEmpty()) return@withContext 0
         if (offsetMs == 0L) {
@@ -352,7 +493,7 @@ class MythosPlayerController @Inject constructor(
     fun retry() {
         if (lastUrl.isBlank()) return
         val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
-        loadStream(lastUrl, pos, lastHeaders, originalSubtitles, currentSpeed, lastPreferredAudio, lastPreferredSub)
+        loadStream(lastUrl, pos, lastHeaders, originalSubtitles, currentSpeed, lastPreferredAudio, lastPreferredSub, _decoderMode.value)
     }
 
     fun selectQuality(option: QualityOption) {
@@ -416,13 +557,15 @@ class MythosPlayerController @Inject constructor(
     }
 
     fun setNightMode(level: NightModeLevel) {
+        lastNightMode = level
         exoPlayer?.let { dsp.attachToSession(it.audioSessionId) }
         dsp.applyNightMode(level)
     }
 
     fun setVolumeBoost(percent: Int) {
+        lastVolumeBoost = percent.coerceIn(100, 200)
         exoPlayer?.let { dsp.attachToSession(it.audioSessionId) }
-        dsp.applyVolumeBoost(percent)
+        dsp.applyVolumeBoost(lastVolumeBoost)
     }
 
     fun shouldMarkWatched(
@@ -472,6 +615,9 @@ class MythosPlayerController @Inject constructor(
             downloadSpeedMbps = smoothedSpeedMbps.coerceAtLeast(0f),
             bufferAheadSec = bufferedSec,
             isHardwareDecoded = isHw,
+            videoDecoderName = activeVideoDecoderName.ifBlank { "—" },
+            audioDecoderName = activeAudioDecoderName.ifBlank { "—" },
+            ffmpegVersion = ffmpegVersion,
         )
     }
 
@@ -578,11 +724,8 @@ class MythosPlayerController @Inject constructor(
         else -> MimeTypes.APPLICATION_SUBRIP
     }
 
-    /**
-     * Stops playback and frees decoder buffers without destroying the singleton ExoPlayer
-     * instance, keeping any bound MediaSessionService valid across back-navigation.
-     */
     fun stopPlayback() {
+        mainHandler.removeCallbacksAndMessages(null)
         dsp.release()
         exoPlayer?.apply {
             playWhenReady = false
@@ -590,12 +733,14 @@ class MythosPlayerController @Inject constructor(
             clearMediaItems()
         }
         currentQualityId = "auto"
+        triedSoftwareFallbackForStream = false
         activeVideoDecoderName = ""
+        activeAudioDecoderName = ""
         smoothedSpeedMbps = 0f
         _availableQualities.value = emptyList()
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
-        _playbackInfo.value = PlaybackInfoSnapshot()
+        _playbackInfo.value = PlaybackInfoSnapshot(ffmpegVersion = ffmpegVersion)
         _errorMessage.value = null
         _endedNaturally.value = false
         _isBuffering.value = false
@@ -605,5 +750,6 @@ class MythosPlayerController @Inject constructor(
         stopPlayback()
         exoPlayer?.release()
         exoPlayer = null
+        _playerFlow.value = null
     }
 }

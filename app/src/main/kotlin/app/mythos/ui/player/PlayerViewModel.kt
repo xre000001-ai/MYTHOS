@@ -4,12 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.player.MythosPlayerController
 import app.mythos.core.player.QualityOption
 import app.mythos.core.player.TrackOption
+import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -25,11 +27,18 @@ class PlayerViewModel @Inject constructor(
     val controller: MythosPlayerController,
     private val sessionStore: PlaybackSessionStore,
     private val watchProgressDao: WatchProgressDao,
+    private val prefsRepo: MythosPreferencesRepository,
 ) : ViewModel() {
 
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val session: ActivePlaybackSession? get() = sessionStore.current
+
+    val playerFlow = controller.playerFlow
+    val decoderMode: StateFlow<DecoderMode> = controller.decoderMode
+    val decoderNotice: StateFlow<String?> = controller.decoderNotice
+    val ffmpegAvailable: Boolean get() = controller.ffmpegAvailable
+    val ffmpegVersion: String get() = controller.ffmpegVersion
 
     val playbackInfo: StateFlow<PlaybackInfoSnapshot> = controller.playbackInfo
     val availableQualities: StateFlow<List<QualityOption>> = controller.availableQualities
@@ -44,6 +53,7 @@ class PlayerViewModel @Inject constructor(
         initialSpeed: Float,
         preferredAudioLanguage: String,
         preferredSubtitleLanguage: String,
+        decoderMode: DecoderMode,
     ) {
         val s = sessionStore.current ?: return
         controller.loadStream(
@@ -54,8 +64,18 @@ class PlayerViewModel @Inject constructor(
             initialSpeed = initialSpeed,
             preferredAudioLanguage = preferredAudioLanguage,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
+            decoderMode = decoderMode,
         )
     }
+
+    fun switchDecoderMode(mode: DecoderMode, persist: Boolean = true) {
+        controller.switchDecoderMode(mode)
+        if (persist) {
+            viewModelScope.launch { prefsRepo.setDecoderMode(mode) }
+        }
+    }
+
+    fun clearDecoderNotice() = controller.clearDecoderNotice()
 
     fun retry() = controller.retry()
     fun refreshInfo() = controller.refreshPlaybackInfo()

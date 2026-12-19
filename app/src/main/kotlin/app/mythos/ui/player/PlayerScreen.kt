@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
@@ -111,6 +113,7 @@ import app.mythos.PlayerKeyCommand
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.preferences.MythosAppPreferences
@@ -151,8 +154,11 @@ fun PlayerScreen(
     val errorMsg by viewModel.errorMessage.collectAsState()
     val endedNaturally by viewModel.endedNaturally.collectAsState()
     val selectedSpeed by viewModel.selectedSpeed.collectAsState()
+    val decoderMode by viewModel.decoderMode.collectAsState()
+    val decoderNotice by viewModel.decoderNotice.collectAsState()
+    val activePlayer by viewModel.playerFlow.collectAsState()
 
-    val exoPlayer = remember { viewModel.controller.getOrCreatePlayer() }
+    val exoPlayer = remember(activePlayer) { activePlayer ?: viewModel.controller.getOrCreatePlayer() }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -182,12 +188,20 @@ fun PlayerScreen(
     var extSubUrl by remember { mutableStateOf("") }
     var interactionTick by remember { mutableIntStateOf(0) }
 
-    // Always-fresh refs for gesture lambdas (prevents stale durationMs = 1L bug!)
+    // Always-fresh refs for gesture/lifecycle lambdas (prevents stale player or durationMs!)
+    val latestPlayer by rememberUpdatedState(exoPlayer)
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestPrefs by rememberUpdatedState(prefs)
     val latestEnded by rememberUpdatedState(endedNaturally)
     val latestError by rememberUpdatedState(errorMsg)
     val latestOnBack by rememberUpdatedState(onBack)
+
+    LaunchedEffect(decoderNotice) {
+        decoderNotice?.let { notice ->
+            gestureHud = notice
+            viewModel.clearDecoderNotice()
+        }
+    }
 
     // 1. Lifecycle Effect — runs ONCE per PlayerScreen mount (rotating never pauses video!)
     DisposableEffect(activity) {
@@ -199,8 +213,9 @@ fun PlayerScreen(
         insets?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
-            val curPos = exoPlayer.currentPosition
-            val curDur = exoPlayer.duration
+            val p = latestPlayer
+            val curPos = p.currentPosition
+            val curDur = p.duration
             if (latestError == null && (curPos > 1_000L || latestEnded)) {
                 viewModel.saveProgress(
                     profileId = latestPrefs.activeProfileId,
@@ -211,7 +226,7 @@ fun PlayerScreen(
                     privateViewing = latestPrefs.player.privateViewing,
                 )
             }
-            exoPlayer.pause()
+            p.pause()
             activity?.window?.attributes = activity?.window?.attributes?.apply {
                 screenBrightness = prevBrightness
             }
@@ -246,12 +261,14 @@ fun PlayerScreen(
             if (isLocked || activeSheet != PlayerSheet.NONE) return@collect
             when (cmd) {
                 PlayerKeyCommand.TogglePlayPause -> {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    val p = latestPlayer
+                    if (p.isPlaying) p.pause() else p.play()
                     interactionTick++
                 }
                 is PlayerKeyCommand.SeekDelta -> {
-                    val target = (exoPlayer.currentPosition + cmd.deltaMs).coerceIn(0L, latestDurationMs)
-                    exoPlayer.seekTo(target)
+                    val p = latestPlayer
+                    val target = (p.currentPosition + cmd.deltaMs).coerceIn(0L, latestDurationMs)
+                    p.seekTo(target)
                     gestureHud = if (cmd.deltaMs >= 0) "⏩ +${cmd.deltaMs / 1000}s" else "⏪ ${cmd.deltaMs / 1000}s"
                     interactionTick++
                 }
@@ -268,6 +285,7 @@ fun PlayerScreen(
                 initialSpeed = prefs.defaultPlaybackSpeed,
                 preferredAudioLanguage = prefs.preferredAudioLanguage,
                 preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
+                decoderMode = prefs.player.decoderMode,
             )
             viewModel.setNightMode(nightMode)
             if (prefs.player.volumeBoostPercent > 100) {
@@ -396,11 +414,12 @@ fun PlayerScreen(
                     onDoubleTap = { offset ->
                         if (isLocked) return@detectTapGestures
                         val maxDur = latestDurationMs
+                        val p = latestPlayer
                         if (offset.x < size.width / 2f) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
                             gestureHud = "⏪ -10s"
                         } else {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(maxDur))
+                            p.seekTo((p.currentPosition + 10_000L).coerceAtMost(maxDur))
                             gestureHud = "⏩ +10s"
                         }
                         interactionTick++
@@ -428,7 +447,7 @@ fun PlayerScreen(
                     var totalDragPx = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
-                            dragStartPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            dragStartPos = latestPlayer.currentPosition.coerceAtLeast(0L)
                             totalDragPx = 0f
                         },
                         onHorizontalDrag = { _, dragAmount ->
@@ -441,7 +460,7 @@ fun PlayerScreen(
                             interactionTick++
                         },
                         onDragEnd = {
-                            scrubPreviewMs?.let { exoPlayer.seekTo(it) }
+                            scrubPreviewMs?.let { latestPlayer.seekTo(it) }
                             scrubPreviewMs = null
                             gestureHud = null
                         },
@@ -465,6 +484,9 @@ fun PlayerScreen(
                 }
             },
             update = { pv ->
+                if (pv.player !== exoPlayer) {
+                    pv.player = exoPlayer
+                }
                 pv.resizeMode = resizeMode
                 pv.subtitleView?.apply {
                     setApplyEmbeddedStyles(false)
@@ -526,6 +548,16 @@ fun PlayerScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Retry")
                         }
+                        if (viewModel.ffmpegAvailable && decoderMode != DecoderMode.SOFTWARE) {
+                            Button(
+                                onClick = { viewModel.switchDecoderMode(DecoderMode.SOFTWARE, persist = false) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB), contentColor = Color.White),
+                            ) {
+                                Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Try FFmpeg SW+")
+                            }
+                        }
                         Button(onClick = { openExternalPlayer() }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White)) {
                             Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -556,10 +588,17 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.TopEnd).then(safeMarginMod).padding(top = 62.dp, end = 22.dp),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val engineBadge = when {
+                        info.videoDecoderName.contains("ffmpeg", true) -> "FFmpeg SW"
+                        info.isHardwareDecoded -> "HW"
+                        else -> decoderMode.shortLabel
+                    }
+                    Text("Engine: $engineBadge (${decoderMode.shortLabel})${if (info.ffmpegVersion.isNotBlank()) " · FFmpeg ${info.ffmpegVersion}" else ""}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
                     Text("Video: ${info.videoCodec} · ${info.resolution} ${if (info.fps > 0) "@ ${"%.1f".format(info.fps)}fps" else ""}", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                    Text("Audio: ${info.audioCodec} · Night ${nightMode.label} · Vol ${volumePercent.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                    Text("Bitrate: ${info.bitrateKbps} kbps · Speed: ${"%.2f".format(info.downloadSpeedMbps)} Mbps", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                    Text("Buffer: ${"%.1f".format(info.bufferAheadSec)}s · Dropped: ${info.droppedFrames} · ${selectedSpeed}× · $resizeLabel", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                    Text("V-Dec: ${info.videoDecoderName}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                    Text("Audio: ${info.audioCodec} · A-Dec: ${info.audioDecoderName}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                    Text("Night ${nightMode.label} · Vol ${volumePercent.roundToInt()}% · ${selectedSpeed}× · $resizeLabel", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                    Text("Bitrate: ${info.bitrateKbps} kbps · Speed: ${"%.2f".format(info.downloadSpeedMbps)} Mbps · Buf: ${"%.1f".format(info.bufferAheadSec)}s · Drop: ${info.droppedFrames}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                 }
             }
         }
@@ -755,7 +794,18 @@ fun PlayerScreen(
                             BottomPill(Icons.Rounded.Speed, "${selectedSpeed}× · DSP", glass = prefs.player.glassButtons) {
                                 activeSheet = PlayerSheet.SPEED_DSP
                             }
-                            BottomPill(Icons.Rounded.AspectRatio, resizeLabel, glass = prefs.player.glassButtons) {
+                            BottomPill(
+                                Icons.Rounded.Memory,
+                                decoderMode.shortLabel,
+                                tint = if (decoderMode == DecoderMode.SOFTWARE) tokens.accent else Color.White,
+                                glass = prefs.player.glassButtons,
+                            ) {
+                                val next = DecoderMode.entries[(decoderMode.ordinal + 1) % DecoderMode.entries.size]
+                                viewModel.switchDecoderMode(next, persist = false)
+                                interactionTick++
+                            }
+                            BottomPill(
+                                Icons.Rounded.AspectRatio, resizeLabel, glass = prefs.player.glassButtons) {
                                 resizeModeIdx = (resizeModeIdx + 1) % 3
                                 gestureHud = "Aspect: $resizeLabel"
                                 interactionTick++
@@ -973,12 +1023,38 @@ fun PlayerScreen(
                 containerColor = MythosColors.Abyss,
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Tune, contentDescription = null, tint = tokens.accent)
-                        Text("Speed, Audio DSP & Volume Boost", style = MaterialTheme.typography.headlineSmall)
+                        Text("Decoder, Speed & Audio DSP", style = MaterialTheme.typography.headlineSmall)
+                    }
+
+                    Text(
+                        text = if (viewModel.ffmpegAvailable) {
+                            "Decoder Engine (FFmpeg ${viewModel.ffmpegVersion.ifBlank { "Ready" }} · HEVC/Hi10P/AC3/DTS/TrueHD/AV1)"
+                        } else {
+                            "Decoder Engine (System MediaCodec)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DecoderMode.entries.forEach { dm ->
+                            val sel = decoderMode == dm
+                            Text(
+                                text = dm.shortLabel,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
+                                color = if (sel) Color.Black else Color.White,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) Color.White else MythosColors.Mist)
+                                    .clickable { viewModel.switchDecoderMode(dm, persist = true) }
+                                    .padding(vertical = 8.dp),
+                            )
+                        }
                     }
 
                     Text("Playback Speed", style = MaterialTheme.typography.labelMedium)

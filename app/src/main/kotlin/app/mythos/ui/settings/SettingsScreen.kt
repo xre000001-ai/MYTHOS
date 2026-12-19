@@ -53,6 +53,7 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
@@ -133,6 +134,7 @@ class SettingsViewModel @Inject constructor(
         repo.setDefaultSpeed(steps[(steps.indexOfFirst { it == c }.let { if (it < 0) 2 else it } + 1) % steps.size])
     }
     fun cycleResizeMode(c: Int) = viewModelScope.launch { repo.setDefaultResizeMode((c + 1) % 3) }
+    fun cycleDecoderMode(c: DecoderMode) = viewModelScope.launch { repo.setDecoderMode(DecoderMode.entries[(c.ordinal + 1) % DecoderMode.entries.size]) }
     fun cycleWatchedThreshold(c: Int) = viewModelScope.launch {
         repo.setWatchedThreshold(when (c) { 80 -> 85; 85 -> 90; 90 -> 95; 95 -> 98; else -> 80 })
     }
@@ -300,6 +302,7 @@ fun SettingsScreen(
             item {
                 SettingSectionHeader("Player & Interface")
                 ObsidianSectionCard {
+                    SettingRow("Decoder Engine", prefs.player.decoderMode.label) { viewModel.cycleDecoderMode(prefs.player.decoderMode) }
                     SettingRow("Default Playback Speed", "${prefs.defaultPlaybackSpeed}×") { viewModel.cycleDefaultSpeed(prefs.defaultPlaybackSpeed) }
                     SettingRow("Default Aspect / Resize", resizeLabel) { viewModel.cycleResizeMode(prefs.defaultResizeMode) }
                     ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) }
@@ -444,7 +447,8 @@ fun SettingsScreen(
                         cacheNotice = "Cache cleared."
                     }
                     SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true }
-                    SettingRow("Version", "${BuildConfig.VERSION_NAME} — Clean-room MIT")
+                    SettingRow("Version", "${BuildConfig.VERSION_NAME} — App: MIT · FFmpeg: GPL-3.0")
+                    SettingRow("Advanced Decoder", "NextLib FFmpeg (HEVC, Hi10P, AV1, AC3, DTS, TrueHD)")
                     SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
                 }
             }

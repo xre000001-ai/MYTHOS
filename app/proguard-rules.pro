@@ -26,8 +26,12 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep Media3 / ExoPlayer classes
+# Keep Media3 / ExoPlayer & NextLib FFmpeg native decoders (R8 full mode safe)
 -keep class androidx.media3.** { *; }
+-keep class io.github.anilbeesetti.nextlib.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
 
 # Keep Room entities & DAOs
 -keep class app.mythos.core.database.** { *; }

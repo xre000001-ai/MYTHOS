@@ -80,6 +80,13 @@ data class SubtitleStyleConfig(
 )
 
 @Serializable
+enum class DecoderMode(val label: String, val shortLabel: String) {
+    AUTO("Auto (HW + FFmpeg)", "AUTO"),
+    SOFTWARE("Software First (FFmpeg)", "SW+"),
+    HARDWARE("Hardware Only (HW)", "HW"),
+}
+
+@Serializable
 data class PlayerControlConfig(
     val glassButtons: Boolean = true,
     val showSkipButtons: Boolean = true,
@@ -95,6 +102,7 @@ data class PlayerControlConfig(
     val nightMode: NightModeLevel = NightModeLevel.OFF,
     val volumeBoostPercent: Int = 100,
     val externalPlayerPackage: String? = null,
+    val decoderMode: DecoderMode = DecoderMode.AUTO,
 )
 
 @Serializable
@@ -122,4 +130,7 @@ data class PlaybackInfoSnapshot(
     val downloadSpeedMbps: Float = 0f,
     val bufferAheadSec: Float = 0f,
     val isHardwareDecoded: Boolean = true,
+    val videoDecoderName: String = "—",
+    val audioDecoderName: String = "—",
+    val ffmpegVersion: String = "",
 )

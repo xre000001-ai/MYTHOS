@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
@@ -160,6 +161,7 @@ class MythosPreferencesRepository @Inject constructor(
         val EXT_PLAYER_PKG = stringPreferencesKey("external_player_pkg")
         val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
         val DEFAULT_RESIZE = intPreferencesKey("player_default_resize")
+        val DECODER_MODE = stringPreferencesKey("player_decoder_mode")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
@@ -234,6 +236,7 @@ class MythosPreferencesRepository @Inject constructor(
                 nightMode = NightModeLevel.entries.firstOrNull { it.name == p[Keys.NIGHT_MODE] } ?: NightModeLevel.OFF,
                 volumeBoostPercent = (p[Keys.VOLUME_BOOST] ?: 100).coerceIn(100, 200),
                 externalPlayerPackage = p[Keys.EXT_PLAYER_PKG]?.takeIf { it.isNotBlank() },
+                decoderMode = DecoderMode.entries.firstOrNull { it.name == p[Keys.DECODER_MODE] } ?: DecoderMode.AUTO,
             ),
             subtitles = SubtitleStyleConfig(
                 fontSizeSp = (p[Keys.SUB_FONT_SP] ?: 20f).coerceIn(12f, 38f),
@@ -302,6 +305,7 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setExternalPlayerPackage(pkg: String?) { context.mythosDataStore.edit { it[Keys.EXT_PLAYER_PKG] = pkg?.trim().orEmpty() } }
     suspend fun setDefaultSpeed(speed: Float) { context.mythosDataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.25f, 3.0f) } }
     suspend fun setDefaultResizeMode(mode: Int) { context.mythosDataStore.edit { it[Keys.DEFAULT_RESIZE] = mode.coerceIn(0, 2) } }
+    suspend fun setDecoderMode(mode: DecoderMode) { context.mythosDataStore.edit { it[Keys.DECODER_MODE] = mode.name } }
 
     suspend fun setTmdbApiKey(key: String) { context.mythosDataStore.edit { it[Keys.TMDB_KEY] = key.trim() } }
     suspend fun setTraktClientId(id: String) { context.mythosDataStore.edit { it[Keys.TRAKT_CLIENT_ID] = id.trim() } }
