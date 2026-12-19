@@ -55,7 +55,7 @@ fun FloatingNavDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         GlassSurface(
@@ -64,8 +64,8 @@ fun FloatingNavDock(
         ) {
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 destinations.forEach { dest ->
@@ -89,7 +89,7 @@ fun FloatingNavDock(
                                 indication = null,
                                 onClick = { onSelect(dest.route) },
                             )
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

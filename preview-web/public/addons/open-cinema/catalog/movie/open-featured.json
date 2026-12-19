@@ -1,0 +1,40 @@
+{
+  "metas": [
+    {
+      "id": "oa:solstice-cut",
+      "type": "movie",
+      "name": "Solstice: Director's Archive",
+      "releaseInfo": "2026",
+      "imdbRating": "8.9",
+      "description": "A restored open-cinema sci-fi short delivered via MYTHOS Addon Manifest v1.0 with multi-bitrate HLS and Dolby Atmos test tracks.",
+      "genres": ["Sci-Fi", "Open Archive"],
+      "poster": "./assets/poster_orbit.jpg",
+      "background": "./assets/hero_solstice.jpg",
+      "runtime": "42 min"
+    },
+    {
+      "id": "oa:nocturne-reel",
+      "type": "movie",
+      "name": "Nocturne 35mm Reel",
+      "releaseInfo": "2025",
+      "imdbRating": "8.7",
+      "description": "Atmospheric rain-study test film showcasing low-light OLED tone mapping, HEVC Main10 decode, and per-line subtitle rendering.",
+      "genres": ["Noir", "Open Archive"],
+      "poster": "./assets/poster_saffron.jpg",
+      "background": "./assets/hero_kurokaze.jpg",
+      "runtime": "28 min"
+    },
+    {
+      "id": "oa:abyss-study",
+      "type": "movie",
+      "name": "Deep Trench Study IV",
+      "releaseInfo": "2026",
+      "imdbRating": "9.0",
+      "description": "Bioluminescent HDR10 mastering demo designed to benchmark panel black levels and Night Mode audio clarity.",
+      "genres": ["Documentary", "Open Archive"],
+      "poster": "./assets/poster_nomad.jpg",
+      "background": "./assets/hero_verdant.jpg",
+      "runtime": "34 min"
+    }
+  ]
+}

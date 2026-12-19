@@ -32,12 +32,15 @@ export function LiveTvView({ onPlayChannel }: LiveTvViewProps) {
   );
 
   return (
-    <div className="min-h-screen px-6 pb-32 pt-24 sm:px-12 lg:px-16">
+    <div className="min-h-screen px-6 pb-32 pt-28 sm:px-14 lg:px-20">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_12px_#ef4444]" />
-            <h1 className="text-3xl font-black tracking-[-0.03em] text-white sm:text-4xl">Live TV & EPG</h1>
+          <p className="text-[10px] font-semibold tracking-[0.28em] uppercase" style={{ color: 'var(--mythos-accent)' }}>
+            M3U / XMLTV Tuner
+          </p>
+          <div className="mt-1.5 flex items-center gap-2.5">
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--mythos-accent)', boxShadow: '0 0 12px var(--mythos-accent)' }} />
+            <h1 className="text-3xl font-semibold tracking-[-0.03em] text-[#F5F3EE] sm:text-4xl">Live & EPG</h1>
           </div>
           <p className="mt-1.5 text-sm text-zinc-500">
             Powered by the clean-room <code className="text-zinc-300">M3uParser</code> & XMLTV schedule engine. Bring your own playlists.

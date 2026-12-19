@@ -3,27 +3,50 @@
 @tailwind utilities;
 
 :root {
-  --mythos-accent: #e50914;
-  --mythos-accent-deep: #8b0000;
-  --mythos-glass-bg: rgba(14, 16, 22, 0.56);
-  --mythos-glass-blur: 22px;
+  --mythos-accent: #d8b46c;
+  --mythos-accent-deep: #7d5e24;
+  --mythos-glass-bg: rgba(16, 16, 20, 0.56);
+  --mythos-glass-blur: 24px;
 }
 
 html,
 body {
   background-color: #060608;
-  color: #f5f7fa;
+  color: #f5f3ee;
   overflow-x: hidden;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* Match range sliders seamlessly to MYTHOS active accent theme */
+/* Bespoke hairline range sliders matching active accent theme */
 input[type='range'] {
-  accent-color: var(--mythos-accent);
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
   cursor: pointer;
 }
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #f5f3ee;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5), 0 0 12px var(--mythos-accent);
+  transition: transform 0.15s ease;
+}
+input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
 
-/* Invisible sleek horizontal scrollbars for Netflix-style borderless rails */
+/* Subtle 35mm theatrical film grain overlay (pure SVG data URI, zero network) */
+.mythos-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.032;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -32,34 +55,34 @@ input[type='range'] {
   scrollbar-width: none;
 }
 
-/* Borderless translucent glass pill surface */
+/* Ultra-clean translucent glass surface — whisper-thin highlight, zero heavy boxes */
 .mythos-glass {
   background: var(--mythos-glass-bg);
-  backdrop-filter: blur(var(--mythos-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--mythos-glass-blur)) saturate(140%);
+  backdrop-filter: blur(var(--mythos-glass-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--mythos-glass-blur)) saturate(145%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 16px 40px rgba(0, 0, 0, 0.45);
 }
 
-/* Subtle Ken Burns ambient trailer motion */
 @keyframes kenBurnsSlow {
   0% {
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale(1.01) translate3d(0, 0, 0);
   }
   50% {
-    transform: scale(1.06) translate3d(-1.2%, -0.6%, 0);
+    transform: scale(1.07) translate3d(-1.4%, -0.8%, 0);
   }
   100% {
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: scale(1.01) translate3d(0, 0, 0);
   }
 }
 
 .animate-ken-burns {
-  animation: kenBurnsSlow 22s ease-in-out infinite;
+  animation: kenBurnsSlow 24s ease-in-out infinite;
 }
 
 @keyframes fadeSlideUp {
   from {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
@@ -68,5 +91,5 @@ input[type='range'] {
 }
 
 .animate-fade-up {
-  animation: fadeSlideUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fadeSlideUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
 }

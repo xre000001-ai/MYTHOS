@@ -1,0 +1,16 @@
+{
+  "id": "app.mythos.addon.openarchive",
+  "name": "Open Archive Cinema",
+  "version": "1.2.0",
+  "description": "Verified Creative Commons & public-domain test addon for MYTHOS manifest, catalog, and SmartStreamRanker diagnostics.",
+  "author": "MYTHOS Open Standards",
+  "resources": ["catalog", "stream"],
+  "types": ["movie", "series"],
+  "catalogs": [
+    {
+      "id": "open-featured",
+      "type": "movie",
+      "name": "Open Archive · Featured"
+    }
+  ]
+}

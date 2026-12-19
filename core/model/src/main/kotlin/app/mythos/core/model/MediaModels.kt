@@ -29,7 +29,7 @@ data class MediaItem(
     val posterUrl: String? = null,
     val logoUrl: String? = null,
     val trailerUrl: String? = null,
-    val dominantHex: String = "#E50914",
+    val dominantHex: String = "#D8B46C",
     val secondaryHex: String = "#14161D",
     val cast: List<CastMember> = emptyList(),
     val seasons: List<Season> = emptyList(),

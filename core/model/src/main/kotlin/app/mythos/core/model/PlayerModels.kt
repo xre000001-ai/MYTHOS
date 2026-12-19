@@ -31,11 +31,10 @@ enum class AccentTheme(
     val primaryHex: Long,
     val secondaryHex: Long,
 ) {
-    CRIMSON("crimson", "Mythos Crimson", 0xFFE50914, 0xFF8B0000),
-    ELECTRIC_ICE("ice", "Electric Ice", 0xFF38BDF8, 0xFF0284C7),
-    SOLAR_AMBER("amber", "Solar Amber", 0xFFF59E0B, 0xFFB45309),
-    EMERALD_VOID("emerald", "Emerald Void", 0xFF10B981, 0xFF047857),
-    ULTRAVIOLET("violet", "Ultraviolet", 0xFFA855F7, 0xFF6D28D9),
+    CRIMSON("vermilion", "Obsidian Vermilion", 0xFFE0243C, 0xFF7F1D1D),
+    CHAMPAGNE("champagne", "Champagne Cinema", 0xFFD8B46C, 0xFF785A28),
+    TITANIUM("titanium", "Arctic Titanium", 0xFF93C5FD, 0xFF1D4ED8),
+    EMERALD_VOID("emerald", "Emerald Noir", 0xFF34D399, 0xFF047857),
 }
 
 @Serializable

@@ -26,19 +26,19 @@ object MythosColors {
     val Abyss = Color(0xFF0C0D12)
     val Mist = Color(0xFF151720)
     val Scrim = Color(0xCC060608)
-    val TextPrimary = Color(0xFFF5F7FA)
+    val TextPrimary = Color(0xFFF5F3EE)
     val TextSecondary = Color(0xFFB4BAC8)
     val TextMuted = Color(0xFF6F7687)
     val HairlineSubtle = Color(0x14FFFFFF)
-    val LivePulse = Color(0xFFEF4444)
-    val GoldRating = Color(0xFFFBBF24)
+    val LivePulse = Color(0xFFE0243C)
+    val GoldRating = Color(0xFFD8B46C)
 }
 
 @Immutable
 data class MythosTokens(
-    val accent: Color = Color(0xFFE50914),
-    val accentDeep: Color = Color(0xFF8B0000),
-    val ambientHeroTint: Color = Color(0xFF1F0A0C),
+    val accent: Color = Color(0xFFD8B46C),
+    val accentDeep: Color = Color(0xFF785A28),
+    val ambientHeroTint: Color = Color(0xFF1A150D),
     val glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     val dynamicBackgroundEnabled: Boolean = true,
     val catalogAccentUnderline: Boolean = false,

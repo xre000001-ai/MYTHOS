@@ -57,7 +57,7 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 - Cleaner **Continue Watching** 16:9 tiles with toggleable titles & badges
 - Instant **Discover** search with floating translucent genre chips and adaptive poster grids
 - **Details View** with full-width Play/Resume CTA, borderless icon action row, 1–10 star rating, and sortable **Episode Navigator**
-- **5 Accent Themes** — Mythos Crimson, Electric Ice, Solar Amber, Emerald Void, Ultraviolet
+- **4 Accent Themes** — Obsidian Vermilion, Champagne Cinema, Arctic Titanium, Emerald Noir
 
 ### Media3 Playback & Audio DSP Engine
 - **Gesture Controls** — left vertical swipe for Brightness, right vertical swipe for **Volume + Boost (up to 200%)**, horizontal swipe-to-seek (toggleable)

@@ -1,0 +1,40 @@
+{
+  "streams": [
+    {
+      "id": "oa-4k-av1",
+      "url": "https://example.invalid/open-archive/solstice-2160p-av1.m3u8",
+      "title": "2160p AV1 Main10 · HDR10+ · Multi-Audio (EN/BN)",
+      "name": "Open Archive CDN",
+      "resolution": "4K",
+      "hdr": "HDR10+",
+      "codec": "AV1",
+      "sizeGb": 3.8,
+      "bitrateMbps": 9.4,
+      "audioLanguages": ["en", "bn"]
+    },
+    {
+      "id": "oa-1080-hls",
+      "url": "https://example.invalid/open-archive/solstice-1080p-hls.m3u8",
+      "title": "1080p Adaptive HLS · H.264 · Stereo + 5.1",
+      "name": "Open Archive CDN",
+      "resolution": "1080p",
+      "hdr": "SDR",
+      "codec": "H.264",
+      "sizeGb": 1.2,
+      "bitrateMbps": 4.2,
+      "audioLanguages": ["en", "bn", "ja"]
+    },
+    {
+      "id": "oa-720-compact",
+      "url": "https://example.invalid/open-archive/solstice-720p.mp4",
+      "title": "720p HEVC Data-Saver · Progressive MP4",
+      "name": "Open Archive Mirror",
+      "resolution": "720p",
+      "hdr": "SDR",
+      "codec": "HEVC",
+      "sizeGb": 0.6,
+      "bitrateMbps": 1.8,
+      "audioLanguages": ["en"]
+    }
+  ]
+}

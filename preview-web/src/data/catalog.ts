@@ -1,17 +1,50 @@
-import type { AccentTheme, MediaItem, StreamCandidate } from '../types';
+import type { AccentTheme, DownloadItem, MediaItem, StreamCandidate, UserProfile } from '../types';
 
 export const ACCENT_THEMES: AccentTheme[] = [
-  { id: 'crimson', label: 'Mythos Crimson', primary: '#E50914', deep: '#8B0000' },
-  { id: 'ice', label: 'Electric Ice', primary: '#38BDF8', deep: '#0284C7' },
-  { id: 'amber', label: 'Solar Amber', primary: '#F59E0B', deep: '#B45309' },
-  { id: 'emerald', label: 'Emerald Void', primary: '#10B981', deep: '#047857' },
-  { id: 'violet', label: 'Ultraviolet', primary: '#A855F7', deep: '#6D28D9' },
+  {
+    id: 'champagne',
+    label: 'Champagne',
+    subtitle: 'Obsidian × Brushed Gold',
+    primary: '#D8B46C',
+    deep: '#7D5E24',
+    swatchBg: 'linear-gradient(135deg, #1d1810 0%, #09080b 100%)',
+  },
+  {
+    id: 'titanium',
+    label: 'Titanium',
+    subtitle: 'Graphite × Arctic Blue',
+    primary: '#93C5FD',
+    deep: '#1D4ED8',
+    swatchBg: 'linear-gradient(135deg, #0d1624 0%, #09080b 100%)',
+  },
+  {
+    id: 'vermilion',
+    label: 'Vermilion',
+    subtitle: 'Carbon × Cinema Crimson',
+    primary: '#E0344A',
+    deep: '#7F1D1D',
+    swatchBg: 'linear-gradient(135deg, #1c0d11 0%, #09080b 100%)',
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald',
+    subtitle: 'Deep Slate × Jade',
+    primary: '#34D399',
+    deep: '#047857',
+    swatchBg: 'linear-gradient(135deg, #0a1814 0%, #09080b 100%)',
+  },
+];
+
+export const USER_PROFILES: UserProfile[] = [
+  { id: 'primary', name: 'Ayaan', initials: 'A', role: 'Owner · 4K HDR', color: '#D8B46C', locked: false },
+  { id: 'studio', name: 'Cinema Room', initials: 'C', role: 'Atmos · OLED', color: '#93C5FD', locked: true },
+  { id: 'kids', name: 'Kids', initials: 'K', role: 'G / PG Only', color: '#34D399', locked: false },
 ];
 
 export const HERO_ITEMS: MediaItem[] = [
   {
     id: 'solstice',
-    title: 'ECLIPSE OF SOLSTICE',
+    title: 'Eclipse of Solstice',
     tagline: 'Beyond the outer rim, silence has a pulse.',
     overview:
       'A deep-space cartographer discovers a golden gravitational ring transmitting acoustic echoes from a colony vanished sixty years ago.',
@@ -23,14 +56,24 @@ export const HERO_ITEMS: MediaItem[] = [
     genres: ['Sci-Fi', 'Mystery', 'Drama'],
     backdropUrl: './assets/hero_solstice.jpg',
     posterUrl: './assets/poster_orbit.jpg',
-    dominantHex: '#C27C1E',
+    dominantHex: '#C28A38',
     hdrTags: ['DV', 'HDR10+'],
     audioTags: ['ATMOS', '5.1'],
     resumeProgress: 0.62,
+    director: 'Elena Vance',
+    studio: 'Auteur Pictures',
+    country: 'UK · Iceland',
+    language: 'English',
+    cast: [
+      { name: 'Tomas Lindqvist', role: 'Cmdr. Erik Sol', initials: 'TL', tint: '#5B4628' },
+      { name: 'Mira Takahashi', role: 'Dr. Hana Sato', initials: 'MT', tint: '#283F5B' },
+      { name: 'Daniel Okafor', role: 'Signal Lead', initials: 'DO', tint: '#3D2B4F' },
+      { name: 'Claire Moreau', role: 'Mission Control', initials: 'CM', tint: '#26473D' },
+    ],
   },
   {
     id: 'kurokaze',
-    title: 'KUROKAZE NOCTURNE',
+    title: 'Kurokaze Nocturne',
     tagline: 'Every raindrop on the viaduct keeps a witness.',
     overview:
       'An archival sound engineer traces a phantom midnight broadcast connecting three vanished jazz musicians across a rain-soaked metropolis.',
@@ -42,11 +85,21 @@ export const HERO_ITEMS: MediaItem[] = [
     genres: ['Noir', 'Thriller'],
     backdropUrl: './assets/hero_kurokaze.jpg',
     posterUrl: './assets/poster_saffron.jpg',
-    dominantHex: '#2563EB',
+    dominantHex: '#3B82F6',
     hdrTags: ['HDR10', '4K'],
     audioTags: ['5.1', 'MULTI'],
     resumeProgress: 0.34,
     nextUpLabel: 'S1 · E3',
+    director: 'Kenji Morita',
+    studio: 'Nocturne Lab',
+    country: 'Japan',
+    language: 'Japanese · EN Sub',
+    cast: [
+      { name: 'Ren Watanabe', role: 'Haruto Kage', initials: 'RW', tint: '#233554' },
+      { name: 'Aoi Fujimoto', role: 'Sora Minami', initials: 'AF', tint: '#46293B' },
+      { name: 'Daiki Sato', role: 'Insp. Kuroda', initials: 'DS', tint: '#2F4036' },
+      { name: 'Yuki Tanaka', role: 'The Trumpeter', initials: 'YT', tint: '#4A3C24' },
+    ],
     episodes: [
       {
         id: 'kz-1',
@@ -104,7 +157,7 @@ export const HERO_ITEMS: MediaItem[] = [
   },
   {
     id: 'verdant',
-    title: 'ABYSSAL LIGHT',
+    title: 'Abyssal Light',
     tagline: 'Five miles down, darkness learns to glow.',
     overview:
       'An intimate natural-history expedition following bioluminescent migrations across unexplored volcanic deep-sea trenches.',
@@ -120,6 +173,14 @@ export const HERO_ITEMS: MediaItem[] = [
     hdrTags: ['4K', 'HDR10'],
     audioTags: ['ATMOS'],
     resumeProgress: 0.18,
+    director: 'Dr. Sofia Halvorsen',
+    studio: 'Oceanic Frame',
+    country: 'Norway',
+    language: 'English',
+    cast: [
+      { name: 'Sofia Halvorsen', role: 'Narrator', initials: 'SH', tint: '#1C3F56' },
+      { name: 'Henrik Solberg', role: 'ROV Pilot', initials: 'HS', tint: '#1E463B' },
+    ],
   },
 ];
 
@@ -127,7 +188,7 @@ export const ALL_MEDIA: MediaItem[] = [
   ...HERO_ITEMS,
   {
     id: 'aether',
-    title: 'MONOLITH ZERO',
+    title: 'Monolith Zero',
     tagline: 'Seven stones. Zero vibration. Until the thaw.',
     overview: 'Inside an Arctic glacier cathedral, suspended obsidian monoliths begin echoing Earth’s magnetic reversals.',
     kind: 'Movie',
@@ -142,10 +203,18 @@ export const ALL_MEDIA: MediaItem[] = [
     hdrTags: ['HDR10'],
     audioTags: ['5.1'],
     resumeProgress: 0,
+    director: 'Marek Kowalski',
+    studio: 'Nordic Cinema',
+    country: 'Poland · Canada',
+    language: 'English',
+    cast: [
+      { name: 'Lukas Novak', role: 'Geophysicist', initials: 'LN', tint: '#462626' },
+      { name: 'Freja Holm', role: 'Base Lead', initials: 'FH', tint: '#28364A' },
+    ],
   },
   {
     id: 'drift',
-    title: 'TWILIGHT PASS',
+    title: 'Twilight Pass',
     tagline: 'One mountain pass above the violet sea.',
     overview: 'Two rival touge drivers chase one final dawn run along a fog-drenched coastal ridge in autumn.',
     kind: 'Anime',
@@ -156,14 +225,22 @@ export const ALL_MEDIA: MediaItem[] = [
     genres: ['Anime', 'Drama'],
     backdropUrl: './assets/poster_drift.jpg',
     posterUrl: './assets/poster_drift.jpg',
-    dominantHex: '#7C3AED',
+    dominantHex: '#8B5CF6',
     hdrTags: ['4K', 'HDR10'],
     audioTags: ['MULTI', '2.0'],
     resumeProgress: 0.78,
+    director: 'Makoto Hayashi',
+    studio: 'Kiri Animation',
+    country: 'Japan',
+    language: 'Japanese · EN Sub',
+    cast: [
+      { name: 'Kaito Arai', role: 'Voice · Riku', initials: 'KA', tint: '#3F2D5C' },
+      { name: 'Mei Nakamura', role: 'Voice · Yuna', initials: 'MN', tint: '#4D2C42' },
+    ],
   },
   {
     id: 'cinder',
-    title: 'THE WATCHTOWER',
+    title: 'The Watchtower',
     tagline: 'Every lantern outlives its keeper.',
     overview: 'Through seven winter storms on a basalt sea cliff, a solitary signal keeper guards an unwritten maritime truce.',
     kind: 'Movie',
@@ -178,10 +255,18 @@ export const ALL_MEDIA: MediaItem[] = [
     hdrTags: ['HDR10'],
     audioTags: ['5.1'],
     resumeProgress: 0,
+    director: 'Callum Reid',
+    studio: 'Celtic Film Works',
+    country: 'Scotland',
+    language: 'English',
+    cast: [
+      { name: 'Ewan Mercer', role: 'Keeper MacLeod', initials: 'EM', tint: '#1C3F3C' },
+      { name: 'Niamh Byrne', role: 'Telegraphist', initials: 'NB', tint: '#4A3A28' },
+    ],
   },
   {
     id: 'orbit',
-    title: 'PERIGEE LINE',
+    title: 'Perigee Line',
     tagline: 'Ninety minutes per sunrise. Zero margin.',
     overview: 'A docked orbital crew races a cascading thermal fault while drifting across Earth’s darkened limb.',
     kind: 'Movie',
@@ -196,10 +281,18 @@ export const ALL_MEDIA: MediaItem[] = [
     hdrTags: ['DV', '4K'],
     audioTags: ['ATMOS'],
     resumeProgress: 0,
+    director: 'Ananya Sen',
+    studio: 'Meridian Studios',
+    country: 'India · USA',
+    language: 'English',
+    cast: [
+      { name: 'Rohan Mehta', role: 'Flight Engineer', initials: 'RM', tint: '#1E345A' },
+      { name: 'Grace Ellis', role: 'Commander', initials: 'GE', tint: '#333C4D' },
+    ],
   },
   {
     id: 'saffron',
-    title: 'ROOM OF ASHES',
+    title: 'Room of Ashes',
     tagline: 'The catalog ends on page 404.',
     overview: 'An archivist cataloging a flooded estate library uncovers annotated manuscripts predicting real-world blackouts.',
     kind: 'Series',
@@ -214,10 +307,46 @@ export const ALL_MEDIA: MediaItem[] = [
     hdrTags: ['HDR10'],
     audioTags: ['5.1'],
     resumeProgress: 0,
+    director: 'Julian Mercer',
+    studio: 'Lantern House',
+    country: 'UK',
+    language: 'English',
+    episodes: [
+      {
+        id: 'ra-1',
+        number: 1,
+        title: 'Marginalia',
+        overview: 'Wet ledger pages reveal dates for three European grid outages.',
+        runtimeMin: 46,
+        airDate: '2025-11-12',
+        rating: 8.4,
+        progress: 0,
+        stillUrl: './assets/poster_saffron.jpg',
+        introStartSec: 8,
+        introEndSec: 42,
+      },
+      {
+        id: 'ra-2',
+        number: 2,
+        title: 'Index Card Nine',
+        overview: 'The missing folio resurfaces inside a private auction house.',
+        runtimeMin: 48,
+        airDate: '2025-11-19',
+        rating: 8.6,
+        progress: 0,
+        stillUrl: './assets/poster_cinder.jpg',
+        introStartSec: 8,
+        introEndSec: 42,
+      },
+    ],
+    cast: [
+      { name: 'Beatrice Hall', role: 'Archivist', initials: 'BH', tint: '#4D361B' },
+      { name: 'Arthur Cole', role: 'Estate Solicitor', initials: 'AC', tint: '#2D303A' },
+    ],
   },
   {
     id: 'nomad',
-    title: 'BLACK SANDS',
+    title: 'Black Sands',
     tagline: 'Walk until the horizon stops moving.',
     overview: 'A silent visual essay across Iceland’s black volcanic plains and low silver coastal fog.',
     kind: 'Documentary',
@@ -228,11 +357,43 @@ export const ALL_MEDIA: MediaItem[] = [
     genres: ['Documentary', 'Nature'],
     backdropUrl: './assets/poster_nomad.jpg',
     posterUrl: './assets/poster_nomad.jpg',
-    dominantHex: '#334155',
+    dominantHex: '#475569',
     hdrTags: ['4K', 'HDR10'],
     audioTags: ['2.0'],
     resumeProgress: 0,
+    director: 'Jonas Einarsson',
+    studio: 'Driftwood Docs',
+    country: 'Iceland',
+    language: 'Icelandic · EN Sub',
   },
+];
+
+export const INITIAL_DOWNLOADS: DownloadItem[] = [
+  {
+    mediaId: 'solstice',
+    title: 'Eclipse of Solstice',
+    posterUrl: './assets/poster_orbit.jpg',
+    quality: '2160p DV · Atmos',
+    sizeGb: 8.4,
+    progress: 100,
+    status: 'completed',
+  },
+  {
+    mediaId: 'kurokaze',
+    title: 'Kurokaze Nocturne · S1 E3',
+    posterUrl: './assets/poster_saffron.jpg',
+    quality: '1080p HDR10',
+    sizeGb: 2.1,
+    progress: 64,
+    status: 'downloading',
+  },
+];
+
+export const CALENDAR_RELEASES = [
+  { day: 'SAT', date: 'Dec 19', title: 'Kurokaze Nocturne', ep: 'S1 · E4 Finale', time: '22:00', item: HERO_ITEMS[1] },
+  { day: 'SUN', date: 'Dec 20', title: 'Room of Ashes', ep: 'S1 · E3 Special', time: '21:00', item: ALL_MEDIA[7] },
+  { day: 'TUE', date: 'Dec 22', title: 'Perigee Line', ep: 'Director’s Cut', time: '00:00', item: ALL_MEDIA[6] },
+  { day: 'FRI', date: 'Dec 25', title: 'Twilight Pass', ep: '4K Remaster', time: '18:00', item: ALL_MEDIA[4] },
 ];
 
 export const DEMO_STREAMS: StreamCandidate[] = [
@@ -263,90 +424,94 @@ export const DEMO_STREAMS: StreamCandidate[] = [
     heightPx: 2160,
     hdr: 'HDR10+',
     codec: 'AV1',
-    audioLayout: '5.1 Multi',
+    audioLayout: '5.1 EAC3',
     audioLanguages: ['en', 'bn'],
     releaseType: 'WEB-DL',
     sizeGb: 8.4,
-    bitrateMbps: 11.2,
+    bitrateMbps: 14.2,
     instantPlay: true,
     lastUsed: true,
   },
   {
-    id: 'jf-1080',
-    title: '1080p Adaptive HLS · Compact',
-    filename: 'Solstice.2026.1080p.HLS.H264.multi.m3u8',
-    providerId: 'jellyfin-lan',
-    providerName: 'Jellyfin Server',
+    id: 'hls-multi',
+    title: '1080p Adaptive HLS · Multi-Audio',
+    filename: 'master.m3u8 (1080p/720p/480p)',
+    providerId: 'archive-hls',
+    providerName: 'Open Archive HLS',
     resolution: '1080p',
     heightPx: 1080,
     hdr: 'SDR',
     codec: 'H.264',
-    audioLayout: '5.1 Multi',
-    audioLanguages: ['en', 'bn', 'ja'],
+    audioLayout: 'Stereo AAC',
+    audioLanguages: ['en', 'ja'],
     releaseType: 'HLS',
-    sizeGb: 1.9,
-    bitrateMbps: 4.5,
+    sizeGb: 3.1,
+    bitrateMbps: 6.5,
     instantPlay: true,
   },
   {
-    id: 'local-720',
-    title: '720p Local Offline Copy',
-    filename: 'Solstice.2026.720p.HEVC.local.mp4',
-    providerId: 'device-local',
-    providerName: 'Device Storage',
-    resolution: '720p',
-    heightPx: 720,
-    hdr: 'SDR',
+    id: 'local-sd',
+    title: '1080p HEVC · Offline Ready',
+    filename: '/Movies/Solstice.1080p.HDR10.mkv',
+    providerId: 'local-storage',
+    providerName: 'Local Device',
+    resolution: '1080p',
+    heightPx: 1080,
+    hdr: 'HDR10',
     codec: 'HEVC',
-    audioLayout: '2.0',
+    audioLayout: '5.1',
     audioLanguages: ['en'],
     releaseType: 'Local',
-    sizeGb: 0.9,
-    bitrateMbps: 2.1,
+    sizeGb: 4.8,
+    bitrateMbps: 9.2,
     instantPlay: true,
   },
   {
-    id: 'cam-low',
-    title: '480p CAM Screening',
-    filename: 'Solstice.2026.CAM.480p.mp4',
-    providerId: 'addon-demo',
-    providerName: 'External Addon',
-    resolution: '480p',
-    heightPx: 480,
+    id: 'cam-test',
+    title: '720p CAM · Unverified Mirror',
+    filename: 'Solstice.720p.HDCAM.mp4',
+    providerId: 'mirror-x',
+    providerName: 'Unknown Mirror',
+    resolution: '720p',
+    heightPx: 720,
     hdr: 'SDR',
     codec: 'H.264',
     audioLayout: '2.0',
     audioLanguages: ['en'],
     releaseType: 'CAM',
-    sizeGb: 0.6,
-    bitrateMbps: 1.1,
+    sizeGb: 1.4,
+    bitrateMbps: 2.1,
     instantPlay: false,
   },
 ];
 
-export const SAMPLE_M3U = `#EXTM3U url-tvg="https://epg.example.invalid/guide.xml.gz"
-#EXTINF:-1 tvg-id="sci.01" tvg-name="Open Science HD" group-title="Documentary",Open Science HD
-https://example.invalid/streams/science/master.m3u8
-#EXTINF:-1 tvg-id="orb.02" tvg-name="Orbital Horizon" group-title="Space",Orbital Horizon 4K
-https://example.invalid/streams/orbit/live.m3u8
-#EXTINF:-1 tvg-id="cine.03" tvg-name="Public Archive Cinema" group-title="Movies",Public Archive Cinema
-https://example.invalid/streams/archive/live.m3u8
-#EXTINF:-1 tvg-id="mus.04" tvg-name="Midnight Acoustics" group-title="Music",Midnight Acoustics
-https://example.invalid/streams/acoustics/live.m3u8
-#EXTINF:-1 tvg-id="news.05" tvg-name="Global Wire 24" group-title="World",Global Wire 24
-https://example.invalid/streams/wire/live.m3u8`;
+export const DEMO_SUBTITLES = [
+  { start: 0, end: 18, text: 'Every silence out here carries a trace\nof whatever crossed before us.' },
+  { start: 18, end: 36, text: 'Set gain to Night Mode if you want\nto hear the whisper under the engines.' },
+  { start: 36, end: 56, text: 'Telemetry shows the ring expanding\nexactly four meters every minute.' },
+  { start: 56, end: 80, text: 'Hold steady — switching to adaptive HDR10.\nSignal locked on channel three.' },
+  { start: 80, end: 180, text: 'Beyond the outer rim, darkness remembers light.\nEnd of chapter preview.' },
+];
+
+export const SAMPLE_M3U = `#EXTM3U url-tvg="https://epg.example.com/guide.xml"
+#EXTINF:-1 tvg-id="cinema.classic" tvg-name="Cinema Classics HD" group-title="Movies",Cinema Classics HD
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 tvg-id="space.live" tvg-name="Orbital Live 4K" group-title="Science",Orbital Live 4K
+https://test-streams.mux.dev/test_001/stream.m3u8
+#EXTINF:-1 tvg-id="nature.doc" tvg-name="Deep Ocean TV" group-title="Documentary",Deep Ocean TV
+https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8
+#EXTINF:-1 tvg-id="news.global" tvg-name="World Desk 24/7" group-title="News",World Desk 24/7
+https://test-streams.mux.dev/pts_shift/master.m3u8
+#EXTINF:-1 tvg-id="jazz.night" tvg-name="Midnight Jazz Lounge" group-title="Music",Midnight Jazz Lounge
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 tvg-id="anime.hub" tvg-name="Studio Frame Anime" group-title="Anime",Studio Frame Anime
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8`;
 
 export const DEMO_EPG_MAP: Record<string, { now: string; next: string; progress: number; time: string }> = {
-  'sci.01': { now: 'Deep Trench Telemetry — Live Dive', next: 'Volcanic Vents at 3,800m', progress: 0.68, time: '18:00 – 19:30' },
-  'orb.02': { now: 'Low Earth Orbit Horizon Cam', next: 'Terminator Crossing Over Pacific', progress: 0.42, time: '18:30 – 20:00' },
-  'cine.03': { now: 'Restored 1920s Silent Classics', next: 'Director Commentary: Light & Shadow', progress: 0.29, time: '17:45 – 19:45' },
-  'mus.04': { now: 'Midnight Analog Ambient Session', next: 'Tape Loop Explorations Vol. 4', progress: 0.81, time: '18:00 – 19:00' },
-  'news.05': { now: 'Asia-Pacific Evening Brief', next: 'Global Markets Close', progress: 0.54, time: '18:00 – 19:00' },
+  'cinema.classic': { now: 'Metropolis (1927 Restored)', next: 'Solaris Essay · 23:00', progress: 0.64, time: '21:00 – 23:00' },
+  'space.live': { now: 'Low Earth Orbit Pass — Pacific', next: 'Nightside Telemetry · 22:30', progress: 0.42, time: '21:30 – 22:30' },
+  'nature.doc': { now: 'Abyssal Reefs: Mariana', next: 'Polar Ice Underlight · 23:15', progress: 0.78, time: '21:45 – 23:15' },
+  'news.global': { now: 'Evening World Briefing', next: 'Global Markets · 22:00', progress: 0.35, time: '21:00 – 22:00' },
+  'jazz.night': { now: 'Tokyo Vinyl Sessions Vol. 4', next: 'Blue Note Afterhours · 00:00', progress: 0.55, time: '22:00 – 00:00' },
+  'anime.hub': { now: 'Twilight Pass: Behind the Frames', next: 'Classic OVA Hour · 23:00', progress: 0.21, time: '22:00 – 23:00' },
 };
-
-export const DEMO_SUBTITLES = [
-  { start: 0, end: 4.5, text: 'Sixty years after the solstice blackout,\nthe outer ring woke up again.' },
-  { start: 4.5, end: 9, text: 'Are you reading that harmonic?\nIt matches our old carrier wave.' },
-  { start: 9, end: 14, text: 'Hold exposure. Keep the aperture wide\nbefore the eclipse seals the horizon.' },
-  { start: 14, end: 19, text: 'Every silence out here carries a trace\nof whatever crossed before us.' },
-];

@@ -1,5 +1,9 @@
 package app.mythos.ui.player
 
+import android.app.Activity
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,19 +15,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -34,79 +36,138 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.NightModeLevel
 import app.mythos.core.preferences.MythosAppPreferences
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * MYTHOS Cinema Player UI Surface.
- * Pairs with MythosPlayerController (Media3 ExoPlayer + AudioDspEngine + SubtitleSyncCalculator).
- * Includes gesture seek/volume-boost/brightness readouts, Skip Intro pill, PiP trigger,
- * plain-controls option, and Private Viewing indicator.
+ * Real Media3 ExoPlayer Screen using AndroidView(PlayerView).
+ * Actually decodes & plays real HLS/DASH/MP4 video with:
+ * - Real hardware video rendering
+ * - Real LoudnessEnhancer Volume Boost (>100%)
+ * - Real Night Mode compressor (+6/+10/+15 dB)
+ * - Real HLS Quality Track Selection
+ * - Real Playback Info HUD (codec, resolution, FPS, bitrate, buffer)
+ * - Swipe Gestures (Brightness / Volume+Boost / Seek), Skip Intro & PiP
  */
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     title: String,
+    streamUrl: String,
     prefs: MythosAppPreferences,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
+    viewModel: PlayerViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
     val tokens = LocalMythosTokens.current
+    val info by viewModel.playbackInfo.collectAsState()
+    val qualities by viewModel.availableQualities.collectAsState()
+
+    val exoPlayer = remember { viewModel.controller.getOrCreatePlayer() }
+
     var controlsVisible by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(true) }
-    var positionFraction by remember { mutableFloatStateOf(0.28f) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(1L) }
     var volumePercent by remember { mutableFloatStateOf(100f) }
-    var brightnessPercent by remember { mutableFloatStateOf(78f) }
+    var brightnessPercent by remember { mutableFloatStateOf(80f) }
+    var nightMode by remember { mutableStateOf(prefs.player.nightMode) }
     var gestureHud by remember { mutableStateOf<String?>(null) }
     var showInfoHud by remember { mutableStateOf(false) }
+    var showQualityMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(streamUrl) {
+        viewModel.startStream(streamUrl)
+    }
+
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            durationMs = exoPlayer.duration.coerceAtLeast(1L)
+            isPlaying = exoPlayer.isPlaying
+            delay(500)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            exoPlayer.pause()
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(prefs.player.swipeToSeek) {
-                detectVerticalDragGestures(
-                    onDragEnd = { gestureHud = null },
-                ) { change, dragAmount ->
-                    val isLeft = change.position.x < size.width / 2f
-                    if (isLeft) {
-                        brightnessPercent = (brightnessPercent - dragAmount * 0.25f).coerceIn(5f, 100f)
+                detectVerticalDragGestures(onDragEnd = { gestureHud = null }) { change, dragAmount ->
+                    if (change.position.x < size.width / 2f) {
+                        brightnessPercent = (brightnessPercent - dragAmount * 0.2f).coerceIn(10f, 100f)
+                        (context as? Activity)?.window?.attributes =
+                            (context as? Activity)?.window?.attributes?.apply {
+                                screenBrightness = brightnessPercent / 100f
+                            }
                         gestureHud = "Brightness ${brightnessPercent.roundToInt()}%"
                     } else {
-                        // Volume Boost up to 200% (LoudnessEnhancer above 100%)
                         volumePercent = (volumePercent - dragAmount * 0.35f).coerceIn(0f, 200f)
-                        val boostNote = if (volumePercent > 100f) " · BOOST" else ""
-                        gestureHud = "Volume ${volumePercent.roundToInt()}%$boostNote"
+                        viewModel.setVolumeBoost(volumePercent.roundToInt())
+                        gestureHud = "Volume ${volumePercent.roundToInt()}%" + if (volumePercent > 100f) " BOOST" else ""
                     }
                 }
             }
             .pointerInput(prefs.player.swipeToSeek) {
                 if (prefs.player.swipeToSeek) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = { gestureHud = null },
-                    ) { _, dragAmount ->
-                        positionFraction = (positionFraction + dragAmount / 2400f).coerceIn(0f, 1f)
-                        gestureHud = "Seek ${(positionFraction * 100).roundToInt()}%"
+                    detectHorizontalDragGestures(onDragEnd = { gestureHud = null }) { _, dragAmount ->
+                        val deltaMs = (dragAmount * 120f).toLong()
+                        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, durationMs)
+                        exoPlayer.seekTo(target)
+                        gestureHud = "Seek ${formatTime(target)}"
                     }
                 }
             }
             .clickable { controlsVisible = !controlsVisible },
     ) {
-        // Center gesture HUD pill
+        // Real hardware-accelerated Media3 ExoPlayer surface
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
         gestureHud?.let { label ->
             GlassSurface(
                 shape = RoundedCornerShape(50),
@@ -121,7 +182,6 @@ fun PlayerScreen(
             }
         }
 
-        // Optional Playback Info overlay
         if (showInfoHud) {
             GlassSurface(
                 shape = RoundedCornerShape(14.dp),
@@ -131,9 +191,35 @@ fun PlayerScreen(
                     .padding(top = 64.dp, end = 20.dp),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Codec: HEVC Main10 (HW)", style = MaterialTheme.typography.labelMedium, color = Color.White)
-                    Text("Audio: E-AC-3 · Night ${prefs.player.nightMode.label}", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
-                    Text("Volume Gain: ${volumePercent.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                    Text("Video: ${info.videoCodec} (${info.resolution})", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Text("Audio: ${info.audioCodec} · Night ${nightMode.label}", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                    Text("Bitrate: ${info.bitrateKbps} kbps · Buffer ${"%.1f".format(info.bufferAheadSec)}s", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                }
+            }
+        }
+
+        if (showQualityMenu && qualities.isNotEmpty()) {
+            GlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, end = 70.dp),
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    qualities.forEach { q ->
+                        Text(
+                            text = q.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clickable {
+                                    viewModel.selectQuality(q)
+                                    showQualityMenu = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -151,66 +237,70 @@ fun PlayerScreen(
                         ),
                     ),
             ) {
-                // Top overlay bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(
-                            Icons.Rounded.ArrowBack,
-                            contentDescription = "Exit",
-                            tint = Color.White,
-                            modifier = Modifier.clickable(onClick = onBack),
-                        )
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.clickable(onClick = onBack))
                         Column {
-                            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
                             if (prefs.player.privateViewing) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(12.dp))
-                                    Text("Private Viewing", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                                    Text("Private", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
                                 }
                             }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Icon(Icons.Rounded.HighQuality, contentDescription = "Quality", tint = Color.White)
-                        Icon(Icons.Rounded.Hearing, contentDescription = "Sync by ear", tint = Color.White)
-                        Icon(Icons.Rounded.Info, contentDescription = "Playback info", tint = Color.White, modifier = Modifier.clickable { showInfoHud = !showInfoHud })
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Icon(Icons.Rounded.HighQuality, contentDescription = "Quality", tint = Color.White, modifier = Modifier.clickable { showQualityMenu = !showQualityMenu })
+                        Icon(
+                            Icons.Rounded.NightlightRound,
+                            contentDescription = "Night Mode",
+                            tint = if (nightMode != NightModeLevel.OFF) tokens.accent else Color.White,
+                            modifier = Modifier.clickable {
+                                val next = NightModeLevel.entries[(nightMode.ordinal + 1) % NightModeLevel.entries.size]
+                                nightMode = next
+                                viewModel.setNightMode(next)
+                                gestureHud = "Night Mode: ${next.label}"
+                            },
+                        )
+                        Icon(Icons.Rounded.Info, contentDescription = "Info", tint = Color.White, modifier = Modifier.clickable { showInfoHud = !showInfoHud })
                         Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP", tint = Color.White, modifier = Modifier.clickable(onClick = onEnterPip))
                     }
                 }
 
-                // Center Play/Pause
                 GlassSurface(
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(68.dp)
-                        .clickable { isPlaying = !isPlaying },
+                        .size(66.dp)
+                        .clickable {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
                             if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Toggle playback",
+                            contentDescription = "Play/Pause",
                             tint = Color.White,
                             modifier = Modifier.size(34.dp),
                         )
                     }
                 }
 
-                // Skip Intro pill on the right edge (cleanly clears chapter names)
                 GlassSurface(
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 22.dp, bottom = 104.dp)
-                        .clickable { positionFraction = (positionFraction + 0.08f).coerceAtMost(1f) },
+                        .padding(end = 20.dp, bottom = 104.dp)
+                        .clickable { exoPlayer.seekTo((exoPlayer.currentPosition + 30_000L).coerceAtMost(durationMs)) },
                 ) {
                     Text(
                         text = "Skip Intro  →",
@@ -220,33 +310,35 @@ fun PlayerScreen(
                     )
                 }
 
-                // Bottom scrub bar
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
                 ) {
                     Slider(
-                        value = positionFraction,
-                        onValueChange = { positionFraction = it },
+                        value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                        onValueChange = { exoPlayer.seekTo((it * durationMs).toLong()) },
                         colors = SliderDefaults.colors(
                             thumbColor = tokens.accent,
                             activeTrackColor = tokens.accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                         ),
                     )
-                    if (prefs.player.showEndTime) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("${(positionFraction * 148).roundToInt()}m", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                            Text("Ends in ${(148 * (1f - positionFraction)).roundToInt()}m", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
-                        }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatTime(positionMs), style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        Text(formatTime(durationMs), style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                     }
                 }
             }
         }
     }
+}
+
+private fun formatTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
