@@ -174,6 +174,7 @@ data class AddonStreamDto(
     val resolution: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val behaviorHints: AddonStreamBehaviorHintsDto? = null,
+    val subtitles: List<AddonSubtitleDto> = emptyList(),
 )
 
 @Serializable
@@ -184,8 +185,10 @@ data class AddonSubtitlesResponse(
 @Serializable
 data class AddonSubtitleDto(
     val id: String? = null,
-    val url: String,
+    val url: String = "",
     val lang: String = "und",
+    val language: String? = null,
+    val label: String? = null,
     val subtitleFileName: String? = null,
 )
 
@@ -294,7 +297,10 @@ class AddonManifestClient(
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
         val raw = httpClient.get("$rootUrl/subtitles/$type/$encodedId.json").bodyAsText()
-        json.decodeFromString<AddonSubtitlesResponse>(raw).subtitles
+        json.decodeFromString<AddonSubtitlesResponse>(raw).subtitles.filter {
+            val u = it.url.trim()
+            u.startsWith("https://") || u.startsWith("http://")
+        }
     }
 
     suspend fun runDiagnostics(): List<AddonDiagnosticStep> {
@@ -622,6 +628,25 @@ class AddonManifestClient(
                         val reqHeaders = dto.headers + dto.behaviorHints?.proxyHeaders?.request.orEmpty()
                         val filename = dto.behaviorHints?.filename.orEmpty()
                         val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
+                        val streamSubs = dto.subtitles.mapNotNull { sub ->
+                            val subUrl = sub.url.trim()
+                            if (!subUrl.startsWith("https://") && !subUrl.startsWith("http://")) {
+                                return@mapNotNull null
+                            }
+                            val resolvedLang = sub.lang.trim()
+                                .takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
+                                ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: "und"
+                            val resolvedLabel = sub.subtitleFileName?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: sub.label?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: resolvedLang.uppercase()
+                            app.mythos.core.model.StreamSubtitle(
+                                url = subUrl,
+                                lang = resolvedLang,
+                                label = resolvedLabel,
+                            )
+                        }.distinctBy { it.url }
                         playable += StreamCandidate(
                             id = "${providerId}_${idx}_${(dto.id ?: streamUrl).hashCode()}",
                             url = streamUrl,
@@ -637,6 +662,7 @@ class AddonManifestClient(
                             releaseType = parseReleaseType(inspect, streamUrl),
                             fileSizeBytes = parseFileSizeBytes(inspect),
                             headers = reqHeaders,
+                            subtitles = streamSubs,
                         )
                     }
                     !extUrl.isNullOrBlank() && (extUrl.startsWith("https://") || extUrl.startsWith("http://")) -> {

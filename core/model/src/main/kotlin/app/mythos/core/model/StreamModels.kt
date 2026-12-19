@@ -73,6 +73,13 @@ data class DeviceCapabilities(
 )
 
 @Serializable
+data class StreamSubtitle(
+    val url: String,
+    val lang: String = "und",
+    val label: String = "",
+)
+
+@Serializable
 data class StreamCandidate(
     val id: String,
     val url: String,
@@ -91,6 +98,7 @@ data class StreamCandidate(
     val isInstantPlay: Boolean = true,
     val isLastUsed: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
+    val subtitles: List<StreamSubtitle> = emptyList(),
 )
 
 @Serializable

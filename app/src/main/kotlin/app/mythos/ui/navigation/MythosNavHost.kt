@@ -24,14 +24,18 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -128,11 +132,24 @@ fun MythosNavHost(
         }
     }
 
+    var homeReselectTick by remember { mutableIntStateOf(0) }
+
     fun navigateTab(dest: String) {
-        if (dest == route) return
+        val currentRoute = navController.currentBackStackEntry?.destination?.route ?: route
+        if (dest == currentRoute) {
+            if (dest == MythosRoutes.HOME) {
+                homeReselectTick++
+            }
+            return
+        }
+        val startDestId = runCatching { navController.graph.findStartDestination().id }.getOrNull()
         if (dest == MythosRoutes.HOME) {
-            // Pop cleanly back to HOME so Home button NEVER gets stuck after visiting Addons or nested tabs!
-            val popped = navController.popBackStack(MythosRoutes.HOME, inclusive = false)
+            // Always unwind cleanly back to the root HOME destination; if missing from stack, reset graph root.
+            val popped = if (startDestId != null) {
+                navController.popBackStack(startDestId, inclusive = false)
+            } else {
+                navController.popBackStack(MythosRoutes.HOME, inclusive = false)
+            }
             if (!popped) {
                 navController.navigate(MythosRoutes.HOME) {
                     popUpTo(navController.graph.id) { inclusive = true }
@@ -142,7 +159,11 @@ fun MythosNavHost(
             return
         }
         navController.navigate(dest) {
-            popUpTo(MythosRoutes.HOME) { saveState = true }
+            if (startDestId != null) {
+                popUpTo(startDestId) { saveState = true }
+            } else {
+                popUpTo(MythosRoutes.HOME) { saveState = true }
+            }
             launchSingleTop = true
             restoreState = true
         }
@@ -182,8 +203,9 @@ fun MythosNavHost(
                 MythosSideRail(
                     destinations = destinations,
                     currentRoute = route,
-                    onSelect = ::navigateTab,
+                    onSelect = { navigateTab(it) },
                     modifier = Modifier
+                        .zIndex(20f)
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 )
@@ -202,6 +224,7 @@ fun MythosNavHost(
                 composable(MythosRoutes.HOME) {
                     HomeScreen(
                         prefs = prefs,
+                        homeReselectTick = homeReselectTick,
                         onOpenDetails = { type, id, auto -> openDetails(type, id, auto) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                         onOpenSearch = { navigateTab(MythosRoutes.SEARCH) },
@@ -284,14 +307,14 @@ fun MythosNavHost(
 
         if (showDock && !showSideRail) {
             val dockMod = if (prefs.navBarPosition == NavBarPosition.TOP) {
-                Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().zIndex(20f)
             } else {
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().zIndex(20f)
             }
             FloatingNavDock(
                 destinations = destinations,
                 currentRoute = route,
-                onSelect = ::navigateTab,
+                onSelect = { navigateTab(it) },
                 modifier = dockMod,
             )
         }

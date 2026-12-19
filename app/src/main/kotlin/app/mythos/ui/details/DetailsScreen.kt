@@ -1052,6 +1052,7 @@ fun DetailsScreen(
                                             if (s.isLastUsed) add("LAST USED")
                                             add(s.providerName)
                                             add(s.releaseType.label)
+                                            if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
                                             if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
                                         }.joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),

@@ -13,7 +13,7 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.4 (Android; Media3; FFmpeg)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.5 (Android; Media3; FFmpeg)"
 
     val RETRY_BACKOFF_MS: LongArray = longArrayOf(400L, 800L, 1_200L, 1_800L, 2_500L, 3_500L)
     val TRANSIENT_HTTP_CODES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
@@ -133,13 +133,32 @@ object StreamPlaybackPolicy {
     }
 
     fun guessSubtitleMimeType(url: String): String {
-        val path = url.trim().lowercase(Locale.ROOT).substringBefore('#').substringBefore('?')
-        return when {
-            path.endsWith(".vtt") || path.endsWith(".webvtt") -> "text/vtt"
-            path.endsWith(".ass") || path.endsWith(".ssa") -> "text/x-ssa"
-            path.endsWith(".ttml") || path.endsWith(".xml") || path.endsWith(".dfxp") -> "application/ttml+xml"
-            else -> "application/x-subrip"
+        val withoutFragment = url.trim().lowercase(Locale.ROOT).substringBefore('#')
+        val path = withoutFragment.substringBefore('?')
+        val query = if ('?' in withoutFragment) withoutFragment.substringAfter('?') else ""
+        subtitleMimeFromPathOrToken(path)?.let { return it }
+        if (query.isNotBlank()) {
+            for (pair in query.split('&')) {
+                val value = pair.substringAfter('=', "").trim()
+                if (value.isBlank()) continue
+                subtitleMimeFromPathOrToken(value)?.let { return it }
+                when (value) {
+                    "vtt", "webvtt" -> return "text/vtt"
+                    "ass", "ssa" -> return "text/x-ssa"
+                    "ttml", "dfxp", "xml" -> return "application/ttml+xml"
+                    "srt", "subrip" -> return "application/x-subrip"
+                }
+            }
         }
+        return "application/x-subrip"
+    }
+
+    private fun subtitleMimeFromPathOrToken(token: String): String? = when {
+        token.endsWith(".vtt") || token.endsWith(".webvtt") -> "text/vtt"
+        token.endsWith(".ass") || token.endsWith(".ssa") -> "text/x-ssa"
+        token.endsWith(".ttml") || token.endsWith(".xml") || token.endsWith(".dfxp") -> "application/ttml+xml"
+        token.endsWith(".srt") -> "application/x-subrip"
+        else -> null
     }
 
     fun shouldRetryHttpStatus(code: Int): Boolean = code in TRANSIENT_HTTP_CODES
@@ -242,11 +261,15 @@ object StreamPlaybackPolicy {
 
     /**
      * True for relay/proxy playlist URLs whose path extension may hide the real manifest type
-     * (e.g. Vidy `/vh/<b64>/p.m3u8` serving DASH `.mpd` for Nashville / warmsquare.top).
+     * (e.g. Vidy `/vh/<b64>/p.m3u8` serving DASH `.mpd`, or extension-less `warmsquare.top/fine/<tok>`).
+     * Direct `.m3u8` paths on `warmsquare.top/` (e.g. `portland` / `phoenix`) skip the extra pre-probe GET.
      */
     fun looksLikeManifestRelayUrl(url: String): Boolean {
         val lower = url.trim().lowercase(Locale.ROOT)
-        return lower.contains("/vh/") || lower.contains("warmsquare.top/") || lower.contains("/fine/")
+        val path = lower.substringBefore('#').substringBefore('?')
+        return lower.contains("/vh/") ||
+            lower.contains("/fine/") ||
+            (lower.contains("warmsquare.top/") && !path.endsWith(".m3u8"))
     }
 
     /**

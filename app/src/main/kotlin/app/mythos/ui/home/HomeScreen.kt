@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -96,6 +97,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeScreen(
     prefs: MythosAppPreferences,
+    homeReselectTick: Int = 0,
     onOpenDetails: (type: String, id: String, autoOpenSources: Boolean) -> Unit,
     onOpenAddons: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -107,9 +109,16 @@ fun HomeScreen(
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val heroScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
     LaunchedEffect(prefs.activeProfileId) {
         viewModel.setProfile(prefs.activeProfileId)
+    }
+
+    LaunchedEffect(homeReselectTick) {
+        if (homeReselectTick > 0 && listState.layoutInfo.totalItemsCount > 0) {
+            listState.animateScrollToItem(0)
+        }
     }
 
     Box(
@@ -172,6 +181,7 @@ fun HomeScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
         ) {

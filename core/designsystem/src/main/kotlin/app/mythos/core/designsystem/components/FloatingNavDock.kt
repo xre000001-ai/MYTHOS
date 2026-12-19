@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,15 +101,17 @@ fun FloatingNavDock(
 
                     Column(
                         modifier = Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 46.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .clickable(
                                 interactionSource = interaction,
-                                indication = null,
+                                indication = ripple(bounded = true, color = Color.White.copy(alpha = 0.16f)),
+                                role = Role.Tab,
                                 onClick = { onSelect(dest.route) },
                             )
                             .padding(horizontal = if (compact) 11.dp else 15.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
                         Box {
                             Icon(
@@ -183,11 +188,13 @@ fun MythosSideRail(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .sizeIn(minHeight = 48.dp)
                             .padding(horizontal = 4.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = interaction,
-                                indication = null,
+                                indication = ripple(bounded = true, color = Color.White.copy(alpha = 0.14f)),
+                                role = Role.Tab,
                                 onClick = { onSelect(dest.route) },
                             )
                             .padding(vertical = if (compactVertical) 6.dp else 9.dp),

@@ -131,4 +131,45 @@ class MetaMergerTest {
         assertThat(merged.sourceName).contains("TMDB")
         assertThat(merged.sourceName).contains("Cinemeta")
     }
+
+    @Test
+    fun parseStreamBundle_preservesPerStreamSubtitlesAndProxyHeaders() {
+        val raw = """
+            {
+              "streams": [
+                {
+                  "name": "Vidy · Miami",
+                  "title": "1080p HLS fMP4",
+                  "url": "https://moon.goldenkite.top/stream/master.m3u8",
+                  "behaviorHints": {
+                    "proxyHeaders": {
+                      "request": {
+                        "Referer": "https://www.vidy.st/"
+                      }
+                    }
+                  },
+                  "subtitles": [
+                    { "lang": "en", "language": "English", "url": "https://moon.goldenkite.top/subs/en.vtt" },
+                    { "lang": "en", "language": "English", "url": "https://moon.goldenkite.top/subs/en.vtt" },
+                    { "lang": "und", "language": "Korean", "url": "https://vidapi.cloud/subs/ko.srt" },
+                    { "lang": "bad", "url": "ftp://ignored.example/sub.srt" }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val resp = json.decodeFromString<AddonStreamResponse>(raw)
+        val bundle = AddonManifestClient.parseStreamBundle(resp, providerId = "vidy", addonName = "Vidy")
+
+        assertThat(bundle.directPlayable).hasSize(1)
+        val stream = bundle.directPlayable.first()
+        assertThat(stream.headers["Referer"]).isEqualTo("https://www.vidy.st/")
+        assertThat(stream.subtitles).hasSize(2)
+        assertThat(stream.subtitles[0].url).isEqualTo("https://moon.goldenkite.top/subs/en.vtt")
+        assertThat(stream.subtitles[0].lang).isEqualTo("en")
+        assertThat(stream.subtitles[0].label).isEqualTo("English")
+        assertThat(stream.subtitles[1].lang).isEqualTo("Korean")
+        assertThat(stream.subtitles[1].label).isEqualTo("Korean")
+    }
 }

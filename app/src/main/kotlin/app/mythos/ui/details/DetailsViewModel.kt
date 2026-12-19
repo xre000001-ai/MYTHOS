@@ -112,6 +112,9 @@ class DetailsViewModel @Inject constructor(
     // In-memory stream cache per episode/movie so dismissing & reopening Sources NEVER re-fetches!
     // Users explicitly tap the Refresh button to force a new addon network fetch.
     private val streamCache = mutableMapOf<String, CachedStreamBundle>()
+    private val episodeSubtitleCache = mutableMapOf<String, List<AddonSubtitleDto>>()
+    private var rootSubtitles: List<AddonSubtitleDto> = emptyList()
+    private var loadedRootMediaId: String? = null
     private var loadedMediaKey: String? = null
     private var streamFetchJob: Job? = null
     private var inFlightStreamKey: String? = null
@@ -121,6 +124,12 @@ class DetailsViewModel @Inject constructor(
         val mediaKey = "$mediaType::$mediaId"
         val isSameMedia = loadedMediaKey == mediaKey
         loadedMediaKey = mediaKey
+        if (!isSameMedia) {
+            streamCache.clear()
+            episodeSubtitleCache.clear()
+            rootSubtitles = emptyList()
+            loadedRootMediaId = mediaId
+        }
 
         viewModelScope.launch {
             val cached = addonRepo.getCachedItem(mediaId)
@@ -195,6 +204,7 @@ class DetailsViewModel @Inject constructor(
                 kind = if (mediaType.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
             )
 
+            rootSubtitles = subs
             _state.value = _state.value.copy(
                 loading = false,
                 item = resolvedMeta,
@@ -203,7 +213,10 @@ class DetailsViewModel @Inject constructor(
                 collectionItems = preloadedTmdb?.collectionItems ?: _state.value.collectionItems,
                 isSaved = savedRow != null,
                 userRating = savedRow?.userRating ?: 0,
-                subtitles = subs,
+                subtitles = mergeAddonSubtitles(
+                    episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
+                    rootSubtitles,
+                ),
                 pinnedSourceIds = pinned,
                 lastStreamUrl = lastUrl,
                 lastEpisodeKey = latest?.episodeKey,
@@ -295,7 +308,19 @@ class DetailsViewModel @Inject constructor(
                 legalLinks = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.legalLinks,
             )
             try {
+                val needEpisodeSubs = streamId.isNotBlank() &&
+                    streamId != loadedRootMediaId &&
+                    (forceRefresh || streamId !in episodeSubtitleCache)
+                val episodeSubsJob = if (needEpisodeSubs) {
+                    async { addonRepo.fetchSubtitles(mediaType, streamId) }
+                } else {
+                    null
+                }
                 val res = addonRepo.fetchStreamsWithErrors(mediaType, streamId)
+                if (episodeSubsJob != null) {
+                    val fetchedEpSubs = runCatching { episodeSubsJob.await() }.getOrDefault(emptyList())
+                    episodeSubtitleCache[streamId] = fetchedEpSubs
+                }
                 val cachedBundle = CachedStreamBundle(
                     directPlayable = res.bundle.directPlayable,
                     externalLinks = res.bundle.externalLinks,
@@ -345,6 +370,10 @@ class DetailsViewModel @Inject constructor(
             allRawStreams = marked,
             legalLinks = bundle.externalLinks,
             skippedP2pCount = bundle.skippedP2pCount,
+            subtitles = mergeAddonSubtitles(
+                episodeSubtitleCache[streamId].orEmpty(),
+                rootSubtitles,
+            ),
             smartAutoPlayTriggered = fromCache, // Never ambush-autoplay when merely reopening cached results
         )
         reRank(prefs)
@@ -497,6 +526,16 @@ class DetailsViewModel @Inject constructor(
         _state.value = s.copy(rankedStreams = ranked, deviceCaps = caps)
     }
 
+    private fun mergeAddonSubtitles(
+        primary: List<AddonSubtitleDto>,
+        secondary: List<AddonSubtitleDto>,
+    ): List<AddonSubtitleDto> = (primary + secondary)
+        .filter { sub ->
+            val u = sub.url.trim()
+            u.startsWith("https://") || u.startsWith("http://")
+        }
+        .distinctBy { it.url.trim() }
+
     fun preparePlaybackSession(
         title: String,
         stream: StreamCandidate,
@@ -505,13 +544,37 @@ class DetailsViewModel @Inject constructor(
         episodeKey: String,
         forceStartFromBeginning: Boolean = false,
     ) {
-        val extSubs = _state.value.subtitles.map { sub ->
+        // Priority order: (1) per-stream embedded subs (Referer-matched to chosen server),
+        // (2) episode-level addon subs (e.g. tt39325975:1:1), (3) series/movie root addon subs.
+        val perStreamSubs = stream.subtitles.mapNotNull { sub ->
+            val u = sub.url.trim()
+            if (!u.startsWith("https://") && !u.startsWith("http://")) return@mapNotNull null
             ExternalSubtitleInput(
-                url = sub.url,
-                language = sub.lang,
-                label = sub.subtitleFileName ?: sub.lang.uppercase(),
+                url = u,
+                language = sub.lang.ifBlank { "und" },
+                label = sub.label.ifBlank { sub.lang.uppercase() },
             )
         }
+        val activeEpKey = _state.value.activeStreamId
+        val addonSubs = mergeAddonSubtitles(
+            episodeSubtitleCache[activeEpKey].orEmpty(),
+            rootSubtitles,
+        ).map { sub ->
+            val resolvedLang = sub.lang.trim()
+                .takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
+                ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "und"
+            val resolvedLabel = sub.subtitleFileName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sub.label?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
+                ?: resolvedLang.uppercase()
+            ExternalSubtitleInput(
+                url = sub.url.trim(),
+                language = resolvedLang,
+                label = resolvedLabel,
+            )
+        }
+        val extSubs = (perStreamSubs + addonSubs).distinctBy { it.url }
         val resumeMs = if (!forceStartFromBeginning && episodeKey == _state.value.lastEpisodeKey) {
             _state.value.resumePositionMs
         } else {

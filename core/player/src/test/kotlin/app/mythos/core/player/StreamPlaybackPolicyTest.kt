@@ -73,6 +73,8 @@ class StreamPlaybackPolicyTest {
     @Test
     fun guessSubtitleMimeType_handlesAllCommonFormatsAndQueryStrings() {
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.vtt?t=1")).isEqualTo("text/vtt")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/sub?format=vtt")).isEqualTo("text/vtt")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/sub?file=track.ass")).isEqualTo("text/x-ssa")
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ass")).isEqualTo("text/x-ssa")
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ssa")).isEqualTo("text/x-ssa")
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ttml")).isEqualTo("application/ttml+xml")
@@ -165,7 +167,10 @@ class StreamPlaybackPolicyTest {
     fun manifestParsingAndAlternateMime_handleVidyNashvilleMismatch() {
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://vidy.example/vh/abc123/p.m3u8")).isTrue()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun4.warmsquare.top/fine/token")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun1.warmsquare.top/b3f8/master.m3u8")).isFalse()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun2.warmsquare.top/hls/index.m3u8?t=1")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://cdn.example/movie.mp4")).isFalse()
+        assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT).contains("MYTHOS/1.5")
 
         assertThat(StreamPlaybackPolicy.isManifestParsingError(3002, "Input does not start with the #EXTM3U header.")).isTrue()
         assertThat(StreamPlaybackPolicy.isManifestParsingError(2004, "HTTP 403")).isFalse()
