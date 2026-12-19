@@ -35,12 +35,12 @@ jobs:
         with:
           gradle-version: "8.12.1"
 
-      - name: Ensure Android SDK 35 & Licenses
+      - name: Ensure Android SDK 36 & Licenses
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER=$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n1)
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Decode signing keystore (when configured)
         id: signing

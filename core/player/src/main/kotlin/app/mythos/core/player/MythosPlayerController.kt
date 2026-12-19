@@ -91,11 +91,12 @@ data class ExternalSubtitleInput(
 )
 
 /**
- * Production Media3 1.7.1 + NextLib FFmpeg ExoPlayer controller:
- * - Bundled FFmpeg video decoders: H.264/Hi10P, HEVC/Main10, MPEG-1/2, VP8, VP9
- *   (AV1 uses system MediaCodec HW/SW decoders when available on device)
- * - Bundled FFmpeg audio decoders: AC-3, E-AC-3/JOC, DTS/DTS-HD, TrueHD, FLAC, ALAC,
- *   Opus, Vorbis, AMR-NB/WB, MP3, AAC, PCM u-law/A-law
+ * Production Media3 1.11.1 + NextLib 0.19.0 (FFmpeg + dav1d + libass) ExoPlayer controller:
+ * - Bundled software video decoders: H.264/Hi10P, HEVC/Main10, VP8, VP9, AV1 (dav1d w/ frame threading)
+ * - Bundled software audio decoders: AC-3, E-AC-3/JOC, DTS/DTS-HD, TrueHD (with reset fix),
+ *   FLAC, ALAC, Opus, Vorbis, AMR-NB/WB, MP3, AAC, PCM u-law/A-law
+ * - Bundled native subtitle decoders: ASS/SSA (libass), PGS, VobSub, DVB
+ * - Zero-copy FFmpeg surface color fix, rotation metadata & interrupted download retries
  * - Dedicated HTTP/1.1 streaming OkHttpClient + Android DefaultHttpDataSource auto-fallback
  * - DefaultDataSource wrapper supporting HTTP(S), RTSP, SmoothStreaming, file://, content://
  * - Configurable DecoderMode, SeekPrecision (FAST/KEY/EXACT), BufferProfile with Back-Buffer

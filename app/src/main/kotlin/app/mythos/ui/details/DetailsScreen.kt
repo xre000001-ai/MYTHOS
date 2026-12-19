@@ -88,11 +88,15 @@ import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosInputField
+import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.ObsidianSectionCard
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.surface.GlassSurface
+import app.mythos.core.designsystem.surface.StreamGlassSheetContainer
+import app.mythos.core.designsystem.surface.StreamGlassTokens
+import app.mythos.core.designsystem.surface.nuvioStreamGlass
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -100,6 +104,7 @@ import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.MediaKind
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
@@ -116,6 +121,7 @@ fun DetailsScreen(
     prefs: MythosAppPreferences,
     onBack: () -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenDetails: (type: String, id: String) -> Unit = { _, _ -> },
     viewModel: DetailsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -128,6 +134,7 @@ fun DetailsScreen(
     var showDeviceCapsDialog by remember { mutableStateOf(false) }
     var activeStreamLabel by rememberSaveable { mutableStateOf("") }
     var activeStreamId by rememberSaveable { mutableStateOf("") }
+    var activeStreamArtworkUrl by rememberSaveable { mutableStateOf("") }
     var forceRestart by rememberSaveable { mutableStateOf(false) }
     var selectedSeason by rememberSaveable { mutableIntStateOf(-1) }
     // rememberSaveable prevents returning from PlayerScreen from re-opening Sources & re-fetching addons!
@@ -221,9 +228,16 @@ fun DetailsScreen(
         }
     }
 
-    fun openSourcesFor(streamId: String, label: String, restart: Boolean = false, forceRefresh: Boolean = false) {
+    fun openSourcesFor(
+        streamId: String,
+        label: String,
+        restart: Boolean = false,
+        forceRefresh: Boolean = false,
+        artworkUrl: String? = null,
+    ) {
         activeStreamId = streamId
         activeStreamLabel = label
+        activeStreamArtworkUrl = artworkUrl?.takeIf { it.isNotBlank() } ?: item.backdropUrl ?: item.posterUrl.orEmpty()
         forceRestart = restart
         showSourcesSheet = true
         // Uses cached results instantaneously; only the explicit Refresh button re-fetches from addons!
@@ -703,7 +717,7 @@ fun DetailsScreen(
                                     progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                                     accent = tokens.accent,
                                     compactWide = true,
-                                    onClick = { openSourcesFor(ep.id, epKey) },
+                                    onClick = { openSourcesFor(ep.id, epKey, artworkUrl = ep.stillUrl) },
                                     onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -721,18 +735,47 @@ fun DetailsScreen(
                             progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                             accent = tokens.accent,
                             compactWide = false,
-                            onClick = { openSourcesFor(ep.id, epKey) },
+                            onClick = { openSourcesFor(ep.id, epKey, artworkUrl = ep.stillUrl) },
                             onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                             modifier = Modifier.padding(horizontal = layout.edgePadding, vertical = 6.dp),
                         )
                     }
                 }
             }
+
+            // Franchise Collection rail (TMDB optional, clean matte obsidian styling)
+            if (ui.collectionItems.isNotEmpty()) {
+                item(key = "tmdb_collection_rail") {
+                    DetailsPosterRail(
+                        title = ui.collectionTitle.ifBlank { "Collection" },
+                        items = ui.collectionItems,
+                        onItemClick = { rec ->
+                            val nextType = if (rec.kind == MediaKind.SERIES) "series" else "movie"
+                            onOpenDetails(nextType, rec.id)
+                        },
+                    )
+                }
+            }
+
+            // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
+            if (ui.recommendations.isNotEmpty()) {
+                item(key = "tmdb_recommendations_rail") {
+                    DetailsPosterRail(
+                        title = "More Like This",
+                        items = ui.recommendations,
+                        onItemClick = { rec ->
+                            val nextType = if (rec.kind == MediaKind.SERIES) "series" else "movie"
+                            onOpenDetails(nextType, rec.id)
+                        },
+                    )
+                }
+            }
         }
 
-        // === SMART STREAMS SHEET ===
+        // === SMART STREAMS SHEET (NuvioMobile-Enhanced Liquid Glass scoped strictly here) ===
         if (showSourcesSheet) {
             val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
+            val sheetArtworkUrl = activeStreamArtworkUrl.ifBlank { item.backdropUrl ?: item.posterUrl }
             ModalBottomSheet(
                 onDismissRequest = {
                     showSourcesSheet = false
@@ -740,279 +783,356 @@ fun DetailsScreen(
                     if (ui.streamsLoading) viewModel.markSmartAutoPlayDone()
                 },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = MythosColors.Abyss,
+                containerColor = Color.Transparent,
+                scrimColor = Color.Black.copy(alpha = 0.62f),
+                dragHandle = null,
             ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                StreamGlassSheetContainer(
+                    artworkUrl = sheetArtworkUrl,
+                    accent = tokens.accent,
                 ) {
-                    item {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(activeStreamLabel.ifBlank { "Smart Streams" }, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val fetchedAt = ui.streamsFetchedAtEpochMs
-                                val statusLine = when {
-                                    ui.streamsLoading -> "Fetching streams from addons..."
-                                    ui.isStreamsFromCache && fetchedAt != null -> {
-                                        val ageSec = ((System.currentTimeMillis() - fetchedAt) / 1000L).coerceAtLeast(0L)
-                                        val ageText = if (ageSec < 60L) "${ageSec}s ago" else "${ageSec / 60L}m ago"
-                                        "Cached results ($ageText) · Tap Refresh to re-fetch"
-                                    }
-                                    ui.allRawStreams.isNotEmpty() -> "${ui.rankedStreams.size} of ${ui.allRawStreams.size} stream(s) ready"
-                                    else -> ""
-                                }
-                                if (statusLine.isNotBlank()) {
-                                    Text(statusLine, style = MaterialTheme.typography.labelSmall, color = if (ui.isStreamsFromCache) tokens.accent else MythosColors.TextMuted)
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(MythosColors.Mist)
-                                        .border(0.75.dp, if (ui.streamsLoading) MythosColors.HairlineSubtle else tokens.accent.copy(alpha = 0.55f), CircleShape)
-                                        .clickable(enabled = !ui.streamsLoading) {
-                                            viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true)
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Refresh,
-                                        contentDescription = "Refresh streams",
-                                        tint = if (ui.streamsLoading) MythosColors.TextMuted else tokens.accent,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(MythosColors.Mist)
-                                        .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
-                                        .clickable { showDeviceCapsDialog = true },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = MythosColors.TextSecondary, modifier = Modifier.size(19.dp))
-                                }
-                            }
-                        }
-                        if (ui.addonStreamErrors.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Some addon(s) failed: ${ui.addonStreamErrors.joinToString(" · ")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFF8A8A),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        ui.downloadNotice?.let {
-                            Spacer(Modifier.height(4.dp))
-                            Text(it, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
-                        }
-                    }
-
-                    if (ui.streamsLoading) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         item {
-                            Column(
-                                Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                CircularProgressIndicator(color = tokens.accent)
-                                TextButton(onClick = { viewModel.cancelStreamFetch() }) {
-                                    Text("Cancel Fetch", color = MythosColors.TextSecondary)
-                                }
-                            }
-                        }
-                    } else {
-                        if (ui.allRawStreams.isNotEmpty()) {
-                            item {
-                                ui.rankedStreams.firstOrNull()?.let { best ->
-                                    val bestSize = best.candidate.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
-                                    val bestDetail = listOfNotNull(
-                                        best.candidate.resolution.label,
-                                        best.candidate.codec.label.takeIf { best.candidate.codec != VideoCodec.UNKNOWN },
-                                        bestSize,
-                                    ).joinToString(" · ")
-                                    Button(
-                                        onClick = {
-                                            showSourcesSheet = false
-                                            viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, activeStreamLabel.ifBlank { "main" }, forceRestart)
-                                            onOpenPlayer()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Play Best Match · $bestDetail", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                }
-
-                                if (prefs.showStreamSearchBar) {
-                                    MythosInputField(
-                                        value = ui.streamQuery,
-                                        onValueChange = { viewModel.updateStreamQuery(it, prefs) },
-                                        placeholder = "Filter (1080 hevc dv eng...)",
-                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        activeStreamLabel.ifBlank { "Smart Streams" },
+                                        style = MaterialTheme.typography.headlineSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Spacer(Modifier.height(10.dp))
-                                }
-
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    item { FilterChipPill("All", ui.selectedResolution == null, tokens.accent) { viewModel.setResolutionFilter(null, prefs) } }
-                                    items(listOf(VideoResolution.UHD_4K, VideoResolution.FHD_1080, VideoResolution.HD_720, VideoResolution.SD_480)) { r ->
-                                        FilterChipPill(r.label, ui.selectedResolution == r, tokens.accent) { viewModel.setResolutionFilter(r, prefs) }
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    item { FilterChipPill("Instant Only", ui.instantOnly, tokens.accent) { viewModel.toggleInstantOnly(prefs) } }
-                                    item { FilterChipPill(if (ui.hideLowQuality) "CAM/TS Hidden" else "CAM/TS Shown", ui.hideLowQuality, tokens.accent) { viewModel.toggleHideLowQuality(prefs) } }
-                                    items(listOf(HdrFormat.DOLBY_VISION, HdrFormat.HDR10)) { hdr ->
-                                        FilterChipPill(hdr.label, ui.selectedHdr == hdr, tokens.accent) {
-                                            viewModel.setHdrFilter(if (ui.selectedHdr == hdr) null else hdr, prefs)
+                                    val fetchedAt = ui.streamsFetchedAtEpochMs
+                                    val statusLine = when {
+                                        ui.streamsLoading -> "Fetching streams from addons..."
+                                        ui.isStreamsFromCache && fetchedAt != null -> {
+                                            val ageSec = ((System.currentTimeMillis() - fetchedAt) / 1000L).coerceAtLeast(0L)
+                                            val ageText = if (ageSec < 60L) "${ageSec}s ago" else "${ageSec / 60L}m ago"
+                                            "Cached results ($ageText) · Tap Refresh to re-fetch"
                                         }
+                                        ui.allRawStreams.isNotEmpty() -> "${ui.rankedStreams.size} of ${ui.allRawStreams.size} stream(s) ready"
+                                        else -> ""
                                     }
-                                    items(listOf(VideoCodec.HEVC, VideoCodec.AV1, VideoCodec.H264)) { codec ->
-                                        FilterChipPill(codec.label, ui.selectedCodec == codec, tokens.accent) {
-                                            viewModel.setCodecFilter(if (ui.selectedCodec == codec) null else codec, prefs)
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-
-                                if (distinctProviders.size > 1) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item { FilterChipPill("All Addons", ui.selectedProviderId == null, tokens.accent) { viewModel.setProviderFilter(null, prefs) } }
-                                        items(distinctProviders) { (pId, pName) ->
-                                            FilterChipPill(pName, ui.selectedProviderId == pId, tokens.accent) { viewModel.setProviderFilter(pId, prefs) }
-                                        }
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                }
-
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(StreamSortMode.entries) { mode ->
-                                        FilterChipPill(mode.name.replace("_", " "), ui.sortMode == mode, Color.White) { viewModel.setSortMode(mode, prefs) }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (ui.streamsError != null) {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
-                                    Text(ui.streamsError.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextSecondary)
-                                    Button(
-                                        onClick = { viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                                        shape = RoundedCornerShape(8.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Refresh Streams")
-                                    }
-                                }
-                            }
-                        }
-
-                        itemsIndexed(ui.rankedStreams, key = { i, it -> "${it.candidate.providerId}_${i}_${it.candidate.id}" }) { idx, ranked ->
-                            val s = ranked.candidate
-                            val isBest = idx == 0 && ui.rankedStreams.size > 1
-                            val sizeLabel = s.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isBest) Color(0xFF1A1A23) else MythosColors.Mist)
-                                    .border(if (isBest || ranked.isPinned || s.isLastUsed) 1.dp else 0.75.dp, if (isBest || ranked.isPinned || s.isLastUsed) tokens.accent.copy(alpha = 0.65f) else MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
-                                    .combinedClickable(
-                                        onClick = {
-                                            showSourcesSheet = false
-                                            viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, activeStreamLabel.ifBlank { "main" }, forceRestart)
-                                            onOpenPlayer()
-                                        },
-                                        onLongClick = { showDeviceCapsDialog = true },
-                                    )
-                                    .padding(14.dp),
-                            ) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(end = 8.dp)) {
-                                        if (isBest) NetflixBadge(label = "BEST MATCH", backgroundColor = tokens.accent, borderColor = Color.Transparent)
-                                        NetflixBadge(label = s.resolution.label, backgroundColor = tokens.accent.copy(alpha = 0.22f), borderColor = tokens.accent.copy(alpha = 0.45f))
-                                        if (s.hdr != HdrFormat.SDR) NetflixBadge(label = s.hdr.label)
-                                        if (s.codec != VideoCodec.UNKNOWN) NetflixBadge(label = s.codec.label)
-                                        sizeLabel?.let { NetflixBadge(label = it) }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(
-                                            Icons.Rounded.PushPin,
-                                            contentDescription = "Pin addon",
-                                            tint = if (ranked.isPinned) tokens.accent else MythosColors.TextMuted,
-                                            modifier = Modifier.size(18.dp).clickable { viewModel.togglePinSource(s.providerId, prefs) },
+                                    if (statusLine.isNotBlank()) {
+                                        Text(
+                                            statusLine,
+                                            style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                            color = if (ui.isStreamsFromCache) tokens.accent else MythosColors.TextSecondary,
                                         )
-                                        Icon(
-                                            Icons.Rounded.Download,
-                                            contentDescription = "Download",
-                                            tint = MythosColors.TextSecondary,
-                                            modifier = Modifier.size(18.dp).clickable {
-                                                viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .nuvioStreamGlass(
+                                                shape = CircleShape,
+                                                isHighlighted = !ui.streamsLoading,
+                                                accent = tokens.accent,
+                                            )
+                                            .clickable(enabled = !ui.streamsLoading) {
+                                                viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true)
                                             },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh streams",
+                                            tint = if (ui.streamsLoading) MythosColors.TextMuted else tokens.accent,
+                                            modifier = Modifier.size(19.dp),
                                         )
                                     }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .nuvioStreamGlass(shape = CircleShape)
+                                            .clickable { showDeviceCapsDialog = true },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(19.dp))
+                                    }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(s.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(3.dp))
+                            }
+                            if (ui.addonStreamErrors.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = buildList {
-                                        if (ranked.isPinned) add("PINNED")
-                                        if (s.isLastUsed) add("LAST USED")
-                                        add(s.providerName)
-                                        add(s.releaseType.label)
-                                        if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
-                                    }.joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (ranked.isPinned || s.isLastUsed) tokens.accent else MythosColors.TextMuted,
+                                    "Some addon(s) failed: ${ui.addonStreamErrors.joinToString(" · ")}",
+                                    style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                    color = Color(0xFFFF8A8A),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ui.downloadNotice?.let {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                    color = tokens.accent,
                                 )
                             }
                         }
 
-                        if (ui.legalLinks.isNotEmpty()) {
-                            item { Text("External Links", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted) }
-                            items(ui.legalLinks) { link ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MythosColors.Mist)
-                                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
-                                        .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUrl))) } }
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                        if (ui.streamsLoading) {
+                            item {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Text("${link.name} · ${link.label}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                    CircularProgressIndicator(color = tokens.accent)
+                                    TextButton(onClick = { viewModel.cancelStreamFetch() }) {
+                                        Text("Cancel Fetch", color = MythosColors.TextSecondary)
+                                    }
                                 }
                             }
-                        }
+                        } else {
+                            if (ui.allRawStreams.isNotEmpty()) {
+                                item {
+                                    ui.rankedStreams.firstOrNull()?.let { best ->
+                                        val bestSize = best.candidate.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
+                                        val bestDetail = listOfNotNull(
+                                            best.candidate.resolution.label,
+                                            best.candidate.codec.label.takeIf { best.candidate.codec != VideoCodec.UNKNOWN },
+                                            bestSize,
+                                        ).joinToString(" · ")
+                                        Button(
+                                            onClick = {
+                                                showSourcesSheet = false
+                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, activeStreamLabel.ifBlank { "main" }, forceRestart)
+                                                onOpenPlayer()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Play Best Match · $bestDetail", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                    }
 
-                        if (ui.skippedP2pCount > 0) {
-                            item {
-                                Text("${ui.skippedP2pCount} P2P/infoHash source(s) skipped (HTTP/HLS only).", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                                    if (prefs.showStreamSearchBar) {
+                                        MythosInputField(
+                                            value = ui.streamQuery,
+                                            onValueChange = { viewModel.updateStreamQuery(it, prefs) },
+                                            placeholder = "Filter (1080 hevc dv eng...)",
+                                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                    }
+
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item { FilterChipPill("All", ui.selectedResolution == null, tokens.accent, glassPill = true) { viewModel.setResolutionFilter(null, prefs) } }
+                                        items(listOf(VideoResolution.UHD_4K, VideoResolution.FHD_1080, VideoResolution.HD_720, VideoResolution.SD_480)) { r ->
+                                            FilterChipPill(r.label, ui.selectedResolution == r, tokens.accent, glassPill = true) { viewModel.setResolutionFilter(r, prefs) }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item { FilterChipPill("Instant Only", ui.instantOnly, tokens.accent, glassPill = true) { viewModel.toggleInstantOnly(prefs) } }
+                                        item { FilterChipPill(if (ui.hideLowQuality) "CAM/TS Hidden" else "CAM/TS Shown", ui.hideLowQuality, tokens.accent, glassPill = true) { viewModel.toggleHideLowQuality(prefs) } }
+                                        items(listOf(HdrFormat.DOLBY_VISION, HdrFormat.HDR10)) { hdr ->
+                                            FilterChipPill(hdr.label, ui.selectedHdr == hdr, tokens.accent, glassPill = true) {
+                                                viewModel.setHdrFilter(if (ui.selectedHdr == hdr) null else hdr, prefs)
+                                            }
+                                        }
+                                        items(listOf(VideoCodec.HEVC, VideoCodec.AV1, VideoCodec.H264)) { codec ->
+                                            FilterChipPill(codec.label, ui.selectedCodec == codec, tokens.accent, glassPill = true) {
+                                                viewModel.setCodecFilter(if (ui.selectedCodec == codec) null else codec, prefs)
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+
+                                    if (distinctProviders.size > 1) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            item { FilterChipPill("All Addons", ui.selectedProviderId == null, tokens.accent, glassPill = true) { viewModel.setProviderFilter(null, prefs) } }
+                                            items(distinctProviders) { (pId, pName) ->
+                                                FilterChipPill(pName, ui.selectedProviderId == pId, tokens.accent, glassPill = true) { viewModel.setProviderFilter(pId, prefs) }
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                    }
+
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(StreamSortMode.entries) { mode ->
+                                            FilterChipPill(mode.name.replace("_", " "), ui.sortMode == mode, Color.White, glassPill = true) { viewModel.setSortMode(mode, prefs) }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (ui.streamsError != null) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+                                        Text(
+                                            ui.streamsError.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium.copy(shadow = StreamGlassTokens.TextShadow),
+                                            color = MythosColors.TextSecondary,
+                                        )
+                                        Button(
+                                            onClick = { viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Refresh Streams")
+                                        }
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(ui.rankedStreams, key = { i, it -> "${it.candidate.providerId}_${i}_${it.candidate.id}" }) { idx, ranked ->
+                                val s = ranked.candidate
+                                val isBest = idx == 0 && ui.rankedStreams.size > 1
+                                val isSelectedGlass = isBest || ranked.isPinned || s.isLastUsed
+                                val sizeLabel = s.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .nuvioStreamGlass(
+                                            shape = StreamGlassTokens.CardShape,
+                                            isHighlighted = isSelectedGlass,
+                                            accent = tokens.accent,
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                showSourcesSheet = false
+                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, activeStreamLabel.ifBlank { "main" }, forceRestart)
+                                                onOpenPlayer()
+                                            },
+                                            onLongClick = { showDeviceCapsDialog = true },
+                                        )
+                                        .padding(14.dp),
+                                ) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(end = 8.dp)) {
+                                            if (isBest) NetflixBadge(label = "BEST MATCH", backgroundColor = tokens.accent, borderColor = Color.Transparent)
+                                            NetflixBadge(label = s.resolution.label, backgroundColor = tokens.accent.copy(alpha = 0.24f), borderColor = tokens.accent.copy(alpha = 0.48f))
+                                            if (s.hdr != HdrFormat.SDR) NetflixBadge(label = s.hdr.label, backgroundColor = Color.White.copy(alpha = 0.12f), borderColor = Color.White.copy(alpha = 0.22f))
+                                            if (s.codec != VideoCodec.UNKNOWN) NetflixBadge(label = s.codec.label, backgroundColor = Color.White.copy(alpha = 0.12f), borderColor = Color.White.copy(alpha = 0.22f))
+                                            sizeLabel?.let { NetflixBadge(label = it, backgroundColor = Color.White.copy(alpha = 0.10f), borderColor = Color.White.copy(alpha = 0.18f)) }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Icon(
+                                                Icons.Rounded.PushPin,
+                                                contentDescription = "Pin addon",
+                                                tint = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.58f),
+                                                modifier = Modifier.size(18.dp).clickable { viewModel.togglePinSource(s.providerId, prefs) },
+                                            )
+                                            Icon(
+                                                Icons.Rounded.Download,
+                                                contentDescription = "Download",
+                                                tint = Color.White.copy(alpha = 0.80f),
+                                                modifier = Modifier.size(18.dp).clickable {
+                                                    viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        s.title,
+                                        style = MaterialTheme.typography.titleMedium.copy(shadow = StreamGlassTokens.TextShadow),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = buildList {
+                                            if (ranked.isPinned) add("PINNED")
+                                            if (s.isLastUsed) add("LAST USED")
+                                            add(s.providerName)
+                                            add(s.releaseType.label)
+                                            if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
+                                        }.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                        color = if (ranked.isPinned || s.isLastUsed) tokens.accent else Color.White.copy(alpha = 0.68f),
+                                    )
+                                }
+                            }
+
+                            if (ui.legalLinks.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        "External Links",
+                                        style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                        color = Color.White.copy(alpha = 0.68f),
+                                    )
+                                }
+                                items(ui.legalLinks) { link ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .nuvioStreamGlass(shape = StreamGlassTokens.CardShape)
+                                            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUrl))) } }
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "${link.name} · ${link.label}",
+                                            style = MaterialTheme.typography.titleMedium.copy(shadow = StreamGlassTokens.TextShadow),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+
+                            if (ui.skippedP2pCount > 0) {
+                                item {
+                                    Text(
+                                        "${ui.skippedP2pCount} P2P/infoHash source(s) skipped (HTTP/HLS only).",
+                                        style = MaterialTheme.typography.labelSmall.copy(shadow = StreamGlassTokens.TextShadow),
+                                        color = Color.White.copy(alpha = 0.56f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailsPosterRail(
+    title: String,
+    items: List<MediaItem>,
+    onItemClick: (MediaItem) -> Unit,
+) {
+    val layout = LocalMythosLayout.current
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 26.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = layout.edgePadding),
+        )
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = layout.edgePadding),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(items, key = { "${title}_${it.id}" }) { rec ->
+                MythosPosterCard(
+                    title = rec.title,
+                    imageUrl = rec.posterUrl ?: rec.backdropUrl,
+                    landscape = false,
+                    rating = rec.rating,
+                    onClick = { onItemClick(rec) },
+                    modifier = Modifier.width(if (layout.isWideBillboard) 142.dp else 116.dp),
+                )
             }
         }
     }
@@ -1167,15 +1287,30 @@ private fun EpisodeCardItem(
 }
 
 @Composable
-private fun FilterChipPill(label: String, selected: Boolean, activeBg: Color, onClick: () -> Unit) {
+private fun FilterChipPill(
+    label: String,
+    selected: Boolean,
+    activeBg: Color,
+    glassPill: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(50)
+    val baseModifier = if (glassPill && !selected) {
+        Modifier.nuvioStreamGlass(shape = shape)
+    } else {
+        Modifier
+            .clip(shape)
+            .background(if (selected) activeBg else MythosColors.Mist)
+            .border(0.75.dp, if (selected) activeBg else MythosColors.HairlineSubtle, shape)
+    }
     Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            shadow = if (glassPill && !selected) StreamGlassTokens.TextShadow else null,
+        ),
         color = if (selected) Color.Black else Color.White,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) activeBg else MythosColors.Mist)
-            .border(0.75.dp, if (selected) activeBg else MythosColors.HairlineSubtle, RoundedCornerShape(50))
+        modifier = baseModifier
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )

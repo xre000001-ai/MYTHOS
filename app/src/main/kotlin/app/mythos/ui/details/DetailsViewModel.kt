@@ -28,6 +28,8 @@ import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonSubtitleDto
+import app.mythos.core.sources.remote.MetaMerger
+import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.InstalledAddonRepository
 import app.mythos.data.PlaybackSessionStore
@@ -59,6 +61,9 @@ data class DetailsUiState(
     val streamsFetchedAtEpochMs: Long? = null,
     val addonStreamErrors: List<String> = emptyList(),
     val item: MediaItem? = null,
+    val recommendations: List<MediaItem> = emptyList(),
+    val collectionTitle: String = "",
+    val collectionItems: List<MediaItem> = emptyList(),
     val isSaved: Boolean = false,
     val userRating: Int = 0,
     val legalLinks: List<AddonExternalLink> = emptyList(),
@@ -92,6 +97,7 @@ data class DetailsUiState(
 class DetailsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val addonRepo: InstalledAddonRepository,
+    private val tmdbClient: TmdbClient,
     private val ranker: SmartStreamRanker,
     private val capabilityProbe: DeviceCapabilityProbe,
     private val libraryDao: LibraryDao,
@@ -151,16 +157,50 @@ class DetailsViewModel @Inject constructor(
                 rec.episodeKey to pct
             }
 
-            val meta = metaJob.await() ?: cached ?: MediaItem(
+            var meta = metaJob.await() ?: cached
+            var subs = subsJob.await()
+            val tmdbKey = prefs.tmdbApiKey.trim()
+
+            // If user tapped a TMDB recommendation/collection card ("tmdb:123") and addons didn't recognize it,
+            // resolve its IMDb ID through TMDB first so all Stremio addons supply full episodes & streams!
+            var preloadedTmdb: app.mythos.core.sources.remote.TmdbEnrichment? = null
+            if (meta == null && mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
+                preloadedTmdb = tmdbClient.fetchEnrichment(
+                    rawId = mediaId,
+                    mediaType = mediaType,
+                    title = "",
+                    year = 0,
+                    apiKey = tmdbKey,
+                )
+                val imdbId = preloadedTmdb?.imdbId
+                if (!imdbId.isNullOrBlank()) {
+                    val addonByImdbJob = async { addonRepo.fetchMeta(mediaType, imdbId) }
+                    val subsByImdbJob = async { addonRepo.fetchSubtitles(mediaType, imdbId) }
+                    val addonMeta = addonByImdbJob.await()
+                    val imdbSubs = subsByImdbJob.await()
+                    if (imdbSubs.isNotEmpty()) subs = imdbSubs
+                    meta = if (addonMeta != null) {
+                        MetaMerger.merge(addonMeta, preloadedTmdb.meta)
+                    } else {
+                        preloadedTmdb.meta
+                    }
+                } else {
+                    meta = preloadedTmdb?.meta
+                }
+            }
+
+            val resolvedMeta = meta ?: MediaItem(
                 id = mediaId,
                 title = mediaId,
                 kind = if (mediaType.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
             )
-            val subs = subsJob.await()
 
             _state.value = _state.value.copy(
                 loading = false,
-                item = meta,
+                item = resolvedMeta,
+                recommendations = preloadedTmdb?.recommendations ?: _state.value.recommendations,
+                collectionTitle = preloadedTmdb?.collectionTitle ?: _state.value.collectionTitle,
+                collectionItems = preloadedTmdb?.collectionItems ?: _state.value.collectionItems,
                 isSaved = savedRow != null,
                 userRating = savedRow?.userRating ?: 0,
                 subtitles = subs,
@@ -171,6 +211,28 @@ class DetailsViewModel @Inject constructor(
                 watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
                 episodeProgressMap = progressMap,
             )
+
+            // Non-blocking TMDB enrichment (More Like This, Franchise Collections, cast photos & missing metadata)
+            if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
+                launch {
+                    val enriched = tmdbClient.fetchEnrichment(
+                        rawId = resolvedMeta.id,
+                        mediaType = mediaType,
+                        title = resolvedMeta.title,
+                        year = resolvedMeta.year,
+                        apiKey = tmdbKey,
+                    ) ?: return@launch
+                    if (loadedMediaKey != mediaKey) return@launch
+                    val currentItem = _state.value.item ?: resolvedMeta
+                    val merged = MetaMerger.merge(currentItem, enriched.meta)
+                    _state.value = _state.value.copy(
+                        item = merged,
+                        recommendations = enriched.recommendations,
+                        collectionTitle = enriched.collectionTitle,
+                        collectionItems = enriched.collectionItems,
+                    )
+                }
+            }
         }
     }
 

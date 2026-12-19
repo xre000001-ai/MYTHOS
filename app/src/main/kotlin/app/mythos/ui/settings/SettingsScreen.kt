@@ -437,7 +437,13 @@ fun SettingsScreen(
             item {
                 SettingSectionHeader("Integrations & BYO Keys")
                 ObsidianSectionCard {
-                    ByoKeyField("TMDB API Key", tmdbDraft, "Paste personal TMDB key", { tmdbDraft = it }) { viewModel.saveTmdbKey(tmdbDraft) }
+                    ByoKeyField(
+                        label = "TMDB API Key",
+                        value = tmdbDraft,
+                        placeholder = "Paste TMDB v3 key or v4 read token",
+                        onValueChange = { tmdbDraft = it },
+                        helperText = "Optional: unlocks More Like This recommendations, franchise collections, cast photos & metadata fallback (themoviedb.org). Leave blank to disable.",
+                    ) { viewModel.saveTmdbKey(tmdbDraft) }
                     ByoKeyField("Trakt Client ID", traktDraft, "Paste Trakt Client ID", { traktDraft = it }) { viewModel.saveTraktClientId(traktDraft) }
                     ByoKeyField("AniList Access Token", anilistDraft, "Paste AniList token", { anilistDraft = it }) { viewModel.saveAnilistToken(anilistDraft) }
                     ByoKeyField("WeTrakr API Key", wetrakrDraft, "Paste WeTrakr key", { wetrakrDraft = it }) { viewModel.saveWetrakrKey(wetrakrDraft) }
@@ -459,7 +465,7 @@ fun SettingsScreen(
                     }
                     SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true }
                     SettingRow("Version", "${BuildConfig.VERSION_NAME} — App: MIT · FFmpeg: GPL-3.0")
-                    SettingRow("Advanced Decoder", "NextLib FFmpeg (H.264/HEVC, VP8/9, MPEG-2, AC3, DTS, TrueHD)")
+                    SettingRow("Advanced Decoder", "Media3 1.11.1 + NextLib 0.19 (dav1d AV1, libass, H.264/HEVC, VP8/9, AC3, DTS, TrueHD)")
                     SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
                 }
             }
@@ -477,13 +483,36 @@ private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = ru
 }.getOrDefault(emptyList())
 
 @Composable
-private fun ByoKeyField(label: String, value: String, placeholder: String, onValueChange: (String) -> Unit, showDivider: Boolean = true, onSave: () -> Unit) {
+private fun ByoKeyField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onValueChange: (String) -> Unit,
+    showDivider: Boolean = true,
+    helperText: String? = null,
+    onSave: () -> Unit,
+) {
     val tokens = LocalMythosTokens.current
     Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.titleMedium)
+        if (!helperText.isNullOrBlank()) {
+            Text(helperText, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+        }
         MythosInputField(value = value, onValueChange = onValueChange, placeholder = placeholder)
-        Button(onClick = onSave, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) {
-            Text(if (value.isBlank()) "Save" else "Update")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onSave, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) {
+                Text(if (value.isBlank()) "Save" else "Update")
+            }
+            if (value.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        onValueChange("")
+                        onSave()
+                    },
+                ) {
+                    Text("Clear", color = MythosColors.TextSecondary)
+                }
+            }
         }
         if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
     }

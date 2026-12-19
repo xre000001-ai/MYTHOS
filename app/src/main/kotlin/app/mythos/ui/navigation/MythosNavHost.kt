@@ -268,6 +268,7 @@ fun MythosNavHost(
                         prefs = prefs,
                         onBack = { navController.popBackStack() },
                         onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) },
+                        onOpenDetails = { nextType, nextId -> openDetails(nextType, nextId, false) },
                     )
                 }
                 composable(route = MythosRoutes.PLAYER) {
