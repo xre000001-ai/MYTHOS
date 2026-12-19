@@ -68,6 +68,20 @@ data class PlayerControlConfig(
 )
 
 @Serializable
+enum class DohProvider(val label: String, val endpointUrl: String) {
+    SYSTEM("System Default", ""),
+    CLOUDFLARE("Cloudflare (1.1.1.1)", "https://cloudflare-dns.com/dns-query"),
+    QUAD9("Quad9 (9.9.9.9)", "https://dns.quad9.net/dns-query"),
+    ADGUARD("AdGuard DNS", "https://dns.adguard-dns.com/dns-query"),
+}
+
+@Serializable
+enum class NavBarPosition(val label: String) {
+    BOTTOM("Bottom"),
+    TOP("Top"),
+}
+
+@Serializable
 data class PlaybackInfoSnapshot(
     val videoCodec: String = "—",
     val audioCodec: String = "—",

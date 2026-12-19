@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -75,6 +76,7 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.state.collectAsState()
+    val cwItems by viewModel.continueWatching.collectAsState()
     val tokens = LocalMythosTokens.current
 
     Box(
@@ -326,11 +328,61 @@ fun HomeScreen(
                 }
             }
 
+            if (cwItems.isNotEmpty()) {
+                item(key = "continue_watching") {
+                    Spacer(Modifier.height(18.dp))
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Continue Watching",
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(cwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
+                                val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                                Column(
+                                    modifier = Modifier
+                                        .width(190.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MythosColors.Abyss)
+                                        .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false) }
+                                        .padding(12.dp),
+                                ) {
+                                    if (prefs.cwShowBadge) {
+                                        Text(
+                                            text = if (rec.episodeKey.isNotBlank()) "UP NEXT · ${(pct * 100).toInt()}%" else "RESUME · ${(pct * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.accent,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                    }
+                                    if (prefs.cwShowTitle) {
+                                        Text(
+                                            text = rec.episodeKey.ifBlank { rec.mediaId },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                    HairlineProgressBar(progress = pct, height = 3.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             items(ui.rails, key = { it.id }) { rail ->
                 Spacer(Modifier.height(22.dp))
                 AddonCatalogRail(
                     rail = rail,
                     showAccentUnderline = prefs.catalogAccentUnderline,
+                    landscape = prefs.landscapeGrid,
                     onItemClick = { item ->
                         val t = if (item.kind == MediaKind.SERIES) "series" else "movie"
                         onOpenDetails(t, item.id, false)
@@ -345,6 +397,7 @@ fun HomeScreen(
 private fun AddonCatalogRail(
     rail: CatalogRail,
     showAccentUnderline: Boolean,
+    landscape: Boolean,
     onItemClick: (MediaItem) -> Unit,
 ) {
     val tokens = LocalMythosTokens.current
@@ -371,10 +424,10 @@ private fun AddonCatalogRail(
                             color = Color.White.copy(alpha = 0.22f),
                             lineHeight = 64.sp,
                         )
-                        PosterTile(item = item, onClick = { onItemClick(item) })
+                        PosterTile(item = item, landscape = landscape, onClick = { onItemClick(item) })
                     }
                 } else {
-                    PosterTile(item = item, onClick = { onItemClick(item) })
+                    PosterTile(item = item, landscape = landscape, onClick = { onItemClick(item) })
                 }
             }
         }
@@ -382,17 +435,17 @@ private fun AddonCatalogRail(
 }
 
 @Composable
-private fun PosterTile(item: MediaItem, onClick: () -> Unit) {
-    Column(modifier = Modifier.width(120.dp).clickable(onClick = onClick)) {
+private fun PosterTile(item: MediaItem, landscape: Boolean, onClick: () -> Unit) {
+    Column(modifier = Modifier.width(if (landscape) 210.dp else 120.dp).clickable(onClick = onClick)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                .aspectRatio(if (landscape) 16f / 9f else 2f / 3f)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Brush.verticalGradient(listOf(MythosColors.Mist, MythosColors.Abyss))),
         ) {
             AsyncImage(
-                model = item.posterUrl ?: item.backdropUrl,
+                model = if (landscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

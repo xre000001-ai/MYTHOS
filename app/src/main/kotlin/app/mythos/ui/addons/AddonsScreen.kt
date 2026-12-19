@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Refresh
@@ -121,6 +122,19 @@ class AddonsViewModel @Inject constructor(
         viewModelScope.launch {
             repo.removeAddon(id)
             _status.value = AddonsUiStatus(message = "Addon removed")
+        }
+    }
+
+    fun runDiagnostics(addon: InstalledAddon) {
+        viewModelScope.launch {
+            _status.value = AddonsUiStatus(installing = true, message = "Testing ${addon.manifest.name}...")
+            val steps = repo.runDiagnostics(addon.manifestUrl)
+            val summary = steps.joinToString(" | ") { "${if (it.passed) "PASS" else "FAIL"} ${it.step}: ${it.detail}" }
+            _status.value = AddonsUiStatus(
+                installing = false,
+                message = summary,
+                isError = steps.any { !it.passed },
+            )
         }
     }
 }
@@ -271,6 +285,14 @@ fun AddonsScreen(
                         }
                     }
 
+                    Icon(
+                        Icons.Rounded.BugReport,
+                        contentDescription = "Test Diagnostics",
+                        tint = tokens.accent,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable { viewModel.runDiagnostics(addon) },
+                    )
                     Icon(
                         Icons.Rounded.Refresh,
                         contentDescription = "Refresh",

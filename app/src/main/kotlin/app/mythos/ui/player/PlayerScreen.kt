@@ -120,7 +120,8 @@ private enum class PlayerSheet { NONE, QUALITY, TRACKS, SPEED_DSP }
  * - Auto-hiding controls, Buffering spinner, Error card w/ Retry & External Player handoff
  * - Live Info HUD & Room watch-progress persistence
  */
-@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     prefs: MythosAppPreferences,
@@ -733,10 +734,28 @@ fun PlayerScreen(
                         Slider(value = subFontSp, onValueChange = { subFontSp = it }, valueRange = 12f..36f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
                         Text("Subtitle Background Opacity: ${(subBgAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
                         Slider(value = subBgAlpha, onValueChange = { subBgAlpha = it }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
-                        Text("Sync-by-Ear Delay: ${subDelayMs} ms (reference timer)", style = MaterialTheme.typography.labelMedium)
+                        Text("Sync-by-Ear Delay: ${subDelayMs} ms", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val delta = viewModel.controller.syncCalculator.markHeard(System.currentTimeMillis())
+                                    if (delta != null) subDelayMs += delta
+                                    gestureHud = if (delta != null) "Synced ${subDelayMs}ms" else "Tap 'Saw' when subtitle appears"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                            ) { Text("Heard") }
+                            Button(
+                                onClick = {
+                                    val delta = viewModel.controller.syncCalculator.markSaw(System.currentTimeMillis())
+                                    if (delta != null) subDelayMs += delta
+                                    gestureHud = if (delta != null) "Synced ${subDelayMs}ms" else "Tap 'Heard' when voice speaks"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist),
+                            ) { Text("Saw") }
+                            Button(onClick = { subDelayMs = 0L; viewModel.controller.syncCalculator.reset() }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist)) { Text("Reset") }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { subDelayMs -= 100L }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist)) { Text("-100ms") }
-                            Button(onClick = { subDelayMs = 0L }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist)) { Text("Reset") }
                             Button(onClick = { subDelayMs += 100L }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist)) { Text("+100ms") }
                         }
                         Spacer(Modifier.height(24.dp))

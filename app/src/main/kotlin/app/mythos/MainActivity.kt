@@ -10,10 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.mythos.core.designsystem.theme.MythosTheme
+import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.ui.navigation.MythosNavHost
@@ -45,6 +47,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val prefs by preferencesRepository.preferences.collectAsState(initial = MythosAppPreferences())
+            LaunchedEffect(prefs.dohProvider) {
+                DynamicDohResolver.setProvider(prefs.dohProvider)
+            }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
                 glassIntensity = prefs.glassIntensity,

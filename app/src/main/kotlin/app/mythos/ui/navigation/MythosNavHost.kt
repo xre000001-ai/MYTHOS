@@ -7,10 +7,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
@@ -30,6 +32,7 @@ import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
@@ -93,14 +96,17 @@ fun MythosNavHost(
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)
     }
 
-    val destinations = remember {
-        listOf(
-            DockDestination(MythosRoutes.HOME, "Home", Icons.Rounded.Home),
-            DockDestination(MythosRoutes.SEARCH, "Search", Icons.Rounded.Search),
-            DockDestination(MythosRoutes.ADDONS, "Addons", Icons.Rounded.Extension),
-            DockDestination(MythosRoutes.LIBRARY, "My List", Icons.Rounded.Bookmark),
-            DockDestination(MythosRoutes.SETTINGS, "Settings", Icons.Rounded.Settings),
-        )
+    val destinations = remember(prefs.showLiveTvInDock) {
+        buildList {
+            add(DockDestination(MythosRoutes.HOME, "Home", Icons.Rounded.Home))
+            add(DockDestination(MythosRoutes.SEARCH, "Search", Icons.Rounded.Search))
+            if (prefs.showLiveTvInDock) {
+                add(DockDestination(MythosRoutes.LIVE_TV, "Live", Icons.Rounded.LiveTv, badgeDot = true))
+            }
+            add(DockDestination(MythosRoutes.ADDONS, "Addons", Icons.Rounded.Extension))
+            add(DockDestination(MythosRoutes.LIBRARY, "Library", Icons.Rounded.Bookmark))
+            add(DockDestination(MythosRoutes.SETTINGS, "Settings", Icons.Rounded.Settings))
+        }
     }
 
     fun openDetails(type: String, id: String, autoSources: Boolean = false) {
@@ -177,6 +183,7 @@ fun MythosNavHost(
                     mediaId = mediaId,
                     mediaType = type,
                     autoOpenSources = autoSources,
+                    prefs = prefs,
                     onBack = { navController.popBackStack() },
                     onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) },
                 )
@@ -191,6 +198,11 @@ fun MythosNavHost(
         }
 
         if (showDock) {
+            val dockMod = if (prefs.navBarPosition == NavBarPosition.TOP) {
+                Modifier.align(Alignment.TopCenter).statusBarsPadding()
+            } else {
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+            }
             FloatingNavDock(
                 destinations = destinations,
                 currentRoute = route,
@@ -203,9 +215,7 @@ fun MythosNavHost(
                         }
                     }
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding(),
+                modifier = dockMod,
             )
         }
     }

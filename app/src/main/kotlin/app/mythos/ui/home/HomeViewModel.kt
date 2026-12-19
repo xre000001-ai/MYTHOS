@@ -2,15 +2,19 @@ package app.mythos.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.mythos.core.database.WatchProgressDao
+import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.MediaItem
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -32,10 +36,15 @@ enum class HomeFilter(val label: String, val typeArg: String?) {
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
+    watchProgressDao: WatchProgressDao,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
+
+    val continueWatching: StateFlow<List<WatchProgressEntity>> = watchProgressDao
+        .observeContinueWatching("default", 15)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         viewModelScope.launch {

@@ -6,6 +6,7 @@ import app.mythos.core.model.AddonManifest
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.SourceProviderType
+import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
@@ -112,6 +113,11 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun removeAddon(id: String) {
         sourceDao.delete(id)
+    }
+
+    suspend fun runDiagnostics(manifestUrl: String): List<AddonDiagnosticStep> {
+        val client = AddonManifestClient(httpClient, normalizeManifestUrl(manifestUrl), json)
+        return client.runDiagnostics()
     }
 
     suspend fun fetchHomeRails(typeFilter: String? = null): HomeAddonResult {

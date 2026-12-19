@@ -38,7 +38,9 @@ import androidx.lifecycle.viewModelScope
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
+import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.preferences.MythosAppPreferences
@@ -60,6 +62,10 @@ class SettingsViewModel @Inject constructor(
     }
     fun toggleDynamicBg(enabled: Boolean) = viewModelScope.launch { repo.setDynamicBackground(enabled) }
     fun toggleAccentUnderline(enabled: Boolean) = viewModelScope.launch { repo.setCatalogAccentUnderline(enabled) }
+    fun toggleLandscapeGrid(enabled: Boolean) = viewModelScope.launch { repo.setLandscapeGrid(enabled) }
+    fun toggleCwShowTitle(enabled: Boolean) = viewModelScope.launch { repo.setCwShowTitle(enabled) }
+    fun toggleCwShowBadge(enabled: Boolean) = viewModelScope.launch { repo.setCwShowBadge(enabled) }
+    fun toggleGlassControls(enabled: Boolean) = viewModelScope.launch { repo.setGlassControls(enabled) }
     fun toggleSmartSort(enabled: Boolean) = viewModelScope.launch { repo.setSmartSorting(enabled) }
     fun cycleNightMode(current: NightModeLevel) = viewModelScope.launch {
         repo.setNightMode(NightModeLevel.entries[(current.ordinal + 1) % NightModeLevel.entries.size])
@@ -95,9 +101,28 @@ class SettingsViewModel @Inject constructor(
         }
         repo.setWatchedThreshold(next)
     }
+    fun cycleDoh(current: DohProvider) = viewModelScope.launch {
+        repo.setDohProvider(DohProvider.entries[(current.ordinal + 1) % DohProvider.entries.size])
+    }
+    fun toggleNavPosition(current: NavBarPosition) = viewModelScope.launch {
+        repo.setNavBarPosition(if (current == NavBarPosition.BOTTOM) NavBarPosition.TOP else NavBarPosition.BOTTOM)
+    }
+    fun toggleLiveTvInDock(enabled: Boolean) = viewModelScope.launch { repo.setShowLiveTvInDock(enabled) }
+    fun toggleWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { repo.setWifiOnlyDownloads(enabled) }
+    fun toggleSmartDownloads(enabled: Boolean) = viewModelScope.launch { repo.setSmartDownloads(enabled) }
+    fun cyclePreferredAudio(current: String) = viewModelScope.launch {
+        val langs = listOf("en", "bn", "hi", "ja", "es", "fr", "ko")
+        val idx = langs.indexOf(current).let { if (it < 0) 0 else (it + 1) % langs.size }
+        repo.setPreferredAudioLanguage(langs[idx])
+    }
     fun updateSubtitles(cfg: SubtitleStyleConfig) = viewModelScope.launch { repo.updateSubtitleStyle(cfg) }
     fun saveTmdbKey(key: String) = viewModelScope.launch { repo.setTmdbApiKey(key) }
     fun saveTraktClientId(id: String) = viewModelScope.launch { repo.setTraktClientId(id) }
+    fun saveAnilistToken(tok: String) = viewModelScope.launch { repo.setAnilistToken(tok) }
+    fun saveWetrakrKey(key: String) = viewModelScope.launch { repo.setWetrakrKey(key) }
+    fun savePublicMetaDbKey(key: String) = viewModelScope.launch { repo.setPublicMetaDbKey(key) }
+    fun saveWebDavUrl(url: String) = viewModelScope.launch { repo.setWebDavUrl(url) }
+    fun saveJellyfinUrl(url: String) = viewModelScope.launch { repo.setJellyfinUrl(url) }
 }
 
 @Composable
@@ -109,6 +134,11 @@ fun SettingsScreen(
     val tokens = LocalMythosTokens.current
     var tmdbDraft by remember(prefs.tmdbApiKey) { mutableStateOf(prefs.tmdbApiKey) }
     var traktDraft by remember(prefs.traktClientId) { mutableStateOf(prefs.traktClientId) }
+    var anilistDraft by remember(prefs.anilistToken) { mutableStateOf(prefs.anilistToken) }
+    var wetrakrDraft by remember(prefs.wetrakrKey) { mutableStateOf(prefs.wetrakrKey) }
+    var pmdbDraft by remember(prefs.publicMetaDbKey) { mutableStateOf(prefs.publicMetaDbKey) }
+    var webDavDraft by remember(prefs.webDavUrl) { mutableStateOf(prefs.webDavUrl) }
+    var jellyfinDraft by remember(prefs.jellyfinUrl) { mutableStateOf(prefs.jellyfinUrl) }
 
     val resizeLabel = when (prefs.defaultResizeMode) {
         1 -> "Crop / Zoom"
@@ -133,6 +163,10 @@ fun SettingsScreen(
         item { SettingRow("Glass UI Mode", prefs.glassIntensity.label) { viewModel.cycleGlass(prefs.glassIntensity) } }
         item { ToggleRow("Dynamic Hero Background", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) } }
         item { ToggleRow("Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) } }
+        item { ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) } }
+        item { ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) } }
+        item { ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) } }
+        item { ToggleRow("Glass Player Control Buttons", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) } }
 
         item { SettingSectionHeader("Playback Controls") }
         item { SettingRow("Default Playback Speed", "${prefs.defaultPlaybackSpeed}×") { viewModel.cycleDefaultSpeed(prefs.defaultPlaybackSpeed) } }
@@ -192,9 +226,15 @@ fun SettingsScreen(
             }
         }
 
-        item { SettingSectionHeader("Streams & BYO Keys") }
+        item { SettingSectionHeader("Streams, Downloads & Network") }
         item { ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) } }
-        item { SettingRow("Live TV (M3U / M3U8 Playlists)", "Open Live TV") { onToggleLiveTvDemo() } }
+        item { SettingRow("Preferred Audio Language", prefs.preferredAudioLanguage.uppercase()) { viewModel.cyclePreferredAudio(prefs.preferredAudioLanguage) } }
+        item { SettingRow("DNS over HTTPS (DoH)", prefs.dohProvider.label) { viewModel.cycleDoh(prefs.dohProvider) } }
+        item { SettingRow("Navigation Bar Position", prefs.navBarPosition.label) { viewModel.toggleNavPosition(prefs.navBarPosition) } }
+        item { ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) } }
+        item { ToggleRow("Wi-Fi Only Downloads", prefs.wifiOnlyDownloads) { viewModel.toggleWifiOnlyDownloads(it) } }
+        item { ToggleRow("Smart Downloads", prefs.smartDownloads) { viewModel.toggleSmartDownloads(it) } }
+        item { SettingRow("Live TV (M3U / Xtream)", "Open Live TV") { onToggleLiveTvDemo() } }
         item {
             Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("TMDB API Key (Optional BYO)", style = MaterialTheme.typography.titleMedium)
@@ -232,9 +272,62 @@ fun SettingsScreen(
             }
         }
 
+        item {
+            ByoKeyField("AniList Access Token (Optional BYO)", anilistDraft, "Paste AniList token", { anilistDraft = it }) {
+                viewModel.saveAnilistToken(anilistDraft)
+            }
+        }
+        item {
+            ByoKeyField("WeTrakr API Key (Optional BYO)", wetrakrDraft, "Paste WeTrakr key", { wetrakrDraft = it }) {
+                viewModel.saveWetrakrKey(wetrakrDraft)
+            }
+        }
+        item {
+            ByoKeyField("PublicMetaDB Key (Optional BYO)", pmdbDraft, "Paste PublicMetaDB key", { pmdbDraft = it }) {
+                viewModel.savePublicMetaDbKey(pmdbDraft)
+            }
+        }
+        item {
+            ByoKeyField("WebDAV Server URL (Read-Only)", webDavDraft, "https://cloud.example.com/dav", { webDavDraft = it }) {
+                viewModel.saveWebDavUrl(webDavDraft)
+            }
+        }
+        item {
+            ByoKeyField("Jellyfin / Emby Server URL", jellyfinDraft, "https://media.example.com", { jellyfinDraft = it }) {
+                viewModel.saveJellyfinUrl(jellyfinDraft)
+            }
+        }
+
         item { SettingSectionHeader("About") }
-        item { SettingRow("Version", "1.0.3 — Clean-room MIT") }
+        item { SettingRow("Version", "1.1.0 — Full Nuvio Parity · Clean-room MIT") }
         item { SettingRow("Catalog Source", "User-installed Stremio v3 addons only") }
+    }
+}
+
+@Composable
+private fun ByoKeyField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onValueChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    val tokens = LocalMythosTokens.current
+    Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = { Text(placeholder) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = onSave,
+            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+            shape = RoundedCornerShape(50),
+        ) { Text(if (value.isBlank()) "Save" else "Update") }
     }
 }
 

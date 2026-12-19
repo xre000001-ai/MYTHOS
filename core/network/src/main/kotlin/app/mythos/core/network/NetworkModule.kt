@@ -1,5 +1,6 @@
 package app.mythos.core.network
 
+import app.mythos.core.model.DohProvider
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -9,9 +10,50 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.dnsoverhttps.DnsOverHttps
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
+
+/**
+ * Runtime-switchable DNS-over-HTTPS router shared by Ktor, Coil, and Media3 ExoPlayer.
+ * Changes take effect immediately on new connections without restarting the app.
+ */
+@Singleton
+object DynamicDohResolver : Dns {
+    @Volatile
+    private var activeProvider: DohProvider = DohProvider.SYSTEM
+
+    @Volatile
+    private var activeDelegate: Dns = Dns.SYSTEM
+
+    private val bootstrapClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    fun setProvider(provider: DohProvider) {
+        if (provider == activeProvider) return
+        activeProvider = provider
+        activeDelegate = if (provider == DohProvider.SYSTEM || provider.endpointUrl.isBlank()) {
+            Dns.SYSTEM
+        } else {
+            runCatching {
+                DnsOverHttps.Builder()
+                    .client(bootstrapClient)
+                    .url(provider.endpointUrl.toHttpUrl())
+                    .build()
+            }.getOrDefault(Dns.SYSTEM)
+        }
+    }
+
+    override fun lookup(hostname: String): List<InetAddress> =
+        runCatching { activeDelegate.lookup(hostname) }
+            .getOrElse { Dns.SYSTEM.lookup(hostname) }
+}
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -28,6 +70,7 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .dns(DynamicDohResolver)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
