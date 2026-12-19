@@ -11,6 +11,7 @@ import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -49,6 +50,12 @@ data class AddonSearchSection(
 data class AddonGroupedResult(
     val sections: List<AddonSearchSection>,
     val errors: List<String>,
+)
+
+data class AddonStreamsFetchResult(
+    val bundle: AddonStreamBundle,
+    val errors: List<String>,
+    val queriedAddonCount: Int,
 )
 
 /**
@@ -320,30 +327,46 @@ class InstalledAddonRepository @Inject constructor(
         return getCachedItem(id)
     }
 
-    suspend fun fetchStreams(type: String, id: String): AddonStreamBundle {
+    suspend fun fetchStreamsWithErrors(type: String, id: String): AddonStreamsFetchResult {
         val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return AddonStreamBundle()
-
-        val bundles = coroutineScope {
-            addons.filter { it.manifest.supportsResource("stream", type, id) }
-                .map { addon ->
-                    async {
-                        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                        client.fetchStreamBundle(
-                            type = type,
-                            id = id,
-                            addonName = addon.manifest.name,
-                            providerId = addon.id,
-                        ).getOrDefault(AddonStreamBundle())
-                    }
-                }.awaitAll()
+        val matching = addons.filter { it.manifest.supportsResource("stream", type, id) }
+        if (matching.isEmpty()) {
+            return AddonStreamsFetchResult(AddonStreamBundle(), emptyList(), queriedAddonCount = 0)
         }
-        return AddonStreamBundle(
-            directPlayable = bundles.flatMap { it.directPlayable },
-            externalLinks = bundles.flatMap { it.externalLinks },
-            skippedP2pHashes = bundles.flatMap { it.skippedP2pHashes },
+        val errors = ConcurrentHashMap.newKeySet<String>()
+        val bundles = coroutineScope {
+            matching.map { addon ->
+                async {
+                    val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                    client.fetchStreamBundle(
+                        type = type,
+                        id = id,
+                        addonName = addon.manifest.name,
+                        providerId = addon.id,
+                    ).fold(
+                        onSuccess = { it },
+                        onFailure = { err ->
+                            if (err is CancellationException) throw err
+                            errors.add("${addon.manifest.name}: ${err.message ?: "failed"}")
+                            AddonStreamBundle()
+                        },
+                    )
+                }
+            }.awaitAll()
+        }
+        return AddonStreamsFetchResult(
+            bundle = AddonStreamBundle(
+                directPlayable = bundles.flatMap { it.directPlayable },
+                externalLinks = bundles.flatMap { it.externalLinks },
+                skippedP2pHashes = bundles.flatMap { it.skippedP2pHashes },
+            ),
+            errors = errors.toList(),
+            queriedAddonCount = matching.size,
         )
     }
+
+    suspend fun fetchStreams(type: String, id: String): AddonStreamBundle =
+        fetchStreamsWithErrors(type, id).bundle
 
     suspend fun fetchSubtitles(type: String, id: String): List<AddonSubtitleDto> {
         val addons = installedAddons.first().filter { it.enabled }

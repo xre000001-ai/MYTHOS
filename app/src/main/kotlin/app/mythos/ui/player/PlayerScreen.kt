@@ -77,11 +77,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import app.mythos.core.designsystem.components.MythosInputField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -370,8 +370,9 @@ fun PlayerScreen(
 
             val a = latestAbStartMs
             val b = latestAbEndMs
-            if (a != null && b != null && b > a + 500L && isPlaying && positionMs >= b) {
+            if (a != null && b != null && b > a + 500L && (isPlaying || latestEnded) && positionMs >= b) {
                 exoPlayer.seekTo(a)
+                if (latestEnded) exoPlayer.play()
                 positionMs = a
             }
 
@@ -631,6 +632,8 @@ fun PlayerScreen(
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    setKeepContentOnPlayerReset(true)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -695,7 +698,7 @@ fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("Playback Error", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFFF6B6B))
-                    Text(err, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary, maxLines = 3)
+                    Text(err, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary, maxLines = 6, overflow = TextOverflow.Ellipsis)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -795,55 +798,81 @@ fun PlayerScreen(
                     )
                     .then(safeMarginMod),
             ) {
-                // TOP BAR
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onBack))
-                        Column {
-                            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "${qualities.firstOrNull { it.isSelected }?.label ?: "Auto"} · ${selectedSpeed}× · $resizeLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MythosColors.TextSecondary,
-                                )
-                                if (prefs.player.privateViewing) {
-                                    Icon(Icons.Rounded.VisibilityOff, contentDescription = "Private", tint = tokens.accent, modifier = Modifier.size(12.dp))
+                // TOP BAR (+ clean secondary pill row for active Sleep Timer / A-B Loop so portrait never crushes title!)
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onBack))
+                            Column {
+                                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${qualities.firstOrNull { it.isSelected }?.label ?: "Auto"} · ${selectedSpeed}× · $resizeLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (prefs.player.privateViewing) {
+                                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Private", tint = tokens.accent, modifier = Modifier.size(12.dp))
+                                    }
                                 }
                             }
                         }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TopIcon(Icons.Rounded.LockOpen, "Lock") { isLocked = true }
+                            TopIcon(Icons.Rounded.ScreenRotation, "Rotate") { isLandscapeLocked = !isLandscapeLocked }
+                            TopIcon(Icons.Rounded.Info, "Info", if (showInfoHud) tokens.accent else Color.White) { showInfoHud = !showInfoHud }
+                            TopIcon(Icons.Rounded.OpenInNew, "External") { openExternalPlayer() }
+                            TopIcon(Icons.Rounded.PictureInPictureAlt, "PiP") { onEnterPip() }
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (sleepRemainingMs > 0L) {
-                            Text(
-                                text = "⏱ ${StreamPlaybackPolicy.formatRemainingTimer(sleepRemainingMs)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.accent,
-                            )
-                        } else if (sleepAtEndOfVideo) {
-                            Text(
-                                text = "⏱ End",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.accent,
-                            )
+                    if (sleepRemainingMs > 0L || sleepAtEndOfVideo || abStartMs != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 38.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (sleepRemainingMs > 0L) {
+                                Text(
+                                    text = "⏱ Sleep ${StreamPlaybackPolicy.formatRemainingTimer(sleepRemainingMs)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            } else if (sleepAtEndOfVideo) {
+                                Text(
+                                    text = "⏱ Sleep at End",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                            if (abStartMs != null) {
+                                Text(
+                                    text = StreamPlaybackPolicy.formatAbLoopLabel(abStartMs, abEndMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
                         }
-                        if (abStartMs != null) {
-                            Text(
-                                text = StreamPlaybackPolicy.formatAbLoopLabel(abStartMs, abEndMs),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.accent,
-                            )
-                        }
-                        TopIcon(Icons.Rounded.LockOpen, "Lock") { isLocked = true }
-                        TopIcon(Icons.Rounded.ScreenRotation, "Rotate") { isLandscapeLocked = !isLandscapeLocked }
-                        TopIcon(Icons.Rounded.Info, "Info", if (showInfoHud) tokens.accent else Color.White) { showInfoHud = !showInfoHud }
-                        TopIcon(Icons.Rounded.OpenInNew, "External") { openExternalPlayer() }
-                        TopIcon(Icons.Rounded.PictureInPictureAlt, "PiP") { onEnterPip() }
                     }
                 }
 
@@ -872,7 +901,13 @@ fun PlayerScreen(
                         shape = CircleShape,
                         modifier = Modifier.size(72.dp).clickable {
                             val p = latestPlayer
-                            if (p.isPlaying) p.pause() else p.play()
+                            if (p.isPlaying) {
+                                p.pause()
+                                isPlaying = false
+                            } else {
+                                p.play()
+                                isPlaying = true
+                            }
                             interactionTick++
                         },
                     ) {
@@ -1166,12 +1201,10 @@ fun PlayerScreen(
                         Spacer(Modifier.height(8.dp))
                         Text("Load External Subtitle URL (.srt / .vtt)", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            MythosInputField(
                                 value = extSubUrl,
                                 onValueChange = { extSubUrl = it },
-                                placeholder = { Text("https://.../sub.srt") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
+                                placeholder = "https://.../sub.srt",
                                 modifier = Modifier.weight(1f),
                             )
                             Button(

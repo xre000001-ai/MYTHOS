@@ -33,6 +33,8 @@ import app.mythos.data.InstalledAddonRepository
 import app.mythos.data.PlaybackSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,9 +43,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class CachedStreamBundle(
+    val directPlayable: List<StreamCandidate>,
+    val externalLinks: List<AddonExternalLink>,
+    val skippedP2pCount: Int,
+    val addonErrors: List<String>,
+    val fetchedAtEpochMs: Long,
+)
+
 data class DetailsUiState(
     val loading: Boolean = true,
     val streamsLoading: Boolean = false,
+    val activeStreamId: String? = null,
+    val isStreamsFromCache: Boolean = false,
+    val streamsFetchedAtEpochMs: Long? = null,
+    val addonStreamErrors: List<String> = emptyList(),
     val item: MediaItem? = null,
     val isSaved: Boolean = false,
     val userRating: Int = 0,
@@ -89,16 +103,36 @@ class DetailsViewModel @Inject constructor(
     private val _state = MutableStateFlow(DetailsUiState())
     val state: StateFlow<DetailsUiState> = _state.asStateFlow()
 
+    // In-memory stream cache per episode/movie so dismissing & reopening Sources NEVER re-fetches!
+    // Users explicitly tap the Refresh button to force a new addon network fetch.
+    private val streamCache = mutableMapOf<String, CachedStreamBundle>()
+    private var loadedMediaKey: String? = null
+    private var streamFetchJob: Job? = null
+    private var inFlightStreamKey: String? = null
+
     fun load(mediaId: String, mediaType: String, prefs: MythosAppPreferences) {
         val profileId = prefs.activeProfileId.ifBlank { "default" }
+        val mediaKey = "$mediaType::$mediaId"
+        val isSameMedia = loadedMediaKey == mediaKey
+        loadedMediaKey = mediaKey
+
         viewModelScope.launch {
             val cached = addonRepo.getCachedItem(mediaId)
-            _state.value = DetailsUiState(
-                loading = cached == null,
-                item = cached,
-                hideLowQuality = prefs.hideLowQualityStreams,
-                sortMode = prefs.defaultStreamSortMode,
-            )
+            val prev = _state.value
+            _state.value = if (isSameMedia && prev.item != null) {
+                // Preserve fetched streams, filters, and cache state when returning from PlayerScreen!
+                prev.copy(
+                    hideLowQuality = prefs.hideLowQualityStreams,
+                    sortMode = prefs.defaultStreamSortMode,
+                )
+            } else {
+                DetailsUiState(
+                    loading = cached == null,
+                    item = cached,
+                    hideLowQuality = prefs.hideLowQualityStreams,
+                    sortMode = prefs.defaultStreamSortMode,
+                )
+            }
 
             val metaJob = async { addonRepo.fetchMeta(mediaType, mediaId) }
             val subsJob = async { addonRepo.fetchSubtitles(mediaType, mediaId) }
@@ -139,35 +173,129 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    fun loadStreams(streamId: String, mediaType: String, prefs: MythosAppPreferences) {
-        viewModelScope.launch {
+    fun hasCachedStreams(streamId: String, mediaType: String): Boolean =
+        "$mediaType::$streamId" in streamCache
+
+    fun cancelStreamFetch() {
+        streamFetchJob?.cancel()
+        streamFetchJob = null
+        inFlightStreamKey = null
+        _state.value = _state.value.copy(
+            streamsLoading = false,
+            streamsError = if (_state.value.allRawStreams.isEmpty() && _state.value.legalLinks.isEmpty()) {
+                "Fetch cancelled. Tap Refresh to try again."
+            } else {
+                null
+            },
+        )
+    }
+
+    fun loadStreams(
+        streamId: String,
+        mediaType: String,
+        prefs: MythosAppPreferences,
+        forceRefresh: Boolean = false,
+    ) {
+        val cacheKey = "$mediaType::$streamId"
+
+        // 1. Instant cache hit (NEVER auto-refetch when sheet is reopened after results arrived!)
+        if (!forceRefresh) {
+            streamCache[cacheKey]?.let { hit ->
+                applyStreamBundle(
+                    streamId = streamId,
+                    bundle = hit,
+                    prefs = prefs,
+                    fromCache = true,
+                )
+                return
+            }
+            // 2. If this exact stream is ALREADY fetching in flight, reuse it instead of restarting!
+            if (inFlightStreamKey == cacheKey && streamFetchJob?.isActive == true) {
+                return
+            }
+        }
+
+        // Cancel any previous episode's fetch so stale results never overwrite the new selection
+        streamFetchJob?.cancel()
+        inFlightStreamKey = cacheKey
+        streamFetchJob = viewModelScope.launch {
             _state.value = _state.value.copy(
+                activeStreamId = streamId,
                 streamsLoading = true,
+                isStreamsFromCache = false,
                 streamsError = null,
+                addonStreamErrors = emptyList(),
                 downloadNotice = null,
                 smartAutoPlayTriggered = false,
+                allRawStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.allRawStreams,
+                rankedStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.rankedStreams,
+                legalLinks = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.legalLinks,
             )
-            val bundle = addonRepo.fetchStreams(mediaType, streamId)
-            val marked = bundle.directPlayable.map { cand ->
-                cand.copy(isLastUsed = cand.url == _state.value.lastStreamUrl)
+            try {
+                val res = addonRepo.fetchStreamsWithErrors(mediaType, streamId)
+                val cachedBundle = CachedStreamBundle(
+                    directPlayable = res.bundle.directPlayable,
+                    externalLinks = res.bundle.externalLinks,
+                    skippedP2pCount = res.bundle.skippedP2pHashes.size,
+                    addonErrors = res.errors,
+                    fetchedAtEpochMs = System.currentTimeMillis(),
+                )
+                // Only cache when we received results OR at least one addon succeeded cleanly without all failing
+                val allFailed = res.queriedAddonCount > 0 &&
+                    cachedBundle.addonErrors.size >= res.queriedAddonCount &&
+                    cachedBundle.directPlayable.isEmpty() &&
+                    cachedBundle.externalLinks.isEmpty()
+                if (!allFailed) {
+                    streamCache[cacheKey] = cachedBundle
+                }
+                applyStreamBundle(
+                    streamId = streamId,
+                    bundle = cachedBundle,
+                    prefs = prefs,
+                    fromCache = false,
+                )
+            } catch (_: CancellationException) {
+                // Cancelled cleanly by user or episode switch — leave state intact
+            } finally {
+                if (inFlightStreamKey == cacheKey) {
+                    inFlightStreamKey = null
+                }
             }
-            _state.value = _state.value.copy(
-                streamsLoading = false,
-                allRawStreams = marked,
-                legalLinks = bundle.externalLinks,
-                skippedP2pCount = bundle.skippedP2pHashes.size,
-            )
-            reRank(prefs)
-            val s = _state.value
-            val err = when {
-                s.rankedStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
-                    "Installed addons returned ${s.skippedP2pCount} P2P/torrent source(s) only. Direct HTTP/HLS playback is required."
-                s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() ->
-                    "No streams returned by your installed addons for this title."
-                else -> null
-            }
-            _state.value = _state.value.copy(streamsError = err)
         }
+    }
+
+    private fun applyStreamBundle(
+        streamId: String,
+        bundle: CachedStreamBundle,
+        prefs: MythosAppPreferences,
+        fromCache: Boolean,
+    ) {
+        val marked = bundle.directPlayable.map { cand ->
+            cand.copy(isLastUsed = cand.url == _state.value.lastStreamUrl)
+        }
+        _state.value = _state.value.copy(
+            activeStreamId = streamId,
+            streamsLoading = false,
+            isStreamsFromCache = fromCache,
+            streamsFetchedAtEpochMs = bundle.fetchedAtEpochMs,
+            addonStreamErrors = bundle.addonErrors,
+            allRawStreams = marked,
+            legalLinks = bundle.externalLinks,
+            skippedP2pCount = bundle.skippedP2pCount,
+            smartAutoPlayTriggered = fromCache, // Never ambush-autoplay when merely reopening cached results
+        )
+        reRank(prefs)
+        val s = _state.value
+        val err = when {
+            s.rankedStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
+                "Installed addons returned ${s.skippedP2pCount} P2P/torrent source(s) only. Direct HTTP/HLS playback is required."
+            s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.addonStreamErrors.isNotEmpty() ->
+                "Addon error: ${s.addonStreamErrors.first()}"
+            s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() ->
+                "No streams returned by your installed addons for this title."
+            else -> null
+        }
+        _state.value = _state.value.copy(streamsError = err)
     }
 
     fun updateStreamQuery(q: String, prefs: MythosAppPreferences) {

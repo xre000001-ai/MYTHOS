@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
@@ -66,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -122,17 +124,20 @@ fun DetailsScreen(
 
     var showSourcesSheet by remember { mutableStateOf(false) }
     var showDeviceCapsDialog by remember { mutableStateOf(false) }
-    var activeStreamLabel by remember { mutableStateOf("") }
-    var forceRestart by remember { mutableStateOf(false) }
-    var selectedSeason by remember { mutableIntStateOf(-1) }
-    var autoSourcesRequested by remember { mutableStateOf(false) }
+    var activeStreamLabel by rememberSaveable { mutableStateOf("") }
+    var activeStreamId by rememberSaveable { mutableStateOf("") }
+    var forceRestart by rememberSaveable { mutableStateOf(false) }
+    var selectedSeason by rememberSaveable { mutableIntStateOf(-1) }
+    // rememberSaveable prevents returning from PlayerScreen from re-opening Sources & re-fetching addons!
+    var autoSourcesRequested by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(mediaId, mediaType, prefs.activeProfileId) {
         viewModel.load(mediaId, mediaType, prefs)
-        if (autoOpenSources && !mediaType.equals("series", true)) {
+        if (autoOpenSources && !autoSourcesRequested && !mediaType.equals("series", true)) {
             autoSourcesRequested = true
+            activeStreamId = mediaId
             showSourcesSheet = true
-            viewModel.loadStreams(mediaId, mediaType, prefs)
+            viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
         }
     }
 
@@ -149,17 +154,20 @@ fun DetailsScreen(
             autoSourcesRequested = true
             if (targetEp != null) {
                 activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
+                activeStreamId = targetEp.id
                 showSourcesSheet = true
-                viewModel.loadStreams(targetEp.id, mediaType, prefs)
+                viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
             } else {
+                activeStreamId = mediaId
                 showSourcesSheet = true
-                viewModel.loadStreams(mediaId, mediaType, prefs)
+                viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
             }
         }
     }
 
-    LaunchedEffect(ui.streamsLoading, ui.rankedStreams, autoOpenSources, prefs.smartAutoPlay) {
-        if (autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && ui.item != null) {
+    // Guarded with showSourcesSheet: dismissing the sheet mid-fetch NEVER ambush-launches the Player!
+    LaunchedEffect(showSourcesSheet, ui.streamsLoading, ui.rankedStreams, autoOpenSources, prefs.smartAutoPlay) {
+        if (showSourcesSheet && autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && ui.item != null) {
             val best = ui.rankedStreams.first()
             viewModel.markSmartAutoPlayDone()
             showSourcesSheet = false
@@ -199,11 +207,13 @@ fun DetailsScreen(
         }
     }
 
-    fun openSourcesFor(streamId: String, label: String, restart: Boolean = false) {
+    fun openSourcesFor(streamId: String, label: String, restart: Boolean = false, forceRefresh: Boolean = false) {
+        activeStreamId = streamId
         activeStreamLabel = label
         forceRestart = restart
         showSourcesSheet = true
-        viewModel.loadStreams(streamId, mediaType, prefs)
+        // Uses cached results instantaneously; only the explicit Refresh button re-fetches from addons!
+        viewModel.loadStreams(streamId, mediaType, prefs, forceRefresh = forceRefresh)
     }
 
     val allEpisodes = item.seasons.flatMap { it.episodes }
@@ -632,8 +642,13 @@ fun DetailsScreen(
 
         // === SMART STREAMS SHEET ===
         if (showSourcesSheet) {
+            val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
             ModalBottomSheet(
-                onDismissRequest = { showSourcesSheet = false },
+                onDismissRequest = {
+                    showSourcesSheet = false
+                    // Keep cached results intact; only cancel smartAutoPlay ambush if dismissed mid-fetch
+                    if (ui.streamsLoading) viewModel.markSmartAutoPlayDone()
+                },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 containerColor = MythosColors.Abyss,
             ) {
@@ -644,8 +659,46 @@ fun DetailsScreen(
                 ) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(activeStreamLabel.ifBlank { "Smart Streams" }, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = tokens.accent, modifier = Modifier.size(22.dp).clickable { showDeviceCapsDialog = true })
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(activeStreamLabel.ifBlank { "Smart Streams" }, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val fetchedAt = ui.streamsFetchedAtEpochMs
+                                val statusLine = when {
+                                    ui.streamsLoading -> "Fetching streams from addons..."
+                                    ui.isStreamsFromCache && fetchedAt != null -> {
+                                        val ageSec = ((System.currentTimeMillis() - fetchedAt) / 1000L).coerceAtLeast(0L)
+                                        val ageText = if (ageSec < 60L) "${ageSec}s ago" else "${ageSec / 60L}m ago"
+                                        "Cached results ($ageText) · Tap Refresh to re-fetch"
+                                    }
+                                    ui.allRawStreams.isNotEmpty() -> "${ui.rankedStreams.size} of ${ui.allRawStreams.size} stream(s) ready"
+                                    else -> ""
+                                }
+                                if (statusLine.isNotBlank()) {
+                                    Text(statusLine, style = MaterialTheme.typography.labelSmall, color = if (ui.isStreamsFromCache) tokens.accent else MythosColors.TextMuted)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh streams",
+                                    tint = if (ui.streamsLoading) MythosColors.TextMuted else tokens.accent,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clickable(enabled = !ui.streamsLoading) {
+                                            viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true)
+                                        },
+                                )
+                                Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = MythosColors.TextSecondary, modifier = Modifier.size(22.dp).clickable { showDeviceCapsDialog = true })
+                            }
+                        }
+                        if (ui.addonStreamErrors.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Some addon(s) failed: ${ui.addonStreamErrors.joinToString(" · ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFF8A8A),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         ui.downloadNotice?.let {
                             Spacer(Modifier.height(4.dp))
@@ -655,8 +708,15 @@ fun DetailsScreen(
 
                     if (ui.streamsLoading) {
                         item {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
                                 CircularProgressIndicator(color = tokens.accent)
+                                TextButton(onClick = { viewModel.cancelStreamFetch() }) {
+                                    Text("Cancel Fetch", color = MythosColors.TextSecondary)
+                                }
                             }
                         }
                     } else {
@@ -733,7 +793,20 @@ fun DetailsScreen(
                         }
 
                         if (ui.streamsError != null) {
-                            item { Text(ui.streamsError.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextSecondary, modifier = Modifier.padding(vertical = 10.dp)) }
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+                                    Text(ui.streamsError.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextSecondary)
+                                    Button(
+                                        onClick = { viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                                        shape = RoundedCornerShape(8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Refresh Streams")
+                                    }
+                                }
+                            }
                         }
 
                         itemsIndexed(ui.rankedStreams, key = { i, it -> "${it.candidate.providerId}_${i}_${it.candidate.id}" }) { _, ranked ->

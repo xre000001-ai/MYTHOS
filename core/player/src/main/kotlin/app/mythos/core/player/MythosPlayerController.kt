@@ -708,6 +708,7 @@ class MythosPlayerController @Inject constructor(
 
     fun addExternalSubtitleAtRuntime(sub: ExternalSubtitleInput) {
         val player = exoPlayer ?: return
+        if (lastUrl.isBlank()) return
         val cleanUrl = sub.url.trim()
         if (!cleanUrl.startsWith("http") && !cleanUrl.startsWith("file://")) return
         val pos = player.currentPosition.coerceAtLeast(0L)
@@ -720,7 +721,8 @@ class MythosPlayerController @Inject constructor(
     }
 
     suspend fun applyExternalSubtitleOffset(offsetMs: Long): Int = withContext(Dispatchers.IO) {
-        if (originalSubtitles.isEmpty()) return@withContext 0
+        val snapshotUrl = lastUrl
+        if (snapshotUrl.isBlank() || originalSubtitles.isEmpty()) return@withContext 0
         if (offsetMs == 0L) {
             activeSubtitles = originalSubtitles
         } else {
@@ -730,6 +732,7 @@ class MythosPlayerController @Inject constructor(
             cacheDir.listFiles()?.forEach { f ->
                 if (f.lastModified() < cutoffMs) runCatching { f.delete() }
             }
+            val urlHash = snapshotUrl.hashCode().toUInt().toString(16)
             val updated = mutableListOf<ExternalSubtitleInput>()
             var shiftedCount = 0
             for ((idx, sub) in originalSubtitles.withIndex()) {
@@ -748,7 +751,7 @@ class MythosPlayerController @Inject constructor(
                     }
                     val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
                     val ext = if (sub.url.contains(".vtt", true)) "vtt" else "srt"
-                    val out = File(cacheDir, "sub_${idx}_${offsetMs}.$ext")
+                    val out = File(cacheDir, "sub_${urlHash}_${idx}_${offsetMs}.$ext")
                     out.writeText(shifted)
                     shiftedCount++
                     sub.copy(url = Uri.fromFile(out).toString())
@@ -759,6 +762,7 @@ class MythosPlayerController @Inject constructor(
             activeSubtitles = updated
             withContext(Dispatchers.Main) {
                 val player = exoPlayer ?: return@withContext
+                if (lastUrl != snapshotUrl || lastUrl.isBlank()) return@withContext
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val wasPlaying = player.playWhenReady
                 player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
@@ -769,6 +773,7 @@ class MythosPlayerController @Inject constructor(
         }
         withContext(Dispatchers.Main) {
             val player = exoPlayer ?: return@withContext
+            if (lastUrl != snapshotUrl || lastUrl.isBlank()) return@withContext
             val pos = player.currentPosition.coerceAtLeast(0L)
             val wasPlaying = player.playWhenReady
             player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
@@ -1047,6 +1052,10 @@ class MythosPlayerController @Inject constructor(
             clearMediaItems()
         }
         currentQualityId = "auto"
+        lastUrl = ""
+        lastHeaders = emptyMap()
+        originalSubtitles = emptyList()
+        activeSubtitles = emptyList()
         triedSoftwareFallbackForStream = false
         ioRecoveryAttempts = 0
         totalRecoveriesThisStream = 0
