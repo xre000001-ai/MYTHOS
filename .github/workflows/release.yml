@@ -64,13 +64,17 @@ jobs:
         run: |
           gradle :app:assembleRelease :app:bundleRelease --no-daemon
 
-      - name: Rename artifacts and compute SHA-256 checksums
+      - name: Rename artifacts, verify APK signature, and compute SHA-256 checksums
         id: artifacts
         run: |
           TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
           mkdir -p dist
-          cp app/build/outputs/apk/release/*.apk "dist/MYTHOS-${TAG}-universal.apk"
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          cp "$APK_SRC" "dist/MYTHOS-${TAG}-universal.apk"
           cp app/build/outputs/bundle/release/*.aab "dist/MYTHOS-${TAG}.aab"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(ls "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | tail -n1)
+          "$APKSIGNER" verify --verbose "dist/MYTHOS-${TAG}-universal.apk"
           (cd dist && sha256sum * > SHA256SUMS.txt)
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
