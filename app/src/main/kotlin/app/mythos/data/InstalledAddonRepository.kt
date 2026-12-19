@@ -36,6 +36,21 @@ data class HomeAddonResult(
     val errors: List<String>,
 )
 
+data class AddonSearchSection(
+    val id: String,
+    val addonId: String,
+    val addonName: String,
+    val catalogId: String,
+    val catalogName: String,
+    val mediaType: String,
+    val items: List<MediaItem>,
+)
+
+data class AddonGroupedResult(
+    val sections: List<AddonSearchSection>,
+    val errors: List<String>,
+)
+
 /**
  * 100% user-driven Stremio v3 Addon Repository backed by Room (SourceDao).
  * - Ships with ZERO default/pre-installed addons.
@@ -181,10 +196,11 @@ class InstalledAddonRepository @Inject constructor(
         }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(24)
     }
 
-    suspend fun fetchBrowseItems(typeFilter: String? = null, genre: String? = null): List<MediaItem> {
+    suspend fun fetchBrowseGrouped(typeFilter: String? = null, genre: String? = null): AddonGroupedResult {
         val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return emptyList()
-        return coroutineScope {
+        if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val errors = ConcurrentHashMap.newKeySet<String>()
+        val sections = coroutineScope {
             addons.flatMap { addon ->
                 val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
                 addon.manifest.catalogs
@@ -194,7 +210,7 @@ class InstalledAddonRepository @Inject constructor(
                         else cat.extra.none { it.isRequired && !it.name.equals("genre", true) } &&
                             cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
                     }
-                    .take(2)
+                    .take(3)
                     .map { cat ->
                         async {
                             client.fetchCatalog(
@@ -202,22 +218,48 @@ class InstalledAddonRepository @Inject constructor(
                                 catalogId = cat.id,
                                 genre = genre,
                                 sourceId = addon.id,
-                            ).getOrDefault(emptyList())
+                            ).fold(
+                                onSuccess = { rawItems ->
+                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                    if (unique.isEmpty()) null
+                                    else {
+                                        unique.forEach { cacheItem(it) }
+                                        AddonSearchSection(
+                                            id = "${addon.id}::${cat.type}::${cat.id}",
+                                            addonId = addon.id,
+                                            addonName = addon.manifest.name,
+                                            catalogId = cat.id,
+                                            catalogName = cat.name,
+                                            mediaType = cat.type,
+                                            items = unique,
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    errors.add("${addon.manifest.name} (${cat.name}): ${err.message ?: "failed"}")
+                                    null
+                                },
+                            )
                         }
                     }
-            }.awaitAll().flatten().distinctBy { "${it.kind}_${it.id}" }.also { list ->
-                list.forEach { cacheItem(it) }
-            }
+            }.awaitAll().filterNotNull()
         }
+        return AddonGroupedResult(sections = sections, errors = errors.toList())
     }
 
-    suspend fun search(query: String, typeFilter: String? = null): List<MediaItem> {
-        val clean = query.trim()
-        if (clean.isEmpty()) return emptyList()
-        val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return emptyList()
+    suspend fun fetchBrowseItems(typeFilter: String? = null, genre: String? = null): List<MediaItem> =
+        fetchBrowseGrouped(typeFilter, genre).sections
+            .flatMap { it.items }
+            .distinctBy { "${it.kind}_${it.id}" }
 
-        return coroutineScope {
+    suspend fun searchGrouped(query: String, typeFilter: String? = null): AddonGroupedResult {
+        val clean = query.trim()
+        if (clean.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val errors = ConcurrentHashMap.newKeySet<String>()
+
+        val sections = coroutineScope {
             addons.flatMap { addon ->
                 val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
                 addon.manifest.catalogs
@@ -230,14 +272,39 @@ class InstalledAddonRepository @Inject constructor(
                                 catalogId = catalog.id,
                                 searchQuery = clean,
                                 sourceId = addon.id,
-                            ).getOrDefault(emptyList())
+                            ).fold(
+                                onSuccess = { rawItems ->
+                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                    if (unique.isEmpty()) null
+                                    else {
+                                        unique.forEach { cacheItem(it) }
+                                        AddonSearchSection(
+                                            id = "${addon.id}::${catalog.type}::${catalog.id}",
+                                            addonId = addon.id,
+                                            addonName = addon.manifest.name,
+                                            catalogId = catalog.id,
+                                            catalogName = catalog.name,
+                                            mediaType = catalog.type,
+                                            items = unique,
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    errors.add("${addon.manifest.name} (${catalog.name}): ${err.message ?: "search failed"}")
+                                    null
+                                },
+                            )
                         }
                     }
-            }.awaitAll().flatten().distinctBy { "${it.kind}_${it.id}" }.also { list ->
-                list.forEach { cacheItem(it) }
-            }
+            }.awaitAll().filterNotNull()
         }
+        return AddonGroupedResult(sections = sections, errors = errors.toList())
     }
+
+    suspend fun search(query: String, typeFilter: String? = null): List<MediaItem> =
+        searchGrouped(query, typeFilter).sections
+            .flatMap { it.items }
+            .distinctBy { "${it.kind}_${it.id}" }
 
     suspend fun fetchMeta(type: String, id: String): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }

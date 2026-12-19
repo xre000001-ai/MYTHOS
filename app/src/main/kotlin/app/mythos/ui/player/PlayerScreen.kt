@@ -10,6 +10,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -179,8 +180,10 @@ fun PlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(1L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
     var bufferedMs by remember { mutableLongStateOf(0L) }
+    var isLiveStream by remember { mutableStateOf(session?.mediaType == "live") }
+    var isSeekable by remember { mutableStateOf(false) }
     var scrubPreviewMs by remember { mutableStateOf<Long?>(null) }
 
     var volumePercent by remember {
@@ -222,6 +225,20 @@ fun PlayerScreen(
     val latestEnded by rememberUpdatedState(endedNaturally)
     val latestError by rememberUpdatedState(errorMsg)
     val latestOnBack by rememberUpdatedState(onBack)
+    val latestIsLive by rememberUpdatedState(isLiveStream)
+    val latestIsBuffering by rememberUpdatedState(isBuffering)
+
+    // Guard system Back button when controls are locked or Info HUD is open
+    BackHandler(enabled = isLocked || showInfoHud) {
+        when {
+            isLocked -> {
+                controlsVisible = true
+                gestureHud = "Locked — tap lock icon to unlock"
+                interactionTick++
+            }
+            showInfoHud -> showInfoHud = false
+        }
+    }
 
     LaunchedEffect(decoderNotice) {
         decoderNotice?.let { notice ->
@@ -306,8 +323,17 @@ fun PlayerScreen(
         }
     }
 
-    // 4. Start real session
+    // 4. Start real session (also resets per-stream loop/sleep state)
     LaunchedEffect(streamUrl) {
+        abStartMs = null
+        abEndMs = null
+        sleepTargetEpochMs = null
+        sleepSelectedMinutes = 0
+        sleepAtEndOfVideo = false
+        sleepRemainingMs = 0L
+        durationMs = 0L
+        isLiveStream = session?.mediaType == "live"
+        isSeekable = false
         if (streamUrl.isNotBlank()) {
             viewModel.startActiveSession(
                 initialSpeed = prefs.defaultPlaybackSpeed,
@@ -333,7 +359,11 @@ fun PlayerScreen(
         var tick = 0
         while (true) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            durationMs = exoPlayer.duration.coerceAtLeast(1L)
+            val rawDur = exoPlayer.duration
+            val live = session?.mediaType == "live" || exoPlayer.isCurrentMediaItemLive
+            isLiveStream = live
+            durationMs = if (rawDur > 0L) rawDur else 0L
+            isSeekable = !live && exoPlayer.isCurrentMediaItemSeekable && rawDur > 0L
             bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             isPlaying = exoPlayer.isPlaying
             viewModel.refreshInfo()
@@ -488,7 +518,15 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                        if (upOrMove == null && !moved && latestPlayer.isPlaying && savedSpeed < 2.0f) {
+                        if (
+                            upOrMove == null &&
+                            !moved &&
+                            !latestIsBuffering &&
+                            latestError == null &&
+                            scrubPreviewMs == null &&
+                            latestPlayer.isPlaying &&
+                            savedSpeed < 2.0f
+                        ) {
                             holdBoostActive = true
                             viewModel.setSpeed(2.0f)
                             gestureHud = "2× ▶▶"
@@ -532,7 +570,18 @@ fun PlayerScreen(
             }
             .pointerInput(isLocked) {
                 if (!isLocked) {
-                    detectVerticalDragGestures(onDragEnd = { gestureHud = null }) { change, dragAmount ->
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            // Re-sync with hardware volume buttons before adjusting so volume never jumps
+                            val curSys = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            if (volumePercent <= 100f) {
+                                volumePercent = (curSys.toFloat() / maxSystemVol * 100f).coerceIn(0f, 100f)
+                            }
+                        },
+                        onDragEnd = { gestureHud = null },
+                        onDragCancel = { gestureHud = null },
+                    ) { change, dragAmount ->
+                        if (holdBoostActive) return@detectVerticalDragGestures
                         if (change.position.x < size.width / 2f) {
                             brightnessPercent = (brightnessPercent - dragAmount * 0.2f).coerceIn(5f, 100f)
                             activity?.window?.attributes = activity?.window?.attributes?.apply {
@@ -545,8 +594,8 @@ fun PlayerScreen(
                     }
                 }
             }
-            .pointerInput(isLocked, prefs.player.swipeToSeek) {
-                if (!isLocked && prefs.player.swipeToSeek) {
+            .pointerInput(isLocked, prefs.player.swipeToSeek, isSeekable) {
+                if (!isLocked && prefs.player.swipeToSeek && isSeekable) {
                     var dragStartPos = 0L
                     var totalDragPx = 0f
                     detectHorizontalDragGestures(
@@ -555,9 +604,9 @@ fun PlayerScreen(
                             totalDragPx = 0f
                         },
                         onHorizontalDrag = { _, dragAmount ->
+                            if (holdBoostActive) return@detectHorizontalDragGestures
                             totalDragPx += dragAmount
-                            val isLive = session?.mediaType == "live" || latestPlayer.isCurrentMediaItemLive
-                            val target = StreamPlaybackPolicy.clampSeekPosition(dragStartPos + (totalDragPx * 130f).toLong(), latestDurationMs, isLive)
+                            val target = StreamPlaybackPolicy.clampSeekPosition(dragStartPos + (totalDragPx * 130f).toLong(), latestDurationMs, latestIsLive)
                             scrubPreviewMs = target
                             val deltaSec = (target - dragStartPos) / 1000L
                             val sign = if (deltaSec >= 0) "+" else ""
@@ -842,8 +891,8 @@ fun PlayerScreen(
                         shape = CircleShape,
                         modifier = Modifier.size(54.dp).clickable {
                             val p = latestPlayer
-                            val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
-                            p.seekTo((p.currentPosition + 10_000L).coerceAtMost(maxSeek))
+                            val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + 10_000L, latestDurationMs, latestIsLive)
+                            p.seekTo(target)
                             interactionTick++
                         },
                     ) {
@@ -853,8 +902,8 @@ fun PlayerScreen(
                     }
                 }
 
-                // SKIP INTRO PILL
-                if (prefs.player.showSkipButtons) {
+                // SKIP INTRO PILL (VOD seekable streams only)
+                if (prefs.player.showSkipButtons && isSeekable) {
                     PlayerPillSurface(
                         glass = prefs.player.glassButtons,
                         shape = RoundedCornerShape(50),
@@ -863,8 +912,8 @@ fun PlayerScreen(
                             .padding(end = 22.dp, bottom = 112.dp)
                             .clickable {
                                 val p = latestPlayer
-                                val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
-                                p.seekTo((p.currentPosition + prefs.player.skipIntroOffsetSec * 1_000L).coerceAtMost(maxSeek))
+                                val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + prefs.player.skipIntroOffsetSec * 1_000L, latestDurationMs, latestIsLive)
+                                p.seekTo(target)
                                 interactionTick++
                             },
                     ) {
@@ -877,10 +926,15 @@ fun PlayerScreen(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(formatTime(displayPosMs), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        Text(
+                            if (isLiveStream) "● LIVE" else formatTime(displayPosMs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isLiveStream) FontWeight.Bold else FontWeight.Normal),
+                            color = if (isLiveStream) tokens.accent else Color.White,
+                        )
+                        val safeDur = durationMs.coerceAtLeast(1L)
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             // Buffered track indicator behind slider
-                            val bufFrac = (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                            val bufFrac = if (isSeekable) (bufferedMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -896,16 +950,16 @@ fun PlayerScreen(
                                 )
                             }
                             Slider(
-                                value = (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                                value = if (isSeekable) (displayPosMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 1f,
+                                enabled = isSeekable,
                                 onValueChange = { frac ->
-                                    val maxSeek = if (durationMs > 3_000L) durationMs - 1_500L else durationMs
-                                    scrubPreviewMs = (frac * durationMs).toLong().coerceIn(0L, maxSeek)
+                                    if (!isSeekable) return@Slider
+                                    scrubPreviewMs = StreamPlaybackPolicy.clampSeekPosition((frac * safeDur).toLong(), durationMs, latestIsLive)
                                     interactionTick++
                                 },
                                 onValueChangeFinished = {
                                     scrubPreviewMs?.let { target ->
-                                        val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
-                                        latestPlayer.seekTo(target.coerceIn(0L, maxSeek))
+                                        latestPlayer.seekTo(StreamPlaybackPolicy.clampSeekPosition(target, latestDurationMs, latestIsLive))
                                     }
                                     scrubPreviewMs = null
                                 },
@@ -913,11 +967,18 @@ fun PlayerScreen(
                                     thumbColor = tokens.accent,
                                     activeTrackColor = tokens.accent,
                                     inactiveTrackColor = Color.Transparent,
+                                    disabledThumbColor = tokens.accent,
+                                    disabledActiveTrackColor = tokens.accent.copy(alpha = 0.65f),
+                                    disabledInactiveTrackColor = Color.Transparent,
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        Text(formatTime(durationMs), style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                        Text(
+                            if (isLiveStream || durationMs <= 0L) "LIVE" else formatTime(durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLiveStream) tokens.accent else MythosColors.TextMuted,
+                        )
                     }
 
                     Row(
@@ -982,8 +1043,14 @@ fun PlayerScreen(
                             }
                             BottomPill(
                                 Icons.Rounded.AspectRatio, resizeLabel, glass = prefs.player.glassButtons) {
-                                resizeModeIdx = (resizeModeIdx + 1) % 3
-                                gestureHud = "Aspect: $resizeLabel"
+                                val nextIdx = (resizeModeIdx + 1) % 3
+                                val nextLabel = when (nextIdx) {
+                                    1 -> "Crop"
+                                    2 -> "Fill"
+                                    else -> "Fit"
+                                }
+                                resizeModeIdx = nextIdx
+                                gestureHud = "Aspect: $nextLabel"
                                 interactionTick++
                             }
                             BottomPill(

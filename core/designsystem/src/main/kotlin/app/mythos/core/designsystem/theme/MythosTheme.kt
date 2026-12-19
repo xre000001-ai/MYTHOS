@@ -63,60 +63,66 @@ data class MythosLayoutSpec(
     val isShortLandscape: Boolean get() = isLandscape && heightDp < 520
 
     val edgePadding: Dp
-        get() = when (widthClass) {
-            MythosWidthClass.COMPACT -> 16.dp
-            MythosWidthClass.MEDIUM -> 24.dp
-            MythosWidthClass.EXPANDED -> 34.dp
+        get() = when {
+            isShortLandscape -> 20.dp
+            widthClass == MythosWidthClass.COMPACT -> 16.dp
+            widthClass == MythosWidthClass.MEDIUM -> 24.dp
+            else -> 34.dp
         }
 
     val posterWidth: Dp
-        get() = when (widthClass) {
-            MythosWidthClass.COMPACT -> 114.dp
-            MythosWidthClass.MEDIUM -> 138.dp
-            MythosWidthClass.EXPANDED -> 158.dp
+        get() = when {
+            isShortLandscape -> 108.dp
+            widthClass == MythosWidthClass.COMPACT -> 114.dp
+            widthClass == MythosWidthClass.MEDIUM -> 138.dp
+            else -> 158.dp
         }
 
     val landscapeCardWidth: Dp
-        get() = when (widthClass) {
-            MythosWidthClass.COMPACT -> 212.dp
-            MythosWidthClass.MEDIUM -> 252.dp
-            MythosWidthClass.EXPANDED -> 288.dp
+        get() = when {
+            isShortLandscape -> 196.dp
+            widthClass == MythosWidthClass.COMPACT -> 212.dp
+            widthClass == MythosWidthClass.MEDIUM -> 252.dp
+            else -> 288.dp
         }
 
     val cwCardWidth: Dp
-        get() = when (widthClass) {
-            MythosWidthClass.COMPACT -> 196.dp
-            MythosWidthClass.MEDIUM -> 236.dp
-            MythosWidthClass.EXPANDED -> 272.dp
+        get() = when {
+            isShortLandscape -> 192.dp
+            widthClass == MythosWidthClass.COMPACT -> 196.dp
+            widthClass == MythosWidthClass.MEDIUM -> 236.dp
+            else -> 272.dp
         }
 
     val posterGridMinSize: Dp
-        get() = when (widthClass) {
-            MythosWidthClass.COMPACT -> 108.dp
-            MythosWidthClass.MEDIUM -> 136.dp
-            MythosWidthClass.EXPANDED -> 154.dp
+        get() = when {
+            isShortLandscape -> 104.dp
+            widthClass == MythosWidthClass.COMPACT -> 108.dp
+            widthClass == MythosWidthClass.MEDIUM -> 136.dp
+            else -> 154.dp
         }
 
     val landscapeGridMinSize: Dp
-        get() = when (widthClass) {
-            MythosWidthClass.COMPACT -> 170.dp
-            MythosWidthClass.MEDIUM -> 228.dp
-            MythosWidthClass.EXPANDED -> 260.dp
+        get() = when {
+            isShortLandscape -> 178.dp
+            widthClass == MythosWidthClass.COMPACT -> 170.dp
+            widthClass == MythosWidthClass.MEDIUM -> 228.dp
+            else -> 260.dp
         }
 
     val heroHeight: Dp
         get() = when {
-            isShortLandscape -> (heightDp * 0.78f).coerceIn(280f, 380f).dp
-            isWideBillboard -> (heightDp * 0.66f).coerceIn(400f, 560f).dp
-            isMediumOrWider -> (heightDp * 0.56f).coerceIn(420f, 560f).dp
+            isShortLandscape -> (heightDp * 0.88f).coerceIn(300f, 430f).dp
+            isWideBillboard -> (heightDp * 0.72f).coerceIn(440f, 600f).dp
+            isMediumOrWider -> (heightDp * 0.58f).coerceIn(430f, 580f).dp
             else -> (heightDp * 0.62f).coerceIn(430f, 560f).dp
         }
 
     val detailsHeroHeight: Dp
         get() = when {
-            isShortLandscape -> (heightDp * 0.72f).coerceIn(260f, 360f).dp
-            isWideBillboard -> (heightDp * 0.58f).coerceIn(340f, 490f).dp
-            isMediumOrWider -> (heightDp * 0.44f).coerceIn(320f, 440f).dp
+            isShortLandscape -> (heightDp * 0.82f).coerceIn(280f, 400f).dp
+            isWideBillboard -> (heightDp * 0.64f).coerceIn(380f, 520f).dp
+            isMediumOrWider -> (heightDp * 0.46f).coerceIn(340f, 460f).dp
             else -> 360.dp
         }
 

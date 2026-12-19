@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.core.designsystem.surface.GlassSurface
+import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 
@@ -145,22 +148,25 @@ fun MythosSideRail(
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalMythosTokens.current.accent
+    val compactVertical = LocalMythosLayout.current.isShortLandscape
 
     Row(modifier = modifier.fillMaxHeight()) {
         Column(
             modifier = Modifier
-                .width(80.dp)
+                .width(if (compactVertical) 70.dp else 80.dp)
                 .fillMaxHeight()
                 .background(Color(0xF007070A))
-                .padding(vertical = 18.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = if (compactVertical) 10.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = if (compactVertical) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
         ) {
-            MythosMonogram(size = 34.dp)
+            MythosMonogram(size = if (compactVertical) 28.dp else 34.dp)
+            if (compactVertical) Spacer(Modifier.height(4.dp))
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactVertical) 1.dp else 6.dp),
             ) {
                 destinations.forEach { dest ->
                     val selected = dest.route == currentRoute
@@ -178,27 +184,27 @@ fun MythosSideRail(
                                 indication = null,
                                 onClick = { onSelect(dest.route) },
                             )
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = if (compactVertical) 5.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
-                                .height(26.dp)
+                                .height(if (compactVertical) 20.dp else 26.dp)
                                 .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
                                 .background(if (selected) accent else Color.Transparent),
                         )
                         Column(
                             modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactVertical) 1.dp else 3.dp),
                         ) {
                             Box {
                                 Icon(
                                     imageVector = dest.icon,
                                     contentDescription = dest.label,
                                     tint = tint,
-                                    modifier = Modifier.size(23.dp),
+                                    modifier = Modifier.size(if (compactVertical) 20.dp else 23.dp),
                                 )
                                 if (dest.badgeDot) {
                                     Box(
@@ -212,7 +218,7 @@ fun MythosSideRail(
                             }
                             Text(
                                 text = dest.label,
-                                fontSize = 10.sp,
+                                fontSize = if (compactVertical) 9.sp else 10.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = tint,
                                 maxLines = 1,
@@ -222,7 +228,7 @@ fun MythosSideRail(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            if (!compactVertical) Spacer(Modifier.height(12.dp))
         }
         Box(
             modifier = Modifier

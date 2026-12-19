@@ -32,4 +32,7 @@ dependencies {
     api(libs.bundles.compose)
     implementation(libs.androidx.palette)
     implementation(libs.coil.compose)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
 }

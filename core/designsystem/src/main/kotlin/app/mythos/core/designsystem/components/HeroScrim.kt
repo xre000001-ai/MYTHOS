@@ -2,6 +2,7 @@ package app.mythos.core.designsystem.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,16 +33,16 @@ fun HeroAtmosphericScrim(
     val tintWash = if (dynamicEnabled) ambientTint.copy(alpha = 0.22f) else Color.Transparent
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle top vignette for status bar / floating filter pills
+        // Proportional top vignette so short landscape phone heroes stay bright & visible
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isWideBillboard) 128.dp else 138.dp)
+                .fillMaxHeight(if (isWideBillboard) 0.24f else 0.26f)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        0f to MythosColors.Void.copy(alpha = 0.78f),
-                        0.55f to MythosColors.Void.copy(alpha = 0.28f),
+                        0f to MythosColors.Void.copy(alpha = 0.72f),
+                        0.55f to MythosColors.Void.copy(alpha = 0.20f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -54,10 +55,10 @@ fun HeroAtmosphericScrim(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to MythosColors.Void.copy(alpha = 0.94f),
-                            0.32f to MythosColors.Void.copy(alpha = 0.78f),
-                            0.58f to MythosColors.Void.copy(alpha = 0.28f),
-                            0.82f to Color.Transparent,
+                            0f to MythosColors.Void.copy(alpha = 0.90f),
+                            0.28f to MythosColors.Void.copy(alpha = 0.68f),
+                            0.52f to MythosColors.Void.copy(alpha = 0.22f),
+                            0.76f to Color.Transparent,
                             1f to Color.Transparent,
                         ),
                     ),
@@ -68,26 +69,26 @@ fun HeroAtmosphericScrim(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to MythosColors.Void.copy(alpha = 0.44f),
+                            0f to MythosColors.Void.copy(alpha = 0.42f),
                             0.35f to Color.Transparent,
                             0.65f to Color.Transparent,
-                            1f to MythosColors.Void.copy(alpha = 0.44f),
+                            1f to MythosColors.Void.copy(alpha = 0.42f),
                         ),
                     ),
             )
         }
 
-        // Smooth OLED bottom melt directly into page void
+        // Smooth OLED bottom melt proportional to hero height (never swallows short landscape posters)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isWideBillboard) 220.dp else 300.dp)
+                .fillMaxHeight(if (isWideBillboard) 0.50f else 0.52f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
                         0.32f to tintWash,
-                        0.68f to MythosColors.Void.copy(alpha = 0.80f),
+                        0.68f to MythosColors.Void.copy(alpha = 0.78f),
                         0.92f to MythosColors.Void.copy(alpha = 0.97f),
                         1f to MythosColors.Void,
                     ),
@@ -141,13 +142,13 @@ object SmartHeroFraming {
         isWideViewport: Boolean = false,
         subjectXFraction: Float = 0.56f,
     ): Pair<Float, Float> {
-        if (aspectHeight == 0) return 0f to -0.15f
+        if (aspectHeight == 0) return 0f to -0.70f
         if (isWideViewport) {
-            // Bias slightly toward right-of-center artwork & upper third on widescreen billboards
-            return 0.12f to -0.22f
+            // Preserve upper frame & heads/titles cleanly on widescreen/landscape billboards (-1f = top edge)
+            return 0.10f to -0.78f
         }
         val isWideBackdrop = aspectWidth.toFloat() / aspectHeight.toFloat() > 1.4f
         val x = if (isWideBackdrop) ((subjectXFraction - 0.5f) * 2f).coerceIn(-0.4f, 0.4f) else 0f
-        return x to -0.18f
+        return x to -0.62f
     }
 }

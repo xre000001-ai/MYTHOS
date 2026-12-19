@@ -38,8 +38,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -50,12 +52,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +68,9 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Size
 
 /**
  * Tactile spring scale-down press modifier for Netflix-grade poster & CTA responsiveness.
@@ -345,13 +353,20 @@ fun MythosTitleLogo(
     maxLogoHeight: Dp = 84.dp,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     val showLogo = !logoUrl.isNullOrBlank() && !logoFailed
+    val logoRequest = remember(logoUrl) {
+        ImageRequest.Builder(context)
+            .data(logoUrl)
+            .size(Size.ORIGINAL)
+            .build()
+    }
 
     Box(modifier = modifier, contentAlignment = alignment) {
         if (showLogo) {
             AsyncImage(
-                model = logoUrl,
+                model = logoRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 alignment = alignment,
@@ -378,9 +393,120 @@ fun MythosTitleLogo(
 }
 
 /**
+ * Full-resolution, aspect-ratio-safe hero artwork for Home & Details billboards.
+ * - Upgrades Metahub / TMDB URLs to HD (`large` / `w1280`) and loads at `Size.ORIGINAL`
+ *   so Coil never reuses a blurry downsampled thumbnail from the poster grid cache.
+ * - Preserves top edge & faces via top-weighted BiasAlignment (`y = -0.78f`).
+ * - When a portrait poster or extreme-aspect image loads inside a landscape hero,
+ *   renders a dimmed atmospheric backing + crisp `ContentScale.Fit` full poster
+ *   instead of hyper-zooming 2.6×–4.2× and chopping off the top!
+ */
+@Composable
+fun MythosHeroArtwork(
+    backdropUrl: String?,
+    posterUrl: String?,
+    contentDescription: String,
+    isWideViewport: Boolean,
+    alignmentBiasX: Float = if (isWideViewport) 0.10f else 0f,
+    alignmentBiasY: Float = if (isWideViewport) -0.78f else -0.62f,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val resolvedUrl = remember(backdropUrl, posterUrl, isWideViewport) {
+        val raw = if (isWideViewport) (backdropUrl ?: posterUrl) else (backdropUrl ?: posterUrl)
+        ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = true)
+    }
+    var imgSize by remember(resolvedUrl) { mutableStateOf(IntSize.Zero) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val request = remember(resolvedUrl) {
+        resolvedUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(Size.ORIGINAL)
+                .precision(Precision.EXACT)
+                .build()
+        }
+    }
+
+    val useFit = remember(imgSize, boxSize, resolvedUrl) {
+        if (imgSize.width > 0 && imgSize.height > 0 && boxSize.width > 0 && boxSize.height > 0) {
+            ImageUrlUpgrader.shouldFitInsteadOfCrop(
+                imageWidth = imgSize.width,
+                imageHeight = imgSize.height,
+                containerWidth = boxSize.width,
+                containerHeight = boxSize.height,
+                maxCropRatio = 1.95f,
+            )
+        } else {
+            isWideViewport && ImageUrlUpgrader.looksLikePosterUrl(resolvedUrl)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(MythosColors.Abyss)
+            .onSizeChanged { boxSize = it },
+    ) {
+        if (request != null) {
+            if (useFit) {
+                // Soft dimmed backdrop fill behind crisp full-height poster (zero cropping / zero pixelation)
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.28f),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to MythosColors.Void.copy(alpha = 0.72f),
+                                0.5f to MythosColors.Void.copy(alpha = 0.28f),
+                                1f to MythosColors.Void.copy(alpha = 0.72f),
+                            ),
+                        ),
+                )
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Fit,
+                    alignment = if (isWideViewport) Alignment.CenterEnd else Alignment.TopCenter,
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        imgSize = IntSize(im.width, im.height)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            end = if (isWideViewport) 36.dp else 0.dp,
+                            top = if (isWideViewport) 16.dp else 0.dp,
+                            bottom = if (isWideViewport) 16.dp else 0.dp,
+                        ),
+                )
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(alignmentBiasX, alignmentBiasY),
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        imgSize = IntSize(im.width, im.height)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+/**
  * Netflix-clean borderless poster / landscape tile with crisp 0.75dp specular rim,
- * tactile press scale animation, optional rating pill, and elegant fallback typography
- * when artwork is absent or fails to load.
+ * tactile press scale animation, optional rating pill, CDN HD URL upgrade,
+ * smart portrait-in-landscape framing, and elegant fallback typography.
  */
 @Composable
 fun MythosPosterCard(
@@ -392,9 +518,38 @@ fun MythosPosterCard(
     modifier: Modifier = Modifier,
     topEndOverlay: (@Composable () -> Unit)? = null,
 ) {
-    var imageFailed by remember(imageUrl) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val upgradedUrl = remember(imageUrl, landscape) {
+        ImageUrlUpgrader.upgrade(imageUrl, preferHighResBackdrop = landscape)
+    }
+    var imageFailed by remember(upgradedUrl) { mutableStateOf(false) }
+    var naturalSize by remember(upgradedUrl) { mutableStateOf(IntSize.Zero) }
     val shape = RoundedCornerShape(if (landscape) 10.dp else 8.dp)
-    val showImage = !imageUrl.isNullOrBlank() && !imageFailed
+    val showImage = !upgradedUrl.isNullOrBlank() && !imageFailed
+    val imageRequest = remember(upgradedUrl, landscape) {
+        upgradedUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .apply {
+                    if (landscape) size(960, 540)
+                }
+                .build()
+        }
+    }
+    val fitInLandscape = remember(landscape, naturalSize, upgradedUrl) {
+        landscape && (
+            if (naturalSize.width > 0 && naturalSize.height > 0) {
+                ImageUrlUpgrader.shouldFitInsteadOfCrop(
+                    imageWidth = naturalSize.width,
+                    imageHeight = naturalSize.height,
+                    containerWidth = 16,
+                    containerHeight = 9,
+                )
+            } else {
+                ImageUrlUpgrader.looksLikePosterUrl(upgradedUrl)
+            }
+        )
+    }
 
     Box(
         modifier = modifier
@@ -408,14 +563,40 @@ fun MythosPosterCard(
             )
             .border(0.75.dp, MythosColors.HairlineSubtle, shape),
     ) {
-        if (showImage) {
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                onError = { imageFailed = true },
-                modifier = Modifier.fillMaxSize(),
-            )
+        if (showImage && imageRequest != null) {
+            if (fitInLandscape) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(0.26f),
+                )
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    onError = { imageFailed = true },
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        naturalSize = IntSize(im.width, im.height)
+                    },
+                    modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                )
+            } else {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(0f, if (landscape) -0.58f else -0.35f),
+                    onError = { imageFailed = true },
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        naturalSize = IntSize(im.width, im.height)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else {
             Box(
                 modifier = Modifier

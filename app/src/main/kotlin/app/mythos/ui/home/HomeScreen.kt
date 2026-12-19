@@ -61,6 +61,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.HomeLoadingSkeleton
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosMonogram
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
@@ -167,6 +169,12 @@ fun HomeScreen(
                         isWideViewport = isWide,
                     )
 
+                    LaunchedEffect(ui.filter, ui.heroes.size) {
+                        if (pagerState.currentPage >= ui.heroes.size) {
+                            pagerState.scrollToPage(0)
+                        }
+                    }
+
                     LaunchedEffect(prefs.heroAutoAdvance, ui.heroes.size) {
                         if (prefs.heroAutoAdvance && ui.heroes.size > 1) {
                             while (true) {
@@ -193,16 +201,20 @@ fun HomeScreen(
                             )
                             .height(heroHeight),
                     ) {
-                        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
+                        HorizontalPager(
+                            state = pagerState,
+                            key = { idx -> ui.heroes.getOrNull(idx)?.id ?: "hero_$idx" },
+                            modifier = Modifier.fillMaxSize(),
+                        ) { idx ->
                             val item = ui.heroes[idx]
-                            AsyncImage(
-                                model = item.backdropUrl ?: item.posterUrl,
+                            MythosHeroArtwork(
+                                backdropUrl = item.backdropUrl,
+                                posterUrl = item.posterUrl,
                                 contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                alignment = BiasAlignment(biasX, biasY),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(MythosColors.Abyss),
+                                isWideViewport = isWide,
+                                alignmentBiasX = biasX,
+                                alignmentBiasY = biasY,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
 
@@ -447,27 +459,99 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = layout.edgePadding, vertical = 56.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                            .statusBarsPadding(),
                     ) {
-                        Text("No catalogs returned", style = MaterialTheme.typography.headlineSmall)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            ui.errorMessage ?: "Your installed addons did not return browseable catalogs for this filter.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MythosColors.TextMuted,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = { viewModel.refresh() },
-                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                            shape = RoundedCornerShape(8.dp),
+                        // Keep filter pills + Search + Profiles reachable even when a filter returns 0 catalogs!
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = layout.edgePadding, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Retry")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!layout.useSideRail) {
+                                    MythosMonogram(size = 30.dp)
+                                }
+                                HomeFilter.entries.forEach { f ->
+                                    val selected = ui.filter == f
+                                    Text(
+                                        text = f.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = if (selected) Color.Black else Color.White,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) Color.White else MythosColors.Mist)
+                                            .border(
+                                                0.75.dp,
+                                                if (selected) Color.White else MythosColors.HairlineSubtle,
+                                                RoundedCornerShape(50),
+                                            )
+                                            .clickable { viewModel.setFilter(f) }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!layout.useSideRail) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(MythosColors.Mist)
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                            .clickable(onClick = onOpenSearch),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Brush.linearGradient(listOf(tokens.accent, tokens.accentDeep)))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(7.dp))
+                                        .clickable(onClick = onOpenProfiles),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Person, contentDescription = "Profiles", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = layout.edgePadding, vertical = 56.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("No catalogs returned", style = MaterialTheme.typography.headlineSmall)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                ui.errorMessage ?: "Your installed addons did not return browseable catalogs for this filter.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MythosColors.TextMuted,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = { viewModel.refresh() },
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry")
+                            }
                         }
                     }
                 }
@@ -527,9 +611,10 @@ fun HomeScreen(
                                 ) {
                                     cachedMeta?.let { m ->
                                         AsyncImage(
-                                            model = m.backdropUrl ?: m.posterUrl,
+                                            model = ImageUrlUpgrader.upgrade(m.backdropUrl ?: m.posterUrl, preferHighResBackdrop = true),
                                             contentDescription = m.title,
                                             contentScale = ContentScale.Crop,
+                                            alignment = BiasAlignment(0f, -0.55f),
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }

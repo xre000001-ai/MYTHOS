@@ -426,12 +426,24 @@ class MythosPlayerController @Inject constructor(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (exoPlayer !== player) return
+                // Live HLS/DASH streams falling behind the sliding window recover cleanly to the live edge.
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && lastUrl.isNotBlank()) {
+                    totalRecoveriesThisStream++
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Rejoining live edge..."
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    player.playWhenReady = true
+                    return
+                }
+
                 val httpStatus = findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
                 val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO
                 val maxIoAttempts = if (canAutoSwitchTransport) 2 else 1
 
                 // Automatic seek/stream IO recovery:
-                // Attempt 1: reopen clean Range request at exact seek position.
+                // Attempt 1: reopen clean Range request at exact seek position (or live edge for live streams).
                 // Attempt 2 (AUTO only): switch OkHttp H1 <-> Android DefaultHttpDataSource.
                 if (
                     lastUrl.isNotBlank() &&
@@ -441,10 +453,15 @@ class MythosPlayerController @Inject constructor(
                     ioRecoveryAttempts++
                     totalRecoveriesThisStream++
                     val attempt = ioRecoveryAttempts
+                    val isLive = player.isCurrentMediaItemLive
                     val outOfRange = error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
                         httpStatus == 416
                     val rawPos = player.currentPosition.coerceAtLeast(0L)
-                    val resumePos = if (outOfRange) (rawPos - 2_000L).coerceAtLeast(0L) else rawPos
+                    val resumePos = when {
+                        isLive -> C.TIME_UNSET
+                        outOfRange -> (rawPos - 2_000L).coerceAtLeast(0L)
+                        else -> rawPos
+                    }
                     val wasPlaying = player.playWhenReady
                     _isBuffering.value = true
                     _errorMessage.value = null
@@ -454,7 +471,11 @@ class MythosPlayerController @Inject constructor(
                         if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
                         if (attempt == 1) {
                             _decoderNotice.value = "Reconnecting (${activeTransportLabel()})..."
-                            player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), resumePos)
+                            if (resumePos == C.TIME_UNSET) {
+                                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles))
+                            } else {
+                                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), resumePos)
+                            }
                             player.playbackParameters = PlaybackParameters(currentSpeed)
                             player.prepare()
                             player.playWhenReady = wasPlaying
@@ -465,7 +486,7 @@ class MythosPlayerController @Inject constructor(
                             } else {
                                 "Switched to OkHttp H1"
                             }
-                            rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
+                            rebuildAndResume(builtForMode, if (resumePos == C.TIME_UNSET) 0L else resumePos, wasPlaying = wasPlaying, persistMode = false)
                         }
                     }
                     pendingIoRecoveryRunnable = ioRunnable
@@ -704,6 +725,11 @@ class MythosPlayerController @Inject constructor(
             activeSubtitles = originalSubtitles
         } else {
             val cacheDir = File(context.cacheDir, "mythos_subs").apply { mkdirs() }
+            // Prune shifted subtitle cache files older than 12 hours to avoid disk growth
+            val cutoffMs = System.currentTimeMillis() - 12L * 3_600_000L
+            cacheDir.listFiles()?.forEach { f ->
+                if (f.lastModified() < cutoffMs) runCatching { f.delete() }
+            }
             val updated = mutableListOf<ExternalSubtitleInput>()
             var shiftedCount = 0
             for ((idx, sub) in originalSubtitles.withIndex()) {

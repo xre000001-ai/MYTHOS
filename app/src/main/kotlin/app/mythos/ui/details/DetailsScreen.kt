@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +83,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
@@ -255,11 +259,13 @@ fun DetailsScreen(
                         .height(layout.detailsHeroHeight)
                         .background(MythosColors.Abyss),
                 ) {
-                    AsyncImage(
-                        model = item.backdropUrl ?: item.posterUrl,
+                    MythosHeroArtwork(
+                        backdropUrl = item.backdropUrl,
+                        posterUrl = item.posterUrl,
                         contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(if (isWide) 0.14f else 0f, -0.22f),
+                        isWideViewport = isWide,
+                        alignmentBiasX = if (isWide) 0.12f else 0f,
+                        alignmentBiasY = if (isWide) -0.78f else -0.62f,
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
@@ -280,13 +286,13 @@ fun DetailsScreen(
                         }
                     }
 
-                    // Tablet / Landscape wide left-aligned hero info overlay (no 1100dp stretched planks!)
+                    // Tablet / Landscape wide left-aligned hero info overlay (no 1100dp stretched planks or back-button overlap!)
                     if (isWide) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .widthIn(max = 580.dp)
-                                .padding(horizontal = layout.edgePadding, vertical = 22.dp),
+                                .padding(start = layout.edgePadding, end = layout.edgePadding, top = 64.dp, bottom = 22.dp),
                         ) {
                             MythosTitleLogo(
                                 title = item.title,
@@ -488,6 +494,7 @@ fun DetailsScreen(
                     Spacer(Modifier.height(18.dp))
                     Row(
                         modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
                             .clip(RoundedCornerShape(10.dp))
                             .background(MythosColors.Abyss)
                             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
@@ -892,9 +899,10 @@ private fun EpisodeCardItem(
                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp)),
         ) {
             AsyncImage(
-                model = ep.stillUrl ?: item.backdropUrl ?: item.posterUrl,
+                model = ImageUrlUpgrader.upgrade(ep.stillUrl ?: item.backdropUrl ?: item.posterUrl, preferHighResBackdrop = true),
                 contentDescription = ep.title,
                 contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, -0.55f),
                 modifier = Modifier.fillMaxSize(),
             )
             Box(

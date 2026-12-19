@@ -50,5 +50,7 @@ class TmdbClient @Inject constructor(
     companion object {
         fun imageUrl(path: String?, size: String = "w780"): String? =
             path?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/$size$it" }
+
+        fun backdropUrl(path: String?): String? = imageUrl(path, size = "w1280")
     }
 }
