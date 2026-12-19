@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -155,7 +156,7 @@ fun AddonsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythosColors.Void)
+            .background(Color.Transparent)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -235,84 +236,98 @@ fun AddonsScreen(
             }
         } else {
             items(installed, key = { it.id }) { addon ->
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(MythosColors.Abyss)
                         .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (!addon.manifest.logo.isNullOrBlank()) {
-                        AsyncImage(
-                            model = addon.manifest.logo,
-                            contentDescription = addon.manifest.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MythosColors.Mist),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MythosColors.Mist),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent)
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "v${addon.manifest.version} · ${addon.manifest.catalogs.size} catalog(s) · ${addon.manifest.resources.joinToString(", ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.accent,
-                            maxLines = 1,
-                        )
-                        if (addon.manifest.description.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                addon.manifest.description,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MythosColors.TextSecondary,
-                                maxLines = 2,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (!addon.manifest.logo.isNullOrBlank()) {
+                            AsyncImage(
+                                model = addon.manifest.logo,
+                                contentDescription = addon.manifest.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MythosColors.Mist),
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MythosColors.Mist),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent)
+                            }
                         }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "v${addon.manifest.version} · ${addon.manifest.catalogs.size} catalog(s) · ${addon.manifest.resources.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (addon.manifest.description.isNotBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    addon.manifest.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MythosColors.TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = addon.enabled,
+                            onCheckedChange = { viewModel.toggle(addon, it) },
+                        )
                     }
 
-                    Icon(
-                        Icons.Rounded.BugReport,
-                        contentDescription = "Test Diagnostics",
-                        tint = tokens.accent,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable { viewModel.runDiagnostics(addon) },
-                    )
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = "Refresh",
-                        tint = MythosColors.TextSecondary,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable { viewModel.refresh(addon) },
-                    )
-                    Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove",
-                        tint = Color(0xFFFF6B6B),
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable { viewModel.remove(addon.id) },
-                    )
-                    Switch(
-                        checked = addon.enabled,
-                        onCheckedChange = { viewModel.toggle(addon, it) },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable { viewModel.runDiagnostics(addon) },
+                        ) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = "Test Diagnostics", tint = tokens.accent, modifier = Modifier.size(16.dp))
+                            Text("Test", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable { viewModel.refresh(addon) },
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = MythosColors.TextSecondary, modifier = Modifier.size(16.dp))
+                            Text("Refresh", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable { viewModel.remove(addon.id) },
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = Color(0xFFFF6B6B), modifier = Modifier.size(16.dp))
+                            Text("Remove", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
+                        }
+                    }
                 }
             }
         }

@@ -6,12 +6,15 @@ import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoResolution
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.net.URLEncoder
 
 @Serializable
 private data class JellyfinItemsResponse(
@@ -24,7 +27,7 @@ private data class JellyfinItemDto(
     @SerialName("Name") val name: String,
     @SerialName("Overview") val overview: String = "",
     @SerialName("Type") val type: String = "Movie",
-    @SerialName("ProductionYear") val year: Int = 2026,
+    @SerialName("ProductionYear") val year: Int = 0,
     @SerialName("CommunityRating") val rating: Float = 0f,
     @SerialName("RunTimeTicks") val runtimeTicks: Long? = null,
     @SerialName("Genres") val genres: List<String> = emptyList(),
@@ -32,6 +35,8 @@ private data class JellyfinItemDto(
 
 /**
  * Self-hosted Jellyfin REST client (bring your own server URL + API token).
+ * Uses lenient text decoding and direct static playback URLs so reverse proxies
+ * with non-standard Content-Type headers still work reliably.
  */
 class JellyfinClient(
     private val httpClient: HttpClient,
@@ -39,20 +44,23 @@ class JellyfinClient(
     private val serverUrl: String,
     private val userId: String,
     private val accessToken: String,
+    private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
 ) {
     private val base = serverUrl.trimEnd('/')
 
     suspend fun fetchLibrary(searchTerm: String? = null, limit: Int = 60): Result<List<MediaItem>> = runCatching {
-        val resp = httpClient.get("$base/Users/$userId/Items") {
+        val resp = httpClient.get("$base/Users/${URLEncoder.encode(userId, "UTF-8")}/Items") {
             header("X-Emby-Token", accessToken)
             parameter("IncludeItemTypes", "Movie,Series")
             parameter("Recursive", true)
             parameter("Fields", "Overview,Genres,RunTimeTicks")
             parameter("Limit", limit)
             if (!searchTerm.isNullOrBlank()) parameter("SearchTerm", searchTerm)
-        }.body<JellyfinItemsResponse>()
+        }
+        check(resp.status.isSuccess()) { "Jellyfin HTTP ${resp.status.value}" }
+        val parsed = json.decodeFromString<JellyfinItemsResponse>(resp.bodyAsText())
 
-        resp.items.map { dto ->
+        parsed.items.map { dto ->
             MediaItem(
                 id = dto.id,
                 title = dto.name,
@@ -69,14 +77,17 @@ class JellyfinClient(
         }
     }
 
-    fun directStreamCandidate(itemId: String, title: String): StreamCandidate = StreamCandidate(
-        id = "jf_$itemId",
-        url = "$base/Videos/$itemId/master.m3u8?api_key=$accessToken",
-        title = "$title — Jellyfin Direct HLS",
-        providerId = sourceId,
-        providerName = "Jellyfin",
-        resolution = VideoResolution.FHD_1080,
-        releaseType = SourceReleaseType.HLS_ADAPTIVE,
-        headers = mapOf("X-Emby-Token" to accessToken),
-    )
+    fun directStreamCandidate(itemId: String, title: String): StreamCandidate {
+        val encodedToken = URLEncoder.encode(accessToken, "UTF-8")
+        return StreamCandidate(
+            id = "jf_$itemId",
+            url = "$base/Videos/$itemId/stream?static=true&api_key=$encodedToken",
+            title = "$title — Jellyfin Direct",
+            providerId = sourceId,
+            providerName = "Jellyfin",
+            resolution = VideoResolution.UNKNOWN,
+            releaseType = SourceReleaseType.LOCAL,
+            headers = mapOf("X-Emby-Token" to accessToken),
+        )
+    }
 }

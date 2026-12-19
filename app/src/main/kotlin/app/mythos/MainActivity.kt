@@ -1,6 +1,7 @@
 package app.mythos
 
 import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.mythos.core.designsystem.theme.MythosTheme
 import app.mythos.core.network.DynamicDohResolver
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
     val keyCommands = MutableSharedFlow<PlayerKeyCommand>(extraBufferCapacity = 8)
     @Volatile var isPlayerActive: Boolean = false
     @Volatile var autoPipEnabled: Boolean = true
+    private val inPipModeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -48,11 +51,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val prefs by preferencesRepository.preferences.collectAsState(initial = MythosAppPreferences())
+            val inPipMode by inPipModeState
             LaunchedEffect(prefs.dohProvider) {
                 DynamicDohResolver.setProvider(prefs.dohProvider)
             }
             LaunchedEffect(prefs.player.autoPipOnMinimize) {
                 autoPipEnabled = prefs.player.autoPipOnMinimize
+                syncPipParams()
             }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
@@ -62,11 +67,20 @@ class MainActivity : ComponentActivity() {
             ) {
                 MythosNavHost(
                     prefs = prefs,
+                    isInPipMode = inPipMode,
                     onEnterPip = ::enterMythosPip,
-                    onPlayerActiveChanged = { isPlayerActive = it },
+                    onPlayerActiveChanged = { active ->
+                        isPlayerActive = active
+                        syncPipParams()
+                    },
                 )
             }
         }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipModeState.value = isInPictureInPictureMode
     }
 
     override fun onUserLeaveHint() {
@@ -74,16 +88,26 @@ class MainActivity : ComponentActivity() {
         if (isPlayerActive && autoPipEnabled) enterMythosPip()
     }
 
-    fun enterMythosPip() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        setAutoEnterEnabled(isPlayerActive && autoPipEnabled)
-                    }
+    private fun buildPipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(isPlayerActive && autoPipEnabled)
                 }
-                .build()
+            }
+            .build()
+    }
+
+    private fun syncPipParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            buildPipParams()?.let { runCatching { setPictureInPictureParams(it) } }
+        }
+    }
+
+    fun enterMythosPip() {
+        buildPipParams()?.let { params ->
             runCatching { enterPictureInPictureMode(params) }
         }
     }

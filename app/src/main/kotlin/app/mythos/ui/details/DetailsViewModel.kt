@@ -236,24 +236,41 @@ class DetailsViewModel @Inject constructor(
     }
 
     fun enqueueDownload(title: String, stream: StreamCandidate, wifiOnly: Boolean, subfolder: String) {
-        if (!stream.url.startsWith("http")) {
+        val cleanUrl = stream.url.trim()
+        if (!cleanUrl.startsWith("http", ignoreCase = true)) {
             _state.value = _state.value.copy(downloadNotice = "Download requires a direct http(s) URL.")
             return
         }
+        val pathNoQuery = cleanUrl.substringBefore('?').substringBefore('#').lowercase()
+        if (pathNoQuery.endsWith(".m3u8") || pathNoQuery.endsWith(".mpd")) {
+            _state.value = _state.value.copy(downloadNotice = "HLS/DASH playlists cannot be saved directly. Choose an MP4/MKV source.")
+            return
+        }
+        val ext = when {
+            pathNoQuery.endsWith(".mkv") -> "mkv"
+            pathNoQuery.endsWith(".webm") -> "webm"
+            pathNoQuery.endsWith(".avi") -> "avi"
+            pathNoQuery.endsWith(".mov") -> "mov"
+            else -> "mp4"
+        }
         runCatching {
             val safeFolder = subfolder.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "MYTHOS" }
-            val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
+            val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).ifBlank { "video" }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val req = DownloadManager.Request(Uri.parse(stream.url))
+            val req = DownloadManager.Request(Uri.parse(cleanUrl))
                 .setTitle(title)
                 .setDescription("${stream.providerName} · ${stream.resolution.label}")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setAllowedOverMetered(!wifiOnly)
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "$safeFolder/${safeName}.mp4")
-            stream.headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
+                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "$safeFolder/$safeName.$ext")
+            stream.headers.forEach { (k, v) ->
+                if (!k.equals("Host", true) && !k.equals("Content-Length", true) && !k.equals("Connection", true)) {
+                    runCatching { req.addRequestHeader(k, v) }
+                }
+            }
             dm.enqueue(req)
         }.fold(
-            onSuccess = { _state.value = _state.value.copy(downloadNotice = "Queued: $title (${if (wifiOnly) "Wi-Fi only" else "Any network"})") },
+            onSuccess = { _state.value = _state.value.copy(downloadNotice = "Queued: $title.$ext (${if (wifiOnly) "Wi-Fi only" else "Any network"})") },
             onFailure = { err -> _state.value = _state.value.copy(downloadNotice = "Download failed: ${err.message}") },
         )
     }
@@ -304,7 +321,7 @@ class DetailsViewModel @Inject constructor(
                 label = sub.subtitleFileName ?: sub.lang.uppercase(),
             )
         }
-        val resumeMs = if (!forceStartFromBeginning && stream.url == _state.value.lastStreamUrl && episodeKey == (_state.value.lastEpisodeKey ?: episodeKey)) {
+        val resumeMs = if (!forceStartFromBeginning && episodeKey == _state.value.lastEpisodeKey) {
             _state.value.resumePositionMs
         } else {
             0L

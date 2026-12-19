@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -108,19 +109,37 @@ fun DetailsScreen(
     var forceRestart by remember { mutableStateOf(false) }
     var selectedSeason by remember { mutableIntStateOf(-1) }
 
+    var autoSourcesRequested by remember { mutableStateOf(false) }
+
     LaunchedEffect(mediaId, mediaType, prefs.activeProfileId) {
         viewModel.load(mediaId, mediaType, prefs)
-        if (autoOpenSources) {
+        if (autoOpenSources && !mediaType.equals("series", true)) {
+            autoSourcesRequested = true
             showSourcesSheet = true
             viewModel.loadStreams(mediaId, mediaType, prefs)
         }
     }
 
-    // Initialize season to first available (supports Season 0 / Season 2+ series!)
-    LaunchedEffect(ui.item?.seasons) {
-        val seasons = ui.item?.seasons.orEmpty()
-        if (seasons.isNotEmpty() && seasons.none { it.number == selectedSeason }) {
+    // Initialize season to first available & for series auto-open sources using the REAL episode ID!
+    LaunchedEffect(ui.item?.seasons, autoOpenSources, mediaType, ui.lastEpisodeKey) {
+        val it = ui.item ?: return@LaunchedEffect
+        val seasons = it.seasons
+        if (seasons.isNotEmpty() && seasons.none { s -> s.number == selectedSeason }) {
             selectedSeason = seasons.first().number
+        }
+        if (autoOpenSources && mediaType.equals("series", true) && !autoSourcesRequested && !ui.loading) {
+            val allEps = seasons.flatMap { s -> s.episodes }
+            val targetEp = allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
+                ?: allEps.firstOrNull()
+            autoSourcesRequested = true
+            if (targetEp != null) {
+                activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
+                showSourcesSheet = true
+                viewModel.loadStreams(targetEp.id, mediaType, prefs)
+            } else {
+                showSourcesSheet = true
+                viewModel.loadStreams(mediaId, mediaType, prefs)
+            }
         }
     }
 
@@ -245,10 +264,17 @@ fun DetailsScreen(
                     }
                     Spacer(Modifier.height(16.dp))
 
-                    val defaultEp = currentEpisodes.firstOrNull()
+                    val allEpisodes = item.seasons.flatMap { it.episodes }
+                    val defaultEp = allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
+                        ?: currentEpisodes.firstOrNull()
                     val defaultStreamId = defaultEp?.id ?: item.id
                     val defaultLabel = defaultEp?.let { "${item.title} S${it.seasonNumber}E${it.episodeNumber}" } ?: item.title
-                    val playLabel = if (ui.resumePositionMs > 15_000L) "Resume" else "Play"
+                    val playLabel = when {
+                        ui.resumePositionMs > 15_000L && defaultEp != null -> "Resume S${defaultEp.seasonNumber}E${defaultEp.episodeNumber}"
+                        ui.resumePositionMs > 15_000L -> "Resume"
+                        defaultEp != null -> "Play S${defaultEp.seasonNumber}E${defaultEp.episodeNumber}"
+                        else -> "Play"
+                    }
                     val isDefaultWatched = defaultLabel in ui.watchedEpisodeKeys || "main" in ui.watchedEpisodeKeys
 
                     Row(
@@ -407,7 +433,7 @@ fun DetailsScreen(
                     Spacer(Modifier.height(10.dp))
                 }
 
-                items(currentEpisodes, key = { it.id }) { ep ->
+                itemsIndexed(currentEpisodes, key = { i, it -> "${it.seasonNumber}_${it.episodeNumber}_${it.id}_$i" }) { _, ep ->
                     val epKey = "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}"
                     val isWatched = epKey in ui.watchedEpisodeKeys
                     val progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress
@@ -562,7 +588,7 @@ fun DetailsScreen(
                             item { Text(ui.streamsError.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextSecondary, modifier = Modifier.padding(vertical = 10.dp)) }
                         }
 
-                        items(ui.rankedStreams, key = { it.candidate.id }) { ranked ->
+                        itemsIndexed(ui.rankedStreams, key = { i, it -> "${it.candidate.providerId}_${i}_${it.candidate.id}" }) { _, ranked ->
                             val s = ranked.candidate
                             val sizeLabel = s.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
                             Column(

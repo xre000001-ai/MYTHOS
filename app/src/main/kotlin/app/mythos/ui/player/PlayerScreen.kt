@@ -127,6 +127,7 @@ private enum class PlayerSheet { NONE, QUALITY, TRACKS, SPEED_DSP }
 @Composable
 fun PlayerScreen(
     prefs: MythosAppPreferences,
+    isInPipMode: Boolean = false,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
@@ -185,6 +186,7 @@ fun PlayerScreen(
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestPrefs by rememberUpdatedState(prefs)
     val latestEnded by rememberUpdatedState(endedNaturally)
+    val latestError by rememberUpdatedState(errorMsg)
     val latestOnBack by rememberUpdatedState(onBack)
 
     // 1. Lifecycle Effect — runs ONCE per PlayerScreen mount (rotating never pauses video!)
@@ -197,14 +199,18 @@ fun PlayerScreen(
         insets?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
-            viewModel.saveProgress(
-                profileId = latestPrefs.activeProfileId,
-                positionMs = exoPlayer.currentPosition,
-                durationMs = exoPlayer.duration,
-                thresholdPercent = latestPrefs.player.watchedThresholdPercent,
-                ended = latestEnded,
-                privateViewing = latestPrefs.player.privateViewing,
-            )
+            val curPos = exoPlayer.currentPosition
+            val curDur = exoPlayer.duration
+            if (latestError == null && (curPos > 1_000L || latestEnded)) {
+                viewModel.saveProgress(
+                    profileId = latestPrefs.activeProfileId,
+                    positionMs = curPos,
+                    durationMs = curDur,
+                    thresholdPercent = latestPrefs.player.watchedThresholdPercent,
+                    ended = latestEnded,
+                    privateViewing = latestPrefs.player.privateViewing,
+                )
+            }
             exoPlayer.pause()
             activity?.window?.attributes = activity?.window?.attributes?.apply {
                 screenBrightness = prevBrightness
@@ -282,7 +288,7 @@ fun PlayerScreen(
             isPlaying = exoPlayer.isPlaying
             viewModel.refreshInfo()
             tick++
-            if (tick % 10 == 0 && durationMs > 10_000L) {
+            if (tick % 10 == 0 && durationMs > 10_000L && positionMs > 1_000L && errorMsg == null) {
                 viewModel.saveProgress(
                     profileId = latestPrefs.activeProfileId,
                     positionMs = positionMs,
@@ -353,7 +359,8 @@ fun PlayerScreen(
     }
 
     val endsAtText = remember(positionMs, durationMs, selectedSpeed, prefs.player.showEndTime) {
-        if (!prefs.player.showEndTime || durationMs <= 10_000L) ""
+        val isLive = session?.mediaType == "live" || exoPlayer.isCurrentMediaItemLive
+        if (isLive || !prefs.player.showEndTime || durationMs <= 10_000L) ""
         else {
             val remainingMs = ((durationMs - positionMs).coerceAtLeast(0L) / selectedSpeed.coerceAtLeast(0.25f)).toLong()
             val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -483,7 +490,7 @@ fun PlayerScreen(
         )
 
         // Buffering spinner + live download speed readout
-        if (isBuffering && errorMsg == null) {
+        if (isBuffering && errorMsg == null && !isInPipMode) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -501,7 +508,7 @@ fun PlayerScreen(
         }
 
         // Playback Error Card
-        errorMsg?.let { err ->
+        if (!isInPipMode) errorMsg?.let { err ->
             GlassSurface(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
@@ -536,14 +543,14 @@ fun PlayerScreen(
             }
         }
 
-        gestureHud?.let { label ->
+        if (!isInPipMode) gestureHud?.let { label ->
             PlayerPillSurface(glass = prefs.player.glassButtons, shape = RoundedCornerShape(50), modifier = Modifier.align(Alignment.Center)) {
                 Text(label, style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
             }
         }
 
         // Live Info Telemetry HUD
-        if (showInfoHud) {
+        if (showInfoHud && !isInPipMode) {
             GlassSurface(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.align(Alignment.TopEnd).then(safeMarginMod).padding(top = 62.dp, end = 22.dp),
@@ -557,7 +564,7 @@ fun PlayerScreen(
             }
         }
 
-        if (isLocked && controlsVisible) {
+        if (isLocked && controlsVisible && !isInPipMode) {
             PlayerPillSurface(
                 glass = prefs.player.glassButtons,
                 shape = CircleShape,
@@ -569,7 +576,7 @@ fun PlayerScreen(
             }
         }
 
-        AnimatedVisibility(visible = controlsVisible && !isLocked, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = controlsVisible && !isLocked && !isInPipMode, enter = fadeIn(), exit = fadeOut()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -880,7 +887,7 @@ fun PlayerScreen(
                                     extSubUrl = ""
                                     gestureHud = "External subtitle loaded"
                                 },
-                                enabled = extSubUrl.startsWith("http"),
+                                enabled = extSubUrl.trim().lowercase().startsWith("http"),
                                 colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = "Add")

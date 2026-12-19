@@ -92,7 +92,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythosColors.Void),
+            .background(Color.Transparent),
     ) {
         if (ui.loading && ui.rails.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

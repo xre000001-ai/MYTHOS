@@ -3,22 +3,30 @@ package app.mythos.core.player
 import java.util.Locale
 
 /**
- * Pure-Kotlin SRT & WebVTT timestamp shifter so Sync-by-Ear and manual -100ms/+100ms
- * offsets genuinely shift subtitle timing on Android ExoPlayer.
+ * Pure-Kotlin SRT & WebVTT timestamp shifter supporting:
+ * - HH:MM:SS,mmm (SRT)
+ * - HH:MM:SS.mmm (WebVTT full)
+ * - MM:SS.mmm    (WebVTT short)
+ * - H:MM:SS,mmm  (single-digit hour SRT/VTT)
  */
 object SubtitleOffsetHelper {
-    private val srtTimeRegex = Regex("""(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})""")
+    private val cueTimeRegex = Regex(
+        """(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{3})(\s*-->\s*)(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{3})""",
+    )
 
     fun shiftSubtitleText(raw: String, offsetMs: Long): String {
         if (offsetMs == 0L || raw.isBlank()) return raw
         val isVtt = raw.trimStart().startsWith("WEBVTT", ignoreCase = true)
         val sep = if (isVtt) '.' else ','
-        return srtTimeRegex.replace(raw) { m ->
-            val startMs = toMs(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4])
-            val endMs = toMs(m.groupValues[5], m.groupValues[6], m.groupValues[7], m.groupValues[8])
+        return cueTimeRegex.replace(raw) { m ->
+            val h1 = m.groupValues[1].ifBlank { "0" }
+            val startMs = toMs(h1, m.groupValues[2], m.groupValues[3], m.groupValues[4])
+            val arrow = m.groupValues[5]
+            val h2 = m.groupValues[6].ifBlank { "0" }
+            val endMs = toMs(h2, m.groupValues[7], m.groupValues[8], m.groupValues[9])
             val shiftedStart = (startMs + offsetMs).coerceAtLeast(0L)
             val shiftedEnd = (endMs + offsetMs).coerceAtLeast(shiftedStart + 250L)
-            "${formatMs(shiftedStart, sep)} --> ${formatMs(shiftedEnd, sep)}"
+            "${formatMs(shiftedStart, sep)}$arrow${formatMs(shiftedEnd, sep)}"
         }
     }
 

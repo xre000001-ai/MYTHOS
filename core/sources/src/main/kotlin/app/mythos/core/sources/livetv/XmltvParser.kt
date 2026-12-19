@@ -12,79 +12,110 @@ import java.util.zip.GZIPInputStream
 
 /**
  * Streaming XMLTV pull-parser supporting plain `.xml` and gzip-compressed `.xml.gz` feeds.
+ * Buffers TEXT chunks safely so XML entities like `&amp;` never truncate titles,
+ * closes its stream cleanly, parses flexible timestamp offsets, and supports optional
+ * time-window pruning to avoid high memory usage on huge multi-day EPG feeds.
  */
 object XmltvParser {
 
-    fun parse(rawStream: InputStream, isGzipped: Boolean = false): List<EpgProgram> {
+    fun parse(
+        rawStream: InputStream,
+        isGzipped: Boolean = false,
+        windowStartMs: Long = Long.MIN_VALUE,
+        windowEndMs: Long = Long.MAX_VALUE,
+    ): List<EpgProgram> {
         val input = BufferedInputStream(rawStream)
         val sourceStream = if (isGzipped) GZIPInputStream(input) else input
-        val parser = XmlPullParserFactory.newInstance().newPullParser().apply {
-            setInput(sourceStream, "UTF-8")
-        }
+        sourceStream.use { stream ->
+            val parser = XmlPullParserFactory.newInstance().newPullParser().apply {
+                setInput(stream, "UTF-8")
+            }
 
-        val programs = mutableListOf<EpgProgram>()
-        var event = parser.eventType
-        var channelId: String? = null
-        var startMs = 0L
-        var endMs = 0L
-        var title = ""
-        var desc = ""
-        var category: String? = null
-        var currentTag: String? = null
+            val programs = mutableListOf<EpgProgram>()
+            var event = parser.eventType
+            var channelId: String? = null
+            var startMs = 0L
+            var endMs = 0L
+            val titleBuf = StringBuilder()
+            val descBuf = StringBuilder()
+            val catBuf = StringBuilder()
+            var hasTitle = false
+            var hasDesc = false
+            var hasCat = false
+            var currentTag: String? = null
 
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> {
-                    currentTag = parser.name
-                    if (parser.name == "programme") {
-                        channelId = parser.getAttributeValue(null, "channel")
-                        startMs = parseXmltvTimestamp(parser.getAttributeValue(null, "start"))
-                        endMs = parseXmltvTimestamp(parser.getAttributeValue(null, "stop"))
-                        title = ""
-                        desc = ""
-                        category = null
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        currentTag = parser.name
+                        if (parser.name == "programme") {
+                            channelId = parser.getAttributeValue(null, "channel")
+                            startMs = parseXmltvTimestamp(parser.getAttributeValue(null, "start"))
+                            endMs = parseXmltvTimestamp(parser.getAttributeValue(null, "stop"))
+                            titleBuf.setLength(0)
+                            descBuf.setLength(0)
+                            catBuf.setLength(0)
+                            hasTitle = false
+                            hasDesc = false
+                            hasCat = false
+                        }
                     }
-                }
-                XmlPullParser.TEXT -> {
-                    if (channelId != null) {
-                        val txt = parser.text?.trim().orEmpty()
-                        if (txt.isNotEmpty()) {
+                    XmlPullParser.TEXT -> {
+                        if (channelId != null) {
+                            val txt = parser.text.orEmpty()
                             when (currentTag) {
-                                "title" -> if (title.isEmpty()) title = txt
-                                "desc" -> if (desc.isEmpty()) desc = txt
-                                "category" -> if (category == null) category = txt
+                                "title" -> if (!hasTitle) titleBuf.append(txt)
+                                "desc" -> if (!hasDesc) descBuf.append(txt)
+                                "category" -> if (!hasCat) catBuf.append(txt)
                             }
                         }
                     }
-                }
-                XmlPullParser.END_TAG -> {
-                    if (parser.name == "programme" && channelId != null && title.isNotEmpty() && endMs > startMs) {
-                        programs += EpgProgram(
-                            channelTvgId = channelId,
-                            title = title,
-                            description = desc,
-                            startEpochMs = startMs,
-                            endEpochMs = endMs,
-                            category = category,
-                        )
-                        channelId = null
+                    XmlPullParser.END_TAG -> {
+                        when (parser.name) {
+                            "title" -> if (titleBuf.isNotBlank()) hasTitle = true
+                            "desc" -> if (descBuf.isNotBlank()) hasDesc = true
+                            "category" -> if (catBuf.isNotBlank()) hasCat = true
+                            "programme" -> {
+                                val title = titleBuf.toString().trim()
+                                val inWindow = endMs >= windowStartMs && startMs <= windowEndMs
+                                if (channelId != null && title.isNotEmpty() && endMs > startMs && inWindow) {
+                                    programs += EpgProgram(
+                                        channelTvgId = channelId,
+                                        title = title,
+                                        description = descBuf.toString().trim(),
+                                        startEpochMs = startMs,
+                                        endEpochMs = endMs,
+                                        category = catBuf.toString().trim().ifBlank { null },
+                                    )
+                                }
+                                channelId = null
+                            }
+                        }
+                        currentTag = null
                     }
-                    currentTag = null
                 }
+                event = parser.next()
             }
-            event = parser.next()
+            return programs
         }
-        return programs
     }
 
     internal fun parseXmltvTimestamp(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
         val cleaned = raw.trim()
-        val pattern = if (cleaned.contains(' ')) "yyyyMMddHHmmss Z" else "yyyyMMddHHmmss"
+        // Normalize "20261219180000+0600" -> "20261219180000 +0600" and "yyyyMMddHHmm" -> add "00" secs
+        val normalized = when {
+            Regex("""^\d{14}[+-]\d{4}$""").matches(cleaned) ->
+                cleaned.substring(0, 14) + " " + cleaned.substring(14)
+            Regex("""^\d{12}(\s[+-]\d{4})?$""").matches(cleaned) ->
+                cleaned.substring(0, 12) + "00" + cleaned.substring(12)
+            else -> cleaned
+        }
+        val pattern = if (normalized.contains(' ')) "yyyyMMddHHmmss Z" else "yyyyMMddHHmmss"
         return runCatching {
             SimpleDateFormat(pattern, Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
-            }.parse(cleaned)?.time ?: 0L
+            }.parse(normalized)?.time ?: 0L
         }.getOrDefault(0L)
     }
 }

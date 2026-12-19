@@ -2,10 +2,13 @@ package app.mythos.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.mythos.core.database.LibraryDao
+import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.MediaKind
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +42,7 @@ enum class HomeFilter(val label: String, val typeArg: String?) {
 class HomeViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
     private val watchProgressDao: WatchProgressDao,
+    private val libraryDao: LibraryDao,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
@@ -49,6 +53,11 @@ class HomeViewModel @Inject constructor(
     val continueWatching: StateFlow<List<WatchProgressEntity>> = _activeProfileId
         .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val libraryByMediaId: StateFlow<Map<String, LibraryItemEntity>> = _activeProfileId
+        .flatMapLatest { pid -> libraryDao.observeLibrary(pid) }
+        .map { list -> list.associateBy { it.mediaId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     init {
         viewModelScope.launch {
@@ -64,7 +73,19 @@ class HomeViewModel @Inject constructor(
         if (_activeProfileId.value != clean) _activeProfileId.value = clean
     }
 
-    fun resolveCachedItem(mediaId: String): MediaItem? = addonRepo.getCachedItem(mediaId)
+    fun resolveCachedItem(mediaId: String): MediaItem? {
+        addonRepo.getCachedItem(mediaId)?.let { return it }
+        val lib = libraryByMediaId.value[mediaId] ?: return null
+        return MediaItem(
+            id = lib.mediaId,
+            title = lib.title,
+            kind = if (lib.kind.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
+            year = lib.year,
+            rating = lib.rating,
+            posterUrl = lib.posterUrl,
+            backdropUrl = lib.posterUrl,
+        )
+    }
 
     fun removeFromContinueWatching(rec: WatchProgressEntity) {
         viewModelScope.launch {

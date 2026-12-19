@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.mythos.BuildConfig
 import app.mythos.core.designsystem.theme.LocalMythosTokens
+import coil3.SingletonImageLoader
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
 import app.mythos.core.model.DohProvider
@@ -171,6 +175,12 @@ fun SettingsScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
 
+    // Local smooth-drag slider drafts (committed to DataStore on release — zero jank & no stale overwrites!)
+    var volBoostDraft by remember(prefs.player.volumeBoostPercent) { mutableFloatStateOf(prefs.player.volumeBoostPercent.toFloat()) }
+    var subFontDraft by remember(prefs.subtitles.fontSizeSp) { mutableFloatStateOf(prefs.subtitles.fontSizeSp) }
+    var subOpacityDraft by remember(prefs.subtitles.backgroundOpacity) { mutableFloatStateOf(prefs.subtitles.backgroundOpacity) }
+    var subOffsetDraft by remember(prefs.subtitles.bottomPaddingFraction) { mutableFloatStateOf(prefs.subtitles.bottomPaddingFraction) }
+
     val resizeLabel = when (prefs.defaultResizeMode) { 1 -> "Crop / Zoom"; 2 -> "Fill / Stretch"; else -> "Fit" }
     val subColorLabel = SubtitleTextColor.entries.firstOrNull { it.argb == prefs.subtitles.textColorArgb }?.label ?: "White"
 
@@ -181,7 +191,10 @@ fun SettingsScreen(
             containerColor = MythosColors.Abyss,
             title = { Text("External Player App") },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     item {
                         Text(
                             "System Chooser (Default)",
@@ -220,7 +233,7 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(MythosColors.Void).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
         contentPadding = PaddingValues(start = tokens.screenEdgePadding, end = tokens.screenEdgePadding, top = 12.dp, bottom = 112.dp),
     ) {
         item {
@@ -285,8 +298,14 @@ fun SettingsScreen(
         item { SettingRow("Night Mode Dialogue Lift", prefs.player.nightMode.label) { viewModel.cycleNightMode(prefs.player.nightMode) } }
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                Text("Default Volume Boost: ${prefs.player.volumeBoostPercent}%", style = MaterialTheme.typography.titleMedium)
-                Slider(value = prefs.player.volumeBoostPercent.toFloat(), onValueChange = { viewModel.setVolumeBoost(it.roundToInt()) }, valueRange = 100f..200f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                Text("Default Volume Boost: ${volBoostDraft.roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                Slider(
+                    value = volBoostDraft,
+                    onValueChange = { volBoostDraft = it },
+                    onValueChangeFinished = { viewModel.setVolumeBoost(volBoostDraft.roundToInt()) },
+                    valueRange = 100f..200f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                )
                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
             }
         }
@@ -309,12 +328,30 @@ fun SettingsScreen(
         } }
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Text("Font Size: ${prefs.subtitles.fontSizeSp.roundToInt()} sp", style = MaterialTheme.typography.titleMedium)
-                Slider(value = prefs.subtitles.fontSizeSp, onValueChange = { viewModel.updateSubtitles(prefs.subtitles.copy(fontSizeSp = it)) }, valueRange = 12f..38f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
-                Text("Background Opacity: ${(prefs.subtitles.backgroundOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                Slider(value = prefs.subtitles.backgroundOpacity, onValueChange = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = it)) }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
-                Text("Bottom Offset: ${(prefs.subtitles.bottomPaddingFraction * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                Slider(value = prefs.subtitles.bottomPaddingFraction, onValueChange = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = it)) }, valueRange = 0.02f..0.30f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                Text("Font Size: ${subFontDraft.roundToInt()} sp", style = MaterialTheme.typography.titleMedium)
+                Slider(
+                    value = subFontDraft,
+                    onValueChange = { subFontDraft = it },
+                    onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(fontSizeSp = subFontDraft)) },
+                    valueRange = 12f..38f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                )
+                Text("Background Opacity: ${(subOpacityDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                Slider(
+                    value = subOpacityDraft,
+                    onValueChange = { subOpacityDraft = it },
+                    onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = subOpacityDraft)) },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                )
+                Text("Bottom Offset: ${(subOffsetDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                Slider(
+                    value = subOffsetDraft,
+                    onValueChange = { subOffsetDraft = it },
+                    onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) },
+                    valueRange = 0.02f..0.30f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                )
                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
             }
         }
@@ -366,12 +403,16 @@ fun SettingsScreen(
         item {
             SettingRow("Clear Temp Subtitle & Image Cache", "Tap to clear") {
                 val subDir = File(context.cacheDir, "mythos_subs")
-                runCatching { subDir.deleteRecursively(); context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() } }
+                runCatching {
+                    subDir.deleteRecursively()
+                    SingletonImageLoader.get(context).memoryCache?.clear()
+                    context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() }
+                }
                 cacheNotice = "Cache cleared."
             }
         }
         item { SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true } }
-        item { SettingRow("Version", "1.2.0 — Clean-room MIT") }
+        item { SettingRow("Version", "${BuildConfig.VERSION_NAME} — Clean-room MIT") }
         item { SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only") }
     }
 }

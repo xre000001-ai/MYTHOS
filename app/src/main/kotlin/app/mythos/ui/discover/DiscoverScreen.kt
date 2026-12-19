@@ -86,6 +86,10 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres() }
     }
 
+    fun refreshGenres() {
+        viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres() }
+    }
+
     fun load(query: String, typeFilter: String?, genre: String?) {
         viewModelScope.launch {
             _loading.value = true
@@ -115,6 +119,10 @@ fun DiscoverScreen(
     val loading by viewModel.loading.collectAsState()
     val activeAddonCount by viewModel.activeAddonCount.collectAsState()
 
+    LaunchedEffect(activeAddonCount) {
+        if (activeAddonCount > 0) viewModel.refreshGenres()
+    }
+
     LaunchedEffect(query, selectedType, selectedGenre, activeAddonCount) {
         if (activeAddonCount > 0) {
             if (query.isNotBlank()) delay(300)
@@ -125,7 +133,7 @@ fun DiscoverScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythosColors.Void)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {

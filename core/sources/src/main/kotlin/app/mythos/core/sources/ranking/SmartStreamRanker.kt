@@ -94,10 +94,10 @@ class SmartStreamRanker @Inject constructor() {
     ): RankedStream {
         val factors = mutableListOf<ScoreFactor>()
 
-        // 1. Resolution match relative to device display & cap
+        // 1. Resolution match relative to device display short side (vertical video height) & user cap
         val effectiveMaxHeight = minOf(
             caps.maxResolutionCap.heightPx.takeIf { it > 0 } ?: 2160,
-            maxOf(caps.screenWidthPx, caps.screenHeightPx),
+            minOf(caps.screenWidthPx, caps.screenHeightPx).takeIf { it > 0 } ?: 2160,
         )
         val resDelta = when {
             stream.resolution == VideoResolution.UNKNOWN -> 4

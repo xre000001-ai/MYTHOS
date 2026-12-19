@@ -3,6 +3,8 @@ package app.mythos.core.sources.remote
 import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoResolution
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -11,12 +13,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.net.URI
+import java.net.URLDecoder
 
 /**
  * Self-hosted WebDAV directory scanner using PROPFIND (Depth: 1).
- * Filters playable media extensions without altering or hosting user content.
+ * Handles root-relative hrefs via URI.resolve(), XML entity-split text nodes,
+ * URL-decoded filenames, and optional authentication.
  */
 class WebDavClient(
     private val okHttpClient: OkHttpClient,
@@ -29,7 +32,8 @@ class WebDavClient(
 
     suspend fun listVideoFiles(path: String = "/"): Result<List<StreamCandidate>> = withContext(Dispatchers.IO) {
         runCatching {
-            val targetUrl = baseUrl.trimEnd('/') + "/" + path.trimStart('/')
+            val baseUri = URI(baseUrl.trimEnd('/') + "/")
+            val targetUrl = if (path == "/" || path.isBlank()) baseUri.toString() else baseUri.resolve(path.trimStart('/')).toString()
             val body = """
                 <?xml version="1.0" encoding="utf-8" ?>
                 <d:propfind xmlns:d="DAV:">
@@ -41,51 +45,69 @@ class WebDavClient(
                 </d:propfind>
             """.trimIndent().toRequestBody("application/xml".toMediaType())
 
-            val authHeader = Credentials.basic(username, password)
-            val request = Request.Builder()
+            val authHeader = if (username.isNotBlank() || password.isNotBlank()) {
+                Credentials.basic(username, password)
+            } else {
+                null
+            }
+            val reqBuilder = Request.Builder()
                 .url(targetUrl)
                 .method("PROPFIND", body)
                 .header("Depth", "1")
-                .header("Authorization", authHeader)
-                .build()
+            if (authHeader != null) reqBuilder.header("Authorization", authHeader)
 
-            okHttpClient.newCall(request).execute().use { response ->
+            okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
                 check(response.isSuccessful || response.code == 207) { "WebDAV HTTP ${response.code}" }
-                parseMultiStatus(response.body?.string().orEmpty(), authHeader)
+                parseMultiStatus(response.body?.string().orEmpty(), baseUri, authHeader)
             }
         }
     }
 
-    private fun parseMultiStatus(xml: String, authHeader: String): List<StreamCandidate> {
+    private fun parseMultiStatus(xml: String, baseUri: URI, authHeader: String?): List<StreamCandidate> {
         val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
         parser.setInput(StringReader(xml))
 
         val results = mutableListOf<StreamCandidate>()
         var event = parser.eventType
-        var href: String? = null
-        var displayName: String? = null
-        var contentLength: Long? = null
+        val hrefBuf = StringBuilder()
+        val nameBuf = StringBuilder()
+        val lenBuf = StringBuilder()
         var currentTag: String? = null
+        var inResponse = false
 
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
-                XmlPullParser.START_TAG -> currentTag = parser.name
+                XmlPullParser.START_TAG -> {
+                    currentTag = parser.name
+                    if (parser.name == "response") {
+                        inResponse = true
+                        hrefBuf.setLength(0)
+                        nameBuf.setLength(0)
+                        lenBuf.setLength(0)
+                    }
+                }
                 XmlPullParser.TEXT -> {
-                    val value = parser.text?.trim().orEmpty()
-                    if (value.isNotEmpty()) {
+                    if (inResponse) {
+                        val txt = parser.text.orEmpty()
                         when (currentTag) {
-                            "href" -> href = value
-                            "displayname" -> displayName = value
-                            "getcontentlength" -> contentLength = value.toLongOrNull()
+                            "href" -> hrefBuf.append(txt)
+                            "displayname" -> nameBuf.append(txt)
+                            "getcontentlength" -> lenBuf.append(txt)
                         }
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    if (parser.name == "response" && href != null) {
-                        val ext = href.substringAfterLast('.', "").lowercase()
-                        if (ext in mediaExtensions) {
-                            val title = displayName?.ifBlank { null } ?: href.substringAfterLast('/')
-                            val resolvedUrl = if (href.startsWith("http")) href else baseUrl.trimEnd('/') + href
+                    if (parser.name == "response" && inResponse) {
+                        val rawHref = hrefBuf.toString().trim()
+                        val cleanHref = rawHref.substringBefore('?').substringBefore('#')
+                        val ext = cleanHref.substringAfterLast('.', "").lowercase()
+                        if (rawHref.isNotEmpty() && ext in mediaExtensions) {
+                            val resolvedUrl = runCatching { baseUri.resolve(rawHref).toString() }
+                                .getOrDefault(rawHref)
+                            val fallbackName = runCatching {
+                                URLDecoder.decode(cleanHref.substringAfterLast('/'), "UTF-8")
+                            }.getOrDefault(cleanHref.substringAfterLast('/'))
+                            val title = nameBuf.toString().trim().ifBlank { fallbackName }
                             results += StreamCandidate(
                                 id = "dav_${resolvedUrl.hashCode()}",
                                 url = resolvedUrl,
@@ -95,13 +117,11 @@ class WebDavClient(
                                 providerName = "WebDAV",
                                 resolution = inferResolution(title),
                                 releaseType = SourceReleaseType.LOCAL,
-                                fileSizeBytes = contentLength,
-                                headers = mapOf("Authorization" to authHeader),
+                                fileSizeBytes = lenBuf.toString().trim().toLongOrNull(),
+                                headers = if (authHeader != null) mapOf("Authorization" to authHeader) else emptyMap(),
                             )
                         }
-                        href = null
-                        displayName = null
-                        contentLength = null
+                        inResponse = false
                     }
                     currentTag = null
                 }
@@ -112,9 +132,9 @@ class WebDavClient(
     }
 
     private fun inferResolution(name: String): VideoResolution = when {
-        name.contains("2160", true) || name.contains("4k", true) -> VideoResolution.UHD_4K
-        name.contains("1080", true) -> VideoResolution.FHD_1080
-        name.contains("720", true) -> VideoResolution.HD_720
+        Regex("""\b(2160[pi]?|4k)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> VideoResolution.UHD_4K
+        Regex("""\b1080[pi]?\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> VideoResolution.FHD_1080
+        Regex("""\b720[pi]?\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> VideoResolution.HD_720
         else -> VideoResolution.UNKNOWN
     }
 }

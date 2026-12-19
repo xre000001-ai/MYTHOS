@@ -139,7 +139,9 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun resolveCachedTitle(mediaId: String): String =
-        addonRepo.getCachedItem(mediaId)?.title ?: mediaId
+        addonRepo.getCachedItem(mediaId)?.title
+            ?: items.value.firstOrNull { it.mediaId == mediaId }?.title
+            ?: mediaId
 
     fun removeFromList(mediaId: String) {
         viewModelScope.launch { libraryDao.remove(_profileId.value, mediaId) }
@@ -246,7 +248,7 @@ fun LibraryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythosColors.Void)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
@@ -476,6 +478,7 @@ private fun querySystemDownloads(context: Context): List<DownloadEntry> = runCat
         val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
         val dlIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
         val totalIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+        if (idIdx < 0 || titleIdx < 0 || statusIdx < 0 || dlIdx < 0 || totalIdx < 0) return emptyList()
         while (c.moveToNext()) {
             val status = c.getInt(statusIdx)
             val downloaded = c.getLong(dlIdx).coerceAtLeast(0L)

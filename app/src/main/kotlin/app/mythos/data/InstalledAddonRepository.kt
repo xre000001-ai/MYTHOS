@@ -173,9 +173,11 @@ class InstalledAddonRepository @Inject constructor(
     suspend fun getAvailableGenres(): List<String> {
         val addons = installedAddons.first().filter { it.enabled }
         return addons.flatMap { addon ->
-            addon.manifest.catalogs.flatMap { cat ->
-                cat.extra.filter { it.name.equals("genre", true) }.flatMap { it.options }
-            }
+            addon.manifest.catalogs
+                .filter { cat -> cat.extra.none { it.isRequired && !it.name.equals("genre", true) } }
+                .flatMap { cat ->
+                    cat.extra.filter { it.name.equals("genre", true) }.flatMap { it.options }
+                }
         }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(24)
     }
 
@@ -189,7 +191,8 @@ class InstalledAddonRepository @Inject constructor(
                     .filter { typeFilter == null || it.type.equals(typeFilter, true) }
                     .filter { cat ->
                         if (genre.isNullOrBlank()) !cat.requiresExtra()
-                        else cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
+                        else cat.extra.none { it.isRequired && !it.name.equals("genre", true) } &&
+                            cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
                     }
                     .take(2)
                     .map { cat ->

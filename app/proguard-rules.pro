@@ -1,7 +1,8 @@
-# Keep Kotlinx Serialization models across ALL modules (model, network, sources)
--keepattributes *Annotation*, InnerClasses
+# Keep Kotlinx Serialization models & serializers across ALL modules (R8 full mode safe)
+-keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** { *; }
+-keep,includedescriptorclasses class **$$serializer { *; }
 -keep,includedescriptorclasses class app.mythos.core.model.**$$serializer { *; }
 -keep,includedescriptorclasses class app.mythos.core.sources.**$$serializer { *; }
 -keep,includedescriptorclasses class app.mythos.core.network.**$$serializer { *; }
@@ -18,11 +19,17 @@
 -keepclassmembers class <1> {
     static <1>$Companion Companion;
 }
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclassmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # Keep Media3 / ExoPlayer classes
 -keep class androidx.media3.** { *; }
 
-# Keep Room entities
+# Keep Room entities & DAOs
 -keep class app.mythos.core.database.** { *; }
 
 # Ktor / OkHttp release shrink safety

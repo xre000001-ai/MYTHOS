@@ -3,58 +3,85 @@ package app.mythos.core.sources.livetv
 import app.mythos.core.model.LiveChannel
 import app.mythos.core.model.LiveSourceConfig
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Serializable
 data class XtreamStreamDto(
-    @SerialName("stream_id") val streamId: Int,
+    @SerialName("stream_id") val streamId: JsonElement? = null,
     val name: String = "",
     @SerialName("stream_icon") val streamIcon: String? = null,
     @SerialName("epg_channel_id") val epgChannelId: String? = null,
-    @SerialName("category_id") val categoryId: String? = null,
+    @SerialName("category_id") val categoryId: JsonElement? = null,
 )
 
 @Serializable
 data class XtreamCategoryDto(
-    @SerialName("category_id") val categoryId: String,
-    @SerialName("category_name") val categoryName: String,
+    @SerialName("category_id") val categoryId: JsonElement? = null,
+    @SerialName("category_name") val categoryName: String = "",
 )
 
 /**
  * Neutral Xtream Codes API client for user-configured IPTV servers.
+ * URL-encodes credentials, tolerates text/html JSON responses, handles string/int IDs,
+ * and gracefully falls back if category endpoint is restricted.
  */
 @Singleton
 class XtreamClient @Inject constructor(
     private val httpClient: HttpClient,
 ) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
     suspend fun fetchLiveChannels(config: LiveSourceConfig.XtreamServer): Result<List<LiveChannel>> = runCatching {
         val base = config.serverUrl.trimEnd('/')
-        val categories = httpClient.get("$base/player_api.php") {
-            parameter("username", config.username)
-            parameter("password", config.password)
-            parameter("action", "get_live_categories")
-        }.body<List<XtreamCategoryDto>>().associate { it.categoryId to it.categoryName }
+        val encUser = URLEncoder.encode(config.username, "UTF-8").replace("+", "%20")
+        val encPass = URLEncoder.encode(config.password, "UTF-8").replace("+", "%20")
 
-        val streams = httpClient.get("$base/player_api.php") {
+        val categories = runCatching {
+            val catResp = httpClient.get("$base/player_api.php") {
+                parameter("username", config.username)
+                parameter("password", config.password)
+                parameter("action", "get_live_categories")
+            }
+            if (!catResp.status.isSuccess()) return@runCatching emptyMap()
+            json.decodeFromString<List<XtreamCategoryDto>>(catResp.bodyAsText())
+                .mapNotNull { dto ->
+                    val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    cid to dto.categoryName
+                }.toMap()
+        }.getOrDefault(emptyMap())
+
+        val streamResp = httpClient.get("$base/player_api.php") {
             parameter("username", config.username)
             parameter("password", config.password)
             parameter("action", "get_live_streams")
-        }.body<List<XtreamStreamDto>>()
+        }
+        check(streamResp.status.isSuccess()) { "Xtream HTTP ${streamResp.status.value}" }
+        val rawText = streamResp.bodyAsText().trim()
+        require(rawText.startsWith("[")) { "Invalid Xtream credentials or unexpected response." }
+        val streams = json.decodeFromString<List<XtreamStreamDto>>(rawText)
 
-        streams.mapIndexed { index, dto ->
+        streams.mapIndexedNotNull { index, dto ->
+            val sid = (dto.streamId as? JsonPrimitive)?.contentOrNull ?: return@mapIndexedNotNull null
+            val catId = (dto.categoryId as? JsonPrimitive)?.contentOrNull
             LiveChannel(
-                id = "${config.id}_${dto.streamId}",
-                name = dto.name.ifBlank { "Stream ${dto.streamId}" },
-                streamUrl = "$base/live/${config.username}/${config.password}/${dto.streamId}.m3u8",
+                id = "${config.id}_$sid",
+                name = dto.name.ifBlank { "Stream $sid" },
+                streamUrl = "$base/live/$encUser/$encPass/$sid.m3u8",
                 logoUrl = dto.streamIcon?.takeIf { it.startsWith("http") },
-                groupTitle = categories[dto.categoryId] ?: "Live",
-                tvgId = dto.epgChannelId,
+                groupTitle = catId?.let { categories[it] } ?: "Live",
+                tvgId = dto.epgChannelId?.takeIf { it.isNotBlank() },
                 sourceId = config.id,
                 number = index + 1,
             )
@@ -63,6 +90,8 @@ class XtreamClient @Inject constructor(
 
     fun xmltvUrl(config: LiveSourceConfig.XtreamServer): String {
         val base = config.serverUrl.trimEnd('/')
-        return "$base/xmltv.php?username=${config.username}&password=${config.password}"
+        val encUser = URLEncoder.encode(config.username, "UTF-8")
+        val encPass = URLEncoder.encode(config.password, "UTF-8")
+        return "$base/xmltv.php?username=$encUser&password=$encPass"
     }
 }

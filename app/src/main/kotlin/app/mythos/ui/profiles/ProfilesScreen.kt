@@ -122,7 +122,7 @@ class ProfilesViewModel @Inject constructor(
                     id = UUID.randomUUID().toString(),
                     name = clean,
                     avatarColorHex = colors[profiles.value.size % colors.size],
-                    isPrimary = profiles.value.isEmpty(),
+                    isPrimary = false, // "default" is the built-in primary; user-created profiles stay deletable
                     pinHash = null,
                     biometricEnabled = false,
                     customBackdropUrl = null,
@@ -186,7 +186,7 @@ fun ProfilesScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(MythosColors.Void).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

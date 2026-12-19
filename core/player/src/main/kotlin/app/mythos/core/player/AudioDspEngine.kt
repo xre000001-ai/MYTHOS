@@ -6,10 +6,10 @@ import android.os.Build
 import app.mythos.core.model.NightModeLevel
 
 /**
- * Reliable Audio DSP controller for ExoPlayer audio sessions:
+ * Audio DSP controller for ExoPlayer audio sessions:
  * - Volume Boost past 100% up to 200% using Android LoudnessEnhancer (up to +10 dB)
- * - Night Mode dialogue lift (+6 / +10 / +15 dB) using DynamicsProcessing on API 28+
- * - Retains desired state so effects automatically re-apply whenever audioSessionId changes
+ * - Night Mode dialogue lift (+6 / +10 / +15 dB) using DynamicsProcessing (API 28+)
+ *   with pre-EQ (3 bands) and peak limiter properly enabled.
  */
 class AudioDspEngine {
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -20,7 +20,7 @@ class AudioDspEngine {
 
     fun attachToSession(audioSessionId: Int) {
         if (audioSessionId <= 0) return
-        if (audioSessionId == currentSessionId && loudnessEnhancer != null) {
+        if (audioSessionId == currentSessionId && (loudnessEnhancer != null || dynamicsProcessing != null)) {
             reapplyAll()
             return
         }
@@ -34,10 +34,10 @@ class AudioDspEngine {
                 val cfg = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                     2,
-                    false, 0,
-                    true, 3,
-                    false, 0,
-                    true,
+                    true, 3,    // preEqInUse MUST be true to configure preEq bands
+                    false, 0,   // mbc unused
+                    false, 0,   // postEq unused
+                    true,       // peak limiter prevents clipping during dialogue lift
                 ).build()
                 dynamicsProcessing = DynamicsProcessing(0, audioSessionId, cfg).apply { enabled = false }
             }

@@ -113,6 +113,6 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
-        controller.release()
+        controller.stopPlayback()
     }
 }

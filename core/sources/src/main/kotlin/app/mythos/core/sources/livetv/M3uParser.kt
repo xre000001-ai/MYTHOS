@@ -41,7 +41,7 @@ object M3uParser {
                 }
 
                 line.startsWith("#EXTINF:", ignoreCase = true) -> {
-                    val commaIndex = line.lastIndexOf(',')
+                    val commaIndex = findCommaOutsideQuotes(line)
                     val metaPart = if (commaIndex >= 0) line.substring(0, commaIndex) else line
                     pendingName = if (commaIndex >= 0) line.substring(commaIndex + 1).trim() else ""
                     pendingAttrs = attrRegex.findAll(metaPart).associate {
@@ -94,6 +94,17 @@ object M3uParser {
             channels = channels,
             epgUrls = epgUrls.toList(),
         )
+    }
+
+    private fun findCommaOutsideQuotes(line: String): Int {
+        var inQuotes = false
+        for (i in line.indices) {
+            when (line[i]) {
+                '"' -> inQuotes = !inQuotes
+                ',' -> if (!inQuotes) return i
+            }
+        }
+        return -1
     }
 
     private fun isStreamUrl(value: String): Boolean =

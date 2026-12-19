@@ -65,6 +65,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -89,6 +90,17 @@ class LiveTvViewModel @Inject constructor(
     private val _epgByChannel = MutableStateFlow<Map<String, List<EpgProgram>>>(emptyMap())
     val epgByChannel: StateFlow<Map<String, List<EpgProgram>>> = _epgByChannel.asStateFlow()
 
+    private val channelHeaders = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+    private var autoEpgAttempted = false
+
+    fun headersForChannel(id: String): Map<String, String> = channelHeaders[id].orEmpty()
+
+    fun autoLoadEpgOnce(url: String) {
+        if (autoEpgAttempted || !url.startsWith("http") || _epgByChannel.value.isNotEmpty()) return
+        autoEpgAttempted = true
+        importEpg(url, persist = false)
+    }
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -101,6 +113,7 @@ class LiveTvViewModel @Inject constructor(
 
     fun deleteSource(sourceId: String) {
         viewModelScope.launch {
+            dao.observeAll().first().filter { it.sourceId == sourceId }.forEach { channelHeaders.remove(it.id) }
             dao.deleteBySource(sourceId)
             _message.value = "Removed playlist source."
         }
@@ -116,9 +129,18 @@ class LiveTvViewModel @Inject constructor(
             _busy.value = true
             _message.value = "Fetching playlist..."
             runCatching {
-                val raw = httpClient.get(clean).bodyAsText()
+                val resp = httpClient.get(clean)
+                check(resp.status.isSuccess()) { "Playlist HTTP ${resp.status.value}" }
+                val raw = resp.bodyAsText()
                 val parsed = M3uParser.parse(raw, sourceId = clean)
                 require(parsed.channels.isNotEmpty()) { "No channels found in playlist." }
+                parsed.channels.forEach { ch ->
+                    val hdr = buildMap {
+                        ch.userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
+                        ch.referrer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
+                    }
+                    if (hdr.isNotEmpty()) channelHeaders[ch.id] = hdr
+                }
                 // Preserve existing favorites across playlist refresh!
                 val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
                 dao.deleteBySource(clean)
@@ -176,7 +198,7 @@ class LiveTvViewModel @Inject constructor(
         }
     }
 
-    fun importEpg(url: String) {
+    fun importEpg(url: String, persist: Boolean = true) {
         viewModelScope.launch {
             val clean = url.trim()
             if (!clean.startsWith("http")) {
@@ -185,7 +207,7 @@ class LiveTvViewModel @Inject constructor(
             }
             _busy.value = true
             _message.value = "Fetching TV guide..."
-            prefsRepo.setCustomEpgUrl(clean)
+            if (persist) prefsRepo.setCustomEpgUrl(clean)
             runCatching { loadEpgInternal(clean) }.fold(
                 onSuccess = { n -> _message.value = "Loaded $n EPG programmes." },
                 onFailure = { _message.value = it.message ?: "EPG import failed." },
@@ -195,9 +217,19 @@ class LiveTvViewModel @Inject constructor(
     }
 
     private suspend fun loadEpgInternal(epgUrl: String): Int = withContext(Dispatchers.IO) {
-        val bytes = httpClient.get(epgUrl).bodyAsBytes()
-        val isGz = epgUrl.endsWith(".gz", ignoreCase = true) || (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
-        val programs = XmltvParser.parse(ByteArrayInputStream(bytes), isGzipped = isGz)
+        val resp = httpClient.get(epgUrl)
+        check(resp.status.isSuccess()) { "EPG HTTP ${resp.status.value}" }
+        val bytes = resp.bodyAsBytes()
+        require(bytes.size <= 25 * 1024 * 1024) { "EPG file exceeds 25 MB limit." }
+        val isGz = epgUrl.substringBefore('?').endsWith(".gz", ignoreCase = true) ||
+            (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
+        val now = System.currentTimeMillis()
+        val programs = XmltvParser.parse(
+            rawStream = ByteArrayInputStream(bytes),
+            isGzipped = isGz,
+            windowStartMs = now - 2 * 3_600_000L,
+            windowEndMs = now + 36 * 3_600_000L,
+        )
         _epgByChannel.value = programs.groupBy { it.channelTvgId }
         programs.size
     }
@@ -206,7 +238,7 @@ class LiveTvViewModel @Inject constructor(
 @Composable
 fun LiveTvScreen(
     prefs: MythosAppPreferences,
-    onPlayChannel: (name: String, url: String) -> Unit,
+    onPlayChannel: (name: String, url: String, headers: Map<String, String>) -> Unit,
     viewModel: LiveTvViewModel = hiltViewModel(),
 ) {
     val tokens = LocalMythosTokens.current
@@ -225,9 +257,7 @@ fun LiveTvScreen(
     var selectedGroup by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(prefs.customEpgUrl) {
-        if (prefs.customEpgUrl.startsWith("http") && epgMap.isEmpty()) {
-            viewModel.importEpg(prefs.customEpgUrl)
-        }
+        viewModel.autoLoadEpgOnce(prefs.customEpgUrl)
     }
 
     val sources = remember(allChannels) { allChannels.map { it.sourceId }.distinct() }
@@ -242,7 +272,7 @@ fun LiveTvScreen(
     val nowMs = System.currentTimeMillis()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(MythosColors.Void).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -341,7 +371,7 @@ fun LiveTvScreen(
                 val nowProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.isLiveAt(nowMs) } }
                 val nextProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.startEpochMs > nowMs } }
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MythosColors.Abyss).clickable { onPlayChannel(ch.name, ch.streamUrl) }.padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MythosColors.Abyss).clickable { onPlayChannel(ch.name, ch.streamUrl, viewModel.headersForChannel(ch.id)) }.padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

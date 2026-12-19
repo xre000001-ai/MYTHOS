@@ -20,6 +20,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import app.mythos.core.model.NightModeLevel
@@ -101,6 +102,7 @@ class MythosPlayerController @Inject constructor(
     private var lastRxBytes: Long = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
     private var lastSampleElapsedMs: Long = SystemClock.elapsedRealtime()
     private var smoothedSpeedMbps: Float = 0f
+    private var activeVideoDecoderName: String = ""
 
     private val _playbackInfo = MutableStateFlow(PlaybackInfoSnapshot())
     val playbackInfo: StateFlow<PlaybackInfoSnapshot> = _playbackInfo.asStateFlow()
@@ -189,6 +191,17 @@ class MythosPlayerController @Inject constructor(
             }
         })
 
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                activeVideoDecoderName = decoderName
+            }
+        })
+
         exoPlayer = player
         return player
     }
@@ -233,13 +246,17 @@ class MythosPlayerController @Inject constructor(
         }
         trackSelector.setParameters(paramsBuilder)
 
+        lastRxBytes = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+        lastSampleElapsedMs = SystemClock.elapsedRealtime()
+        smoothedSpeedMbps = 0f
+        activeVideoDecoderName = ""
+
         val player = getOrCreatePlayer(headers)
         val mediaItem = buildMediaItem(url, activeSubtitles)
 
-        player.setMediaItem(mediaItem)
+        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         player.playbackParameters = PlaybackParameters(currentSpeed)
         player.prepare()
-        if (startPositionMs > 0L) player.seekTo(startPositionMs)
         player.playWhenReady = true
     }
 
@@ -275,8 +292,13 @@ class MythosPlayerController @Inject constructor(
                     continue
                 }
                 val result = runCatching {
-                    val req = Request.Builder().url(sub.url).build()
-                    val body = okHttpClient.newCall(req).execute().use { r ->
+                    val reqBuilder = Request.Builder().url(sub.url)
+                    lastHeaders.forEach { (k, v) ->
+                        if (!k.equals("Host", true) && !k.equals("Content-Length", true)) {
+                            reqBuilder.header(k, v)
+                        }
+                    }
+                    val body = okHttpClient.newCall(reqBuilder.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
@@ -291,6 +313,15 @@ class MythosPlayerController @Inject constructor(
             }
             if (shiftedCount == 0) return@withContext 0
             activeSubtitles = updated
+            withContext(Dispatchers.Main) {
+                val player = exoPlayer ?: return@withContext
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val wasPlaying = player.playWhenReady
+                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), pos)
+                player.prepare()
+                player.playWhenReady = wasPlaying
+            }
+            return@withContext shiftedCount
         }
         withContext(Dispatchers.Main) {
             val player = exoPlayer ?: return@withContext
@@ -426,6 +457,11 @@ class MythosPlayerController @Inject constructor(
         val dropped = counters?.droppedBufferCount ?: 0
         val bufferedSec = ((player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)) / 1000f
         val bitrateKbps = (((vFormat?.bitrate ?: 0).coerceAtLeast(0)) + ((aFormat?.bitrate ?: 0).coerceAtLeast(0))) / 1000
+        val decLower = activeVideoDecoderName.lowercase()
+        val isHw = decLower.isNotBlank() &&
+            !decLower.startsWith("c2.android.") &&
+            !decLower.startsWith("omx.google.") &&
+            !decLower.contains("ffmpeg")
         _playbackInfo.value = PlaybackInfoSnapshot(
             videoCodec = vFormat?.sampleMimeType ?: "—",
             audioCodec = aFormat?.sampleMimeType ?: "—",
@@ -435,7 +471,7 @@ class MythosPlayerController @Inject constructor(
             droppedFrames = dropped,
             downloadSpeedMbps = smoothedSpeedMbps.coerceAtLeast(0f),
             bufferAheadSec = bufferedSec,
-            isHardwareDecoded = true,
+            isHardwareDecoded = isHw,
         )
     }
 
@@ -542,15 +578,32 @@ class MythosPlayerController @Inject constructor(
         else -> MimeTypes.APPLICATION_SUBRIP
     }
 
-    fun release() {
+    /**
+     * Stops playback and frees decoder buffers without destroying the singleton ExoPlayer
+     * instance, keeping any bound MediaSessionService valid across back-navigation.
+     */
+    fun stopPlayback() {
         dsp.release()
-        exoPlayer?.release()
-        exoPlayer = null
+        exoPlayer?.apply {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
+        }
         currentQualityId = "auto"
+        activeVideoDecoderName = ""
+        smoothedSpeedMbps = 0f
         _availableQualities.value = emptyList()
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
+        _playbackInfo.value = PlaybackInfoSnapshot()
         _errorMessage.value = null
+        _endedNaturally.value = false
         _isBuffering.value = false
+    }
+
+    fun release() {
+        stopPlayback()
+        exoPlayer?.release()
+        exoPlayer = null
     }
 }

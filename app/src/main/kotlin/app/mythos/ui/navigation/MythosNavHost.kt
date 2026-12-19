@@ -5,9 +5,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
@@ -82,6 +85,7 @@ object MythosRoutes {
 @Composable
 fun MythosNavHost(
     prefs: MythosAppPreferences,
+    isInPipMode: Boolean = false,
     onEnterPip: () -> Unit,
     onPlayerActiveChanged: (Boolean) -> Unit,
     navSessionViewModel: NavSessionViewModel = hiltViewModel(),
@@ -121,8 +125,15 @@ fun MythosNavHost(
         navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources")
     }
 
-    // Reserve clean top space when nav dock sits at the top so headers never collide
-    val topDockClearance = if (showDock && prefs.navBarPosition == NavBarPosition.TOP) 72.dp else 0.dp
+    // Consume status bar inset once when TOP dock sits at the top so screens never double-pad!
+    val topDockModifier = if (showDock && prefs.navBarPosition == NavBarPosition.TOP) {
+        Modifier
+            .statusBarsPadding()
+            .padding(top = 72.dp)
+            .consumeWindowInsets(WindowInsets.statusBars)
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = Modifier
@@ -136,14 +147,14 @@ fun MythosNavHost(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(0.22f),
+                    .alpha(0.24f),
             )
         }
 
         NavHost(
             navController = navController,
             startDestination = MythosRoutes.HOME,
-            modifier = Modifier.padding(top = topDockClearance),
+            modifier = topDockModifier,
             enterTransition = { fadeIn() },
             exitTransition = { fadeOut() },
         ) {
@@ -175,8 +186,8 @@ fun MythosNavHost(
             composable(MythosRoutes.LIVE_TV) {
                 LiveTvScreen(
                     prefs = prefs,
-                    onPlayChannel = { name, url ->
-                        navSessionViewModel.setDirectSession(name, url)
+                    onPlayChannel = { name, url, headers ->
+                        navSessionViewModel.setDirectSession(name, url, headers)
                         navController.navigate(MythosRoutes.PLAYER)
                     },
                 )
@@ -227,6 +238,7 @@ fun MythosNavHost(
             composable(route = MythosRoutes.PLAYER) {
                 PlayerScreen(
                     prefs = prefs,
+                    isInPipMode = isInPipMode,
                     onBack = { navController.popBackStack() },
                     onEnterPip = onEnterPip,
                 )

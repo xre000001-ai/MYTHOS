@@ -89,10 +89,10 @@ data class AddonMetaDto(
     val poster: String? = null,
     val background: String? = null,
     val logo: String? = null,
-    val releaseInfo: String? = null,
-    val year: String? = null,
+    val releaseInfo: JsonElement? = null,
+    val year: JsonElement? = null,
     val runtime: String? = null,
-    val imdbRating: String? = null,
+    val imdbRating: JsonElement? = null,
     val genres: List<String> = emptyList(),
     val cast: List<String> = emptyList(),
     val director: List<String> = emptyList(),
@@ -203,10 +203,10 @@ class AddonManifestClient(
     ): Result<List<MediaItem>> = runCatching {
         val extras = buildList {
             if (!searchQuery.isNullOrBlank()) {
-                add("search=${URLEncoder.encode(searchQuery.trim(), "UTF-8")}")
+                add("search=${URLEncoder.encode(searchQuery.trim(), "UTF-8").replace("+", "%20")}")
             }
             if (!genre.isNullOrBlank()) {
-                add("genre=${URLEncoder.encode(genre.trim(), "UTF-8")}")
+                add("genre=${URLEncoder.encode(genre.trim(), "UTF-8").replace("+", "%20")}")
             }
             if (skip > 0) {
                 add("skip=$skip")
@@ -287,9 +287,11 @@ class AddonManifestClient(
 
     private fun AddonMetaDto.toMediaItem(sourceId: String): MediaItem {
         val isSeries = type.equals("series", ignoreCase = true)
-        val parsedYear = (releaseInfo ?: year)?.take(4)?.toIntOrNull() ?: 0
+        val rawYear = (releaseInfo as? JsonPrimitive)?.contentOrNull
+            ?: (year as? JsonPrimitive)?.contentOrNull
+        val parsedYear = rawYear?.take(4)?.toIntOrNull() ?: 0
         val parsedRuntime = runtime?.filter { it.isDigit() }?.toIntOrNull()
-        val parsedRating = imdbRating?.toFloatOrNull() ?: 0f
+        val parsedRating = (imdbRating as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: 0f
 
         val groupedSeasons = if (videos.isNotEmpty()) {
             videos
@@ -401,7 +403,7 @@ class AddonManifestClient(
                         val filename = dto.behaviorHints?.filename.orEmpty()
                         val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
                         playable += StreamCandidate(
-                            id = dto.id ?: "${providerId}_${idx}_${streamUrl.hashCode()}",
+                            id = "${providerId}_${idx}_${(dto.id ?: streamUrl).hashCode()}",
                             url = streamUrl,
                             title = displayTitle,
                             providerId = providerId,
@@ -431,10 +433,10 @@ class AddonManifestClient(
         }
 
         private fun parseResolution(text: String): VideoResolution = when {
-            text.contains("2160", true) || Regex("""\b4k\b|\buhd\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.UHD_4K
-            text.contains("1080", true) || text.contains("fhd", true) -> VideoResolution.FHD_1080
-            text.contains("720", true) -> VideoResolution.HD_720
-            text.contains("480", true) || text.contains("360", true) -> VideoResolution.SD_480
+            Regex("""\b(2160[pi]?|4k|uhd)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.UHD_4K
+            Regex("""\b(1080[pi]?|fhd)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.FHD_1080
+            Regex("""\b720[pi]?\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.HD_720
+            Regex("""\b(480[pi]?|360[pi]?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.SD_480
             else -> VideoResolution.UNKNOWN
         }
 
@@ -454,15 +456,20 @@ class AddonManifestClient(
             else -> VideoCodec.UNKNOWN
         }
 
-        private fun parseReleaseType(text: String, url: String): SourceReleaseType = when {
-            url.contains(".m3u8", true) || url.contains(".mpd", true) -> SourceReleaseType.HLS_ADAPTIVE
-            Regex("""\bremux\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.REMUX
-            Regex("""\bblu-?ray\b|\bbdrip\b|\bbrrip\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.BLURAY
-            Regex("""\bweb-?dl\b|\bwebdl\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.WEB_DL
-            Regex("""\bweb-?rip\b|\bwebrip\b|\bhdtv\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.WEB_RIP
-            Regex("""\bhdcam\b|\bcamrip\b|\bcam\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.CAM
-            Regex("""\btelesync\b|\bhdts\b|\bts\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> SourceReleaseType.TS
-            else -> SourceReleaseType.WEB_DL
+        private fun parseReleaseType(text: String, url: String): SourceReleaseType {
+            // Strip MPEG-TS / media extensions so ".ts" streams are never misclassified as Telesync CAM!
+            val sanitized = text.replace(Regex("""\.(ts|m2ts|mkv|mp4|avi|webm|m3u8|mpd)\b""", RegexOption.IGNORE_CASE), "")
+            val cleanUrl = url.substringBefore('?')
+            return when {
+                cleanUrl.endsWith(".m3u8", true) || cleanUrl.endsWith(".mpd", true) -> SourceReleaseType.HLS_ADAPTIVE
+                Regex("""\bremux\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.REMUX
+                Regex("""\bblu-?ray\b|\bbdrip\b|\bbrrip\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.BLURAY
+                Regex("""\bweb-?dl\b|\bwebdl\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.WEB_DL
+                Regex("""\bweb-?rip\b|\bwebrip\b|\bhdtv\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.WEB_RIP
+                Regex("""\b(hdcam|camrip|cam\.rip|\[cam\])\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.CAM
+                Regex("""\b(telesync|hdts|ts\.rip|\[ts\])\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.TS
+                else -> SourceReleaseType.WEB_DL
+            }
         }
 
         private fun parseAudioLayout(text: String): String = when {
