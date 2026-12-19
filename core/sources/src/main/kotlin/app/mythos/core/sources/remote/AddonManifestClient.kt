@@ -135,6 +135,7 @@ data class AddonStreamDto(
     val description: String? = null,
     val name: String? = null,
     val resolution: String? = null,
+    val headers: Map<String, String> = emptyMap(),
     val behaviorHints: AddonStreamBehaviorHintsDto? = null,
 )
 
@@ -399,7 +400,7 @@ class AddonManifestClient(
                 val extUrl = dto.externalUrl?.trim()
                 when {
                     !streamUrl.isNullOrBlank() && (streamUrl.startsWith("https://") || streamUrl.startsWith("http://")) -> {
-                        val reqHeaders = dto.behaviorHints?.proxyHeaders?.request.orEmpty()
+                        val reqHeaders = dto.headers + dto.behaviorHints?.proxyHeaders?.request.orEmpty()
                         val filename = dto.behaviorHints?.filename.orEmpty()
                         val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
                         playable += StreamCandidate(

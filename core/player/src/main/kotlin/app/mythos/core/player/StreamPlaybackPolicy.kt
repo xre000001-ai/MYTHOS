@@ -37,6 +37,11 @@ object StreamPlaybackPolicy {
     const val CODE_IO_BAD_HTTP_STATUS = 2004
     const val CODE_IO_READ_OUT_OF_RANGE = 2008
 
+    const val CODE_PARSING_CONTAINER_MALFORMED = 3001
+    const val CODE_PARSING_MANIFEST_MALFORMED = 3002
+    const val CODE_PARSING_CONTAINER_UNSUPPORTED = 3003
+    const val CODE_PARSING_MANIFEST_UNSUPPORTED = 3004
+
     const val CODE_DECODER_INIT_FAILED = 4001
     const val CODE_DECODER_QUERY_FAILED = 4002
     const val CODE_DECODING_FAILED = 4003
@@ -172,6 +177,76 @@ object StreamPlaybackPolicy {
             val msg = causeMessage.orEmpty().lowercase(Locale.ROOT)
             msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds")
         }
+    }
+
+    /**
+     * Detects manifest/container parsing mismatches such as DASH `<MPD>` XML served behind
+     * a relay URL ending in `/p.m3u8` (e.g. Vidy Nashville `/vh/<b64>/p.m3u8`).
+     */
+    fun isManifestParsingError(errorCode: Int, causeMessage: String?): Boolean = when (errorCode) {
+        CODE_PARSING_CONTAINER_MALFORMED,
+        CODE_PARSING_MANIFEST_MALFORMED,
+        CODE_PARSING_CONTAINER_UNSUPPORTED,
+        CODE_PARSING_MANIFEST_UNSUPPORTED,
+        -> true
+        else -> {
+            val msg = causeMessage.orEmpty().lowercase(Locale.ROOT)
+            msg.contains("extm3u") || msg.contains("unrecognizedinputformatexception") || msg.contains("xmlpullparser")
+        }
+    }
+
+    /**
+     * Sniffs the real streaming manifest MIME type from HTTP Content-Type, final redirected URL,
+     * and the first bytes of the response body (BOM/whitespace safe).
+     */
+    fun sniffManifestMimeType(
+        contentType: String?,
+        headText: String,
+        finalUrl: String? = null,
+    ): String? {
+        val cleanHead = headText.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        val headUpper = cleanHead.take(800).uppercase(Locale.ROOT)
+        val ct = contentType.orEmpty().lowercase(Locale.ROOT)
+        when {
+            headUpper.contains("<MPD") || ct.contains("dash+xml") || ct.contains("application/dash") ->
+                return "application/dash+xml"
+            headUpper.startsWith("#EXTM3U") || headUpper.contains("#EXT-X-") || ct.contains("mpegurl") ->
+                return "application/x-mpegURL"
+            headUpper.contains("<SMOOTHSTREAMINGMEDIA") || ct.contains("ms-sstr") ->
+                return "application/vnd.ms-sstr+xml"
+        }
+        return finalUrl?.let { guessContainerMimeType(it) }
+    }
+
+    /**
+     * Fallback manifest MIME toggle when a body probe is inconclusive after a parser mismatch.
+     */
+    fun alternateManifestMime(currentMime: String?, errorMessage: String?): String? {
+        val msg = errorMessage.orEmpty().lowercase(Locale.ROOT)
+        return when (currentMime) {
+            "application/x-mpegURL" ->
+                if (msg.contains("extm3u") || msg.contains("parser") || msg.contains("manifest") || msg.contains("mpd")) {
+                    "application/dash+xml"
+                } else {
+                    null
+                }
+            "application/dash+xml" ->
+                if (msg.contains("extm3u") || msg.contains("xml") || msg.contains("parser") || msg.contains("manifest")) {
+                    "application/x-mpegURL"
+                } else {
+                    null
+                }
+            else -> null
+        }
+    }
+
+    /**
+     * True for relay/proxy playlist URLs whose path extension may hide the real manifest type
+     * (e.g. Vidy `/vh/<b64>/p.m3u8` serving DASH `.mpd` for Nashville / warmsquare.top).
+     */
+    fun looksLikeManifestRelayUrl(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.ROOT)
+        return lower.contains("/vh/") || lower.contains("warmsquare.top/") || lower.contains("/fine/")
     }
 
     /**

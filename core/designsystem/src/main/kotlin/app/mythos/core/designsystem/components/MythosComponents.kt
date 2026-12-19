@@ -363,6 +363,49 @@ fun DiscoverLoadingSkeleton(modifier: Modifier = Modifier) {
 }
 
 /**
+ * Shimmer skeleton for Details screen shown while full metadata (overview, cast, seasons/episodes) loads,
+ * preventing a half-empty flash right after tapping a poster.
+ */
+@Composable
+fun DetailsLoadingSkeleton(modifier: Modifier = Modifier) {
+    val layout = LocalMythosLayout.current
+    val brush = rememberMythosShimmerBrush()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MythosColors.Void),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(layout.detailsHeroHeight)
+                .background(brush),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = layout.edgePadding, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(modifier = Modifier.width(220.dp).height(26.dp).clip(RoundedCornerShape(6.dp)).background(brush))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    Box(modifier = Modifier.width(58.dp).height(20.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(8.dp)).background(brush))
+            Box(modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp)).background(brush))
+            Spacer(Modifier.height(6.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+            Box(modifier = Modifier.fillMaxWidth(0.84f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+            Box(modifier = Modifier.fillMaxWidth(0.62f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+        }
+    }
+}
+
+/**
  * Subtle section card container for grouped Settings & management screens.
  */
 @Composable
@@ -491,31 +534,12 @@ fun MythosHeroArtwork(
     ) {
         if (request != null) {
             if (useFit) {
-                // Soft dimmed backdrop fill behind crisp full-height poster (zero cropping / zero pixelation)
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(0.28f),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to MythosColors.Void.copy(alpha = 0.72f),
-                                0.5f to MythosColors.Void.copy(alpha = 0.28f),
-                                1f to MythosColors.Void.copy(alpha = 0.72f),
-                            ),
-                        ),
-                )
+                // Single crisp artwork on pure OLED black — no duplicated faded copy behind the poster!
                 AsyncImage(
                     model = request,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Fit,
-                    alignment = if (isWideViewport) Alignment.CenterEnd else Alignment.TopCenter,
+                    alignment = if (isWideViewport) Alignment.CenterEnd else Alignment.Center,
                     onSuccess = { state ->
                         val im = state.result.image
                         imgSize = IntSize(im.width, im.height)
@@ -615,12 +639,6 @@ fun MythosPosterCard(
             if (fitInLandscape) {
                 AsyncImage(
                     model = imageRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(0.26f),
-                )
-                AsyncImage(
-                    model = imageRequest,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.Center,
@@ -698,22 +716,6 @@ fun MythosPosterCard(
             ) {
                 topEndOverlay()
             }
-        } else if (rating >= 7.0f) {
-            Text(
-                text = "★ ${"%.1f".format(rating)}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = MythosColors.GoldRating,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.68f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-            )
         }
     }
 }

@@ -145,4 +145,41 @@ class StreamPlaybackPolicyTest {
         assertThat(StreamPlaybackPolicy.formatRemainingTimer(95_000L)).isEqualTo("1:35")
         assertThat(StreamPlaybackPolicy.formatRemainingTimer(3_720_000L)).isEqualTo("1h02m")
     }
+
+    @Test
+    fun sniffManifestMimeType_detectsDashInsideM3u8RelayAndExtensionlessStreams() {
+        val mpd = "\uFEFF  <?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"></MPD>"
+        assertThat(StreamPlaybackPolicy.sniffManifestMimeType("application/vnd.apple.mpegurl", mpd))
+            .isEqualTo("application/dash+xml")
+        assertThat(StreamPlaybackPolicy.sniffManifestMimeType("application/dash+xml", ""))
+            .isEqualTo("application/dash+xml")
+        assertThat(StreamPlaybackPolicy.sniffManifestMimeType("text/plain", "#EXTM3U\n#EXT-X-VERSION:3\n"))
+            .isEqualTo("application/x-mpegURL")
+        assertThat(StreamPlaybackPolicy.sniffManifestMimeType("application/octet-stream", "", "https://sun1.warmsquare.top/fine/abc.mpd?s=1"))
+            .isEqualTo("application/dash+xml")
+        assertThat(StreamPlaybackPolicy.sniffManifestMimeType("text/html", "<html>403</html>"))
+            .isNull()
+    }
+
+    @Test
+    fun manifestParsingAndAlternateMime_handleVidyNashvilleMismatch() {
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://vidy.example/vh/abc123/p.m3u8")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun4.warmsquare.top/fine/token")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://cdn.example/movie.mp4")).isFalse()
+
+        assertThat(StreamPlaybackPolicy.isManifestParsingError(3002, "Input does not start with the #EXTM3U header.")).isTrue()
+        assertThat(StreamPlaybackPolicy.isManifestParsingError(2004, "HTTP 403")).isFalse()
+        assertThat(
+            StreamPlaybackPolicy.alternateManifestMime(
+                "application/x-mpegURL",
+                "Input does not start with the #EXTM3U header.",
+            ),
+        ).isEqualTo("application/dash+xml")
+        assertThat(
+            StreamPlaybackPolicy.alternateManifestMime(
+                "application/dash+xml",
+                "XmlPullParserException: unexpected token",
+            ),
+        ).isEqualTo("application/x-mpegURL")
+    }
 }

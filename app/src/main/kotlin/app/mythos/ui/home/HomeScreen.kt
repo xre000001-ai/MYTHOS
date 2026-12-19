@@ -243,89 +243,6 @@ fun HomeScreen(
                             isWideBillboard = isWide,
                         )
 
-                        // Soft top-edge gradient keeps floating filter pills & icons razor-legible over bright posters
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(104.dp)
-                                .align(Alignment.TopCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to Color.Black.copy(alpha = 0.68f),
-                                        1f to Color.Transparent,
-                                    ),
-                                ),
-                        )
-
-                        // Floating Top Header Bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = layout.edgePadding, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (!layout.useSideRail) {
-                                    MythosMonogram(size = 30.dp)
-                                }
-                                HomeFilter.entries.forEach { f ->
-                                    val selected = ui.filter == f
-                                    Text(
-                                        text = f.label,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        ),
-                                        color = if (selected) Color.Black else Color.White,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(if (selected) Color.White else Color.Black.copy(alpha = 0.44f))
-                                            .border(
-                                                0.75.dp,
-                                                if (selected) Color.White else Color.White.copy(alpha = 0.26f),
-                                                RoundedCornerShape(50),
-                                            )
-                                            .clickable { viewModel.setFilter(f) }
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (!layout.useSideRail) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.44f))
-                                            .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                                            .clickable(onClick = onOpenSearch),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(19.dp))
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Brush.linearGradient(listOf(tokens.accent, tokens.accentDeep)))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(7.dp))
-                                        .clickable(onClick = onOpenProfiles),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Person, contentDescription = "Profiles", tint = Color.White, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-
                         // Billboard Content — Left-aligned on rotated tablet/landscape, centered on portrait phone
                         if (isWide) {
                             Column(
@@ -346,12 +263,6 @@ fun HomeScreen(
                                     )
                                     if (active.year > 0) {
                                         NetflixBadge(label = active.year.toString())
-                                    }
-                                    if (active.rating > 0f) {
-                                        NetflixBadge(
-                                            label = "★ ${"%.1f".format(active.rating)}",
-                                            contentColor = MythosColors.GoldRating,
-                                        )
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -449,12 +360,6 @@ fun HomeScreen(
                                     if (active.year > 0) {
                                         NetflixBadge(label = active.year.toString())
                                     }
-                                    if (active.rating > 0f) {
-                                        NetflixBadge(
-                                            label = "★ ${"%.1f".format(active.rating)}",
-                                            contentColor = MythosColors.GoldRating,
-                                        )
-                                    }
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 MythosTitleLogo(
@@ -526,99 +431,27 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding(),
+                            .statusBarsPadding()
+                            .padding(horizontal = layout.edgePadding, vertical = 72.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        // Keep filter pills + Search + Profiles reachable even when a filter returns 0 catalogs!
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = layout.edgePadding, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Text("No catalogs returned", style = MaterialTheme.typography.headlineSmall)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            ui.errorMessage ?: "Your installed addons did not return browseable catalogs yet.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MythosColors.TextMuted,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = { viewModel.refresh() },
+                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                            shape = RoundedCornerShape(8.dp),
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (!layout.useSideRail) {
-                                    MythosMonogram(size = 30.dp)
-                                }
-                                HomeFilter.entries.forEach { f ->
-                                    val selected = ui.filter == f
-                                    Text(
-                                        text = f.label,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        ),
-                                        color = if (selected) Color.Black else Color.White,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(if (selected) Color.White else MythosColors.Mist)
-                                            .border(
-                                                0.75.dp,
-                                                if (selected) Color.White else MythosColors.HairlineSubtle,
-                                                RoundedCornerShape(50),
-                                            )
-                                            .clickable { viewModel.setFilter(f) }
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (!layout.useSideRail) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(MythosColors.Mist)
-                                            .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                                            .clickable(onClick = onOpenSearch),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(19.dp))
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Brush.linearGradient(listOf(tokens.accent, tokens.accentDeep)))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(7.dp))
-                                        .clickable(onClick = onOpenProfiles),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Person, contentDescription = "Profiles", tint = Color.White, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = layout.edgePadding, vertical = 56.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text("No catalogs returned", style = MaterialTheme.typography.headlineSmall)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                ui.errorMessage ?: "Your installed addons did not return browseable catalogs for this filter.",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MythosColors.TextMuted,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Button(
-                                onClick = { viewModel.refresh() },
-                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Retry")
-                            }
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry")
                         }
                     }
                 }

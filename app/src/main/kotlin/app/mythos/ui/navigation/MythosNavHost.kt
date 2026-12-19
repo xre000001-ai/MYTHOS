@@ -129,12 +129,22 @@ fun MythosNavHost(
     }
 
     fun navigateTab(dest: String) {
-        if (dest != route) {
-            navController.navigate(dest) {
-                popUpTo(MythosRoutes.HOME) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+        if (dest == route) return
+        if (dest == MythosRoutes.HOME) {
+            // Pop cleanly back to HOME so Home button NEVER gets stuck after visiting Addons or nested tabs!
+            val popped = navController.popBackStack(MythosRoutes.HOME, inclusive = false)
+            if (!popped) {
+                navController.navigate(MythosRoutes.HOME) {
+                    popUpTo(navController.graph.id) { inclusive = true }
+                    launchSingleTop = true
+                }
             }
+            return
+        }
+        navController.navigate(dest) {
+            popUpTo(MythosRoutes.HOME) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
         }
     }
 

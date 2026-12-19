@@ -104,7 +104,9 @@ class HomeViewModel @Inject constructor(
             val f = _state.value.filter
             _state.value = _state.value.copy(loading = true, errorMessage = null)
             val result = addonRepo.fetchHomeRails(typeFilter = f.typeArg)
-            val distinctItems = result.rails.flatMap { it.items }.distinctBy { it.id }
+            val distinctItems = result.rails.flatMap { it.items }
+                .distinctBy { it.id }
+                .distinctBy { (it.backdropUrl ?: it.posterUrl)?.takeIf { u -> u.isNotBlank() } ?: it.id }
             // Prefer real widescreen backdrops & title logos for crisp billboards on tablet + phone
             val heroes = distinctItems
                 .sortedByDescending { item ->

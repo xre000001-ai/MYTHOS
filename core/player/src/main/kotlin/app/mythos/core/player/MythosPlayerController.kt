@@ -159,6 +159,8 @@ class MythosPlayerController @Inject constructor(
     private var builtForBufferProfile: BufferProfile = BufferProfile.BALANCED
     private var builtWithFallbackHttp: Boolean = false
     private var triedSoftwareFallbackForStream: Boolean = false
+    private var triedManifestSniffForStream: Boolean = false
+    private var mimeOverride: String? = null
     private var useFallbackHttp: Boolean = false
     private var ioRecoveryAttempts: Int = 0
     private var totalRecoveriesThisStream: Int = 0
@@ -494,6 +496,71 @@ class MythosPlayerController @Inject constructor(
                     return
                 }
 
+                // Transparently sniff real manifest format on parsing mismatch
+                // (e.g. Vidy.st Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>` XML or extensionless streams).
+                if (
+                    lastUrl.isNotBlank() &&
+                    !triedManifestSniffForStream &&
+                    StreamPlaybackPolicy.isManifestParsingError(error.errorCode, error.cause?.message)
+                ) {
+                    triedManifestSniffForStream = true
+                    totalRecoveriesThisStream++
+                    val targetUrl = lastUrl
+                    val headersSnap = lastHeaders
+                    val currentMime = lastContainerMime
+                    val errDetail = error.cause?.message ?: error.errorCodeName
+                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = player.playWhenReady
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Detecting stream format..."
+                    Thread {
+                        val sniffed = runCatching {
+                            val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
+                            val reqBuilder = Request.Builder().url(targetUrl)
+                            sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                            reqBuilder.header("User-Agent", sanitized.userAgent)
+                            val client = streamingOkHttpClient.newBuilder()
+                                .callTimeout(5, TimeUnit.SECONDS)
+                                .readTimeout(4, TimeUnit.SECONDS)
+                                .build()
+                            client.newCall(reqBuilder.build()).execute().use { r ->
+                                val ct = r.header("Content-Type")
+                                val finalUrl = r.request.url.toString()
+                                val buf = ByteArray(1024)
+                                val read = r.body?.byteStream()?.read(buf) ?: 0
+                                val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+                                StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
+                            }
+                        }.getOrNull()
+                        val nextMime = when {
+                            sniffed != null && sniffed != currentMime -> sniffed
+                            else -> StreamPlaybackPolicy.alternateManifestMime(currentMime, errDetail)
+                        }
+                        mainHandler.post {
+                            if (exoPlayer !== player || lastUrl != targetUrl) return@post
+                            if (nextMime != null) {
+                                mimeOverride = nextMime
+                                _decoderNotice.value = if (nextMime == "application/dash+xml") {
+                                    "Detected DASH stream"
+                                } else if (nextMime == "application/x-mpegURL") {
+                                    "Detected HLS stream"
+                                } else {
+                                    "Retrying with detected format"
+                                }
+                                player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), resumePos)
+                                player.playbackParameters = PlaybackParameters(currentSpeed)
+                                player.prepare()
+                                player.playWhenReady = wasPlaying
+                            } else {
+                                _isBuffering.value = false
+                                _errorMessage.value = formatPlaybackError(error)
+                            }
+                        }
+                    }.start()
+                    return
+                }
+
                 // Automatic runtime HW -> FFmpeg SW+ fallback on codec failures (never triggers on IO/parsing!)
                 if (
                     ffmpegAvailable &&
@@ -657,6 +724,8 @@ class MythosPlayerController @Inject constructor(
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
         triedSoftwareFallbackForStream = false
+        triedManifestSniffForStream = false
+        mimeOverride = null
         ioRecoveryAttempts = 0
         if (urlChanged) {
             totalRecoveriesThisStream = 0
@@ -784,7 +853,7 @@ class MythosPlayerController @Inject constructor(
     }
 
     private fun buildMediaItem(url: String, subtitles: List<ExternalSubtitleInput>): MediaItem {
-        val mime = StreamPlaybackPolicy.guessContainerMimeType(url)
+        val mime = mimeOverride ?: StreamPlaybackPolicy.guessContainerMimeType(url)
         lastContainerMime = mime
         val subConfigs = subtitles.mapNotNull { sub ->
             if (!sub.url.startsWith("http") && !sub.url.startsWith("file://")) return@mapNotNull null
@@ -1057,6 +1126,8 @@ class MythosPlayerController @Inject constructor(
         originalSubtitles = emptyList()
         activeSubtitles = emptyList()
         triedSoftwareFallbackForStream = false
+        triedManifestSniffForStream = false
+        mimeOverride = null
         ioRecoveryAttempts = 0
         totalRecoveriesThisStream = 0
         activeVideoDecoderName = ""

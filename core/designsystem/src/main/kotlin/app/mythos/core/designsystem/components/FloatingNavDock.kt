@@ -75,22 +75,12 @@ fun FloatingNavDock(
             tint = Color(0xFF0E0E13),
             modifier = Modifier
                 .widthIn(max = 500.dp)
-                .border(
-                    0.75.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.24f),
-                            Color.White.copy(alpha = 0.06f),
-                        ),
-                    ),
-                    RoundedCornerShape(36.dp),
-                ),
+                .border(0.75.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(36.dp)),
         ) {
             Row(
                 modifier = Modifier
-                    .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp),
+                    .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 destinations.forEach { dest ->
@@ -98,10 +88,6 @@ fun FloatingNavDock(
                     val iconTint by animateColorAsState(
                         targetValue = if (selected) MythosColors.TextPrimary else MythosColors.TextMuted,
                         label = "dockTint",
-                    )
-                    val pillBg by animateColorAsState(
-                        targetValue = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
-                        label = "dockBg",
                     )
                     val indicatorWidth by animateDpAsState(
                         targetValue = if (selected) 16.dp else 0.dp,
@@ -113,13 +99,12 @@ fun FloatingNavDock(
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(24.dp))
-                            .background(pillBg)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
                                 onClick = { onSelect(dest.route) },
                             )
-                            .padding(horizontal = if (compact) 9.dp else 13.dp, vertical = 5.dp),
+                            .padding(horizontal = if (compact) 11.dp else 15.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
@@ -195,22 +180,17 @@ fun MythosSideRail(
                     )
                     val interaction = remember { MutableInteractionSource() }
 
-                    val railBg by animateColorAsState(
-                        targetValue = if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
-                        label = "railBg",
-                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(railBg)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
                                 onClick = { onSelect(dest.route) },
                             )
-                            .padding(vertical = if (compactVertical) 5.dp else 8.dp),
+                            .padding(vertical = if (compactVertical) 6.dp else 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(

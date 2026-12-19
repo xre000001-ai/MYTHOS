@@ -119,16 +119,17 @@ class DetailsViewModel @Inject constructor(
         viewModelScope.launch {
             val cached = addonRepo.getCachedItem(mediaId)
             val prev = _state.value
-            _state.value = if (isSameMedia && prev.item != null) {
-                // Preserve fetched streams, filters, and cache state when returning from PlayerScreen!
+            _state.value = if (isSameMedia && prev.item != null && !prev.loading) {
+                // Preserve complete loaded metadata, fetched streams, filters, and cache state when returning from PlayerScreen!
                 prev.copy(
                     hideLowQuality = prefs.hideLowQualityStreams,
                     sortMode = prefs.defaultStreamSortMode,
                 )
             } else {
+                // Wait for full metadata (overview, cast, seasons/episodes) before revealing the Details screen
                 DetailsUiState(
-                    loading = cached == null,
-                    item = cached,
+                    loading = true,
+                    item = null,
                     hideLowQuality = prefs.hideLowQualityStreams,
                     sortMode = prefs.defaultStreamSortMode,
                 )

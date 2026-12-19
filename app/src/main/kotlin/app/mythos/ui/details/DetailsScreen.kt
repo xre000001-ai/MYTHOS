@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
+import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
@@ -186,8 +187,20 @@ fun DetailsScreen(
 
     val item = ui.item
     if (ui.loading || item == null) {
-        Box(Modifier.fillMaxSize().background(MythosColors.Void), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = tokens.accent)
+        Box(Modifier.fillMaxSize().background(MythosColors.Void)) {
+            DetailsLoadingSkeleton()
+            Box(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = layout.edgePadding, vertical = 14.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
         }
         return
     }
@@ -284,17 +297,17 @@ fun DetailsScreen(
                         isWideBillboard = isWide,
                     )
 
-                    GlassSurface(
-                        shape = CircleShape,
+                    Box(
                         modifier = Modifier
                             .statusBarsPadding()
                             .padding(horizontal = layout.edgePadding, vertical = 14.dp)
-                            .size(42.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.52f))
                             .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
 
                     // Tablet / Landscape wide left-aligned hero info overlay (no 1100dp stretched planks or back-button overlap!)
@@ -524,31 +537,6 @@ fun DetailsScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    Spacer(Modifier.height(18.dp))
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MythosColors.Abyss)
-                            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Rate", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
-                        Spacer(Modifier.width(4.dp))
-                        for (s in 1..10) {
-                            Icon(
-                                Icons.Rounded.Star,
-                                contentDescription = "Rate $s",
-                                tint = if (s <= ui.userRating) MythosColors.GoldRating else Color.White.copy(alpha = 0.16f),
-                                modifier = Modifier.size(21.dp).clickable {
-                                    viewModel.setRating(prefs.activeProfileId, item, s)
-                                },
-                            )
                         }
                     }
 
@@ -961,13 +949,6 @@ private fun DetailsMetaBadges(item: MediaItem) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (item.rating > 0f) {
-            Text(
-                text = "★ ${"%.1f".format(item.rating)}",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = MythosColors.GoldRating,
-            )
-        }
         if (item.year > 0) {
             Text(item.year.toString(), style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
         }
