@@ -1,4 +1,4 @@
-# MYTHOS — Root Gradle Configuration
+// MYTHOS — Root Gradle Configuration
 pluginManagement {
     repositories {
         google {
