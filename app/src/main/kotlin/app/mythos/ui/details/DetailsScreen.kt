@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sort
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,10 +90,10 @@ import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
+import app.mythos.core.designsystem.components.ObsidianSectionCard
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosLayout
-import coil3.compose.AsyncImage
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.Episode
@@ -105,6 +104,7 @@ import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
 import app.mythos.core.preferences.MythosAppPreferences
+import androidx.compose.ui.text.font.FontStyle
 import coil3.compose.AsyncImage
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -328,6 +328,16 @@ fun DetailsScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             DetailsMetaBadges(item = item)
+                            if (item.tagline.isNotBlank() && !layout.isShortLandscape) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = item.tagline,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                    color = MythosColors.TextPrimary.copy(alpha = 0.80f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             if (item.overview.isNotBlank() && !layout.isShortLandscape) {
                                 Spacer(Modifier.height(10.dp))
                                 Text(
@@ -388,6 +398,16 @@ fun DetailsScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         DetailsMetaBadges(item = item)
+                        if (item.tagline.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = item.tagline,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                color = MythosColors.TextSecondary.copy(alpha = 0.85f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         item.originalTitle?.takeIf { it.isNotBlank() && it != item.title }?.let { orig ->
                             Spacer(Modifier.height(4.dp))
                             Text("Original: $orig", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
@@ -464,6 +484,15 @@ fun DetailsScreen(
                             item {
                                 ActionIcon(Icons.Rounded.Subtitles, "${ui.subtitles.size} Subs") { openSourcesFor(defaultStreamId, defaultLabel) }
                             }
+                            item.trailerUrl?.takeIf { it.isNotBlank() }?.let { trailer ->
+                                item {
+                                    ActionIcon(Icons.Rounded.OpenInNew, "Trailer") {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailer)))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -482,7 +511,7 @@ fun DetailsScreen(
                         Text("Cast", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(item.cast.take(12)) { member ->
+                            items(item.cast.take(16)) { member ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.width(74.dp),
@@ -494,9 +523,7 @@ fun DetailsScreen(
                                             .background(MythosColors.Mist)
                                             .border(
                                                 1.dp,
-                                                androidx.compose.ui.graphics.Brush.linearGradient(
-                                                    listOf(Color.White.copy(alpha = 0.24f), tokens.accent.copy(alpha = 0.32f)),
-                                                ),
+                                                MythosColors.HairlineStrong,
                                                 CircleShape,
                                             ),
                                         contentAlignment = Alignment.Center,
@@ -525,7 +552,7 @@ fun DetailsScreen(
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (member.role.isNotBlank()) {
+                                    if (member.role.isNotBlank() && !member.role.equals("Cast", true)) {
                                         Text(
                                             member.role,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -535,6 +562,55 @@ fun DetailsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Organized Metadata & Credits Card (pure matte obsidian — only shows non-empty fields from addons)
+                    val totalEps = item.seasons.sumOf { it.episodes.size }
+                    val detailRows = buildList {
+                        if (item.directors.isNotEmpty()) add("Director" to item.directors.joinToString(", "))
+                        if (item.writers.isNotEmpty()) add("Writers" to item.writers.joinToString(", "))
+                        if (item.status.isNotBlank()) add("Status" to item.status)
+                        if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
+                        if (item.country.isNotBlank()) add("Country" to item.country)
+                        if (item.language.isNotBlank() && item.language != "en") add("Language" to item.language.uppercase())
+                        if (item.awards.isNotBlank()) add("Awards" to item.awards)
+                        if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
+                        if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)
+                    }
+                    if (detailRows.isNotEmpty()) {
+                        Spacer(Modifier.height(20.dp))
+                        ObsidianSectionCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                            detailRows.forEachIndexed { idx, (label, value) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MythosColors.TextMuted,
+                                        modifier = Modifier.width(82.dp),
+                                    )
+                                    Text(
+                                        text = value,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MythosColors.TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (idx < detailRows.lastIndex) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(0.5.dp)
+                                            .background(MythosColors.HairlineSubtle),
+                                    )
                                 }
                             }
                         }
@@ -942,27 +1018,49 @@ fun DetailsScreen(
     }
 }
 
+private fun formatRuntimeMinutes(minutes: Int): String = when {
+    minutes >= 60 && minutes % 60 == 0 -> "${minutes / 60}h"
+    minutes >= 60 -> "${minutes / 60}h ${minutes % 60}m"
+    else -> "${minutes}m"
+}
+
 @Composable
 private fun DetailsMetaBadges(item: MediaItem) {
     val tokens = LocalMythosTokens.current
     Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (item.year > 0) {
             Text(item.year.toString(), style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
         }
-        item.runtimeMinutes?.let {
-            Text("${it}m", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+        item.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
+            Text(formatRuntimeMinutes(mins), style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
         }
-        NetflixBadge(
-            label = if (item.seasons.isNotEmpty()) "${item.seasons.size} S" else "HD",
-            backgroundColor = Color.White.copy(alpha = 0.12f),
-            borderColor = Color.White.copy(alpha = 0.22f),
-        )
+        if (item.ageRating.isNotBlank()) {
+            NetflixBadge(
+                label = item.ageRating,
+                backgroundColor = Color.White.copy(alpha = 0.12f),
+                borderColor = Color.White.copy(alpha = 0.22f),
+            )
+        }
+        if (item.status.isNotBlank()) {
+            NetflixBadge(
+                label = item.status,
+                backgroundColor = Color.White.copy(alpha = 0.08f),
+                borderColor = Color.White.copy(alpha = 0.18f),
+            )
+        } else if (item.seasons.isNotEmpty()) {
+            NetflixBadge(
+                label = "${item.seasons.size} S",
+                backgroundColor = Color.White.copy(alpha = 0.12f),
+                borderColor = Color.White.copy(alpha = 0.22f),
+            )
+        }
         if (item.genres.isNotEmpty()) {
             Text(
-                item.genres.take(2).joinToString(" · "),
+                item.genres.take(3).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium,
                 color = tokens.accent,
                 maxLines = 1,
@@ -1025,7 +1123,7 @@ private fun EpisodeCardItem(
             }
             if (ep.runtimeMinutes > 0) {
                 Text(
-                    "${ep.runtimeMinutes}m",
+                    formatRuntimeMinutes(ep.runtimeMinutes),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                     color = Color.White,
                     modifier = Modifier

@@ -10,6 +10,7 @@ import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
+import app.mythos.core.sources.remote.MetaMerger
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -89,7 +90,9 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     fun cacheItem(item: MediaItem) {
-        itemCache[item.id] = item
+        itemCache.compute(item.id) { _, existing ->
+            if (existing == null) item else MetaMerger.merge(existing, item)
+        }
     }
 
     fun getCachedItem(id: String): MediaItem? = itemCache[id]
@@ -166,6 +169,7 @@ class InstalledAddonRepository @Inject constructor(
                                 type = catalog.type,
                                 catalogId = catalog.id,
                                 sourceId = addon.id,
+                                sourceName = addon.manifest.name,
                             )
                             res.fold(
                                 onSuccess = { items ->
@@ -174,13 +178,14 @@ class InstalledAddonRepository @Inject constructor(
                                         items.forEach { cacheItem(it) }
                                         CatalogRail(
                                             id = "${addon.id}_${catalog.type}_${catalog.id}",
-                                            title = "${catalog.name} · ${addon.manifest.name}",
-                                            subtitle = catalog.type.uppercase(),
+                                            title = catalog.name,
+                                            subtitle = "${addon.manifest.name} · ${catalog.type.uppercase()}",
                                             items = items,
                                         )
                                     }
                                 },
                                 onFailure = { err ->
+                                    if (err is CancellationException) throw err
                                     errors.add("${addon.manifest.name} (${catalog.name}): ${err.message ?: "failed"}")
                                     null
                                 },
@@ -217,7 +222,7 @@ class InstalledAddonRepository @Inject constructor(
                         else cat.extra.none { it.isRequired && !it.name.equals("genre", true) } &&
                             cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
                     }
-                    .take(3)
+                    .take(12)
                     .map { cat ->
                         async {
                             client.fetchCatalog(
@@ -225,6 +230,7 @@ class InstalledAddonRepository @Inject constructor(
                                 catalogId = cat.id,
                                 genre = genre,
                                 sourceId = addon.id,
+                                sourceName = addon.manifest.name,
                             ).fold(
                                 onSuccess = { rawItems ->
                                     val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
@@ -243,6 +249,7 @@ class InstalledAddonRepository @Inject constructor(
                                     }
                                 },
                                 onFailure = { err ->
+                                    if (err is CancellationException) throw err
                                     errors.add("${addon.manifest.name} (${cat.name}): ${err.message ?: "failed"}")
                                     null
                                 },
@@ -279,6 +286,7 @@ class InstalledAddonRepository @Inject constructor(
                                 catalogId = catalog.id,
                                 searchQuery = clean,
                                 sourceId = addon.id,
+                                sourceName = addon.manifest.name,
                             ).fold(
                                 onSuccess = { rawItems ->
                                     val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
@@ -297,6 +305,7 @@ class InstalledAddonRepository @Inject constructor(
                                     }
                                 },
                                 onFailure = { err ->
+                                    if (err is CancellationException) throw err
                                     errors.add("${addon.manifest.name} (${catalog.name}): ${err.message ?: "search failed"}")
                                     null
                                 },
@@ -315,16 +324,38 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun fetchMeta(type: String, id: String): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
-        for (addon in addons) {
-            if (!addon.manifest.supportsResource("meta", type, id)) continue
-            val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-            val result = client.fetchMeta(type, id, sourceId = addon.id).getOrNull()
-            if (result != null) {
-                cacheItem(result)
-                return result
+        val cached = getCachedItem(id)
+        val matching = addons.filter { it.manifest.supportsResource("meta", type, id) }
+            .ifEmpty {
+                // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
+                addons.filter { it.id == cached?.sourceId && "meta" in it.manifest.resources }
+            }
+        val fetched = if (matching.isEmpty()) {
+            emptyList()
+        } else {
+            coroutineScope {
+                matching.map { addon ->
+                    async {
+                        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                        client.fetchMeta(
+                            type = type,
+                            id = id,
+                            sourceId = addon.id,
+                            sourceName = addon.manifest.name,
+                        ).fold(
+                            onSuccess = { it },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                null
+                            },
+                        )
+                    }
+                }.awaitAll().filterNotNull()
             }
         }
-        return getCachedItem(id)
+        val merged = MetaMerger.mergeAll(fetched + listOfNotNull(cached)) ?: return null
+        itemCache[id] = merged
+        return merged
     }
 
     suspend fun fetchStreamsWithErrors(type: String, id: String): AddonStreamsFetchResult {

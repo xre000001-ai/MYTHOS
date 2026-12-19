@@ -675,6 +675,15 @@ private fun AddonCatalogRail(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!rail.subtitle.isNullOrBlank()) {
+                    Text(
+                        text = rail.subtitle!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MythosColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (showAccentUnderline) {
                     Spacer(Modifier.height(4.dp))
                     Box(modifier = Modifier.width(34.dp).height(2.dp).background(tokens.accent))

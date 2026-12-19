@@ -68,16 +68,37 @@ data class AddonMetaEnvelope(
 @Serializable
 data class AddonVideoDto(
     val id: String = "",
-    val season: Int = 1,
-    val episode: Int = 1,
-    val number: Int? = null,
+    val season: JsonElement? = null,
+    val episode: JsonElement? = null,
+    val number: JsonElement? = null,
     val name: String? = null,
     val title: String? = null,
     val overview: String? = null,
     val description: String? = null,
     val thumbnail: String? = null,
     val released: String? = null,
-    val rating: String? = null,
+    val firstAired: String? = null,
+    val runtime: JsonElement? = null,
+    val rating: JsonElement? = null,
+)
+
+@Serializable
+data class AddonLinkDto(
+    val name: String = "",
+    val category: String = "",
+    val url: String = "",
+)
+
+@Serializable
+data class AddonTrailerDto(
+    val source: String? = null,
+    val type: String? = null,
+)
+
+@Serializable
+data class AddonTrailerStreamDto(
+    val title: String? = null,
+    val ytId: String? = null,
 )
 
 @Serializable
@@ -85,17 +106,33 @@ data class AddonMetaDto(
     val id: String,
     val type: String = "movie",
     val name: String,
+    val originalTitle: String? = null,
+    val originalName: String? = null,
+    val tagline: String? = null,
     val description: String = "",
     val poster: String? = null,
     val background: String? = null,
     val logo: String? = null,
     val releaseInfo: JsonElement? = null,
     val year: JsonElement? = null,
-    val runtime: String? = null,
+    val runtime: JsonElement? = null,
     val imdbRating: JsonElement? = null,
+    val certification: String? = null,
+    val ageRating: String? = null,
+    val status: String? = null,
+    val country: JsonElement? = null,
+    val language: JsonElement? = null,
+    val awards: String? = null,
     val genres: List<String> = emptyList(),
-    val cast: List<String> = emptyList(),
-    val director: List<String> = emptyList(),
+    val genre: List<String> = emptyList(),
+    val cast: JsonElement? = null,
+    val director: JsonElement? = null,
+    val writer: JsonElement? = null,
+    val writers: JsonElement? = null,
+    val links: List<AddonLinkDto> = emptyList(),
+    val trailers: List<AddonTrailerDto> = emptyList(),
+    val trailerStreams: List<AddonTrailerStreamDto> = emptyList(),
+    val app_extras: JsonElement? = null,
     val videos: List<AddonVideoDto> = emptyList(),
 )
 
@@ -201,6 +238,7 @@ class AddonManifestClient(
         genre: String? = null,
         skip: Int = 0,
         sourceId: String = rootUrl,
+        sourceName: String = "",
     ): Result<List<MediaItem>> = runCatching {
         val extras = buildList {
             if (!searchQuery.isNullOrBlank()) {
@@ -214,17 +252,23 @@ class AddonManifestClient(
             }
         }
         val extraPath = if (extras.isNotEmpty()) "/${extras.joinToString("&")}" else ""
-        val url = "$rootUrl/catalog/$type/$catalogId$extraPath.json"
+        val encodedCatalogId = URLEncoder.encode(catalogId, "UTF-8").replace("%3A", ":")
+        val url = "$rootUrl/catalog/$type/$encodedCatalogId$extraPath.json"
         val raw = httpClient.get(url).bodyAsText()
         val resp = json.decodeFromString<AddonCatalogResponse>(raw)
-        resp.metas.map { it.toMediaItem(sourceId) }
+        resp.metas.map { it.toMediaItem(sourceId, sourceName) }
     }
 
-    suspend fun fetchMeta(type: String, id: String, sourceId: String = rootUrl): Result<MediaItem> = runCatching {
+    suspend fun fetchMeta(
+        type: String,
+        id: String,
+        sourceId: String = rootUrl,
+        sourceName: String = "",
+    ): Result<MediaItem> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
         val raw = httpClient.get("$rootUrl/meta/$type/$encodedId.json").bodyAsText()
         val env = json.decodeFromString<AddonMetaEnvelope>(raw)
-        requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId)
+        requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId, sourceName)
     }
 
     suspend fun fetchStreamBundle(
@@ -286,64 +330,239 @@ class AddonManifestClient(
         return steps
     }
 
-    private fun AddonMetaDto.toMediaItem(sourceId: String): MediaItem {
-        val isSeries = type.equals("series", ignoreCase = true)
-        val rawYear = (releaseInfo as? JsonPrimitive)?.contentOrNull
-            ?: (year as? JsonPrimitive)?.contentOrNull
-        val parsedYear = rawYear?.take(4)?.toIntOrNull() ?: 0
-        val parsedRuntime = runtime?.filter { it.isDigit() }?.toIntOrNull()
-        val parsedRating = (imdbRating as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: 0f
-
-        val groupedSeasons = if (videos.isNotEmpty()) {
-            videos
-                .filter { it.season >= 0 }
-                .groupBy { it.season.coerceAtLeast(1) }
-                .toSortedMap()
-                .map { (seasonNum, eps) ->
-                    Season(
-                        number = seasonNum,
-                        title = "Season $seasonNum",
-                        episodes = eps.sortedBy { it.number ?: it.episode }.mapIndexed { idx, v ->
-                            val epNum = v.number ?: v.episode.takeIf { it > 0 } ?: (idx + 1)
-                            Episode(
-                                id = v.id.ifBlank { "${id}:$seasonNum:$epNum" },
-                                seriesId = id,
-                                seasonNumber = seasonNum,
-                                episodeNumber = epNum,
-                                title = v.name ?: v.title ?: "Episode $epNum",
-                                overview = v.overview ?: v.description ?: "",
-                                runtimeMinutes = parsedRuntime ?: 0,
-                                airDate = v.released?.take(10) ?: "",
-                                rating = v.rating?.toFloatOrNull() ?: 0f,
-                                stillUrl = v.thumbnail,
-                            )
-                        },
-                    )
-                }
-        } else {
-            emptyList()
-        }
-
-        return MediaItem(
-            id = id,
-            title = name,
-            overview = description,
-            kind = if (isSeries) MediaKind.SERIES else MediaKind.MOVIE,
-            year = parsedYear,
-            runtimeMinutes = parsedRuntime,
-            rating = parsedRating,
-            ageRating = "",
-            genres = genres,
-            backdropUrl = background ?: poster,
-            posterUrl = poster ?: background,
-            logoUrl = logo,
-            cast = cast.take(12).map { CastMember(name = it, role = "Cast") },
-            seasons = groupedSeasons,
-            sourceId = sourceId,
-        )
-    }
+    private fun AddonMetaDto.toMediaItem(sourceId: String, sourceName: String): MediaItem =
+        parseMetaDto(this, sourceId, sourceName)
 
     companion object {
+        private fun String?.cleanHttpUrl(): String? =
+            this?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+
+        private fun JsonElement?.asTrimmedString(): String? = when (this) {
+            is JsonPrimitive -> contentOrNull?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
+            else -> null
+        }
+
+        private fun JsonElement?.asIntOrNull(): Int? =
+            asTrimmedString()?.toDoubleOrNull()?.toInt()
+
+        private fun JsonElement?.asFloatOrNull(): Float? =
+            asTrimmedString()?.toFloatOrNull()
+
+        /**
+         * Parses runtimes cleanly across formats addons return:
+         * `148`, `"148"`, `"148 min"`, `"2h 28m"`, `"2 hr 28 min"`, `"1h"`.
+         */
+        fun parseRuntimeMinutes(el: JsonElement?): Int? {
+            val raw = el.asTrimmedString() ?: return null
+            val hm = Regex("""(\d+)\s*h(?:ours?|rs?)?(?:\s*(\d+)\s*m)?""", RegexOption.IGNORE_CASE).find(raw)
+            if (hm != null) {
+                val h = hm.groupValues[1].toIntOrNull() ?: 0
+                val m = hm.groupValues[2].toIntOrNull() ?: 0
+                val total = h * 60 + m
+                return if (total > 0) total else null
+            }
+            val direct = Regex("""\d+""").find(raw)?.value?.toIntOrNull()
+            return direct?.takeIf { it in 1..1500 }
+        }
+
+        private fun extractStringList(el: JsonElement?): List<String> = when (el) {
+            is JsonPrimitive -> el.asTrimmedString()
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            is JsonArray -> el.mapNotNull { item ->
+                when (item) {
+                    is JsonPrimitive -> item.asTrimmedString()
+                    is JsonObject -> item["name"].asTrimmedString()
+                    else -> null
+                }
+            }
+            else -> emptyList()
+        }
+
+        private fun extractCastList(castEl: JsonElement?, appExtras: JsonElement?, links: List<AddonLinkDto>): List<CastMember> {
+            val out = LinkedHashMap<String, CastMember>()
+            fun addMember(name: String?, role: String?, avatar: String?) {
+                val clean = name?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                val key = clean.lowercase()
+                val cleanAvatar = avatar.cleanHttpUrl()
+                val cleanRole = role?.trim()?.takeIf { it.isNotEmpty() } ?: "Cast"
+                val existing = out[key]
+                if (existing == null) {
+                    out[key] = CastMember(name = clean, role = cleanRole, avatarUrl = cleanAvatar)
+                } else {
+                    out[key] = existing.copy(
+                        role = if (existing.role == "Cast" && cleanRole != "Cast") cleanRole else existing.role,
+                        avatarUrl = existing.avatarUrl ?: cleanAvatar,
+                    )
+                }
+            }
+            // Prefer app_extras.cast (TMDB Addon / AIOMetadata) which carries real headshots + character roles!
+            val extrasCast = (appExtras as? JsonObject)?.get("cast")
+            if (extrasCast is JsonArray) {
+                extrasCast.forEach { el ->
+                    val obj = el as? JsonObject ?: return@forEach
+                    addMember(
+                        name = obj["name"].asTrimmedString(),
+                        role = obj["character"].asTrimmedString() ?: obj["role"].asTrimmedString(),
+                        avatar = obj["photo"].asTrimmedString()
+                            ?: obj["image"].asTrimmedString()
+                            ?: obj["avatar"].asTrimmedString()
+                            ?: obj["profile_path"].asTrimmedString()?.let { p ->
+                                if (p.startsWith("/")) "https://image.tmdb.org/t/p/w185$p" else p
+                            },
+                    )
+                }
+            }
+            when (castEl) {
+                is JsonArray -> castEl.forEach { el ->
+                    when (el) {
+                        is JsonPrimitive -> addMember(el.asTrimmedString(), null, null)
+                        is JsonObject -> addMember(
+                            name = el["name"].asTrimmedString(),
+                            role = el["character"].asTrimmedString() ?: el["role"].asTrimmedString(),
+                            avatar = el["photo"].asTrimmedString() ?: el["image"].asTrimmedString() ?: el["avatar"].asTrimmedString(),
+                        )
+                        else -> Unit
+                    }
+                }
+                is JsonPrimitive -> extractStringList(castEl).forEach { addMember(it, null, null) }
+                else -> Unit
+            }
+            links.filter { it.category.equals("cast", true) || it.category.equals("actors", true) }
+                .forEach { addMember(it.name, null, null) }
+            return out.values.take(16)
+        }
+
+        private fun extractTrailerUrl(meta: AddonMetaDto): String? {
+            meta.trailerStreams.firstNotNullOfOrNull { it.ytId?.trim()?.takeIf { id -> id.isNotEmpty() } }?.let { ytId ->
+                return "https://www.youtube.com/watch?v=$ytId"
+            }
+            meta.trailers.firstNotNullOfOrNull { t ->
+                val src = t.source?.trim()?.takeIf { it.isNotEmpty() } ?: return@firstNotNullOfOrNull null
+                when {
+                    src.startsWith("https://") || src.startsWith("http://") -> src
+                    else -> "https://www.youtube.com/watch?v=$src"
+                }
+            }?.let { return it }
+            return null
+        }
+
+        fun parseMetaDto(dto: AddonMetaDto, sourceId: String, sourceName: String = ""): MediaItem {
+            val isSeries = dto.type.equals("series", ignoreCase = true)
+            val isAnime = dto.type.equals("anime", ignoreCase = true)
+            val rawYear = dto.releaseInfo.asTrimmedString() ?: dto.year.asTrimmedString()
+            val parsedYear = rawYear?.let { Regex("""\b(19|20)\d{2}\b""").find(it)?.value?.toIntOrNull() } ?: 0
+            val parsedRuntime = parseRuntimeMinutes(dto.runtime)
+            val parsedRating = dto.imdbRating.asFloatOrNull() ?: 0f
+
+            val cleanPoster = dto.poster.cleanHttpUrl()
+            val cleanBg = dto.background.cleanHttpUrl()
+            val cleanLogo = dto.logo.cleanHttpUrl()
+
+            val linkGenres = dto.links.filter { it.category.equals("genres", true) || it.category.equals("genre", true) }.map { it.name }
+            val mergedGenres = (dto.genres + dto.genre + linkGenres)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+                .take(8)
+
+            val linkDirectors = dto.links.filter { it.category.equals("director", true) || it.category.equals("directors", true) }.map { it.name }
+            val directors = (extractStringList(dto.director) + linkDirectors)
+                .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
+
+            val linkWriters = dto.links.filter { it.category.equals("writer", true) || it.category.equals("writers", true) }.map { it.name }
+            val writers = (extractStringList(dto.writer) + extractStringList(dto.writers) + linkWriters)
+                .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
+
+            val certification = (dto.certification ?: dto.ageRating)
+                ?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
+            val country = extractStringList(dto.country).take(3).joinToString(", ")
+            val lang = extractStringList(dto.language).firstOrNull().orEmpty()
+            val origTitle = (dto.originalTitle ?: dto.originalName)?.trim()?.takeIf { it.isNotEmpty() && !it.equals(dto.name, true) }
+
+            val groupedSeasons = if (dto.videos.isNotEmpty()) {
+                dto.videos
+                    .mapNotNull { v ->
+                        val sNum = v.season.asIntOrNull()?.takeIf { it >= 0 } ?: 1
+                        val eNum = v.number.asIntOrNull()?.takeIf { it > 0 }
+                            ?: v.episode.asIntOrNull()?.takeIf { it > 0 }
+                            ?: return@mapNotNull null
+                        val epRuntime = parseRuntimeMinutes(v.runtime) ?: parsedRuntime ?: 0
+                        Episode(
+                            id = v.id.trim().ifBlank { "${dto.id}:$sNum:$eNum" },
+                            seriesId = dto.id,
+                            seasonNumber = sNum,
+                            episodeNumber = eNum,
+                            title = v.name?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: v.title?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: "Episode $eNum",
+                            overview = v.overview?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: v.description?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: "",
+                            runtimeMinutes = epRuntime,
+                            airDate = (v.released ?: v.firstAired)?.trim()?.take(10).orEmpty(),
+                            rating = v.rating.asFloatOrNull() ?: 0f,
+                            stillUrl = v.thumbnail.cleanHttpUrl(),
+                        )
+                    }
+                    .groupBy { it.seasonNumber }
+                    .entries
+                    // Keep regular seasons 1..N first, Specials (Season 0) cleanly at the end
+                    .sortedBy { if (it.key == 0) Int.MAX_VALUE else it.key }
+                    .map { (seasonNum, eps) ->
+                        val deduped = eps.groupBy { it.episodeNumber }.values.map { dupes ->
+                            dupes.maxByOrNull { ep ->
+                                (if (!ep.stillUrl.isNullOrBlank()) 4 else 0) +
+                                    (if (ep.overview.isNotBlank()) 3 else 0) +
+                                    (if (ep.title != "Episode ${ep.episodeNumber}") 2 else 0) +
+                                    (if (ep.runtimeMinutes > 0) 1 else 0)
+                            }!!
+                        }.sortedBy { it.episodeNumber }
+                        Season(
+                            number = seasonNum,
+                            title = if (seasonNum == 0) "Specials" else "Season $seasonNum",
+                            episodes = deduped,
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+
+            return MediaItem(
+                id = dto.id,
+                title = dto.name.trim(),
+                originalTitle = origTitle,
+                tagline = dto.tagline?.trim().orEmpty(),
+                overview = dto.description.trim(),
+                kind = when {
+                    isAnime -> MediaKind.ANIME
+                    isSeries -> MediaKind.SERIES
+                    else -> MediaKind.MOVIE
+                },
+                year = parsedYear,
+                runtimeMinutes = parsedRuntime,
+                rating = parsedRating,
+                ageRating = certification,
+                genres = mergedGenres,
+                language = lang.ifBlank { "en" },
+                backdropUrl = cleanBg ?: cleanPoster,
+                posterUrl = cleanPoster ?: cleanBg,
+                logoUrl = cleanLogo,
+                trailerUrl = extractTrailerUrl(dto),
+                cast = extractCastList(dto.cast, dto.app_extras, dto.links),
+                directors = directors,
+                writers = writers,
+                status = dto.status?.trim().orEmpty(),
+                country = country,
+                awards = dto.awards?.trim().orEmpty(),
+                sourceName = sourceName.trim(),
+                seasons = groupedSeasons,
+                sourceId = sourceId,
+            )
+        }
+
         fun parseManifestJson(rawJson: String, json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }): AddonManifest {
             val dto = json.decodeFromString<StremioManifestDto>(rawJson)
             val specs = dto.resources.mapNotNull { el ->

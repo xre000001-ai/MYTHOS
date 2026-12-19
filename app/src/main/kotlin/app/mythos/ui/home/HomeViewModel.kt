@@ -114,6 +114,8 @@ class HomeViewModel @Inject constructor(
                     if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 3
                     if (!item.logoUrl.isNullOrBlank()) score += 2
                     if (item.overview.isNotBlank()) score += 1
+                    if (item.tagline.isNotBlank()) score += 1
+                    if (item.genres.isNotEmpty()) score += 1
                     score
                 }
                 .take(6)
