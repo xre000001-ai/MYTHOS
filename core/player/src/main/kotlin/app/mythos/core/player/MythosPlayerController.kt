@@ -14,10 +14,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.ParserException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -25,6 +29,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import app.mythos.core.model.DecoderMode
@@ -38,9 +44,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
+import java.io.FileNotFoundException
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -103,8 +113,19 @@ class MythosPlayerController @Inject constructor(
     }.getOrDefault("")
 
     private var trackSelector = DefaultTrackSelector(context)
-    private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-        .setUserAgent("MYTHOS/1.4 (Android; Media3; FFmpeg)")
+    // Streaming-tuned OkHttpClient (shares DynamicDohResolver & TLS):
+    // HTTP/1.1 avoids HTTP/2 RST_STREAM / CANCEL errors during rapid Range seeks on Debrid/CDN/IPTV hosts.
+    private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+        .build()
+
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
         .setTsExtractorFlags(
@@ -112,10 +133,27 @@ class MythosPlayerController @Inject constructor(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
         )
 
+    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val ex = loadErrorInfo.exception
+            if (ex is FileNotFoundException || ex is ParserException) return C.TIME_UNSET
+            if (ex is HttpDataSource.InvalidResponseCodeException) {
+                val code = ex.responseCode
+                if (code !in TRANSIENT_HTTP_CODES) return C.TIME_UNSET
+            }
+            val idx = (loadErrorInfo.errorCount - 1).coerceIn(0, RETRY_BACKOFF_MS.lastIndex)
+            return RETRY_BACKOFF_MS[idx]
+        }
+    }
+
     private var exoPlayer: ExoPlayer? = null
     private var pendingFallbackRunnable: Runnable? = null
+    private var pendingIoRecoveryRunnable: Runnable? = null
     private var builtForMode: DecoderMode = DecoderMode.AUTO
     private var triedSoftwareFallbackForStream: Boolean = false
+    private var useFallbackHttp: Boolean = false
+    private var ioRecoveryAttempts: Int = 0
+    private var lastUserAgent: String = DEFAULT_STREAM_UA
 
     private var currentQualityId: String = "auto"
     private var lastUrl: String = ""
@@ -190,6 +228,44 @@ class MythosPlayerController @Inject constructor(
             .setExtensionRendererMode(extMode)
     }
 
+    private fun sanitizeStreamHeaders(headers: Map<String, String>): Map<String, String> {
+        val cleaned = LinkedHashMap<String, String>()
+        lastUserAgent = DEFAULT_STREAM_UA
+        for ((rawKey, rawVal) in headers) {
+            val k = rawKey.trim()
+            val v = rawVal.trim()
+            if (k.isBlank() || v.isBlank()) continue
+            val lower = k.lowercase()
+            // Never allow addon headers to clobber ExoPlayer byte-range seeking, redirects, or identity encoding.
+            if (lower in BLOCKED_STREAM_HEADERS) continue
+            if (lower == "user-agent") {
+                lastUserAgent = v
+                continue
+            }
+            cleaned[k] = v
+        }
+        return cleaned
+    }
+
+    private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
+        val safeHeaders = sanitizeStreamHeaders(headers)
+        val httpFactory: HttpDataSource.Factory = if (useFallback) {
+            DefaultHttpDataSource.Factory()
+                .setUserAgent(lastUserAgent)
+                .setConnectTimeoutMs(20_000)
+                .setReadTimeoutMs(45_000)
+                .setAllowCrossProtocolRedirects(true)
+                .setKeepPostFor302Redirects(true)
+                .setDefaultRequestProperties(safeHeaders)
+        } else {
+            OkHttpDataSource.Factory(streamingOkHttpClient)
+                .setUserAgent(lastUserAgent)
+                .setDefaultRequestProperties(safeHeaders)
+        }
+        return DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory), extractorsFactory)
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+    }
+
     private fun isDecoderError(error: PlaybackException): Boolean = when (error.errorCode) {
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
@@ -201,10 +277,57 @@ class MythosPlayerController @Inject constructor(
         PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED,
         -> true
+        in 2000..3999 -> false // Never treat IO/parsing errors as decoder failures.
         else -> {
             val msg = error.cause?.message.orEmpty().lowercase()
-            msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds") || msg.contains("unsupported")
+            msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds")
         }
+    }
+
+    private fun isRecoverableIoError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+        -> true
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
+            val httpEx = findCause<HttpDataSource.InvalidResponseCodeException>(error)
+            httpEx == null || httpEx.responseCode in TRANSIENT_HTTP_CODES || httpEx.responseCode == 416
+        }
+        else -> false
+    }
+
+    private inline fun <reified T : Throwable> findCause(throwable: Throwable?): T? {
+        var cur = throwable
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is T) return cur
+            cur = cur.cause
+            depth++
+        }
+        return null
+    }
+
+    private fun formatPlaybackError(error: PlaybackException): String {
+        val parts = mutableListOf(error.errorCodeName)
+        var cur: Throwable? = error.cause
+        var depth = 0
+        while (cur != null && depth < 3) {
+            val label = cur.javaClass.simpleName
+            val msg = cur.message?.trim().orEmpty()
+            val detail = when {
+                cur is HttpDataSource.InvalidResponseCodeException -> "HTTP ${cur.responseCode}"
+                msg.isNotBlank() -> "$label: ${msg.take(120)}"
+                label.isNotBlank() -> label
+                else -> ""
+            }
+            if (detail.isNotBlank() && parts.none { it.contains(detail) }) {
+                parts += detail
+            }
+            cur = cur.cause
+            depth++
+        }
+        return parts.joinToString(" · ").take(240)
     }
 
     private fun applyLanguagePreferences(selector: DefaultTrackSelector) {
@@ -224,11 +347,13 @@ class MythosPlayerController @Inject constructor(
     private fun cancelPendingFallback() {
         pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingFallbackRunnable = null
+        pendingIoRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingIoRecoveryRunnable = null
     }
 
     fun getOrCreatePlayer(headers: Map<String, String> = emptyMap()): ExoPlayer {
         if (headers.isNotEmpty()) {
-            dataSourceFactory.setDefaultRequestProperties(headers)
+            lastHeaders = headers
         }
         val existing = exoPlayer
         if (existing != null && builtForMode == _decoderMode.value) return existing
@@ -248,6 +373,7 @@ class MythosPlayerController @Inject constructor(
         applyLanguagePreferences(newSelector)
         trackSelector = newSelector
 
+        val mediaSourceFactory = buildMediaSourceFactory(useFallbackHttp, lastHeaders)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 90_000, 2_000, 4_500)
             .build()
@@ -258,7 +384,7 @@ class MythosPlayerController @Inject constructor(
 
         val player = runCatching {
             ExoPlayer.Builder(context, buildRenderersFactory(mode))
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+                .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)
                 .setLoadControl(loadControl)
                 .setSeekBackIncrementMs(10_000L)
@@ -269,7 +395,7 @@ class MythosPlayerController @Inject constructor(
             // NextRenderersFactory instantiates FFmpeg renderers inside build(); fall back safely.
             builtForMode = DecoderMode.HARDWARE
             ExoPlayer.Builder(context, buildRenderersFactory(DecoderMode.HARDWARE))
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+                .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)
                 .setLoadControl(loadControl)
                 .setSeekBackIncrementMs(10_000L)
@@ -292,6 +418,7 @@ class MythosPlayerController @Inject constructor(
                 _endedNaturally.value = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
                     _errorMessage.value = null
+                    ioRecoveryAttempts = 0
                     dsp.attachToSession(player.audioSessionId)
                     dsp.applyNightMode(lastNightMode)
                     dsp.applyVolumeBoost(lastVolumeBoost)
@@ -308,6 +435,45 @@ class MythosPlayerController @Inject constructor(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (exoPlayer !== player) return
+
+                // Automatic seek/stream IO recovery:
+                // Attempt 1: reopen clean HTTP/1.1 range at seek position.
+                // Attempt 2: switch transport from OkHttp -> Android DefaultHttpDataSource.
+                if (lastUrl.isNotBlank() && isRecoverableIoError(error) && ioRecoveryAttempts < 2) {
+                    ioRecoveryAttempts++
+                    val attempt = ioRecoveryAttempts
+                    val outOfRange = error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                        findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode == 416
+                    val rawPos = player.currentPosition.coerceAtLeast(0L)
+                    val resumePos = if (outOfRange) (rawPos - 2_000L).coerceAtLeast(0L) else rawPos
+                    val wasPlaying = player.playWhenReady
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    cancelPendingFallback()
+                    val ioRunnable = Runnable {
+                        pendingIoRecoveryRunnable = null
+                        if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
+                        if (attempt == 1) {
+                            _decoderNotice.value = "Reconnecting stream..."
+                            player.setMediaItem(buildMediaItem(lastUrl, activeSubtitles), resumePos)
+                            player.playbackParameters = PlaybackParameters(currentSpeed)
+                            player.prepare()
+                            player.playWhenReady = wasPlaying
+                        } else {
+                            useFallbackHttp = !useFallbackHttp
+                            _decoderNotice.value = if (useFallbackHttp) {
+                                "Switched to HTTP fallback"
+                            } else {
+                                "Retrying OkHttp stream..."
+                            }
+                            rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
+                        }
+                    }
+                    pendingIoRecoveryRunnable = ioRunnable
+                    mainHandler.postDelayed(ioRunnable, if (attempt == 1) 300L else 500L)
+                    return
+                }
+
                 // Automatic runtime HW -> FFmpeg SW+ fallback on codec failures (posted off callback stack!)
                 if (
                     ffmpegAvailable &&
@@ -332,14 +498,7 @@ class MythosPlayerController @Inject constructor(
                 }
 
                 _isBuffering.value = false
-                val cause = error.cause?.message?.take(160)
-                _errorMessage.value = buildString {
-                    append(error.errorCodeName)
-                    if (!cause.isNullOrBlank()) {
-                        append(": ")
-                        append(cause)
-                    }
-                }
+                _errorMessage.value = formatPlaybackError(error)
             }
         })
 
@@ -382,7 +541,6 @@ class MythosPlayerController @Inject constructor(
         if (persistMode) _decoderMode.value = targetMode
         _errorMessage.value = null
         _isBuffering.value = true
-        dataSourceFactory.setDefaultRequestProperties(lastHeaders)
         val newPlayer = createPlayerInternal(targetMode)
         if (lastUrl.isNotBlank()) {
             val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
@@ -398,6 +556,7 @@ class MythosPlayerController @Inject constructor(
         val curPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         triedSoftwareFallbackForStream = mode == DecoderMode.SOFTWARE
+        ioRecoveryAttempts = 0
         _decoderNotice.value = "Decoder: ${mode.label}"
         rebuildAndResume(mode, curPos, wasPlaying, persistMode = true)
     }
@@ -412,6 +571,8 @@ class MythosPlayerController @Inject constructor(
         preferredSubtitleLanguage: String = "",
         decoderMode: DecoderMode = _decoderMode.value,
     ) {
+        val headersChanged = headers != lastHeaders
+        val urlChanged = url != lastUrl
         lastUrl = url
         lastHeaders = headers
         originalSubtitles = subtitles
@@ -421,6 +582,8 @@ class MythosPlayerController @Inject constructor(
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
         triedSoftwareFallbackForStream = false
+        ioRecoveryAttempts = 0
+        if (urlChanged) useFallbackHttp = false
         _decoderMode.value = decoderMode
         _selectedSpeed.value = currentSpeed
         _errorMessage.value = null
@@ -430,16 +593,18 @@ class MythosPlayerController @Inject constructor(
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
 
-        dataSourceFactory.setDefaultRequestProperties(headers)
-
         lastRxBytes = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
         lastSampleElapsedMs = SystemClock.elapsedRealtime()
         smoothedSpeedMbps = 0f
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
 
-        // Obtain/rebuild player FIRST so language preferences apply to the active TrackSelector.
-        val player = getOrCreatePlayer(headers)
+        // Rebuild if decoder mode changed OR headers changed (DefaultMediaSourceFactory snapshots headers cleanly).
+        val player = if (exoPlayer != null && builtForMode == decoderMode && !headersChanged && !urlChanged) {
+            exoPlayer!!
+        } else {
+            createPlayerInternal(decoderMode)
+        }
         applyLanguagePreferences(trackSelector)
         val mediaItem = buildMediaItem(url, activeSubtitles)
 
@@ -794,5 +959,18 @@ class MythosPlayerController @Inject constructor(
         exoPlayer?.release()
         exoPlayer = null
         _playerFlow.value = null
+    }
+
+    companion object {
+        private const val DEFAULT_STREAM_UA = "MYTHOS/1.4 (Android; Media3; FFmpeg)"
+        private val RETRY_BACKOFF_MS = longArrayOf(400L, 800L, 1_200L, 1_800L, 2_500L, 3_500L)
+        private val TRANSIENT_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
+        private val BLOCKED_STREAM_HEADERS = setOf(
+            "range",
+            "host",
+            "content-length",
+            "accept-encoding",
+            "connection",
+        )
     }
 }

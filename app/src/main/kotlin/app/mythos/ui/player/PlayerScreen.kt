@@ -269,7 +269,8 @@ fun PlayerScreen(
                 }
                 is PlayerKeyCommand.SeekDelta -> {
                     val p = latestPlayer
-                    val target = (p.currentPosition + cmd.deltaMs).coerceIn(0L, latestDurationMs)
+                    val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
+                    val target = (p.currentPosition + cmd.deltaMs).coerceIn(0L, maxSeek)
                     p.seekTo(target)
                     gestureHud = if (cmd.deltaMs >= 0) "⏩ +${cmd.deltaMs / 1000}s" else "⏪ ${cmd.deltaMs / 1000}s"
                     interactionTick++
@@ -415,13 +416,13 @@ fun PlayerScreen(
                     },
                     onDoubleTap = { offset ->
                         if (isLocked) return@detectTapGestures
-                        val maxDur = latestDurationMs
+                        val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
                         val p = latestPlayer
                         if (offset.x < size.width / 2f) {
                             p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
                             gestureHud = "⏪ -10s"
                         } else {
-                            p.seekTo((p.currentPosition + 10_000L).coerceAtMost(maxDur))
+                            p.seekTo((p.currentPosition + 10_000L).coerceAtMost(maxSeek))
                             gestureHud = "⏩ +10s"
                         }
                         interactionTick++
@@ -454,7 +455,8 @@ fun PlayerScreen(
                         },
                         onHorizontalDrag = { _, dragAmount ->
                             totalDragPx += dragAmount
-                            val target = (dragStartPos + (totalDragPx * 130f).toLong()).coerceIn(0L, latestDurationMs)
+                            val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
+                            val target = (dragStartPos + (totalDragPx * 130f).toLong()).coerceIn(0L, maxSeek)
                             scrubPreviewMs = target
                             val deltaSec = (target - dragStartPos) / 1000L
                             val sign = if (deltaSec >= 0) "+" else ""
@@ -681,7 +683,8 @@ fun PlayerScreen(
                         glass = prefs.player.glassButtons,
                         shape = CircleShape,
                         modifier = Modifier.size(54.dp).clickable {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            val p = latestPlayer
+                            p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
                             interactionTick++
                         },
                     ) {
@@ -694,7 +697,8 @@ fun PlayerScreen(
                         glass = prefs.player.glassButtons,
                         shape = CircleShape,
                         modifier = Modifier.size(72.dp).clickable {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            val p = latestPlayer
+                            if (p.isPlaying) p.pause() else p.play()
                             interactionTick++
                         },
                     ) {
@@ -712,7 +716,9 @@ fun PlayerScreen(
                         glass = prefs.player.glassButtons,
                         shape = CircleShape,
                         modifier = Modifier.size(54.dp).clickable {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(latestDurationMs))
+                            val p = latestPlayer
+                            val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
+                            p.seekTo((p.currentPosition + 10_000L).coerceAtMost(maxSeek))
                             interactionTick++
                         },
                     ) {
@@ -731,7 +737,9 @@ fun PlayerScreen(
                             .align(Alignment.BottomEnd)
                             .padding(end = 22.dp, bottom = 112.dp)
                             .clickable {
-                                exoPlayer.seekTo((exoPlayer.currentPosition + prefs.player.skipIntroOffsetSec * 1_000L).coerceAtMost(latestDurationMs))
+                                val p = latestPlayer
+                                val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
+                                p.seekTo((p.currentPosition + prefs.player.skipIntroOffsetSec * 1_000L).coerceAtMost(maxSeek))
                                 interactionTick++
                             },
                     ) {
@@ -765,11 +773,15 @@ fun PlayerScreen(
                             Slider(
                                 value = (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
                                 onValueChange = { frac ->
-                                    scrubPreviewMs = (frac * durationMs).toLong()
+                                    val maxSeek = if (durationMs > 3_000L) durationMs - 1_500L else durationMs
+                                    scrubPreviewMs = (frac * durationMs).toLong().coerceIn(0L, maxSeek)
                                     interactionTick++
                                 },
                                 onValueChangeFinished = {
-                                    scrubPreviewMs?.let { exoPlayer.seekTo(it) }
+                                    scrubPreviewMs?.let { target ->
+                                        val maxSeek = if (latestDurationMs > 3_000L) latestDurationMs - 1_500L else latestDurationMs
+                                        latestPlayer.seekTo(target.coerceIn(0L, maxSeek))
+                                    }
                                     scrubPreviewMs = null
                                 },
                                 colors = SliderDefaults.colors(
