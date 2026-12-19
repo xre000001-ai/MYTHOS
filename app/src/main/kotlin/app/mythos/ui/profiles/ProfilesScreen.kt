@@ -1,6 +1,7 @@
 package app.mythos.ui.profiles
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,14 +9,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,8 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -50,6 +58,9 @@ import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.ProfileDao
 import app.mythos.core.database.ProfileEntity
 import app.mythos.core.database.WatchProgressDao
+import app.mythos.core.designsystem.components.MythosInputField
+import app.mythos.core.designsystem.components.netflixPress
+import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.preferences.MythosAppPreferences
@@ -66,7 +77,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@kotlin.OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ProfilesViewModel @Inject constructor(
     private val profileDao: ProfileDao,
@@ -122,7 +133,7 @@ class ProfilesViewModel @Inject constructor(
                     id = UUID.randomUUID().toString(),
                     name = clean,
                     avatarColorHex = colors[profiles.value.size % colors.size],
-                    isPrimary = false, // "default" is the built-in primary; user-created profiles stay deletable
+                    isPrimary = false,
                     pinHash = null,
                     biometricEnabled = false,
                     customBackdropUrl = null,
@@ -146,6 +157,13 @@ class ProfilesViewModel @Inject constructor(
     }
 }
 
+private data class AvatarTileModel(
+    val id: String,
+    val name: String,
+    val color: Color,
+    val entity: ProfileEntity?,
+)
+
 @Composable
 fun ProfilesScreen(
     prefs: MythosAppPreferences,
@@ -153,6 +171,7 @@ fun ProfilesScreen(
     viewModel: ProfilesViewModel = hiltViewModel(),
 ) {
     val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
     val profiles by viewModel.profiles.collectAsState()
     val savedCount by viewModel.savedCount.collectAsState()
     val watchedCount by viewModel.watchedCount.collectAsState()
@@ -185,119 +204,182 @@ fun ProfilesScreen(
         )
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    val allTiles = remember(profiles, tokens.accent) {
+        buildList {
+            add(AvatarTileModel("default", "Default", tokens.accent, null))
+            profiles.forEach { p -> add(AvatarTileModel(p.id, p.name, Color(p.avatarColorHex), p)) }
+        }
+    }
+    val cols = when {
+        layout.isExpanded -> 4
+        layout.isMediumOrWider -> 3
+        else -> 2
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Transparent),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.clickable(onClick = onBack))
-                Text("Profiles & Insights", style = MaterialTheme.typography.headlineSmall)
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard("Saved", "$savedCount", Modifier.weight(1f))
-                StatCard("Watched", "$watchedCount", Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard("Minutes", "$minutesWatched", Modifier.weight(1f))
-                StatCard("Avg Rating", if (avgRating > 0f) "%.1f".format(avgRating) else "—", Modifier.weight(1f))
-            }
-        }
-
-        item {
-            val isDefaultActive = prefs.activeProfileId == "default"
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isDefaultActive) tokens.accent.copy(alpha = 0.18f) else MythosColors.Abyss)
-                    .clickable { viewModel.selectProfile("default") }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 860.dp)
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = layout.edgePadding, end = layout.edgePadding, top = 16.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(42.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
-                        Text("D", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    }
-                    Column {
-                        Text("Default Profile", style = MaterialTheme.typography.titleMedium)
-                        Text("Built-in local profile", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
-                    }
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.clickable(onClick = onBack))
+                    Text("Who's Watching?", style = MaterialTheme.typography.displaySmall)
                 }
-                if (isDefaultActive) Icon(Icons.Rounded.Check, contentDescription = "Active", tint = tokens.accent)
             }
-        }
 
-        items(profiles, key = { it.id }) { p ->
-            val isActive = prefs.activeProfileId == p.id
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isActive) tokens.accent.copy(alpha = 0.18f) else MythosColors.Abyss)
-                    .clickable { viewModel.selectProfile(p.id) }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                    Box(Modifier.size(42.dp).clip(CircleShape).background(Color(p.avatarColorHex)), contentAlignment = Alignment.Center) {
-                        Text(p.name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = Color.White)
+            // Authentic Netflix Avatar Grid
+            val rows = allTiles.chunked(cols)
+            itemsIndexed(rows, key = { idx, pair -> "prof_row_${idx}_${pair.first().id}" }) { _, rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    rowItems.forEach { tile ->
+                        val active = prefs.activeProfileId == tile.id
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .netflixPress { viewModel.selectProfile(tile.id) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(tile.color, tile.color.copy(alpha = 0.55f)),
+                                        ),
+                                    )
+                                    .border(
+                                        width = if (active) 3.dp else 1.dp,
+                                        color = if (active) Color.White else MythosColors.HairlineSubtle,
+                                        shape = RoundedCornerShape(14.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = tile.name.take(1).uppercase(),
+                                    fontSize = 44.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                )
+                                if (active) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Active", tint = Color.Black, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = tile.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (active) Color.White else MythosColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            tile.entity?.let { entity ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                    Icon(
+                                        Icons.Rounded.Edit,
+                                        contentDescription = "Edit",
+                                        tint = MythosColors.TextMuted,
+                                        modifier = Modifier.size(16.dp).clickable {
+                                            editName = entity.name
+                                            editBackdrop = entity.customBackdropUrl.orEmpty()
+                                            editing = entity
+                                        },
+                                    )
+                                    if (!entity.isPrimary) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete",
+                                            tint = Color(0xFFFF6B6B),
+                                            modifier = Modifier.size(16.dp).clickable { viewModel.deleteSecondary(entity.id) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Column {
-                        Text(p.name, style = MaterialTheme.typography.titleMedium)
-                        Text(if (isActive) "Active profile" else "Tap to switch", style = MaterialTheme.typography.labelSmall, color = if (isActive) tokens.accent else MythosColors.TextMuted)
+                    repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+
+            item {
+                Text("Profile Insights", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(10.dp))
+                if (layout.isMediumOrWider) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatCard("Saved", "$savedCount", Modifier.weight(1f))
+                        StatCard("Watched", "$watchedCount", Modifier.weight(1f))
+                        StatCard("Minutes", "$minutesWatched", Modifier.weight(1f))
+                        StatCard("Avg Rating", if (avgRating > 0f) "%.1f".format(avgRating) else "—", Modifier.weight(1f))
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatCard("Saved", "$savedCount", Modifier.weight(1f))
+                        StatCard("Watched", "$watchedCount", Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatCard("Minutes", "$minutesWatched", Modifier.weight(1f))
+                        StatCard("Avg Rating", if (avgRating > 0f) "%.1f".format(avgRating) else "—", Modifier.weight(1f))
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Edit,
-                        contentDescription = "Edit",
-                        tint = MythosColors.TextSecondary,
-                        modifier = Modifier.size(18.dp).clickable {
-                            editName = p.name
-                            editBackdrop = p.customBackdropUrl.orEmpty()
-                            editing = p
-                        },
+            }
+
+            item {
+                Column(
+                    modifier = Modifier.widthIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Add Profile", style = MaterialTheme.typography.titleMedium)
+                    MythosInputField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        placeholder = "New profile name",
                     )
-                    if (!p.isPrimary) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp).clickable { viewModel.deleteSecondary(p.id) })
-                    }
-                    if (isActive) Icon(Icons.Rounded.Check, contentDescription = "Active", tint = tokens.accent)
+                    Button(
+                        onClick = { viewModel.createProfile(newName); newName = "" },
+                        enabled = newName.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Create Profile") }
                 }
             }
-        }
-
-        item {
-            OutlinedTextField(
-                value = newName,
-                onValueChange = { newName = it },
-                placeholder = { Text("New profile name") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { viewModel.createProfile(newName); newName = "" },
-                enabled = newName.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Create Profile") }
         }
     }
 }
 
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.clip(RoundedCornerShape(14.dp)).background(MythosColors.Abyss).padding(16.dp)) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MythosColors.Abyss)
+            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+    ) {
         Text(value, style = MaterialTheme.typography.displaySmall)
         Text(label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
     }

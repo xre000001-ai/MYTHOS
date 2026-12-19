@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -46,8 +47,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mythos.BuildConfig
+import app.mythos.core.designsystem.components.MythosInputField
+import app.mythos.core.designsystem.components.ObsidianSectionCard
+import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
-import coil3.SingletonImageLoader
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
 import app.mythos.core.model.DohProvider
@@ -62,6 +65,7 @@ import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
+import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import java.io.File
@@ -156,6 +160,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
 
     var appBgDraft by remember(prefs.appBackgroundUrl) { mutableStateOf(prefs.appBackgroundUrl) }
     var subfolderDraft by remember(prefs.downloadSubfolder) { mutableStateOf(prefs.downloadSubfolder) }
@@ -175,7 +180,6 @@ fun SettingsScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
 
-    // Local smooth-drag slider drafts (committed to DataStore on release — zero jank & no stale overwrites!)
     var volBoostDraft by remember(prefs.player.volumeBoostPercent) { mutableFloatStateOf(prefs.player.volumeBoostPercent.toFloat()) }
     var subFontDraft by remember(prefs.subtitles.fontSizeSp) { mutableFloatStateOf(prefs.subtitles.fontSizeSp) }
     var subOpacityDraft by remember(prefs.subtitles.backgroundOpacity) { mutableFloatStateOf(prefs.subtitles.backgroundOpacity) }
@@ -232,188 +236,219 @@ fun SettingsScreen(
         )
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
-        contentPadding = PaddingValues(start = tokens.screenEdgePadding, end = tokens.screenEdgePadding, top = 12.dp, bottom = 112.dp),
+    // Center & cap Settings at 780dp on rotated tablets for clean Apple TV / Netflix readability
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Transparent),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        item {
-            Text("Settings", style = MaterialTheme.typography.displaySmall)
-            cacheNotice?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tokens.accent) }
-            Spacer(Modifier.height(10.dp))
-        }
-
-        // 1. PROFILE
-        item { SettingSectionHeader("Profile") }
-        item { SettingRow("Active Profile & Insights", prefs.activeProfileId) { onOpenProfiles() } }
-
-        // 2. APPEARANCE & NAVIGATION
-        item { SettingSectionHeader("Appearance & Navigation") }
-        item { SettingRow("Accent Theme", prefs.accentTheme.label) { viewModel.cycleAccent(prefs.accentTheme) } }
-        item { SettingRow("Glass UI Mode", prefs.glassIntensity.label) { viewModel.cycleGlass(prefs.glassIntensity) } }
-        item { SettingRow("Hero Style", prefs.heroStyle.label) { viewModel.toggleHeroStyle(prefs.heroStyle) } }
-        item { ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) } }
-        item { ToggleRow("Dynamic Hero Background", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) } }
-        item { ToggleRow("Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) } }
-        item { ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) } }
-        item { SettingRow("Navigation Bar Position", prefs.navBarPosition.label) { viewModel.toggleNavPosition(prefs.navBarPosition) } }
-        item { ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) } }
-        item { ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) } }
-        item { ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) } }
-        item { ByoKeyField("App Background Image URL", appBgDraft, "https://.../bg.jpg (optional)", { appBgDraft = it }) { viewModel.saveAppBgUrl(appBgDraft) } }
-
-        // 3. DETAILS & SMART STREAMS
-        item { SettingSectionHeader("Details & Smart Streams") }
-        item { ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) } }
-        item { ToggleRow("Show Download Button on Details", prefs.showDownloadButton) { viewModel.toggleShowDownloadButton(it) } }
-        item { ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) } }
-        item { ToggleRow("Search Bar in Stream Sheet", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) } }
-        item { ToggleRow("Hide CAM / TS Low Quality", prefs.hideLowQualityStreams) { viewModel.toggleHideLowQuality(it) } }
-        item { SettingRow("Default Stream Sort", prefs.defaultStreamSortMode.name.replace("_", " ")) { viewModel.cycleDefaultStreamSort(prefs.defaultStreamSortMode) } }
-        item { SettingRow("Max Resolution Cap", prefs.maxResolutionCap.label) { viewModel.cycleMaxResCap(prefs.maxResolutionCap) } }
-        item { ToggleRow("Save Data on Mobile Network", prefs.saveDataOnCellular) { viewModel.toggleSaveDataCellular(it) } }
-        item { ToggleRow("Smart Auto-Play (Best Match)", prefs.smartAutoPlay) { viewModel.toggleSmartAutoPlay(it) } }
-        item { ToggleRow("Fall Back to Next Source", prefs.fallbackToNextSource) { viewModel.toggleFallbackNext(it) } }
-        item { SettingRow("Preferred Audio Language", prefs.preferredAudioLanguage.uppercase()) { viewModel.cyclePreferredAudio(prefs.preferredAudioLanguage) } }
-        item { SettingRow("Secondary Audio Language", prefs.secondaryAudioLanguage.ifBlank { "None" }.uppercase()) { viewModel.cycleSecondaryAudio(prefs.secondaryAudioLanguage) } }
-        item { SettingRow("External Player App", prefs.player.externalPlayerPackage ?: "System Chooser") { showExtPlayerPicker = true } }
-
-        // 4. PLAYER & INTERFACE
-        item { SettingSectionHeader("Player & Interface") }
-        item { SettingRow("Default Playback Speed", "${prefs.defaultPlaybackSpeed}×") { viewModel.cycleDefaultSpeed(prefs.defaultPlaybackSpeed) } }
-        item { SettingRow("Default Aspect / Resize", resizeLabel) { viewModel.cycleResizeMode(prefs.defaultResizeMode) } }
-        item { ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) } }
-        item { ToggleRow("Show Skip Intro Button", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) } }
-        item { SettingRow("Skip Intro Duration", "${prefs.player.skipIntroOffsetSec}s") { viewModel.cycleSkipOffset(prefs.player.skipIntroOffsetSec) } }
-        item { ToggleRow("Show 'Ends at' Clock Time", prefs.player.showEndTime) { viewModel.toggleShowEndTime(it) } }
-        item { ToggleRow("Avoid Notch & Rounded Corners", prefs.player.avoidNotchAndCorners) { viewModel.toggleAvoidNotch(it) } }
-        item { ToggleRow("Show Title Logo in Player", prefs.player.showTitleLogo) { viewModel.toggleShowTitleLogo(it) } }
-        item { ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek) { viewModel.toggleSwipeToSeek(it) } }
-        item { ToggleRow("Auto Picture-in-Picture", prefs.player.autoPipOnMinimize) { viewModel.toggleAutoPip(it) } }
-        item { ToggleRow("Movie Recommendations Near End", prefs.player.movieRecommendations) { viewModel.toggleMovieRecs(it) } }
-        item { SettingRow("Watched Threshold", "${prefs.player.watchedThresholdPercent}%") { viewModel.cycleWatchedThreshold(prefs.player.watchedThresholdPercent) } }
-        item { ToggleRow("Private Viewing (No History)", prefs.player.privateViewing) { viewModel.togglePrivateViewing(it) } }
-
-        // 5. AUDIO DSP
-        item { SettingSectionHeader("Audio DSP") }
-        item { SettingRow("Night Mode Dialogue Lift", prefs.player.nightMode.label) { viewModel.cycleNightMode(prefs.player.nightMode) } }
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                Text("Default Volume Boost: ${volBoostDraft.roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                Slider(
-                    value = volBoostDraft,
-                    onValueChange = { volBoostDraft = it },
-                    onValueChangeFinished = { viewModel.setVolumeBoost(volBoostDraft.roundToInt()) },
-                    valueRange = 100f..200f,
-                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                )
-                HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 780.dp)
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = layout.edgePadding, end = layout.edgePadding, top = 14.dp, bottom = layout.bottomContentPadding),
+        ) {
+            item {
+                Text("Settings", style = MaterialTheme.typography.displaySmall)
+                cacheNotice?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tokens.accent) }
             }
-        }
 
-        // 6. SUBTITLE STYLING
-        item { SettingSectionHeader("Subtitle Styling") }
-        item { SettingRow("Text Color", subColorLabel) {
-            val idx = SubtitleTextColor.entries.indexOfFirst { it.argb == prefs.subtitles.textColorArgb }.let { if (it < 0) 0 else it }
-            val next = SubtitleTextColor.entries[(idx + 1) % SubtitleTextColor.entries.size]
-            viewModel.updateSubtitles(prefs.subtitles.copy(textColorArgb = next.argb))
-        } }
-        item { SettingRow("Edge Style", prefs.subtitles.edgeStyle.label) {
-            val next = SubtitleEdgeStyle.entries[(prefs.subtitles.edgeStyle.ordinal + 1) % SubtitleEdgeStyle.entries.size]
-            viewModel.updateSubtitles(prefs.subtitles.copy(edgeStyle = next))
-        } }
-        item { SettingRow("Preferred Subtitle Language", prefs.subtitles.preferredLanguage.ifBlank { "Off" }.uppercase()) {
-            val langs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
-            val next = langs[(langs.indexOf(prefs.subtitles.preferredLanguage).coerceAtLeast(-1) + 1) % langs.size]
-            viewModel.updateSubtitles(prefs.subtitles.copy(preferredLanguage = next))
-        } }
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Text("Font Size: ${subFontDraft.roundToInt()} sp", style = MaterialTheme.typography.titleMedium)
-                Slider(
-                    value = subFontDraft,
-                    onValueChange = { subFontDraft = it },
-                    onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(fontSizeSp = subFontDraft)) },
-                    valueRange = 12f..38f,
-                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                )
-                Text("Background Opacity: ${(subOpacityDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                Slider(
-                    value = subOpacityDraft,
-                    onValueChange = { subOpacityDraft = it },
-                    onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = subOpacityDraft)) },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                )
-                Text("Bottom Offset: ${(subOffsetDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                Slider(
-                    value = subOffsetDraft,
-                    onValueChange = { subOffsetDraft = it },
-                    onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) },
-                    valueRange = 0.02f..0.30f,
-                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                )
-                HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
-            }
-        }
-        item { ToggleRow("Per-Line Subtitle Background", prefs.subtitles.backgroundPerLine) { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundPerLine = it)) } }
-
-        // 7. DOWNLOADS
-        item { SettingSectionHeader("Downloads") }
-        item { ToggleRow("Wi-Fi Only Downloads", prefs.wifiOnlyDownloads) { viewModel.toggleWifiOnlyDownloads(it) } }
-        item { ToggleRow("Smart Downloads", prefs.smartDownloads) { viewModel.toggleSmartDownloads(it) } }
-        item { ByoKeyField("Download Subfolder (under Movies/)", subfolderDraft, "MYTHOS", { subfolderDraft = it }) { viewModel.saveDownloadSubfolder(subfolderDraft) } }
-
-        // 8. NETWORK & LIVE TV
-        item { SettingSectionHeader("Network & Live TV") }
-        item { SettingRow("DNS over HTTPS (DoH)", prefs.dohProvider.label) { viewModel.cycleDoh(prefs.dohProvider) } }
-        item { ToggleRow("EPG Auto-Detect (M3U / Xtream)", prefs.epgAutoDetect) { viewModel.toggleEpgAutoDetect(it) } }
-        item { SettingRow("Manage Live TV (M3U / Xtream / XMLTV)", "Open") { onOpenLiveTv() } }
-
-        // 9. SELF-HOSTED CLOUD (wired to Library → Cloud!)
-        item { SettingSectionHeader("Self-Hosted Cloud (Library → Cloud)") }
-        item {
-            Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("WebDAV Server", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(value = webDavUrl, onValueChange = { webDavUrl = it }, placeholder = { Text("https://cloud.example.com/dav") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = webDavUser, onValueChange = { webDavUser = it }, placeholder = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = webDavPass, onValueChange = { webDavPass = it }, placeholder = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Button(onClick = { viewModel.saveWebDav(webDavUrl, webDavUser, webDavPass) }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent), shape = RoundedCornerShape(50)) { Text("Save WebDAV") }
-            }
-        }
-        item {
-            Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Jellyfin / Emby Server", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(value = jfUrl, onValueChange = { jfUrl = it }, placeholder = { Text("https://media.example.com") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = jfUserId, onValueChange = { jfUserId = it }, placeholder = { Text("User ID") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = jfToken, onValueChange = { jfToken = it }, placeholder = { Text("Access Token") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Button(onClick = { viewModel.saveJellyfin(jfUrl, jfUserId, jfToken) }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent), shape = RoundedCornerShape(50)) { Text("Save Jellyfin") }
-            }
-        }
-
-        // 10. BYO INTEGRATIONS & TRACKERS
-        item { SettingSectionHeader("Integrations & BYO Keys") }
-        item { ByoKeyField("TMDB API Key", tmdbDraft, "Paste personal TMDB key", { tmdbDraft = it }) { viewModel.saveTmdbKey(tmdbDraft) } }
-        item { ByoKeyField("Trakt Client ID", traktDraft, "Paste Trakt Client ID", { traktDraft = it }) { viewModel.saveTraktClientId(traktDraft) } }
-        item { ByoKeyField("AniList Access Token", anilistDraft, "Paste AniList token", { anilistDraft = it }) { viewModel.saveAnilistToken(anilistDraft) } }
-        item { ByoKeyField("WeTrakr API Key", wetrakrDraft, "Paste WeTrakr key", { wetrakrDraft = it }) { viewModel.saveWetrakrKey(wetrakrDraft) } }
-        item { ByoKeyField("PublicMetaDB Key", pmdbDraft, "Paste PublicMetaDB key", { pmdbDraft = it }) { viewModel.savePublicMetaDbKey(pmdbDraft) } }
-
-        // 11. MAINTENANCE & ABOUT
-        item { SettingSectionHeader("Maintenance & About") }
-        item {
-            SettingRow("Clear Temp Subtitle & Image Cache", "Tap to clear") {
-                val subDir = File(context.cacheDir, "mythos_subs")
-                runCatching {
-                    subDir.deleteRecursively()
-                    SingletonImageLoader.get(context).memoryCache?.clear()
-                    context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() }
+            item {
+                SettingSectionHeader("Profile")
+                ObsidianSectionCard {
+                    SettingRow("Active Profile & Insights", prefs.activeProfileId, showDivider = false) { onOpenProfiles() }
                 }
-                cacheNotice = "Cache cleared."
+            }
+
+            item {
+                SettingSectionHeader("Appearance & Navigation")
+                ObsidianSectionCard {
+                    SettingRow("Accent Theme", prefs.accentTheme.label) { viewModel.cycleAccent(prefs.accentTheme) }
+                    SettingRow("Glass UI Mode", prefs.glassIntensity.label) { viewModel.cycleGlass(prefs.glassIntensity) }
+                    SettingRow("Hero Style", prefs.heroStyle.label) { viewModel.toggleHeroStyle(prefs.heroStyle) }
+                    ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
+                    ToggleRow("Dynamic Hero Background", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
+                    ToggleRow("Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) }
+                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
+                    SettingRow("Navigation Bar Position (Phone)", prefs.navBarPosition.label) { viewModel.toggleNavPosition(prefs.navBarPosition) }
+                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
+                    ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) }
+                    ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) }
+                    ByoKeyField("App Background Image URL", appBgDraft, "https://.../bg.jpg (optional)", { appBgDraft = it }, showDivider = false) { viewModel.saveAppBgUrl(appBgDraft) }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Details & Smart Streams")
+                ObsidianSectionCard {
+                    ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) }
+                    ToggleRow("Show Download Button on Details", prefs.showDownloadButton) { viewModel.toggleShowDownloadButton(it) }
+                    ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) }
+                    ToggleRow("Search Bar in Stream Sheet", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
+                    ToggleRow("Hide CAM / TS Low Quality", prefs.hideLowQualityStreams) { viewModel.toggleHideLowQuality(it) }
+                    SettingRow("Default Stream Sort", prefs.defaultStreamSortMode.name.replace("_", " ")) { viewModel.cycleDefaultStreamSort(prefs.defaultStreamSortMode) }
+                    SettingRow("Max Resolution Cap", prefs.maxResolutionCap.label) { viewModel.cycleMaxResCap(prefs.maxResolutionCap) }
+                    ToggleRow("Save Data on Mobile Network", prefs.saveDataOnCellular) { viewModel.toggleSaveDataCellular(it) }
+                    ToggleRow("Smart Auto-Play (Best Match)", prefs.smartAutoPlay) { viewModel.toggleSmartAutoPlay(it) }
+                    ToggleRow("Fall Back to Next Source", prefs.fallbackToNextSource) { viewModel.toggleFallbackNext(it) }
+                    SettingRow("Preferred Audio Language", prefs.preferredAudioLanguage.uppercase()) { viewModel.cyclePreferredAudio(prefs.preferredAudioLanguage) }
+                    SettingRow("Secondary Audio Language", prefs.secondaryAudioLanguage.ifBlank { "None" }.uppercase()) { viewModel.cycleSecondaryAudio(prefs.secondaryAudioLanguage) }
+                    SettingRow("External Player App", prefs.player.externalPlayerPackage ?: "System Chooser", showDivider = false) { showExtPlayerPicker = true }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Player & Interface")
+                ObsidianSectionCard {
+                    SettingRow("Default Playback Speed", "${prefs.defaultPlaybackSpeed}×") { viewModel.cycleDefaultSpeed(prefs.defaultPlaybackSpeed) }
+                    SettingRow("Default Aspect / Resize", resizeLabel) { viewModel.cycleResizeMode(prefs.defaultResizeMode) }
+                    ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) }
+                    ToggleRow("Show Skip Intro Button", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) }
+                    SettingRow("Skip Intro Duration", "${prefs.player.skipIntroOffsetSec}s") { viewModel.cycleSkipOffset(prefs.player.skipIntroOffsetSec) }
+                    ToggleRow("Show 'Ends at' Clock Time", prefs.player.showEndTime) { viewModel.toggleShowEndTime(it) }
+                    ToggleRow("Avoid Notch & Rounded Corners", prefs.player.avoidNotchAndCorners) { viewModel.toggleAvoidNotch(it) }
+                    ToggleRow("Show Title Logo in Player", prefs.player.showTitleLogo) { viewModel.toggleShowTitleLogo(it) }
+                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek) { viewModel.toggleSwipeToSeek(it) }
+                    ToggleRow("Auto Picture-in-Picture", prefs.player.autoPipOnMinimize) { viewModel.toggleAutoPip(it) }
+                    ToggleRow("Movie Recommendations Near End", prefs.player.movieRecommendations) { viewModel.toggleMovieRecs(it) }
+                    SettingRow("Watched Threshold", "${prefs.player.watchedThresholdPercent}%") { viewModel.cycleWatchedThreshold(prefs.player.watchedThresholdPercent) }
+                    ToggleRow("Private Viewing (No History)", prefs.player.privateViewing, showDivider = false) { viewModel.togglePrivateViewing(it) }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Audio DSP")
+                ObsidianSectionCard {
+                    SettingRow("Night Mode Dialogue Lift", prefs.player.nightMode.label) { viewModel.cycleNightMode(prefs.player.nightMode) }
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Text("Default Volume Boost: ${volBoostDraft.roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                        Slider(
+                            value = volBoostDraft,
+                            onValueChange = { volBoostDraft = it },
+                            onValueChangeFinished = { viewModel.setVolumeBoost(volBoostDraft.roundToInt()) },
+                            valueRange = 100f..200f,
+                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                        )
+                    }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Subtitle Styling")
+                ObsidianSectionCard {
+                    SettingRow("Text Color", subColorLabel) {
+                        val idx = SubtitleTextColor.entries.indexOfFirst { it.argb == prefs.subtitles.textColorArgb }.let { if (it < 0) 0 else it }
+                        val next = SubtitleTextColor.entries[(idx + 1) % SubtitleTextColor.entries.size]
+                        viewModel.updateSubtitles(prefs.subtitles.copy(textColorArgb = next.argb))
+                    }
+                    SettingRow("Edge Style", prefs.subtitles.edgeStyle.label) {
+                        val next = SubtitleEdgeStyle.entries[(prefs.subtitles.edgeStyle.ordinal + 1) % SubtitleEdgeStyle.entries.size]
+                        viewModel.updateSubtitles(prefs.subtitles.copy(edgeStyle = next))
+                    }
+                    SettingRow("Preferred Subtitle Language", prefs.subtitles.preferredLanguage.ifBlank { "Off" }.uppercase()) {
+                        val langs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
+                        val next = langs[(langs.indexOf(prefs.subtitles.preferredLanguage).coerceAtLeast(-1) + 1) % langs.size]
+                        viewModel.updateSubtitles(prefs.subtitles.copy(preferredLanguage = next))
+                    }
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text("Font Size: ${subFontDraft.roundToInt()} sp", style = MaterialTheme.typography.titleMedium)
+                        Slider(
+                            value = subFontDraft,
+                            onValueChange = { subFontDraft = it },
+                            onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(fontSizeSp = subFontDraft)) },
+                            valueRange = 12f..38f,
+                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                        )
+                        Text("Background Opacity: ${(subOpacityDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                        Slider(
+                            value = subOpacityDraft,
+                            onValueChange = { subOpacityDraft = it },
+                            onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = subOpacityDraft)) },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                        )
+                        Text("Bottom Offset: ${(subOffsetDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                        Slider(
+                            value = subOffsetDraft,
+                            onValueChange = { subOffsetDraft = it },
+                            onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) },
+                            valueRange = 0.02f..0.30f,
+                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                        )
+                        HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                    }
+                    ToggleRow("Per-Line Subtitle Background", prefs.subtitles.backgroundPerLine, showDivider = false) { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundPerLine = it)) }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Downloads")
+                ObsidianSectionCard {
+                    ToggleRow("Wi-Fi Only Downloads", prefs.wifiOnlyDownloads) { viewModel.toggleWifiOnlyDownloads(it) }
+                    ToggleRow("Smart Downloads", prefs.smartDownloads) { viewModel.toggleSmartDownloads(it) }
+                    ByoKeyField("Download Subfolder (under Movies/)", subfolderDraft, "MYTHOS", { subfolderDraft = it }, showDivider = false) { viewModel.saveDownloadSubfolder(subfolderDraft) }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Network & Live TV")
+                ObsidianSectionCard {
+                    SettingRow("DNS over HTTPS (DoH)", prefs.dohProvider.label) { viewModel.cycleDoh(prefs.dohProvider) }
+                    ToggleRow("EPG Auto-Detect (M3U / Xtream)", prefs.epgAutoDetect) { viewModel.toggleEpgAutoDetect(it) }
+                    SettingRow("Manage Live TV (M3U / Xtream / XMLTV)", "Open", showDivider = false) { onOpenLiveTv() }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Self-Hosted Cloud (Library → Cloud)")
+                ObsidianSectionCard {
+                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("WebDAV Server", style = MaterialTheme.typography.titleMedium)
+                        MythosInputField(value = webDavUrl, onValueChange = { webDavUrl = it }, placeholder = "https://cloud.example.com/dav")
+                        MythosInputField(value = webDavUser, onValueChange = { webDavUser = it }, placeholder = "Username")
+                        MythosInputField(value = webDavPass, onValueChange = { webDavPass = it }, placeholder = "Password", visualTransformation = PasswordVisualTransformation())
+                        Button(onClick = { viewModel.saveWebDav(webDavUrl, webDavUser, webDavPass) }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent), shape = RoundedCornerShape(8.dp)) { Text("Save WebDAV") }
+                    }
+                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Jellyfin / Emby Server", style = MaterialTheme.typography.titleMedium)
+                        MythosInputField(value = jfUrl, onValueChange = { jfUrl = it }, placeholder = "https://media.example.com")
+                        MythosInputField(value = jfUserId, onValueChange = { jfUserId = it }, placeholder = "User ID")
+                        MythosInputField(value = jfToken, onValueChange = { jfToken = it }, placeholder = "Access Token", visualTransformation = PasswordVisualTransformation())
+                        Button(onClick = { viewModel.saveJellyfin(jfUrl, jfUserId, jfToken) }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent), shape = RoundedCornerShape(8.dp)) { Text("Save Jellyfin") }
+                    }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Integrations & BYO Keys")
+                ObsidianSectionCard {
+                    ByoKeyField("TMDB API Key", tmdbDraft, "Paste personal TMDB key", { tmdbDraft = it }) { viewModel.saveTmdbKey(tmdbDraft) }
+                    ByoKeyField("Trakt Client ID", traktDraft, "Paste Trakt Client ID", { traktDraft = it }) { viewModel.saveTraktClientId(traktDraft) }
+                    ByoKeyField("AniList Access Token", anilistDraft, "Paste AniList token", { anilistDraft = it }) { viewModel.saveAnilistToken(anilistDraft) }
+                    ByoKeyField("WeTrakr API Key", wetrakrDraft, "Paste WeTrakr key", { wetrakrDraft = it }) { viewModel.saveWetrakrKey(wetrakrDraft) }
+                    ByoKeyField("PublicMetaDB Key", pmdbDraft, "Paste PublicMetaDB key", { pmdbDraft = it }, showDivider = false) { viewModel.savePublicMetaDbKey(pmdbDraft) }
+                }
+            }
+
+            item {
+                SettingSectionHeader("Maintenance & About")
+                ObsidianSectionCard {
+                    SettingRow("Clear Temp Subtitle & Image Cache", "Tap to clear") {
+                        val subDir = File(context.cacheDir, "mythos_subs")
+                        runCatching {
+                            subDir.deleteRecursively()
+                            SingletonImageLoader.get(context).memoryCache?.clear()
+                            context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() }
+                        }
+                        cacheNotice = "Cache cleared."
+                    }
+                    SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true }
+                    SettingRow("Version", "${BuildConfig.VERSION_NAME} — Clean-room MIT")
+                    SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
+                }
             }
         }
-        item { SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true } }
-        item { SettingRow("Version", "${BuildConfig.VERSION_NAME} — Clean-room MIT") }
-        item { SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only") }
     }
 }
 
@@ -427,43 +462,49 @@ private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = ru
 }.getOrDefault(emptyList())
 
 @Composable
-private fun ByoKeyField(label: String, value: String, placeholder: String, onValueChange: (String) -> Unit, onSave: () -> Unit) {
+private fun ByoKeyField(label: String, value: String, placeholder: String, onValueChange: (String) -> Unit, showDivider: Boolean = true, onSave: () -> Unit) {
     val tokens = LocalMythosTokens.current
-    Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(value = value, onValueChange = onValueChange, placeholder = { Text(placeholder) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-        Button(onClick = onSave, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50)) {
+        MythosInputField(value = value, onValueChange = onValueChange, placeholder = placeholder)
+        Button(onClick = onSave, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) {
             Text(if (value.isBlank()) "Save" else "Update")
         }
+        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
     }
 }
 
 @Composable
 private fun SettingSectionHeader(title: String) {
-    Spacer(Modifier.height(20.dp))
-    Text(text = title.uppercase(), style = MaterialTheme.typography.labelSmall, color = LocalMythosTokens.current.accent)
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(22.dp))
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = LocalMythosTokens.current.accent,
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
-private fun SettingRow(title: String, value: String, onClick: (() -> Unit)? = null) {
-    Column(modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 13.dp)) {
+private fun SettingRow(title: String, value: String, showDivider: Boolean = true, onClick: (() -> Unit)? = null) {
+    Column(modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(top = 13.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Text(value, style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextMuted)
         }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        Spacer(Modifier.height(13.dp))
+        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
     }
 }
 
 @Composable
-private fun ToggleRow(title: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = true, onToggle: (Boolean) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Switch(checked = checked, onCheckedChange = onToggle)
         }
-        HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        Spacer(Modifier.height(4.dp))
+        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
     }
 }

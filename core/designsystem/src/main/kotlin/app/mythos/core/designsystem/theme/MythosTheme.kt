@@ -8,53 +8,157 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.core.model.AccentTheme
 import app.mythos.core.model.GlassUiIntensity
 
 /**
- * MYTHOS Zero-Box Obsidian Palette.
- * No card outlines or boxed backgrounds — depth comes purely from tonal scrims,
- * typography hierarchy, and atmospheric color bleed from active artwork.
+ * MYTHOS Cinema OLED Palette.
+ * Pure #000000 void canvas with crisp elevated obsidian planes and hairline specular rims
+ * so artwork, typography, and hero billboards pop with Netflix-grade contrast.
  */
 object MythosColors {
-    val Void = Color(0xFF060608)
-    val Abyss = Color(0xFF0C0D12)
-    val Mist = Color(0xFF151720)
-    val Scrim = Color(0xCC060608)
-    val TextPrimary = Color(0xFFF5F3EE)
-    val TextSecondary = Color(0xFFB4BAC8)
-    val TextMuted = Color(0xFF6F7687)
-    val HairlineSubtle = Color(0x14FFFFFF)
-    val LivePulse = Color(0xFFE0243C)
-    val GoldRating = Color(0xFFD8B46C)
+    val Void = Color(0xFF000000)
+    val Abyss = Color(0xFF101014)
+    val Mist = Color(0xFF1A1A21)
+    val Elevated = Color(0xFF25252E)
+    val Scrim = Color(0xCC000000)
+    val TextPrimary = Color(0xFFFFFFFF)
+    val TextSecondary = Color(0xFFB8BCC8)
+    val TextMuted = Color(0xFF7D8394)
+    val HairlineSubtle = Color(0x1BFFFFFF)
+    val HairlineStrong = Color(0x33FFFFFF)
+    val LivePulse = Color(0xFFE50914)
+    val GoldRating = Color(0xFFF5C518)
+    val PositiveMatch = Color(0xFF46D369)
+}
+
+enum class MythosWidthClass {
+    COMPACT,   // Phone portrait (< 600dp)
+    MEDIUM,    // Small tablet portrait / phone landscape (600..839dp)
+    EXPANDED,  // Rotated tablet / large tablet / desktop (>= 840dp)
+}
+
+/**
+ * Responsive layout metrics derived purely from current viewport size.
+ * Updates live during tablet rotation without activity recreation.
+ */
+@Immutable
+data class MythosLayoutSpec(
+    val widthDp: Int = 412,
+    val heightDp: Int = 915,
+    val widthClass: MythosWidthClass = MythosWidthClass.COMPACT,
+) {
+    val isLandscape: Boolean get() = widthDp > heightDp
+    val isMediumOrWider: Boolean get() = widthClass != MythosWidthClass.COMPACT
+    val isExpanded: Boolean get() = widthClass == MythosWidthClass.EXPANDED
+    val isWideBillboard: Boolean get() = (isExpanded || (isMediumOrWider && isLandscape))
+    val useSideRail: Boolean get() = isExpanded
+    val isShortLandscape: Boolean get() = isLandscape && heightDp < 520
+
+    val edgePadding: Dp
+        get() = when (widthClass) {
+            MythosWidthClass.COMPACT -> 16.dp
+            MythosWidthClass.MEDIUM -> 24.dp
+            MythosWidthClass.EXPANDED -> 34.dp
+        }
+
+    val posterWidth: Dp
+        get() = when (widthClass) {
+            MythosWidthClass.COMPACT -> 114.dp
+            MythosWidthClass.MEDIUM -> 138.dp
+            MythosWidthClass.EXPANDED -> 158.dp
+        }
+
+    val landscapeCardWidth: Dp
+        get() = when (widthClass) {
+            MythosWidthClass.COMPACT -> 212.dp
+            MythosWidthClass.MEDIUM -> 252.dp
+            MythosWidthClass.EXPANDED -> 288.dp
+        }
+
+    val cwCardWidth: Dp
+        get() = when (widthClass) {
+            MythosWidthClass.COMPACT -> 196.dp
+            MythosWidthClass.MEDIUM -> 236.dp
+            MythosWidthClass.EXPANDED -> 272.dp
+        }
+
+    val posterGridMinSize: Dp
+        get() = when (widthClass) {
+            MythosWidthClass.COMPACT -> 108.dp
+            MythosWidthClass.MEDIUM -> 136.dp
+            MythosWidthClass.EXPANDED -> 154.dp
+        }
+
+    val landscapeGridMinSize: Dp
+        get() = when (widthClass) {
+            MythosWidthClass.COMPACT -> 170.dp
+            MythosWidthClass.MEDIUM -> 228.dp
+            MythosWidthClass.EXPANDED -> 260.dp
+        }
+
+    val heroHeight: Dp
+        get() = when {
+            isShortLandscape -> (heightDp * 0.78f).coerceIn(280f, 380f).dp
+            isWideBillboard -> (heightDp * 0.66f).coerceIn(400f, 560f).dp
+            isMediumOrWider -> (heightDp * 0.56f).coerceIn(420f, 560f).dp
+            else -> (heightDp * 0.62f).coerceIn(430f, 560f).dp
+        }
+
+    val detailsHeroHeight: Dp
+        get() = when {
+            isShortLandscape -> (heightDp * 0.72f).coerceIn(260f, 360f).dp
+            isWideBillboard -> (heightDp * 0.58f).coerceIn(340f, 490f).dp
+            isMediumOrWider -> (heightDp * 0.44f).coerceIn(320f, 440f).dp
+            else -> 360.dp
+        }
+
+    val bottomContentPadding: Dp
+        get() = if (useSideRail) 44.dp else 112.dp
+}
+
+@Composable
+fun rememberMythosLayoutSpec(): MythosLayoutSpec {
+    val cfg = LocalConfiguration.current
+    val w = cfg.screenWidthDp
+    val h = cfg.screenHeightDp
+    val cls = when {
+        w >= 840 -> MythosWidthClass.EXPANDED
+        w >= 600 -> MythosWidthClass.MEDIUM
+        else -> MythosWidthClass.COMPACT
+    }
+    return MythosLayoutSpec(widthDp = w, heightDp = h, widthClass = cls)
 }
 
 @Immutable
 data class MythosTokens(
-    val accent: Color = Color(0xFFD8B46C),
-    val accentDeep: Color = Color(0xFF785A28),
-    val ambientHeroTint: Color = Color(0xFF1A150D),
+    val accent: Color = Color(0xFFE50914),
+    val accentDeep: Color = Color(0xFF7F1D1D),
+    val ambientHeroTint: Color = Color(0xFF280608),
     val glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     val dynamicBackgroundEnabled: Boolean = true,
     val catalogAccentUnderline: Boolean = false,
-    val screenEdgePadding: androidx.compose.ui.unit.Dp = 20.dp,
-    val railItemGap: androidx.compose.ui.unit.Dp = 12.dp,
+    val screenEdgePadding: Dp = 18.dp,
+    val railItemGap: Dp = 10.dp,
 )
 
 val LocalMythosTokens = staticCompositionLocalOf { MythosTokens() }
+val LocalMythosLayout = staticCompositionLocalOf { MythosLayoutSpec() }
 
 private val MythosTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Black,
-        fontSize = 44.sp,
-        lineHeight = 46.sp,
-        letterSpacing = (-1.6).sp,
+        fontSize = 46.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-1.8).sp,
         color = MythosColors.TextPrimary,
     ),
     displaySmall = TextStyle(
@@ -62,15 +166,15 @@ private val MythosTypography = Typography(
         fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.8).sp,
+        letterSpacing = (-0.9).sp,
         color = MythosColors.TextPrimary,
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.35).sp,
         color = MythosColors.TextPrimary,
     ),
     titleMedium = TextStyle(
@@ -78,7 +182,7 @@ private val MythosTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = (-0.1).sp,
+        letterSpacing = (-0.15).sp,
         color = MythosColors.TextPrimary,
     ),
     bodyMedium = TextStyle(
@@ -93,15 +197,15 @@ private val MythosTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.1.sp,
         color = MythosColors.TextSecondary,
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        lineHeight = 13.sp,
-        letterSpacing = 0.8.sp,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.35.sp,
         color = MythosColors.TextMuted,
     ),
 )
@@ -109,7 +213,7 @@ private val MythosTypography = Typography(
 @Composable
 fun MythosTheme(
     accentTheme: AccentTheme = AccentTheme.CRIMSON,
-    ambientHeroTint: Color = Color(accentTheme.primaryHex).copy(alpha = 0.14f),
+    ambientHeroTint: Color = Color(accentTheme.primaryHex).copy(alpha = 0.16f),
     glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     dynamicBackgroundEnabled: Boolean = true,
     catalogAccentUnderline: Boolean = false,
@@ -117,6 +221,7 @@ fun MythosTheme(
 ) {
     val primary = Color(accentTheme.primaryHex)
     val secondary = Color(accentTheme.secondaryHex)
+    val layout = rememberMythosLayoutSpec()
     val tokens = MythosTokens(
         accent = primary,
         accentDeep = secondary,
@@ -124,6 +229,7 @@ fun MythosTheme(
         glassIntensity = glassIntensity,
         dynamicBackgroundEnabled = dynamicBackgroundEnabled,
         catalogAccentUnderline = catalogAccentUnderline,
+        screenEdgePadding = layout.edgePadding,
     )
 
     val colorScheme = darkColorScheme(
@@ -137,11 +243,14 @@ fun MythosTheme(
         onSurface = MythosColors.TextPrimary,
         surfaceVariant = MythosColors.Mist,
         onSurfaceVariant = MythosColors.TextSecondary,
-        outline = Color.Transparent,
+        outline = MythosColors.HairlineStrong,
         outlineVariant = MythosColors.HairlineSubtle,
     )
 
-    CompositionLocalProvider(LocalMythosTokens provides tokens) {
+    CompositionLocalProvider(
+        LocalMythosTokens provides tokens,
+        LocalMythosLayout provides layout,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MythosTypography,

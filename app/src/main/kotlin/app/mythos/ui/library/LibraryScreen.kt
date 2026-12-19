@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.database.Cursor
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,19 +13,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -50,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +64,8 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.designsystem.components.HairlineProgressBar
+import app.mythos.core.designsystem.components.MythosPosterCard
+import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.StreamCandidate
@@ -71,7 +74,6 @@ import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.core.sources.remote.JellyfinClient
 import app.mythos.core.sources.remote.WebDavClient
 import app.mythos.data.InstalledAddonRepository
-import coil3.compose.AsyncImage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -100,7 +102,7 @@ private enum class LibraryTab(val label: String) {
     DOWNLOADS("Downloads"),
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@kotlin.OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val libraryDao: LibraryDao,
@@ -203,6 +205,7 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
     val items by viewModel.items.collectAsState()
     val cw by viewModel.continueWatching.collectAsState()
     val history by viewModel.history.collectAsState()
@@ -250,7 +253,7 @@ fun LibraryScreen(
             .fillMaxSize()
             .background(Color.Transparent)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = layout.edgePadding),
     ) {
         Spacer(Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -277,13 +280,14 @@ fun LibraryScreen(
                 val sel = activeTab == tab
                 Text(
                     text = tab.label,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
                     color = if (sel) Color.Black else Color.White,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (sel) Color.White else MythosColors.Mist)
+                        .border(0.75.dp, if (sel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(50))
                         .clickable { activeTab = tab }
-                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }
@@ -295,62 +299,65 @@ fun LibraryScreen(
                     EmptyBlock("Your list is empty", "Tap + My List on any title to save it here.")
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(if (prefs.landscapeGrid) 2 else 3),
-                        contentPadding = PaddingValues(bottom = 112.dp),
+                        columns = GridCells.Adaptive(
+                            minSize = if (prefs.landscapeGrid) layout.landscapeGridMinSize else layout.posterGridMinSize,
+                        ),
+                        contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         items(items, key = { it.mediaId }) { entry ->
-                            Column {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(if (prefs.landscapeGrid) 16f / 9f else 2f / 3f)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(MythosColors.Mist)
-                                        .clickable { onOpenDetails(entry.kind, entry.mediaId) },
-                                ) {
-                                    AsyncImage(model = entry.posterUrl, contentDescription = entry.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            MythosPosterCard(
+                                title = entry.title,
+                                imageUrl = entry.posterUrl,
+                                landscape = prefs.landscapeGrid,
+                                rating = entry.userRating?.toFloat() ?: entry.rating,
+                                onClick = { onOpenDetails(entry.kind, entry.mediaId) },
+                                topEndOverlay = {
                                     Box(
                                         modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .border(0.5.dp, Color.White.copy(alpha = 0.2f), CircleShape)
                                             .clickable { viewModel.removeFromList(entry.mediaId) }
-                                            .padding(4.dp),
+                                            .padding(5.dp),
                                     ) {
                                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(14.dp))
                                     }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(entry.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                entry.userRating?.let { r -> Text("Rated $r/10", style = MaterialTheme.typography.labelSmall, color = tokens.accent) }
-                            }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
             }
             LibraryTab.CONTINUE -> {
                 if (cw.isEmpty()) EmptyBlock("Nothing to resume", "Titles you start watching appear here automatically.")
-                else ProgressList(cw, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
+                else ProgressGrid(cw, layout.isMediumOrWider, layout.bottomContentPadding, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
             }
             LibraryTab.HISTORY -> {
                 if (history.isEmpty()) EmptyBlock("No watch history", "Private Viewing mode keeps playback out of history.")
-                else ProgressList(history, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
+                else ProgressGrid(history, layout.isMediumOrWider, layout.bottomContentPadding, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
             }
             LibraryTab.CLOUD -> {
                 when {
                     cloudLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = tokens.accent) }
                     cloudStreams.isEmpty() -> EmptyBlock("Cloud Library", cloudMsg ?: "Connect WebDAV or Jellyfin in Settings → Self-Hosted Cloud.", icon = Icons.Rounded.Cloud)
                     else -> {
-                        LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val cols = if (layout.isMediumOrWider) GridCells.Fixed(2) else GridCells.Fixed(1)
+                        LazyVerticalGrid(
+                            columns = cols,
+                            contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             items(cloudStreams, key = { it.id }) { stream ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(MythosColors.Abyss)
+                                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                                         .clickable { onPlayDirect(stream.title, stream.url, stream.headers) }
                                         .padding(14.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -368,13 +375,14 @@ fun LibraryScreen(
                 }
             }
             LibraryTab.DOWNLOADS -> {
-                // Nuvio-style Wi-Fi / Mobile Data toggle right at the top of Downloads!
                 Row(
                     modifier = Modifier
+                        .widthIn(max = 680.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MythosColors.Abyss)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -388,13 +396,18 @@ fun LibraryScreen(
                 if (downloads.isEmpty()) {
                     EmptyBlock("No downloads queued", "Tap the download icon inside any title's Sources sheet.")
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.widthIn(max = 760.dp),
+                        contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         items(downloads, key = { it.id }) { dl ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MythosColors.Abyss)
+                                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                                     .padding(14.dp),
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -425,13 +438,20 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun ProgressList(
+private fun ProgressGrid(
     records: List<WatchProgressEntity>,
+    twoCol: Boolean,
+    bottomPad: androidx.compose.ui.unit.Dp,
     resolveTitle: (String) -> String,
     onOpenDetails: (String, String) -> Unit,
     onRemove: (WatchProgressEntity) -> Unit,
 ) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(if (twoCol) 2 else 1),
+        contentPadding = PaddingValues(bottom = bottomPad),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         items(records, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
             val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
             val label = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") rec.episodeKey else resolveTitle(rec.mediaId)
@@ -440,6 +460,7 @@ private fun ProgressList(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(MythosColors.Abyss)
+                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                     .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId) }
                     .padding(14.dp),
             ) {
@@ -450,7 +471,7 @@ private fun ProgressList(
                     }
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp).clickable { onRemove(rec) })
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 HairlineProgressBar(progress = if (rec.isWatched) 1f else pct, height = 3.dp)
             }
         }
@@ -459,7 +480,8 @@ private fun ProgressList(
 
 @Composable
 private fun EmptyBlock(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.BookmarkBorder) {
-    Box(Modifier.fillMaxSize().padding(bottom = 112.dp), contentAlignment = Alignment.Center) {
+    val layout = LocalMythosLayout.current
+    Box(Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(icon, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(40.dp))
             Text(title, style = MaterialTheme.typography.titleMedium)

@@ -11,14 +11,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -27,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -40,8 +46,8 @@ data class DockDestination(
 )
 
 /**
- * Floating translucent pill navigation dock — floats cleanly over content with
- * no opaque bottom bar, no hard border, and a crisp accent dot indicator.
+ * Floating translucent pill navigation dock for phone & medium portrait widths.
+ * Clamped to a tasteful max width so it never stretches across wider displays.
  */
 @Composable
 fun FloatingNavDock(
@@ -56,17 +62,18 @@ fun FloatingNavDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = 12.dp),
+            .padding(horizontal = if (compact) 10.dp else 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         GlassSurface(
             shape = RoundedCornerShape(36.dp),
-            tint = Color(0xFF0A0B10),
+            tint = Color(0xFF0E0E13),
+            modifier = Modifier.widthIn(max = 500.dp),
         ) {
             Row(
                 modifier = Modifier
-                    .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+                    .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 destinations.forEach { dest ->
@@ -90,9 +97,9 @@ fun FloatingNavDock(
                                 indication = null,
                                 onClick = { onSelect(dest.route) },
                             )
-                            .padding(horizontal = if (compact) 9.dp else 11.dp, vertical = 6.dp),
+                            .padding(horizontal = if (compact) 9.dp else 13.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Box {
                             Icon(
@@ -122,5 +129,106 @@ fun FloatingNavDock(
                 }
             }
         }
+    }
+}
+
+/**
+ * Sleek Netflix TV / Tablet vertical obsidian navigation rail used automatically
+ * when rotated tablet or expanded viewport width is >= 840dp — freeing 100% of
+ * vertical cinema real estate for hero billboards and poster rows.
+ */
+@Composable
+fun MythosSideRail(
+    destinations: List<DockDestination>,
+    currentRoute: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalMythosTokens.current.accent
+
+    Row(modifier = modifier.fillMaxHeight()) {
+        Column(
+            modifier = Modifier
+                .width(80.dp)
+                .fillMaxHeight()
+                .background(Color(0xF007070A))
+                .padding(vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            MythosMonogram(size = 34.dp)
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                destinations.forEach { dest ->
+                    val selected = dest.route == currentRoute
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) Color.White else MythosColors.TextMuted,
+                        label = "railTint",
+                    )
+                    val interaction = remember { MutableInteractionSource() }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = { onSelect(dest.route) },
+                            )
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                                .background(if (selected) accent else Color.Transparent),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Box {
+                                Icon(
+                                    imageVector = dest.icon,
+                                    contentDescription = dest.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(23.dp),
+                                )
+                                if (dest.badgeDot) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .align(Alignment.TopEnd)
+                                            .clip(CircleShape)
+                                            .background(MythosColors.LivePulse),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = dest.label,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = tint,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+        Box(
+            modifier = Modifier
+                .width(0.75.dp)
+                .fillMaxHeight()
+                .background(MythosColors.HairlineSubtle),
+        )
     }
 }

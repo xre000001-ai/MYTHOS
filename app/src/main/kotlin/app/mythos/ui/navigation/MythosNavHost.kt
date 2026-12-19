@@ -5,8 +5,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
+import app.mythos.core.designsystem.components.MythosSideRail
+import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
@@ -93,8 +97,8 @@ fun MythosNavHost(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: MythosRoutes.HOME
+    val layout = LocalMythosLayout.current
 
-    // Keep dock visible on LIVE_TV too when it is toggled into the dock!
     val showDock = route in buildSet {
         add(MythosRoutes.HOME)
         add(MythosRoutes.SEARCH)
@@ -103,6 +107,9 @@ fun MythosNavHost(
         add(MythosRoutes.SETTINGS)
         if (prefs.showLiveTvInDock) add(MythosRoutes.LIVE_TV)
     }
+
+    // Automatically switch to sleek Netflix-style left navigation rail on expanded tablets (>= 840dp)!
+    val showSideRail = showDock && layout.useSideRail
 
     LaunchedEffect(route) {
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)
@@ -121,12 +128,21 @@ fun MythosNavHost(
         }
     }
 
+    fun navigateTab(dest: String) {
+        if (dest != route) {
+            navController.navigate(dest) {
+                popUpTo(MythosRoutes.HOME) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
     fun openDetails(type: String, id: String, autoSources: Boolean = false) {
         navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources")
     }
 
-    // Consume status bar inset once when TOP dock sits at the top so screens never double-pad!
-    val topDockModifier = if (showDock && prefs.navBarPosition == NavBarPosition.TOP) {
+    val topDockModifier = if (showDock && !showSideRail && prefs.navBarPosition == NavBarPosition.TOP) {
         Modifier
             .statusBarsPadding()
             .padding(top = 72.dp)
@@ -151,101 +167,111 @@ fun MythosNavHost(
             )
         }
 
-        NavHost(
-            navController = navController,
-            startDestination = MythosRoutes.HOME,
-            modifier = topDockModifier,
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() },
-        ) {
-            composable(MythosRoutes.HOME) {
-                HomeScreen(
-                    prefs = prefs,
-                    onOpenDetails = { type, id, auto -> openDetails(type, id, auto) },
-                    onOpenAddons = {
-                        navController.navigate(MythosRoutes.ADDONS) {
-                            popUpTo(MythosRoutes.HOME) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                    onOpenSearch = { navController.navigate(MythosRoutes.SEARCH) },
-                    onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (showSideRail) {
+                MythosSideRail(
+                    destinations = destinations,
+                    currentRoute = route,
+                    onSelect = ::navigateTab,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
                 )
             }
-            composable(MythosRoutes.SEARCH) {
-                DiscoverScreen(
-                    prefs = prefs,
-                    onOpenDetails = { type, id -> openDetails(type, id, false) },
-                    onOpenAddons = { navController.navigate(MythosRoutes.ADDONS) },
-                )
-            }
-            composable(MythosRoutes.ADDONS) {
-                AddonsScreen()
-            }
-            composable(MythosRoutes.LIVE_TV) {
-                LiveTvScreen(
-                    prefs = prefs,
-                    onPlayChannel = { name, url, headers ->
-                        navSessionViewModel.setDirectSession(name, url, headers)
-                        navController.navigate(MythosRoutes.PLAYER)
-                    },
-                )
-            }
-            composable(MythosRoutes.LIBRARY) {
-                LibraryScreen(
-                    prefs = prefs,
-                    onOpenDetails = { type, id -> openDetails(type, id, false) },
-                    onPlayDirect = { title, url, headers ->
-                        navSessionViewModel.setDirectSession(title, url, headers)
-                        navController.navigate(MythosRoutes.PLAYER)
-                    },
-                )
-            }
-            composable(MythosRoutes.PROFILES) {
-                ProfilesScreen(
-                    prefs = prefs,
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(MythosRoutes.SETTINGS) {
-                SettingsScreen(
-                    prefs = prefs,
-                    onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) },
-                    onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
-                )
-            }
-            composable(
-                route = MythosRoutes.DETAILS,
-                arguments = listOf(
-                    navArgument("type") { type = NavType.StringType },
-                    navArgument("mediaId") { type = NavType.StringType },
-                    navArgument("autoSources") { type = NavType.BoolType; defaultValue = false },
-                ),
-            ) { entry ->
-                val type = Uri.decode(entry.arguments?.getString("type") ?: "movie")
-                val mediaId = Uri.decode(entry.arguments?.getString("mediaId").orEmpty())
-                val autoSources = entry.arguments?.getBoolean("autoSources") ?: false
-                DetailsScreen(
-                    mediaId = mediaId,
-                    mediaType = type,
-                    autoOpenSources = autoSources,
-                    prefs = prefs,
-                    onBack = { navController.popBackStack() },
-                    onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) },
-                )
-            }
-            composable(route = MythosRoutes.PLAYER) {
-                PlayerScreen(
-                    prefs = prefs,
-                    isInPipMode = isInPipMode,
-                    onBack = { navController.popBackStack() },
-                    onEnterPip = onEnterPip,
-                )
+
+            NavHost(
+                navController = navController,
+                startDestination = MythosRoutes.HOME,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(topDockModifier),
+                enterTransition = { fadeIn() },
+                exitTransition = { fadeOut() },
+            ) {
+                composable(MythosRoutes.HOME) {
+                    HomeScreen(
+                        prefs = prefs,
+                        onOpenDetails = { type, id, auto -> openDetails(type, id, auto) },
+                        onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
+                        onOpenSearch = { navigateTab(MythosRoutes.SEARCH) },
+                        onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
+                    )
+                }
+                composable(MythosRoutes.SEARCH) {
+                    DiscoverScreen(
+                        prefs = prefs,
+                        onOpenDetails = { type, id -> openDetails(type, id, false) },
+                        onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
+                    )
+                }
+                composable(MythosRoutes.ADDONS) {
+                    AddonsScreen()
+                }
+                composable(MythosRoutes.LIVE_TV) {
+                    LiveTvScreen(
+                        prefs = prefs,
+                        onPlayChannel = { name, url, headers ->
+                            navSessionViewModel.setDirectSession(name, url, headers)
+                            navController.navigate(MythosRoutes.PLAYER)
+                        },
+                    )
+                }
+                composable(MythosRoutes.LIBRARY) {
+                    LibraryScreen(
+                        prefs = prefs,
+                        onOpenDetails = { type, id -> openDetails(type, id, false) },
+                        onPlayDirect = { title, url, headers ->
+                            navSessionViewModel.setDirectSession(title, url, headers)
+                            navController.navigate(MythosRoutes.PLAYER)
+                        },
+                    )
+                }
+                composable(MythosRoutes.PROFILES) {
+                    ProfilesScreen(
+                        prefs = prefs,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(MythosRoutes.SETTINGS) {
+                    SettingsScreen(
+                        prefs = prefs,
+                        onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) },
+                        onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
+                    )
+                }
+                composable(
+                    route = MythosRoutes.DETAILS,
+                    arguments = listOf(
+                        navArgument("type") { type = NavType.StringType },
+                        navArgument("mediaId") { type = NavType.StringType },
+                        navArgument("autoSources") { type = NavType.BoolType; defaultValue = false },
+                    ),
+                ) { entry ->
+                    val type = Uri.decode(entry.arguments?.getString("type") ?: "movie")
+                    val mediaId = Uri.decode(entry.arguments?.getString("mediaId").orEmpty())
+                    val autoSources = entry.arguments?.getBoolean("autoSources") ?: false
+                    DetailsScreen(
+                        mediaId = mediaId,
+                        mediaType = type,
+                        autoOpenSources = autoSources,
+                        prefs = prefs,
+                        onBack = { navController.popBackStack() },
+                        onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) },
+                    )
+                }
+                composable(route = MythosRoutes.PLAYER) {
+                    PlayerScreen(
+                        prefs = prefs,
+                        isInPipMode = isInPipMode,
+                        onBack = { navController.popBackStack() },
+                        onEnterPip = onEnterPip,
+                    )
+                }
             }
         }
 
-        if (showDock) {
+        if (showDock && !showSideRail) {
             val dockMod = if (prefs.navBarPosition == NavBarPosition.TOP) {
                 Modifier.align(Alignment.TopCenter).statusBarsPadding()
             } else {
@@ -254,15 +280,7 @@ fun MythosNavHost(
             FloatingNavDock(
                 destinations = destinations,
                 currentRoute = route,
-                onSelect = { dest ->
-                    if (dest != route) {
-                        navController.navigate(dest) {
-                            popUpTo(MythosRoutes.HOME) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                },
+                onSelect = ::navigateTab,
                 modifier = dockMod,
             )
         }

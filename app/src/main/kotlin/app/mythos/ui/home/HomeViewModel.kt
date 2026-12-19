@@ -9,6 +9,7 @@ import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.RailStyle
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,13 +104,37 @@ class HomeViewModel @Inject constructor(
             val f = _state.value.filter
             _state.value = _state.value.copy(loading = true, errorMessage = null)
             val result = addonRepo.fetchHomeRails(typeFilter = f.typeArg)
-            val heroes = result.rails.flatMap { it.items }.distinctBy { it.id }.take(5)
+            val distinctItems = result.rails.flatMap { it.items }.distinctBy { it.id }
+            // Prefer real widescreen backdrops & title logos for crisp billboards on tablet + phone
+            val heroes = distinctItems
+                .sortedByDescending { item ->
+                    var score = 0
+                    if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 3
+                    if (!item.logoUrl.isNullOrBlank()) score += 2
+                    if (item.overview.isNotBlank()) score += 1
+                    score
+                }
+                .take(6)
+
+            // Promote first rich catalog (>= 5 items) to Netflix Top 10 overlapping rank styling
+            var topAssigned = false
+            val styledRails = result.rails.map { rail ->
+                if (!topAssigned && rail.items.size >= 5) {
+                    topAssigned = true
+                    rail.copy(
+                        style = RailStyle.TOP_RANKED,
+                        items = rail.items.take(10),
+                    )
+                } else {
+                    rail
+                }
+            }
             _state.value = HomeUiState(
                 loading = false,
                 installedAddonCount = result.installedCount,
                 filter = f,
                 heroes = heroes,
-                rails = result.rails,
+                rails = styledRails,
                 errorMessage = result.errors.firstOrNull(),
             )
         }

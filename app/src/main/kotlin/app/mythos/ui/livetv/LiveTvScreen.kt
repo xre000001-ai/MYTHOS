@@ -1,6 +1,7 @@
 package app.mythos.ui.livetv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,7 +32,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +53,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mythos.core.database.LiveChannelDao
 import app.mythos.core.database.LiveChannelEntity
+import app.mythos.core.designsystem.components.MythosInputField
+import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.EpgProgram
@@ -141,7 +145,6 @@ class LiveTvViewModel @Inject constructor(
                     }
                     if (hdr.isNotEmpty()) channelHeaders[ch.id] = hdr
                 }
-                // Preserve existing favorites across playlist refresh!
                 val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
                 dao.deleteBySource(clean)
                 dao.upsertAll(
@@ -242,10 +245,12 @@ fun LiveTvScreen(
     viewModel: LiveTvViewModel = hiltViewModel(),
 ) {
     val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
     val allChannels by viewModel.channels.collectAsState()
     val epgMap by viewModel.epgByChannel.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val message by viewModel.message.collectAsState()
+    val twoCol = layout.isMediumOrWider
 
     var mode by remember { mutableStateOf("m3u") }
     var playlistUrl by remember { mutableStateOf("") }
@@ -273,61 +278,64 @@ fun LiveTvScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = layout.edgePadding, end = layout.edgePadding, top = 16.dp, bottom = layout.bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(MythosColors.LivePulse))
-                Text("Live TV", style = MaterialTheme.typography.displaySmall)
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("m3u" to "M3U / M3U8", "xtream" to "Xtream", "epg" to "EPG Guide").forEach { (id, lbl) ->
-                    val sel = mode == id
-                    Text(
-                        lbl,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
-                        color = if (sel) Color.Black else Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (sel) Color.White else MythosColors.Mist)
-                            .clickable { mode = id }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                    )
+            Column(modifier = Modifier.widthIn(max = 720.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(MythosColors.LivePulse))
+                    Text("Live TV", style = MaterialTheme.typography.displaySmall)
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-
-            when (mode) {
-                "m3u" -> {
-                    OutlinedTextField(value = playlistUrl, onValueChange = { playlistUrl = it }, placeholder = { Text("https://.../playlist.m3u8") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { viewModel.importM3u(playlistUrl, prefs.epgAutoDetect) }, enabled = !busy && playlistUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
-                        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Import M3U Playlist")
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("m3u" to "M3U / M3U8", "xtream" to "Xtream", "epg" to "EPG Guide").forEach { (id, lbl) ->
+                        val sel = mode == id
+                        Text(
+                            lbl,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                            color = if (sel) Color.Black else Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (sel) Color.White else MythosColors.Mist)
+                                .border(0.75.dp, if (sel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(50))
+                                .clickable { mode = id }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
                     }
                 }
-                "xtream" -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = xtreamServer, onValueChange = { xtreamServer = it }, placeholder = { Text("https://server:port") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = xtreamUser, onValueChange = { xtreamUser = it }, placeholder = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = xtreamPass, onValueChange = { xtreamPass = it }, placeholder = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { viewModel.importXtream(xtreamServer, xtreamUser, xtreamPass, prefs.epgAutoDetect) }, enabled = !busy && xtreamServer.isNotBlank() && xtreamUser.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
-                            if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Connect Xtream")
+                Spacer(Modifier.height(10.dp))
+
+                when (mode) {
+                    "m3u" -> {
+                        MythosInputField(value = playlistUrl, onValueChange = { playlistUrl = it }, placeholder = "https://.../playlist.m3u8")
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { viewModel.importM3u(playlistUrl, prefs.epgAutoDetect) }, enabled = !busy && playlistUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp), modifier = if (twoCol) Modifier.widthIn(min = 210.dp) else Modifier.fillMaxWidth()) {
+                            if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Import M3U Playlist")
+                        }
+                    }
+                    "xtream" -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MythosInputField(value = xtreamServer, onValueChange = { xtreamServer = it }, placeholder = "https://server:port")
+                            MythosInputField(value = xtreamUser, onValueChange = { xtreamUser = it }, placeholder = "Username")
+                            MythosInputField(value = xtreamPass, onValueChange = { xtreamPass = it }, placeholder = "Password", visualTransformation = PasswordVisualTransformation())
+                            Button(onClick = { viewModel.importXtream(xtreamServer, xtreamUser, xtreamPass, prefs.epgAutoDetect) }, enabled = !busy && xtreamServer.isNotBlank() && xtreamUser.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp), modifier = if (twoCol) Modifier.widthIn(min = 210.dp) else Modifier.fillMaxWidth()) {
+                                if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Connect Xtream")
+                            }
+                        }
+                    }
+                    else -> {
+                        MythosInputField(value = epgUrl, onValueChange = { epgUrl = it }, placeholder = "https://.../guide.xml or .xml.gz")
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { viewModel.importEpg(epgUrl) }, enabled = !busy && epgUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp), modifier = if (twoCol) Modifier.widthIn(min = 210.dp) else Modifier.fillMaxWidth()) {
+                            if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Load XMLTV Guide")
                         }
                     }
                 }
-                else -> {
-                    OutlinedTextField(value = epgUrl, onValueChange = { epgUrl = it }, placeholder = { Text("https://.../guide.xml or .xml.gz") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { viewModel.importEpg(epgUrl) }, enabled = !busy && epgUrl.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
-                        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) else Text("Load XMLTV Guide")
-                    }
+                message?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
                 }
-            }
-            message?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
             }
         }
 
@@ -336,7 +344,11 @@ fun LiveTvScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(sources) { src ->
                         Row(
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(MythosColors.Abyss).padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MythosColors.Abyss)
+                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -350,7 +362,13 @@ fun LiveTvScreen(
 
         if (allChannels.isNotEmpty()) {
             item {
-                OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Search ${allChannels.size} channels or categories...") }, leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                MythosInputField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = "Search ${allChannels.size} channels or categories...",
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                    modifier = if (twoCol) Modifier.widthIn(max = 520.dp) else Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item { GroupChip("All", selectedGroup == null, tokens.accent) { selectedGroup = null } }
@@ -362,38 +380,89 @@ fun LiveTvScreen(
 
         if (filtered.isEmpty()) {
             item {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MythosColors.Abyss).padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MythosColors.Abyss)
+                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(if (allChannels.isEmpty()) "No Live TV channels imported yet." else "No matching channels.", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextMuted)
+                }
+            }
+        } else if (twoCol) {
+            val rows = filtered.chunked(2)
+            itemsIndexed(rows, key = { idx, pair -> "ch_row_${idx}_${pair.first().id}" }) { _, pair ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { ch ->
+                        ChannelCard(
+                            ch = ch,
+                            nowProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.isLiveAt(nowMs) } },
+                            nextProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.startEpochMs > nowMs } },
+                            accent = tokens.accent,
+                            onPlay = { onPlayChannel(ch.name, ch.streamUrl, viewModel.headersForChannel(ch.id)) },
+                            onFav = { viewModel.toggleFavorite(ch.id, ch.isFavorite) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         } else {
             items(filtered, key = { it.id }) { ch ->
-                val nowProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.isLiveAt(nowMs) } }
-                val nextProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.startEpochMs > nowMs } }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MythosColors.Abyss).clickable { onPlayChannel(ch.name, ch.streamUrl, viewModel.headersForChannel(ch.id)) }.padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${ch.number}. ${ch.name}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(ch.groupTitle, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
-                        nowProg?.let { p ->
-                            Text("NOW: ${p.title}", style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        nextProg?.let { p ->
-                            Text("NEXT: ${p.title}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Icon(
-                        if (ch.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = "Favorite",
-                        tint = if (ch.isFavorite) tokens.accent else MythosColors.TextMuted,
-                        modifier = Modifier.size(22.dp).clickable { viewModel.toggleFavorite(ch.id, ch.isFavorite) },
-                    )
-                }
+                ChannelCard(
+                    ch = ch,
+                    nowProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.isLiveAt(nowMs) } },
+                    nextProg = ch.tvgId?.let { id -> epgMap[id]?.firstOrNull { it.startEpochMs > nowMs } },
+                    accent = tokens.accent,
+                    onPlay = { onPlayChannel(ch.name, ch.streamUrl, viewModel.headersForChannel(ch.id)) },
+                    onFav = { viewModel.toggleFavorite(ch.id, ch.isFavorite) },
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelCard(
+    ch: LiveChannelEntity,
+    nowProg: EpgProgram?,
+    nextProg: EpgProgram?,
+    accent: Color,
+    onPlay: () -> Unit,
+    onFav: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MythosColors.Abyss)
+            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
+            .clickable(onClick = onPlay)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("${ch.number}. ${ch.name}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ch.groupTitle, style = MaterialTheme.typography.labelSmall, color = accent)
+            nowProg?.let { p ->
+                Text("NOW: ${p.title}", style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            nextProg?.let { p ->
+                Text("NEXT: ${p.title}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Icon(
+            if (ch.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+            contentDescription = "Favorite",
+            tint = if (ch.isFavorite) MythosColors.GoldRating else MythosColors.TextMuted,
+            modifier = Modifier.size(22.dp).clickable(onClick = onFav),
+        )
     }
 }
 
@@ -406,6 +475,7 @@ private fun GroupChip(label: String, selected: Boolean, activeBg: Color, onClick
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) activeBg else MythosColors.Mist)
+            .border(0.75.dp, if (selected) activeBg else MythosColors.HairlineSubtle, RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
