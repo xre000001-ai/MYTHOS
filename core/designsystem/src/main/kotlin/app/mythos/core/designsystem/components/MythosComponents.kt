@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -603,16 +604,23 @@ fun PortraitSafeLandscapeArtwork(
     fallbackPosterUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    fallbackBackdropUrl: String? = null,
 ) {
     val context = LocalContext.current
-    var primaryFailed by remember(landscapeUrl) { mutableStateOf(false) }
-    var useRawFallback by remember(landscapeUrl, fallbackPosterUrl) { mutableStateOf(false) }
-    val rawUrl = landscapeUrl?.trim()?.takeIf { it.isNotEmpty() && !primaryFailed } ?: fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
-    val isKnownPosterFallback = remember(landscapeUrl, fallbackPosterUrl, primaryFailed) {
-        primaryFailed ||
-            landscapeUrl.isNullOrBlank() ||
-            landscapeUrl == fallbackPosterUrl ||
-            landscapeUrl.contains("/poster/", ignoreCase = true)
+    val candidates = remember(landscapeUrl, fallbackBackdropUrl, fallbackPosterUrl) {
+        buildList {
+            landscapeUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            fallbackBackdropUrl?.trim()?.takeIf { it.isNotEmpty() && it !in this }?.let { add(it) }
+            fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() && it !in this }?.let { add(it) }
+        }
+    }
+    var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
+    var useRawFallback by remember(candidates, candidateIdx) { mutableStateOf(false) }
+    val rawUrl = candidates.getOrNull(candidateIdx)
+    val isKnownPosterFallback = remember(rawUrl, fallbackPosterUrl) {
+        rawUrl.isNullOrBlank() ||
+            rawUrl == fallbackPosterUrl ||
+            rawUrl.contains("/poster/", ignoreCase = true)
     }
     var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
     val upgradedUrl = remember(rawUrl) {
@@ -651,9 +659,9 @@ fun PortraitSafeLandscapeArtwork(
                 onError = {
                     if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
                         useRawFallback = true
-                    } else if (!primaryFailed && !fallbackPosterUrl.isNullOrBlank() && rawUrl != fallbackPosterUrl) {
+                    } else if (candidateIdx < candidates.lastIndex) {
                         useRawFallback = false
-                        primaryFailed = true
+                        candidateIdx += 1
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

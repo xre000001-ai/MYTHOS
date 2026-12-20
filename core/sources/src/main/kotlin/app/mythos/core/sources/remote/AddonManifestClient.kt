@@ -472,12 +472,6 @@ class AddonManifestClient(
         private fun JsonElement?.asFloatOrNull(): Float? =
             this.asTrimmedString()?.toFloatOrNull()?.takeIf { it.isFinite() }
 
-        private fun JsonElement?.asIntOrNull(): Int? =
-            asTrimmedString()?.toDoubleOrNull()?.toInt()
-
-        private fun JsonElement?.asFloatOrNull(): Float? =
-            asTrimmedString()?.toFloatOrNull()
-
         /**
          * Parses runtimes cleanly across formats addons return:
          * `148`, `"148"`, `"148 min"`, `"2h 28m"`, `"2 hr 28 min"`, `"1h"`, or arrays `[45, 50]`.
@@ -531,9 +525,25 @@ class AddonManifestClient(
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
         ): MediaItem? {
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
-            val metaObj = (root["meta"] as? JsonObject) ?: return null
+            val metaObj = extractMetaObject(root) ?: return null
             return runCatching { parseMetaObject(metaObj, sourceId, sourceName) }.getOrNull()
         }
+
+        /** Matches NuvioMobile-Enhanced: accepts `meta`, `data.meta`, `data`, or a bare meta object. */
+        private fun extractMetaObject(root: JsonObject): JsonObject? {
+            val data = root["data"] as? JsonObject
+            return listOfNotNull(
+                root["meta"] as? JsonObject,
+                data?.get("meta") as? JsonObject,
+                data?.takeIf { looksLikeMetaObject(it) },
+                root.takeIf { looksLikeMetaObject(it) },
+            ).firstOrNull()
+        }
+
+        private fun looksLikeMetaObject(obj: JsonObject): Boolean =
+            obj["id"].asTrimmedString() != null &&
+                obj["type"].asTrimmedString() != null &&
+                (obj["name"].asTrimmedString() != null || obj["title"].asTrimmedString() != null)
 
         private fun parseLinksFromArray(el: JsonElement?): List<AddonLinkDto> {
             val arr = el as? JsonArray ?: return emptyList()
@@ -675,6 +685,8 @@ class AddonManifestClient(
                 ?: obj["poster_path"].asTrimmedString().cleanImageUrl("w780")
             val bgCandidates = listOfNotNull(
                 obj["background"].asTrimmedString().cleanImageUrl("w1280"),
+                obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280"),
+                obj["landscape_poster"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["backdrop"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["backdrop_path"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["fanart"].asTrimmedString().cleanImageUrl("w1280"),

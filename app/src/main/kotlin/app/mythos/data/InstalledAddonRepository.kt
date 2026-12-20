@@ -681,25 +681,39 @@ class InstalledAddonRepository @Inject constructor(
             return it
         }
         val cached = getCachedItem(id)
-        val matching = addons.filter { it.manifest.supportsResource("meta", type, id) }
-            .ifEmpty {
-                // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
-                addons.filter { it.id == cached?.sourceId && "meta" in it.manifest.resources }
-            }
-        if (matching.isEmpty()) {
+        // Build (addon, effectiveType) targets: match exact type first, AND for "anime"/"tv" items also match
+        // installed addons that advertise `series` meta (e.g. Cinemeta/TMDB/AIOMetadata) like NuvioMobile-Enhanced.
+        val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val directTargets = addons
+            .filter { it.manifest.supportsResource("meta", type, id) }
+            .map { it to type }
+        val directAddonIds = directTargets.mapTo(HashSet()) { it.first.id }
+        val seriesFallbackTargets = if (normalizedSeriesType != null) {
+            addons
+                .filter { it.id !in directAddonIds && it.manifest.supportsResource("meta", normalizedSeriesType, id) }
+                .map { it to normalizedSeriesType }
+        } else {
+            emptyList()
+        }
+        val targets = (directTargets + seriesFallbackTargets).ifEmpty {
+            // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
+            addons.filter { it.id == cached?.sourceId && "meta" in it.manifest.resources }
+                .map { it to type }
+        }
+        if (targets.isEmpty()) {
             return cached
         }
-        val resultsChannel = Channel<MediaItem?>(capacity = matching.size)
+        val resultsChannel = Channel<MediaItem?>(capacity = targets.size)
         // Never seed from a catalog summary stub (`cached`) — always build strictly from installed addon /meta/ responses
         // and keep the richest addon /meta/ response as primary so sparse/fast addons never degrade rich metadata.
         var mergedSoFar: MediaItem? = null
         var receivedAny = false
         coroutineScope {
-            matching.forEach { addon ->
+            targets.forEach { (addon, effectiveType) ->
                 launch {
                     val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
                     val res = client.fetchMeta(
-                        type = type,
+                        type = effectiveType,
                         id = id,
                         sourceId = addon.id,
                         sourceName = addon.manifest.name,
@@ -713,7 +727,7 @@ class InstalledAddonRepository @Inject constructor(
                     resultsChannel.send(res)
                 }
             }
-            repeat(matching.size) {
+            repeat(targets.size) {
                 val item = resultsChannel.receive() ?: return@repeat
                 receivedAny = true
                 mergedSoFar = when {

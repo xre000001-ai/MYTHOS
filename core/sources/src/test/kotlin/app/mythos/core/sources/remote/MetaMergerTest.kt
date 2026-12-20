@@ -270,4 +270,25 @@ class MetaMergerTest {
         )!!
         assertThat(MetaMerger.scoreRichness(realBg)).isGreaterThan(MetaMerger.scoreRichness(fakeBg))
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_unwrapsDataMetaAndUsesLandscapePosterAsBackdrop() {
+        val raw = """
+            {
+              "data": {
+                "meta": {
+                  "id": "tt5551234",
+                  "type": "series",
+                  "name": "Wrapped Show",
+                  "poster": "https://cdn.example/poster.jpg",
+                  "landscapePoster": "https://cdn.example/landscape.jpg"
+                }
+              }
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, sourceId = "nuvio", sourceName = "Wrapped")!!
+        assertThat(item.id).isEqualTo("tt5551234")
+        assertThat(item.backdropUrl).isEqualTo("https://cdn.example/landscape.jpg")
+        assertThat(item.posterUrl).isEqualTo("https://cdn.example/poster.jpg")
+    }
 }

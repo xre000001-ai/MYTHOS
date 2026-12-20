@@ -1491,7 +1491,8 @@ private fun EpisodeCardItem(
                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp)),
         ) {
             PortraitSafeLandscapeArtwork(
-                landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() } ?: item.backdropUrl?.takeIf { it != item.posterUrl },
+                landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() },
+                fallbackBackdropUrl = item.backdropUrl?.takeIf { it != item.posterUrl && "/poster/" !in it.lowercase() },
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
                 modifier = Modifier.fillMaxSize(),
