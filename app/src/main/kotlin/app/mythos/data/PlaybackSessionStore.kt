@@ -28,6 +28,7 @@ data class ActivePlaybackSession(
     val streamLabel: String = "",
     val logoUrl: String? = null,
     val backdropUrl: String? = null,
+    val posterUrl: String? = null,
     val overview: String = "",
     val releaseInfo: String = "",
     val seasonNumber: Int? = null,

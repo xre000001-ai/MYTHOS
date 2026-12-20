@@ -21,9 +21,8 @@ object MetaMerger {
         val bg = item.backdropUrl?.takeIf { it.isNotBlank() }
         val isDistinctBg = ArtworkPolicy.hasRealBackdrop(bg, item.posterUrl)
         if (isDistinctBg) score += 20
-        else if (bg != null && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(bg)) score += 4
         val poster = item.posterUrl?.takeIf { it.isNotBlank() }
-        val isDistinctPoster = poster != null && !ArtworkPolicy.isLikelyBackdropUrl(poster, item.backdropUrl)
+        val isDistinctPoster = poster != null && !ArtworkPolicy.isLikelyBackdropUrl(poster, if (isDistinctBg) bg else null)
         if (isDistinctPoster) score += 14
         else if (poster != null) score += 4
         if (!item.logoUrl.isNullOrBlank()) score += 18
@@ -57,17 +56,24 @@ object MetaMerger {
     }
 
     fun merge(primary: MediaItem, secondary: MediaItem): MediaItem {
-        val pDistinctBackdrop = primary.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl) }
-        val sDistinctBackdrop = secondary.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl) }
-        val bestBackdrop = pDistinctBackdrop
-            ?: sDistinctBackdrop
-            ?: primary.backdropUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
-            ?: secondary.backdropUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
-            ?: primary.posterUrl?.takeIf { it.isNotBlank() }
-            ?: secondary.posterUrl?.takeIf { it.isNotBlank() }
+        val pDistinctBackdrop = primary.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl) &&
+                ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl)
+        }
+        val sDistinctBackdrop = secondary.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl) &&
+                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
+        }
+        // Keep `backdropUrl` strictly honest: `null` when neither item carries a real landscape backdrop,
+        // so callers and UI layers fall back to Metahub/TMDB backdrops before ever touching `posterUrl`.
+        val bestBackdrop = pDistinctBackdrop ?: sDistinctBackdrop
 
-        val pDistinctPoster = primary.posterUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, primary.backdropUrl) }
-        val sDistinctPoster = secondary.posterUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, secondary.backdropUrl) }
+        val pDistinctPoster = primary.posterUrl?.takeIf {
+            it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, bestBackdrop)
+        }
+        val sDistinctPoster = secondary.posterUrl?.takeIf {
+            it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, bestBackdrop)
+        }
         val bestPoster = pDistinctPoster
             ?: sDistinctPoster
             ?: primary.posterUrl?.takeIf { it.isNotBlank() }
@@ -114,7 +120,7 @@ object MetaMerger {
             country = primary.country.ifBlank { secondary.country },
             awards = primary.awards.ifBlank { secondary.awards },
             sourceName = combinedSources,
-            seasons = mergeSeasons(primary.seasons, secondary.seasons),
+            seasons = mergeSeasons(primary.seasons, secondary.seasons, bestPoster),
         )
     }
 
@@ -142,7 +148,11 @@ object MetaMerger {
         return map.values.take(16)
     }
 
-    private fun mergeSeasons(primary: List<Season>, secondary: List<Season>): List<Season> {
+    private fun mergeSeasons(
+        primary: List<Season>,
+        secondary: List<Season>,
+        seriesPosterUrl: String? = null,
+    ): List<Season> {
         if (primary.isEmpty()) return secondary
         if (secondary.isEmpty()) return primary
         val epMap = LinkedHashMap<Pair<Int, Int>, Episode>()
@@ -163,6 +173,10 @@ object MetaMerger {
                         ep.title.isNotBlank() && ep.title != genericTitle -> ep.title
                         else -> existing.title.ifBlank { ep.title }
                     }
+                    val bestStill = existing.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, seriesPosterUrl) }
+                        ?: ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, seriesPosterUrl) }
+                        ?: existing.stillUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
+                        ?: ep.stillUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
                     epMap[key] = existing.copy(
                         id = existing.id.ifBlank { ep.id },
                         title = bestTitle,
@@ -170,7 +184,7 @@ object MetaMerger {
                         runtimeMinutes = if (existing.runtimeMinutes > 0) existing.runtimeMinutes else ep.runtimeMinutes,
                         airDate = existing.airDate.ifBlank { ep.airDate },
                         rating = if (existing.rating > 0f) existing.rating else ep.rating,
-                        stillUrl = existing.stillUrl?.takeIf { it.isNotBlank() } ?: ep.stillUrl?.takeIf { it.isNotBlank() },
+                        stillUrl = bestStill,
                         introStartSec = existing.introStartSec ?: ep.introStartSec,
                         introEndSec = existing.introEndSec ?: ep.introEndSec,
                         recapEndSec = existing.recapEndSec ?: ep.recapEndSec,

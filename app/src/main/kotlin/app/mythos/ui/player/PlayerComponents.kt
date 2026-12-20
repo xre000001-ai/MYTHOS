@@ -115,6 +115,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.NextEpisodeInfo
@@ -167,6 +168,7 @@ internal fun NuvioOpeningOverlay(
     safeMarginMod: Modifier,
     onBack: () -> Unit,
     mediaId: String? = null,
+    posterUrl: String? = null,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -193,25 +195,35 @@ internal fun NuvioOpeningOverlay(
         var lightenLogo by remember(logoUrl) { mutableStateOf(false) }
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
         val context = LocalContext.current
-        val backdropCandidates = remember(artworkUrl, mediaId) {
+        val backdropCandidates = remember(artworkUrl, mediaId, posterUrl) {
             buildList {
                 val raw = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
-                if (raw != null && !ArtworkPolicy.isLikelyPosterUrl(raw) && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(raw)) {
-                    val upgraded = ImageUrlUpgrader.upgrade(
-                        raw,
-                        preferHighResBackdrop = true,
-                        preferOriginalBackdrop = false,
-                    )
-                    if (!upgraded.isNullOrBlank()) add(upgraded to false)
-                    if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
-                        val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
-                        if (none { it.first == w1280 }) add(w1280 to false)
+                if (raw != null && ArtworkPolicy.hasRealBackdrop(raw, posterUrl)) {
+                    if (ArtworkPolicy.isMetahubMediumBackdrop(raw)) {
+                        add(raw to false)
+                    } else {
+                        val upgraded = ImageUrlUpgrader.upgrade(
+                            raw,
+                            preferHighResBackdrop = true,
+                            preferOriginalBackdrop = false,
+                        )
+                        if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                        if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                            val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                            if (none { it.first == w1280 }) add(w1280 to false)
+                        }
+                        if (none { it.first == raw }) add(raw to false)
                     }
-                    if (none { it.first == raw }) add(raw to false)
                 }
                 val metahubFallback = ArtworkPolicy.metahubBackdropFallback(mediaId)
                 if (metahubFallback != null && none { it.first == metahubFallback }) {
                     add(metahubFallback to false)
+                }
+                val cleanPoster = posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+                if (cleanPoster != null) {
+                    val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
+                    if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
+                    if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) add(cleanPoster to true)
                 }
                 if (raw != null && none { it.first == raw }) add(raw to true)
             }
@@ -1384,15 +1396,6 @@ internal fun NuvioNextEpisodeCard(
         label = "nextEpSwipe",
     )
     val dismissThreshold = with(LocalDensity.current) { 64.dp.toPx() }
-    val context = LocalContext.current
-    val thumbReq = remember(nextEpisode.stillUrl) {
-        ImageUrlUpgrader.upgrade(
-            nextEpisode.stillUrl?.takeIf { it.isNotBlank() },
-            preferHighResBackdrop = true,
-        )?.let {
-            ImageRequest.Builder(context).data(it).size(640, 360).precision(Precision.INEXACT).build()
-        }
-    }
 
     LaunchedEffect(nextEpisode.videoId, visible) {
         if (visible) {
@@ -1448,14 +1451,14 @@ internal fun NuvioNextEpisodeCard(
                         .background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (thumbReq != null) {
-                        AsyncImage(
-                            model = thumbReq,
-                            contentDescription = nextEpisode.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                    val stillIsReal = ArtworkPolicy.hasRealBackdrop(nextEpisode.stillUrl)
+                    PortraitSafeLandscapeArtwork(
+                        landscapeUrl = nextEpisode.stillUrl?.takeIf { stillIsReal },
+                        fallbackBackdropUrl = ArtworkPolicy.metahubBackdropFallback(nextEpisode.videoId),
+                        fallbackPosterUrl = nextEpisode.stillUrl?.takeIf { !stillIsReal && it.isNotBlank() },
+                        contentDescription = nextEpisode.title,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     Box(
                         modifier = Modifier
                             .size(26.dp)

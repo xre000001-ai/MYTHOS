@@ -624,22 +624,44 @@ fun PortraitSafeLandscapeArtwork(
     val context = LocalContext.current
     val candidates = remember(landscapeUrl, fallbackBackdropUrl, fallbackPosterUrl) {
         buildList {
-            landscapeUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-            fallbackBackdropUrl?.trim()?.takeIf { it.isNotEmpty() && it !in this }?.let { add(it) }
-            fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() && it !in this }?.let { add(it) }
+            fun addLandscapeCandidate(raw: String?) {
+                val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                if (!ArtworkPolicy.hasRealBackdrop(clean, fallbackPosterUrl)) return
+                if (ArtworkPolicy.isMetahubMediumBackdrop(clean)) {
+                    // Metahub /medium/ is already 1280x720–1920x1080; skip 3–10x heavier 4K /large/ on 16:9 tiles.
+                    if (none { it.first == clean }) add(clean to false)
+                    return
+                }
+                val upgraded = ImageUrlUpgrader.upgrade(
+                    clean,
+                    preferHighResBackdrop = true,
+                    preferOriginalBackdrop = false,
+                )
+                if (!upgraded.isNullOrBlank() && none { it.first == upgraded }) add(upgraded to false)
+                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                    if (none { it.first == w1280 }) add(w1280 to false)
+                }
+                if (none { it.first == clean }) add(clean to false)
+            }
+            addLandscapeCandidate(landscapeUrl)
+            addLandscapeCandidate(fallbackBackdropUrl)
+            val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanPoster != null) {
+                val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
+                if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
+                if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) add(cleanPoster to true)
+            }
+            val rawPrimary = landscapeUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawPrimary != null && none { it.first == rawPrimary }) add(rawPrimary to true)
         }
     }
     var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
-    var useRawFallback by remember(candidates, candidateIdx) { mutableStateOf(false) }
-    val rawUrl = candidates.getOrNull(candidateIdx)
-    val isKnownPosterFallback = remember(rawUrl, fallbackPosterUrl) {
-        ArtworkPolicy.isLikelyPosterUrl(rawUrl, fallbackPosterUrl)
+    val activeCandidate = candidates.getOrNull(candidateIdx)
+    val resolvedUrl = activeCandidate?.first
+    var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
+        mutableStateOf(activeCandidate?.second ?: false)
     }
-    var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
-    val upgradedUrl = remember(rawUrl) {
-        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
-    }
-    val resolvedUrl = if (useRawFallback) rawUrl else upgradedUrl
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
@@ -666,14 +688,17 @@ fun PortraitSafeLandscapeArtwork(
                 onSuccess = { state ->
                     val im = state.result.image
                     if (im.width > 0 && im.height > 0) {
-                        loadedIsPortrait = im.height > im.width
+                        val isPortrait = im.height > im.width
+                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                            candidateIdx += 1
+                        } else {
+                            loadedIsPortrait = isPortrait
+                        }
                     }
                 },
                 onError = {
-                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
-                        useRawFallback = true
-                    } else if (candidateIdx < candidates.lastIndex) {
-                        useRawFallback = false
+                    if (candidateIdx < candidates.lastIndex) {
                         candidateIdx += 1
                     }
                 },
@@ -708,7 +733,7 @@ fun MythosPosterCard(
     var imageFailed by remember(rawUrl, landscape) { mutableStateOf(false) }
     val activeUrl = if (useRawFallback) rawUrl else upgradedUrl
     var loadedIsPortrait by remember(activeUrl, landscape) {
-        mutableStateOf(landscape && (activeUrl?.contains("/poster/", ignoreCase = true) == true))
+        mutableStateOf(landscape && ArtworkPolicy.isLikelyPosterUrl(activeUrl))
     }
     val shape = RoundedCornerShape(if (landscape) 10.dp else 9.dp)
     val showImage = !activeUrl.isNullOrBlank() && !imageFailed

@@ -89,6 +89,7 @@ import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRef
@@ -1273,7 +1274,7 @@ fun DiscoverScreen(
                     }
                     val gridIsLandscape = prefs.landscapeGrid ||
                         (visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.LANDSCAPE) ||
-                        (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.LANDSCAPE || (it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank()) } >= (gridItems.size * 0.55f))
+                        (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.LANDSCAPE || (it.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl)) } >= (gridItems.size * 0.55f))
                     val gridIsSquare = !gridIsLandscape &&
                         ((visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.SQUARE) ||
                             (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.SQUARE } >= (gridItems.size * 0.55f)))
@@ -1317,11 +1318,17 @@ fun DiscoverScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         itemsIndexed(gridItems, key = { idx, it -> "grid_${it.sourceId}_${it.kind}_${it.id}_$idx" }) { _, item ->
-                            val itemLandscape = gridIsLandscape || item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())
+                            val itemLandscape = gridIsLandscape || item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))
                             val itemSquare = !itemLandscape && (gridIsSquare || item.posterShape == PosterShape.SQUARE)
                             MythosPosterCard(
                                 title = item.title,
-                                imageUrl = if (itemLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                                imageUrl = if (itemLandscape) {
+                                    item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                                        ?: ArtworkPolicy.metahubBackdropFallback(item.id)
+                                        ?: item.posterUrl
+                                } else {
+                                    item.posterUrl ?: item.backdropUrl
+                                },
                                 landscape = itemLandscape,
                                 aspectRatioOverride = if (itemSquare) 1f else null,
                                 rating = item.rating,
@@ -1475,7 +1482,7 @@ fun DiscoverScreen(
                                 itemsIndexed(section.items, key = { idx, it -> "${section.id}_${it.id}_$idx" }) { _, item ->
                                     val secLandscape = prefs.landscapeGrid || section.posterShape == PosterShape.LANDSCAPE ||
                                         item.posterShape == PosterShape.LANDSCAPE ||
-                                        (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())
+                                        (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))
                                     val secSquare = !secLandscape && (section.posterShape == PosterShape.SQUARE || item.posterShape == PosterShape.SQUARE)
                                     val itemWidth = when {
                                         secLandscape -> layout.landscapeCardWidth
@@ -1484,7 +1491,13 @@ fun DiscoverScreen(
                                     }
                                     MythosPosterCard(
                                         title = item.title,
-                                        imageUrl = if (secLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                                        imageUrl = if (secLandscape) {
+                                            item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                                                ?: ArtworkPolicy.metahubBackdropFallback(item.id)
+                                                ?: item.posterUrl
+                                        } else {
+                                            item.posterUrl ?: item.backdropUrl
+                                        },
                                         landscape = secLandscape,
                                         aspectRatioOverride = if (secSquare) 1f else null,
                                         rating = item.rating,
@@ -1532,8 +1545,7 @@ private fun pickTopSearchResult(items: List<MediaItem>, query: String): MediaIte
         if (t == q) score += 100f
         else if (t.startsWith(q)) score += 60f
         else if (t.contains(q)) score += 30f
-        val bg = item.backdropUrl.orEmpty()
-        if (bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()) score += 20f
+        if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 20f
         if (!item.posterUrl.isNullOrBlank()) score += 10f
         if (item.overview.isNotBlank()) score += 5f
         score += item.rating.coerceIn(0f, 10f) * 2f
@@ -1572,7 +1584,8 @@ private fun TopResultHeroCard(
                 .border(0.75.dp, MythosColors.HairlineStrong, shape),
         ) {
             PortraitSafeLandscapeArtwork(
-                landscapeUrl = item.backdropUrl,
+                landscapeUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
+                fallbackBackdropUrl = ArtworkPolicy.metahubBackdropFallback(item.id),
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize(),
@@ -1697,11 +1710,17 @@ private fun UnifiedMediaRow(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(items, key = { idx, it -> "${title}_${it.id}_$idx" }) { _, item ->
                 val itemLandscape = landscape || item.posterShape == PosterShape.LANDSCAPE ||
-                    (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())
+                    (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))
                 val itemSquare = !itemLandscape && item.posterShape == PosterShape.SQUARE
                 MythosPosterCard(
                     title = item.title,
-                    imageUrl = if (itemLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                    imageUrl = if (itemLandscape) {
+                        item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                            ?: ArtworkPolicy.metahubBackdropFallback(item.id)
+                            ?: item.posterUrl
+                    } else {
+                        item.posterUrl ?: item.backdropUrl
+                    },
                     landscape = itemLandscape,
                     aspectRatioOverride = if (itemSquare) 1f else null,
                     rating = item.rating,

@@ -1049,6 +1049,7 @@ fun PlayerScreen(
                 safeMarginMod = safeMarginMod,
                 onBack = onBack,
                 mediaId = session?.mediaId,
+                posterUrl = session?.posterUrl,
             )
         }
 

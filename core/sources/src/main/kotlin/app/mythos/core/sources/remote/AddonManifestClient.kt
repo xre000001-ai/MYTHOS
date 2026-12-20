@@ -611,12 +611,16 @@ class AddonManifestClient(
                 ?: parseRuntimeMinutes(vObj["duration"])
                 ?: fallbackRuntime
                 ?: 0
-            val still = vObj["thumbnail"].asTrimmedString().cleanImageUrl("w1280")
-                ?: vObj["still"].asTrimmedString().cleanImageUrl("w1280")
-                ?: vObj["still_path"].asTrimmedString().cleanImageUrl("w1280")
-                ?: vObj["image"].asTrimmedString().cleanImageUrl("w1280")
-                ?: vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280")
-                ?: vObj["background"].asTrimmedString().cleanImageUrl("w1280")
+            val stillCandidates = listOfNotNull(
+                vObj["thumbnail"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["still"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["still_path"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["image"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["background"].asTrimmedString().cleanImageUrl("w1280"),
+            )
+            val still = stillCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it) }
+                ?: stillCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
             val epTitle = vObj["name"].asTrimmedString()
                 ?: vObj["title"].asTrimmedString()
                 ?: "Episode $epNum"
@@ -690,6 +694,21 @@ class AddonManifestClient(
 
             val cleanPoster = obj["poster"].asTrimmedString().cleanImageUrl("w780")
                 ?: obj["poster_path"].asTrimmedString().cleanImageUrl("w780")
+            val extrasObj = obj["app_extras"] as? JsonObject
+            val arrayBackdrops = buildList {
+                listOf("backgrounds", "backdrops").forEach { key ->
+                    (obj[key] as? JsonArray)?.forEach { entry ->
+                        val rawUrl = when (entry) {
+                            is JsonPrimitive -> entry.asTrimmedString()
+                            is JsonObject -> entry["url"].asTrimmedString()
+                                ?: entry["file_path"].asTrimmedString()
+                                ?: entry["src"].asTrimmedString()
+                            else -> null
+                        }
+                        rawUrl.cleanImageUrl("w1280")?.let { add(it) }
+                    }
+                }
+            }
             val bgCandidates = listOfNotNull(
                 obj["background"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280"),
@@ -698,12 +717,14 @@ class AddonManifestClient(
                 obj["backdrop_path"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["fanart"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["banner"].asTrimmedString().cleanImageUrl("w1280"),
-            )
-            // Strongly prefer a true, working widescreen backdrop URL over any poster URL or RPDB free-tier 403 URL.
-            // Never silently copy `cleanPoster` into `backdropUrl` — keep `backdropUrl` honest (`null` if missing)
-            // so Hero selection, MetaMerger, and MythosHeroArtwork know to fetch/use a real backdrop first!
+                extrasObj?.get("background").asTrimmedString().cleanImageUrl("w1280"),
+                extrasObj?.get("backdrop").asTrimmedString().cleanImageUrl("w1280"),
+            ) + arrayBackdrops
+            // Strictly keep `backdropUrl` honest (`null` when missing, poster-like, or RPDB free-tier 403)
+            // for BOTH catalog previews AND /meta/ responses so caches, Home, Discover, Details, and Player
+            // always try real landscape backdrops first and touch `posterUrl` strictly as the last resort.
             val cleanBg = bgCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it, cleanPoster) }
-                ?: if (isCatalogPreview) null else bgCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
+                ?.takeIf { !(isCatalogPreview && it.isBlank()) }
             val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("w500")
                 ?: obj["logo_path"].asTrimmedString().cleanImageUrl("w500")
                 ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("w500")

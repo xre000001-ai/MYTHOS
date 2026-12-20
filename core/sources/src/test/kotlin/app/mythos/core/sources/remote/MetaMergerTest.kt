@@ -338,4 +338,77 @@ class MetaMergerTest {
         assertThat(MetaMerger.scoreRichness(goodAddon)).isGreaterThan(MetaMerger.scoreRichness(badAddon))
         assertThat(MetaMerger.mergeAll(listOf(badAddon, goodAddon))!!.backdropUrl).isEqualTo(realBg)
     }
+
+    @Test
+    fun artworkPolicy_detectsCrossSizePosterClonesAndGenericPosterPaths() {
+        val tmdbPoster = "https://image.tmdb.org/t/p/w500/abc123.jpg"
+        val tmdbSameClone = "https://image.tmdb.org/t/p/w1280/abc123.jpg"
+        val tmdbRealBg = "https://image.tmdb.org/t/p/w1280/realLandscape999.jpg"
+        val amznPoster = "https://m.media-amazon.com/images/M/MV5Bxyz._V1_SX300.jpg"
+        val amznSameClone = "https://m.media-amazon.com/images/M/MV5Bxyz._V1_SX1280.jpg"
+        val amznRealBg = "https://m.media-amazon.com/images/M/MV5Bother._V1_SX1280.jpg"
+
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(tmdbSameClone, tmdbPoster)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(tmdbRealBg, tmdbPoster)).isTrue()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(amznSameClone, amznPoster)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(amznRealBg, amznPoster)).isTrue()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop("https://cdn.example/123/poster.jpg", null)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop("https://cdn.example/123_poster.webp", null)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.isLikelyBackdropUrl("https://assets.fanart.tv/fanart/moviebackground/1.jpg")).isTrue()
+        assertThat(app.mythos.core.model.ArtworkPolicy.isMetahubMediumBackdrop("https://images.metahub.space/background/medium/tt1160419/img")).isTrue()
+        assertThat(app.mythos.core.model.ArtworkPolicy.isMetahubMediumBackdrop("https://images.metahub.space/background/large/tt1160419/img")).isFalse()
+    }
+
+    @Test
+    fun parseMetaEnvelopeAndMetaMerger_neverLeakPosterIntoBackdropAndRecoverEpisodeStill() {
+        val metaRaw = """
+            {
+              "meta": {
+                "id": "tmdb:42",
+                "type": "series",
+                "name": "Clone Bg Show",
+                "poster": "https://image.tmdb.org/t/p/w500/same.jpg",
+                "background": "https://image.tmdb.org/t/p/w1280/same.jpg",
+                "videos": [
+                  {
+                    "id": "tmdb:42:1:1",
+                    "season": 1,
+                    "episode": 1,
+                    "title": "Pilot",
+                    "thumbnail": "https://api.ratingposterdb.com/t0-free-rpdb/imdb/backdrop-default/tt1111111.jpg",
+                    "still_path": "/realStill.jpg"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = AddonManifestClient.parseMetaEnvelopeJson(metaRaw, sourceId = "tmdb-addon")!!
+        assertThat(parsed.backdropUrl).isNull()
+        assertThat(parsed.seasons.single().episodes.single().stillUrl)
+            .isEqualTo("https://image.tmdb.org/t/p/w1280/realStill.jpg")
+
+        val metaArrayBg = AddonManifestClient.parseMetaEnvelopeJson(
+            """
+            {
+              "meta": {
+                "id": "tmdb:99",
+                "type": "movie",
+                "name": "Array Bg Movie",
+                "poster": "https://image.tmdb.org/t/p/w500/p.jpg",
+                "backdrops": [{ "file_path": "/fromArray.jpg" }]
+              }
+            }
+            """.trimIndent(),
+            sourceId = "arr",
+        )!!
+        assertThat(metaArrayBg.backdropUrl).isEqualTo("https://image.tmdb.org/t/p/w1280/fromArray.jpg")
+
+        val honestNoBg = parsed.copy(sourceId = "s2", overview = "Detailed overview text here.")
+        val merged = MetaMerger.mergeAll(listOf(parsed, honestNoBg))!!
+        assertThat(merged.backdropUrl).isNull()
+        assertThat(merged.posterUrl).isEqualTo("https://image.tmdb.org/t/p/w500/same.jpg")
+
+        val fakePosterInBg = honestNoBg.copy(backdropUrl = "https://image.tmdb.org/t/p/w1280/same.jpg")
+        assertThat(MetaMerger.scoreRichness(fakePosterInBg)).isEqualTo(MetaMerger.scoreRichness(honestNoBg))
+    }
 }

@@ -802,9 +802,15 @@ private fun AddonCatalogRail(
         ) {
             itemsIndexed(rail.items, key = { i, it -> "${rail.id}_${it.id}_$i" }) { index, item ->
                 val itemIsLandscape = effectiveLandscape ||
-                    (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())))
+                    (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))))
                 val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
-                val img = if (itemIsLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl)
+                val img = if (itemIsLandscape) {
+                    item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                        ?: ArtworkPolicy.metahubBackdropFallback(item.id)
+                        ?: item.posterUrl
+                } else {
+                    item.posterUrl ?: item.backdropUrl
+                }
                 if (isTopRanked) {
                     Box(contentAlignment = Alignment.BottomStart) {
                         TopTenRankNumeral(

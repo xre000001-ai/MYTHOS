@@ -229,12 +229,12 @@ class HomeViewModel @Inject constructor(
                     tmdbTop.take(15)
                 } else {
                     result.rails.flatMap { it.items }
-                        .filter { !it.posterUrl.isNullOrBlank() && it.posterUrl != it.backdropUrl }
+                        .filter { !it.posterUrl.isNullOrBlank() && !ArtworkPolicy.isSameImage(it.posterUrl, it.backdropUrl) }
                         .distinctBy { it.id }
                         .distinctBy { it.title.trim().lowercase() }
                         .sortedByDescending { item ->
                             var score = item.rating * 12f
-                            if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 20f
+                            if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 20f
                             if (!item.logoUrl.isNullOrBlank()) score += 10f
                             if (item.overview.isNotBlank()) score += 5f
                             if (item.year >= 2022) score += 4f

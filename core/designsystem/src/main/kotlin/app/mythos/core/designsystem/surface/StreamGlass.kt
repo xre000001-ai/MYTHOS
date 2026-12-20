@@ -246,17 +246,22 @@ fun StreamGlassSheetContainer(
         buildList {
             val cleanBg = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanBg != null && ArtworkPolicy.hasRealBackdrop(cleanBg, fallbackPosterUrl)) {
-                val upgraded = ImageUrlUpgrader.upgrade(
-                    cleanBg,
-                    preferHighResBackdrop = true,
-                    preferOriginalBackdrop = false,
-                )
-                if (!upgraded.isNullOrBlank()) add(upgraded to false)
-                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
-                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
-                    if (none { it.first == w1280 }) add(w1280 to false)
+                if (ArtworkPolicy.isMetahubMediumBackdrop(cleanBg)) {
+                    // Sheet artwork is decoded at 1280x720; Metahub /medium/ is already crisp HD and avoids 3–10x heavier 4K /large/.
+                    add(cleanBg to false)
+                } else {
+                    val upgraded = ImageUrlUpgrader.upgrade(
+                        cleanBg,
+                        preferHighResBackdrop = true,
+                        preferOriginalBackdrop = false,
+                    )
+                    if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                    if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                        val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                        if (none { it.first == w1280 }) add(w1280 to false)
+                    }
+                    if (none { it.first == cleanBg }) add(cleanBg to false)
                 }
-                if (none { it.first == cleanBg }) add(cleanBg to false)
             }
             val metahubFallback = ArtworkPolicy.metahubBackdropFallback(mediaId)
             if (metahubFallback != null && none { it.first == metahubFallback }) {

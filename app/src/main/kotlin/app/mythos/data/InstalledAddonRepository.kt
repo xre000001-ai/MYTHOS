@@ -60,7 +60,10 @@ data class AddonSearchSection(
 
 fun dominantPosterShapeOf(items: List<MediaItem>): PosterShape {
     if (items.isEmpty()) return PosterShape.POSTER
-    val landscapeCount = items.count { it.posterShape == PosterShape.LANDSCAPE || (it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank()) }
+    val landscapeCount = items.count {
+        it.posterShape == PosterShape.LANDSCAPE ||
+            (it.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl))
+    }
     val squareCount = items.count { it.posterShape == PosterShape.SQUARE }
     val threshold = (items.size * 0.55f)
     return when {
@@ -677,11 +680,12 @@ class InstalledAddonRepository @Inject constructor(
     ): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
         val metaKey = "${addonSignature(addons)}::$type::$id"
-        getValid(metaCache, metaKey)?.let {
-            onPartial(it)
-            return it
-        }
         val cached = getCachedItem(id)
+        getValid(metaCache, metaKey)?.let { hit ->
+            val enrichedHit = preserveCachedBackdrop(hit, cached)
+            onPartial(enrichedHit)
+            return enrichedHit
+        }
         // Build (addon, effectiveType) targets: match exact type first, AND for "anime"/"tv" items also match
         // installed addons that advertise `series` meta (e.g. Cinemeta/TMDB/AIOMetadata) like NuvioMobile-Enhanced.
         val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
@@ -760,8 +764,10 @@ class InstalledAddonRepository @Inject constructor(
     private fun preserveCachedBackdrop(primary: MediaItem, cached: MediaItem?): MediaItem {
         if (cached == null) return primary
         if (ArtworkPolicy.hasRealBackdrop(primary.backdropUrl, primary.posterUrl)) return primary
-        val cachedBg = cached.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, cached.posterUrl) }
-            ?: return primary
+        val cachedBg = cached.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, cached.posterUrl) &&
+                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
+        } ?: return primary
         return primary.copy(
             backdropUrl = cachedBg,
             logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: cached.logoUrl,

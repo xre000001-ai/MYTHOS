@@ -238,19 +238,25 @@ class DetailsViewModel @Inject constructor(
                     val addonMeta = addonRepo.fetchMeta(mediaType, imdbId)
                     if (addonMeta != null) {
                         addonMetaReceived = true
-                        meta = preserveRealBackdrop(addonMeta, preloadedTmdb.meta ?: cached)
+                        meta = preserveRealBackdrop(
+                            preserveRealBackdrop(addonMeta, preloadedTmdb?.meta),
+                            cached,
+                        )
                     } else {
-                        meta = preloadedTmdb.meta
+                        meta = preloadedTmdb?.meta?.let { preserveRealBackdrop(it, cached) }
                     }
                 } else {
-                    meta = preloadedTmdb?.meta
+                    meta = preloadedTmdb?.meta?.let { preserveRealBackdrop(it, cached) }
                 }
             }
 
             if (meta == null) {
                 meta = cached ?: if (isSameMedia) prev.item else null
             } else {
-                meta = preserveRealBackdrop(meta, cached ?: preloadedTmdb?.meta)
+                meta = preserveRealBackdrop(
+                    preserveRealBackdrop(meta, cached),
+                    preloadedTmdb?.meta,
+                )
             }
 
             val resolvedMeta = meta ?: MediaItem(
@@ -313,8 +319,14 @@ class DetailsViewModel @Inject constructor(
                         apiKey = tmdbKey,
                     ) ?: return@launch
                     if (loadedMediaKey != mediaKey) return@launch
+                    val curItem = _state.value.item
+                    val updatedItem = when {
+                        curItem == null -> enriched.meta
+                        addonMetaReceived -> preserveRealBackdrop(curItem, enriched.meta)
+                        else -> curItem
+                    }
                     _state.value = _state.value.copy(
-                        item = if (addonMetaReceived) _state.value.item else (_state.value.item ?: enriched.meta),
+                        item = updatedItem,
                         recommendations = enriched.recommendations,
                         collectionTitle = enriched.collectionTitle,
                         collectionItems = enriched.collectionItems,
@@ -330,8 +342,10 @@ class DetailsViewModel @Inject constructor(
     private fun preserveRealBackdrop(primary: MediaItem, fallback: MediaItem?): MediaItem {
         if (fallback == null) return primary
         if (ArtworkPolicy.hasRealBackdrop(primary.backdropUrl, primary.posterUrl)) return primary
-        val fbBg = fallback.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, fallback.posterUrl) }
-            ?: return primary
+        val fbBg = fallback.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, fallback.posterUrl) &&
+                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
+        } ?: return primary
         return primary.copy(
             backdropUrl = fbBg,
             logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: fallback.logoUrl,
@@ -734,7 +748,7 @@ class DetailsViewModel @Inject constructor(
                 seasonNumber = ep.seasonNumber,
                 episodeNumber = ep.episodeNumber,
                 title = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
-                stillUrl = ep.stillUrl?.takeIf { it.isNotBlank() }
+                stillUrl = ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }
                     ?: item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
                     ?: ArtworkPolicy.metahubBackdropFallback(mediaId)
                     ?: item?.posterUrl,
@@ -782,9 +796,10 @@ class DetailsViewModel @Inject constructor(
             streamLabel = stream.title,
             logoUrl = item?.logoUrl,
             backdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                ?: matchedEpisode?.stillUrl?.takeIf { it.isNotBlank() }
+                ?: matchedEpisode?.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }
                 ?: ArtworkPolicy.metahubBackdropFallback(mediaId)
                 ?: item?.posterUrl,
+            posterUrl = item?.posterUrl,
             overview = matchedEpisode?.overview?.ifBlank { item?.overview.orEmpty() } ?: item?.overview.orEmpty(),
             releaseInfo = releaseLine,
             seasonNumber = seasonNum,
