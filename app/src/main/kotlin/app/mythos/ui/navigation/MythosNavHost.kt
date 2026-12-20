@@ -94,7 +94,7 @@ object MythosRoutes {
     const val SETTINGS = "settings"
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
-    const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}"
+    const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}&episode={episode}"
     const val PLAYER = "player"
 }
 
@@ -177,8 +177,9 @@ fun MythosNavHost(
         }
     }
 
-    fun openDetails(type: String, id: String, autoSources: Boolean = false) {
-        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources")
+    fun openDetails(type: String, id: String, autoSources: Boolean = false, episodeId: String = "") {
+        val epParam = if (episodeId.isNotBlank()) "&episode=${Uri.encode(episodeId)}" else ""
+        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources$epParam")
     }
 
     val topDockModifier = if (showDock && !showSideRail && prefs.navBarPosition == NavBarPosition.TOP) {
@@ -292,15 +293,18 @@ fun MythosNavHost(
                         navArgument("type") { type = NavType.StringType },
                         navArgument("mediaId") { type = NavType.StringType },
                         navArgument("autoSources") { type = NavType.BoolType; defaultValue = false },
+                        navArgument("episode") { type = NavType.StringType; defaultValue = "" },
                     ),
                 ) { entry ->
                     val type = Uri.decode(entry.arguments?.getString("type") ?: "movie")
                     val mediaId = Uri.decode(entry.arguments?.getString("mediaId").orEmpty())
                     val autoSources = entry.arguments?.getBoolean("autoSources") ?: false
+                    val autoEpisodeId = Uri.decode(entry.arguments?.getString("episode").orEmpty())
                     DetailsScreen(
                         mediaId = mediaId,
                         mediaType = type,
                         autoOpenSources = autoSources,
+                        autoEpisodeId = autoEpisodeId,
                         prefs = prefs,
                         onBack = { navController.popBackStack() },
                         onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true } },
@@ -313,6 +317,15 @@ fun MythosNavHost(
                         isInPipMode = isInPipMode,
                         onBack = { navController.popBackStack() },
                         onEnterPip = onEnterPip,
+                        onPlayNextEpisode = { nextMediaId, nextMediaType, nextEpisodeVideoId ->
+                            navController.popBackStack(MythosRoutes.PLAYER, inclusive = true)
+                            navController.navigate(
+                                "details/${Uri.encode(nextMediaType)}/${Uri.encode(nextMediaId)}?autoSources=true&episode=${Uri.encode(nextEpisodeVideoId)}",
+                            ) {
+                                popUpTo(MythosRoutes.DETAILS) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
             }

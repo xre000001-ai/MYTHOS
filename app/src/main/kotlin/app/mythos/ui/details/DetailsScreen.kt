@@ -129,6 +129,7 @@ fun DetailsScreen(
     mediaId: String,
     mediaType: String,
     autoOpenSources: Boolean,
+    autoEpisodeId: String = "",
     prefs: MythosAppPreferences,
     onBack: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -161,7 +162,7 @@ fun DetailsScreen(
         }
     }
 
-    LaunchedEffect(ui.item?.seasons, autoOpenSources, mediaType, ui.lastEpisodeKey) {
+    LaunchedEffect(ui.item?.seasons, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
         val it = ui.item ?: return@LaunchedEffect
         val seasons = it.seasons
         if (seasons.isNotEmpty() && seasons.none { s -> s.number == selectedSeason }) {
@@ -169,10 +170,12 @@ fun DetailsScreen(
         }
         if (autoOpenSources && mediaType.equals("series", true) && !autoSourcesRequested && !ui.loading) {
             val allEps = seasons.flatMap { s -> s.episodes }
-            val targetEp = allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
+            val targetEp = (if (autoEpisodeId.isNotBlank()) allEps.firstOrNull { it.id == autoEpisodeId } else null)
+                ?: allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
                 ?: allEps.firstOrNull()
             autoSourcesRequested = true
             if (targetEp != null) {
+                selectedSeason = targetEp.seasonNumber
                 activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
                 activeStreamId = targetEp.id
                 activeStreamArtworkUrl = targetEp.stillUrl?.takeIf { u -> u.isNotBlank() }

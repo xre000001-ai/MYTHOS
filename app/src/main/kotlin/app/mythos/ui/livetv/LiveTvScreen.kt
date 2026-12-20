@@ -130,7 +130,7 @@ class LiveTvViewModel @Inject constructor(
         if (_busy.value) return
         viewModelScope.launch {
             val clean = url.trim()
-            if (!clean.startsWith("http")) {
+            if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
                 _message.value = "Enter a valid http(s):// M3U or M3U8 URL."
                 return@launch
             }
@@ -180,7 +180,7 @@ class LiveTvViewModel @Inject constructor(
         if (_busy.value) return
         viewModelScope.launch {
             val cleanServer = server.trim()
-            if (!cleanServer.startsWith("http")) {
+            if (!cleanServer.startsWith("http://", true) && !cleanServer.startsWith("https://", true)) {
                 _message.value = "Enter a valid http(s):// Xtream server URL."
                 return@launch
             }
@@ -213,9 +213,10 @@ class LiveTvViewModel @Inject constructor(
     }
 
     fun importEpg(url: String, persist: Boolean = true) {
+        if (_busy.value) return
         viewModelScope.launch {
             val clean = url.trim()
-            if (!clean.startsWith("http")) {
+            if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
                 _message.value = "Enter a valid http(s):// XMLTV (.xml / .xml.gz) URL."
                 return@launch
             }

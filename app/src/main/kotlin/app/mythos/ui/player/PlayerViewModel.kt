@@ -10,6 +10,9 @@ import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.SeekPrecision
+import app.mythos.core.model.SkipInterval
+import app.mythos.core.model.SkipIntervalRules
+import app.mythos.core.model.SkipSegmentType
 import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.TransportMode
 import app.mythos.core.player.ExternalSubtitleInput
@@ -17,6 +20,7 @@ import app.mythos.core.player.MythosPlayerController
 import app.mythos.core.player.QualityOption
 import app.mythos.core.player.TrackOption
 import app.mythos.core.preferences.MythosPreferencesRepository
+import app.mythos.core.sources.remote.SkipSegmentsClient
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.FallbackStreamCandidate
 import app.mythos.data.PlaybackSessionStore
@@ -24,7 +28,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -34,9 +40,14 @@ class PlayerViewModel @Inject constructor(
     private val sessionStore: PlaybackSessionStore,
     private val watchProgressDao: WatchProgressDao,
     private val prefsRepo: MythosPreferencesRepository,
+    private val skipSegmentsClient: SkipSegmentsClient,
 ) : ViewModel() {
 
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _skipIntervals = MutableStateFlow<List<SkipInterval>>(emptyList())
+    val skipIntervals: StateFlow<List<SkipInterval>> = _skipIntervals.asStateFlow()
+    private var lastSkipFetchKey: String = ""
 
     val session: ActivePlaybackSession? get() = sessionStore.current
 
@@ -135,6 +146,52 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { prefsRepo.setToolbarLayoutEncoded(encoded) }
     }
     fun setSeekIncrementSec(sec: Int) = controller.setSeekIncrementSec(sec)
+
+    fun loadSkipSegments(enabled: Boolean, durationMs: Long = 0L) {
+        val s = sessionStore.current ?: return
+        if (!enabled || s.mediaId.isBlank() || s.mediaType.equals("live", ignoreCase = true)) {
+            _skipIntervals.value = emptyList()
+            return
+        }
+        val embedded = buildList {
+            if (s.recapEndSec != null && s.recapEndSec > 5) {
+                add(SkipInterval(0L, s.recapEndSec * 1_000L, SkipSegmentType.RECAP, "addon"))
+            }
+            if (s.introStartSec != null && s.introEndSec != null && s.introEndSec > s.introStartSec) {
+                add(SkipInterval(s.introStartSec * 1_000L, s.introEndSec * 1_000L, SkipSegmentType.INTRO, "addon"))
+            }
+            if (s.outroStartSec != null && s.outroStartSec > 0 && durationMs > s.outroStartSec * 1_000L) {
+                val type = if (s.mediaType.equals("movie", ignoreCase = true)) SkipSegmentType.MOVIE_CREDITS else SkipSegmentType.OUTRO
+                add(SkipInterval(s.outroStartSec * 1_000L, durationMs, type, "addon"))
+            }
+        }
+        val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
+        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket"
+        if (key == lastSkipFetchKey) return
+        lastSkipFetchKey = key
+        if (embedded.isNotEmpty() && _skipIntervals.value.isEmpty()) {
+            _skipIntervals.value = embedded
+        }
+        viewModelScope.launch {
+            val remote = skipSegmentsClient.fetchSegments(
+                mediaId = s.mediaId,
+                mediaType = s.mediaType,
+                seasonNumber = s.seasonNumber,
+                episodeNumber = s.episodeNumber,
+                durationMs = durationMs,
+            )
+            val merged = SkipIntervalRules.mergeByPriority(
+                theIntroDb = remote,
+                introDb = embedded,
+                aniSkip = emptyList(),
+                isMovie = s.mediaType.equals("movie", ignoreCase = true),
+            )
+            if (lastSkipFetchKey == key) {
+                _skipIntervals.value = merged
+            }
+        }
+    }
+
     fun hasNextFallbackSource(): Boolean = sessionStore.current?.fallbackStreams?.isNotEmpty() == true
     fun switchToSource(
         candidate: FallbackStreamCandidate,

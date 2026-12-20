@@ -17,6 +17,7 @@ import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
+import app.mythos.core.model.NextEpisodeThresholdMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerControlConfig
@@ -157,7 +158,17 @@ class MythosPreferencesRepository @Inject constructor(
         val SWIPE_SEEK = booleanPreferencesKey("player_swipe_to_seek")
         val AVOID_NOTCH = booleanPreferencesKey("player_avoid_notch")
         val AUTO_PIP = booleanPreferencesKey("player_auto_pip")
+        val SKIP_INTRO_ENABLED = booleanPreferencesKey("player_skip_intro_enabled")
+        val AUTO_SKIP_INTRO = booleanPreferencesKey("player_auto_skip_intro")
+        val AUTO_SKIP_RECAP = booleanPreferencesKey("player_auto_skip_recap")
+        val AUTO_SKIP_OUTRO = booleanPreferencesKey("player_auto_skip_outro")
+        val MANUAL_SKIP_FALLBACK = booleanPreferencesKey("player_manual_skip_fallback")
         val SKIP_INTRO_SEC = intPreferencesKey("player_skip_intro_sec")
+        val NEXT_EP_PROMPT = booleanPreferencesKey("player_next_ep_prompt")
+        val AUTO_PLAY_NEXT_EP = booleanPreferencesKey("player_auto_play_next_ep")
+        val NEXT_EP_THRESHOLD_MODE = stringPreferencesKey("player_next_ep_threshold_mode")
+        val NEXT_EP_THRESHOLD_PCT = intPreferencesKey("player_next_ep_threshold_pct")
+        val NEXT_EP_THRESHOLD_MIN = floatPreferencesKey("player_next_ep_threshold_min")
         val WATCHED_THRESHOLD = intPreferencesKey("watched_threshold_pct")
         val PRIVATE_VIEWING = booleanPreferencesKey("private_viewing")
         val MOVIE_RECS = booleanPreferencesKey("movie_recommendations")
@@ -250,7 +261,17 @@ class MythosPreferencesRepository @Inject constructor(
                 showTitleLogo = p[Keys.SHOW_TITLE_LOGO] ?: true,
                 swipeToSeek = p[Keys.SWIPE_SEEK] ?: true,
                 avoidNotchAndCorners = p[Keys.AVOID_NOTCH] ?: false,
-                skipIntroOffsetSec = (p[Keys.SKIP_INTRO_SEC] ?: 85).coerceIn(10, 300),
+                skipIntroEnabled = p[Keys.SKIP_INTRO_ENABLED] ?: true,
+                autoSkipIntro = p[Keys.AUTO_SKIP_INTRO] ?: false,
+                autoSkipRecap = p[Keys.AUTO_SKIP_RECAP] ?: false,
+                autoSkipOutro = p[Keys.AUTO_SKIP_OUTRO] ?: false,
+                manualSkipFallbackEnabled = p[Keys.MANUAL_SKIP_FALLBACK] ?: false,
+                skipIntroOffsetSec = (p[Keys.SKIP_INTRO_SEC] ?: 30).coerceIn(10, 300),
+                nextEpisodePromptEnabled = p[Keys.NEXT_EP_PROMPT] ?: true,
+                autoPlayNextEpisode = p[Keys.AUTO_PLAY_NEXT_EP] ?: true,
+                nextEpisodeThresholdMode = NextEpisodeThresholdMode.entries.firstOrNull { it.name == p[Keys.NEXT_EP_THRESHOLD_MODE] } ?: NextEpisodeThresholdMode.PERCENTAGE,
+                nextEpisodeThresholdPercent = (p[Keys.NEXT_EP_THRESHOLD_PCT] ?: 97).coerceIn(85, 99),
+                nextEpisodeThresholdMinutes = (p[Keys.NEXT_EP_THRESHOLD_MIN] ?: 1.5f).coerceIn(0.5f, 3.5f),
                 autoPipOnMinimize = p[Keys.AUTO_PIP] ?: true,
                 watchedThresholdPercent = (p[Keys.WATCHED_THRESHOLD] ?: 90).coerceIn(80, 99),
                 privateViewing = p[Keys.PRIVATE_VIEWING] ?: false,
@@ -336,7 +357,17 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setAvoidNotch(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AVOID_NOTCH] = enabled } }
     suspend fun setGlassControls(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.GLASS_CONTROLS] = enabled } }
     suspend fun setMovieRecommendations(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.MOVIE_RECS] = enabled } }
+    suspend fun setSkipIntroEnabled(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SKIP_INTRO_ENABLED] = enabled } }
+    suspend fun setAutoSkipIntro(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AUTO_SKIP_INTRO] = enabled } }
+    suspend fun setAutoSkipRecap(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AUTO_SKIP_RECAP] = enabled } }
+    suspend fun setAutoSkipOutro(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AUTO_SKIP_OUTRO] = enabled } }
+    suspend fun setManualSkipFallbackEnabled(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.MANUAL_SKIP_FALLBACK] = enabled } }
     suspend fun setSkipIntroOffset(sec: Int) { context.mythosDataStore.edit { it[Keys.SKIP_INTRO_SEC] = sec.coerceIn(10, 300) } }
+    suspend fun setNextEpisodePromptEnabled(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.NEXT_EP_PROMPT] = enabled } }
+    suspend fun setAutoPlayNextEpisode(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.AUTO_PLAY_NEXT_EP] = enabled } }
+    suspend fun setNextEpisodeThresholdMode(mode: NextEpisodeThresholdMode) { context.mythosDataStore.edit { it[Keys.NEXT_EP_THRESHOLD_MODE] = mode.name } }
+    suspend fun setNextEpisodeThresholdPercent(pct: Int) { context.mythosDataStore.edit { it[Keys.NEXT_EP_THRESHOLD_PCT] = pct.coerceIn(85, 99) } }
+    suspend fun setNextEpisodeThresholdMinutes(mins: Float) { context.mythosDataStore.edit { it[Keys.NEXT_EP_THRESHOLD_MIN] = mins.coerceIn(0.5f, 3.5f) } }
     suspend fun setWatchedThreshold(percent: Int) { context.mythosDataStore.edit { it[Keys.WATCHED_THRESHOLD] = percent.coerceIn(80, 99) } }
     suspend fun setPrivateViewing(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.PRIVATE_VIEWING] = enabled } }
     suspend fun setNightMode(level: NightModeLevel) { context.mythosDataStore.edit { it[Keys.NIGHT_MODE] = level.name } }

@@ -1,5 +1,6 @@
 package app.mythos.data
 
+import app.mythos.core.model.NextEpisodeInfo
 import app.mythos.core.player.ExternalSubtitleInput
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,6 +35,7 @@ data class ActivePlaybackSession(
     val introEndSec: Int? = null,
     val recapEndSec: Int? = null,
     val outroStartSec: Int? = null,
+    val nextEpisode: NextEpisodeInfo? = null,
     val fallbackStreams: List<FallbackStreamCandidate> = emptyList(),
     val allSources: List<FallbackStreamCandidate> = emptyList(),
 )

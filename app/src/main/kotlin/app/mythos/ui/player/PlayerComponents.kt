@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Forward5
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Replay30
@@ -112,6 +113,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.NextEpisodeInfo
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.PlayerToolbarPlacement
@@ -1262,4 +1264,171 @@ internal fun NuvioCapsuleSeekbar(
                 }
             },
     )
+}
+
+/**
+ * NuvioMobile-Enhanced NextEpisodeCard:
+ * Displays upcoming episode artwork, SxxExx label, title, optional auto-play countdown bar,
+ * swipe-right to dismiss, and immediate "Play Next" action.
+ */
+@Composable
+internal fun NuvioNextEpisodeCard(
+    nextEpisode: NextEpisodeInfo?,
+    visible: Boolean,
+    countdownSec: Int?,
+    autoPlayEnabled: Boolean,
+    accent: Color,
+    onPlayNext: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (nextEpisode == null) return
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    var dragOffsetX by remember(nextEpisode.videoId) { mutableFloatStateOf(0f) }
+    var dragging by remember(nextEpisode.videoId) { mutableStateOf(false) }
+    val animOffsetX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = if (dragging) snap() else tween(160),
+        label = "nextEpSwipe",
+    )
+    val dismissThreshold = with(LocalDensity.current) { 64.dp.toPx() }
+    val context = LocalContext.current
+    val thumbReq = remember(nextEpisode.stillUrl) {
+        nextEpisode.stillUrl?.takeIf { it.isNotBlank() }?.let {
+            ImageRequest.Builder(context).data(it).size(320, 180).precision(Precision.INEXACT).build()
+        }
+    }
+
+    LaunchedEffect(nextEpisode.videoId, visible) {
+        if (visible) {
+            dragOffsetX = 0f
+            dragging = false
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(tween(260)) { it / 2 } + fadeIn(tween(220)),
+        exit = slideOutHorizontally(tween(200)) { it / 2 } + fadeOut(tween(160)),
+        modifier = modifier,
+    ) {
+        val shape = RoundedCornerShape(16.dp)
+        Column(
+            modifier = Modifier
+                .widthIn(min = 248.dp, max = 312.dp)
+                .graphicsLayer { translationX = animOffsetX }
+                .clip(shape)
+                .background(Color(0xFF14141C).copy(alpha = 0.92f), shape)
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), shape)
+                .pointerInput(nextEpisode.videoId, dismissThreshold) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragging = true },
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            dragOffsetX = (dragOffsetX + amount).coerceAtLeast(0f)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            if (dragOffsetX >= dismissThreshold) latestOnDismiss() else dragOffsetX = 0f
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            dragOffsetX = 0f
+                        },
+                    )
+                }
+                .clickable(onClick = onPlayNext),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 80.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color.White.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (thumbReq != null) {
+                        AsyncImage(
+                            model = thumbReq,
+                            contentDescription = nextEpisode.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = "Play Next",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val headerText = if (autoPlayEnabled && countdownSec != null && countdownSec > 0) {
+                        "NEXT IN ${countdownSec}S · S%02dE%02d".format(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
+                    } else {
+                        "UP NEXT · S%02dE%02d".format(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
+                    }
+                    Text(
+                        text = headerText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = nextEpisode.title,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Dismiss Next Episode",
+                        tint = Color.White.copy(alpha = 0.80f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            if (autoPlayEnabled && countdownSec != null && countdownSec > 0) {
+                val frac = (1f - (countdownSec / 10f)).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.14f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(frac)
+                            .height(3.dp)
+                            .background(accent),
+                    )
+                }
+            }
+        }
+    }
 }

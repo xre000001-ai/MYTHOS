@@ -16,6 +16,7 @@ import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.NextEpisodeInfo
 import app.mythos.core.model.RankedStream
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.StreamFilter
@@ -647,19 +648,36 @@ class DetailsViewModel @Inject constructor(
             }
             .toList()
         val item = _state.value.item
-        val matchedEpisode = item?.seasons
-            ?.asSequence()
-            ?.flatMap { it.episodes.asSequence() }
-            ?.firstOrNull { ep ->
-                ep.id == episodeKey ||
-                    episodeKey.equals("S${ep.seasonNumber}E${ep.episodeNumber}", ignoreCase = true) ||
-                    episodeKey.equals("s%02de%02d".format(ep.seasonNumber, ep.episodeNumber), ignoreCase = true) ||
-                    episodeKey.endsWith(":${ep.seasonNumber}:${ep.episodeNumber}")
-            }
         val parsedSeMatch = SE_REGEX.find(episodeKey)
             ?: ALT_SE_REGEX.find(episodeKey)
-        val seasonNum = matchedEpisode?.seasonNumber ?: parsedSeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val episodeNum = matchedEpisode?.episodeNumber ?: parsedSeMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val parsedSeason = parsedSeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val parsedEpisode = parsedSeMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val sortedEpisodes = item?.seasons
+            ?.asSequence()
+            ?.flatMap { it.episodes.asSequence() }
+            ?.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            ?.toList()
+            .orEmpty()
+        val matchedIndex = sortedEpisodes.indexOfFirst { ep ->
+            ep.id == episodeKey ||
+                (parsedSeason != null && parsedEpisode != null && ep.seasonNumber == parsedSeason && ep.episodeNumber == parsedEpisode) ||
+                episodeKey.endsWith(":${ep.seasonNumber}:${ep.episodeNumber}")
+        }
+        val matchedEpisode = sortedEpisodes.getOrNull(matchedIndex)
+        val nextEp = if (matchedIndex >= 0) sortedEpisodes.getOrNull(matchedIndex + 1) else null
+        val nextEpisodeInfo = nextEp?.let { ep ->
+            NextEpisodeInfo(
+                videoId = ep.id,
+                seasonNumber = ep.seasonNumber,
+                episodeNumber = ep.episodeNumber,
+                title = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
+                stillUrl = ep.stillUrl?.takeIf { it.isNotBlank() } ?: item?.backdropUrl ?: item?.posterUrl,
+                overview = ep.overview,
+                airDate = ep.airDate,
+            )
+        }
+        val seasonNum = matchedEpisode?.seasonNumber ?: parsedSeason
+        val episodeNum = matchedEpisode?.episodeNumber ?: parsedEpisode
         val releaseLine = buildList {
             if (item != null && item.year > 0) add(item.year.toString())
             val runtime = matchedEpisode?.runtimeMinutes?.takeIf { it > 0 } ?: item?.runtimeMinutes?.takeIf { it > 0 }
@@ -701,6 +719,7 @@ class DetailsViewModel @Inject constructor(
             introEndSec = matchedEpisode?.introEndSec,
             recapEndSec = matchedEpisode?.recapEndSec,
             outroStartSec = matchedEpisode?.outroStartSec,
+            nextEpisode = nextEpisodeInfo,
             fallbackStreams = fallbackQueue,
             allSources = allSourceCandidates,
         )

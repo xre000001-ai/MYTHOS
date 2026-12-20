@@ -135,8 +135,10 @@ import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerToolbarButton
 import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.SeekPrecision
+import app.mythos.core.model.SkipIntervalRules
 import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.model.SubtitleFontFamily
+import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
 import app.mythos.core.player.StreamPlaybackPolicy
 import app.mythos.core.preferences.MythosAppPreferences
@@ -150,7 +152,6 @@ private enum class PlayerSheet { NONE, QUALITY, AUDIO, SUBTITLES, SPEED_DSP, SOU
 private enum class SideSwipeKind { BRIGHTNESS, VOLUME }
 private enum class SeekRippleSide { LEFT, RIGHT }
 private enum class UnifiedDragMode { UNDECIDED, HORIZONTAL_SEEK, VERTICAL_BRIGHTNESS, VERTICAL_VOLUME, IGNORED }
-private data class SkipPrompt(val key: String, val label: String, val targetMs: Long)
 
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
@@ -160,6 +161,7 @@ fun PlayerScreen(
     isInPipMode: Boolean = false,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
+    onPlayNextEpisode: (mediaId: String, mediaType: String, episodeVideoId: String) -> Unit = { _, _, _ -> },
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -195,6 +197,7 @@ fun PlayerScreen(
     val transportMode by viewModel.transportMode.collectAsStateWithLifecycle()
     val skipSilence by viewModel.skipSilence.collectAsStateWithLifecycle()
     val decoderNotice by viewModel.decoderNotice.collectAsStateWithLifecycle()
+    val skipIntervals by viewModel.skipIntervals.collectAsStateWithLifecycle()
     val activePlayer by viewModel.playerFlow.collectAsStateWithLifecycle()
 
     val exoPlayer = remember(activePlayer) { activePlayer ?: viewModel.controller.getOrCreatePlayer() }
@@ -231,16 +234,25 @@ fun PlayerScreen(
     var subFontSp by remember { mutableFloatStateOf(prefs.subtitles.fontSizeSp) }
     var subBgAlpha by remember { mutableFloatStateOf(prefs.subtitles.backgroundOpacity) }
     var subTextOpacity by remember { mutableFloatStateOf(prefs.subtitles.textOpacity) }
+    var subBottomFrac by remember { mutableFloatStateOf(prefs.subtitles.bottomPaddingFraction) }
+    var subTextColorArgb by remember { mutableLongStateOf(prefs.subtitles.textColorArgb) }
+    var subEdgeStyle by remember { mutableStateOf(prefs.subtitles.edgeStyle) }
     var subFontFamily by remember { mutableStateOf(prefs.subtitles.fontFamily) }
     LaunchedEffect(
         prefs.subtitles.fontSizeSp,
         prefs.subtitles.backgroundOpacity,
         prefs.subtitles.textOpacity,
+        prefs.subtitles.bottomPaddingFraction,
+        prefs.subtitles.textColorArgb,
+        prefs.subtitles.edgeStyle,
         prefs.subtitles.fontFamily,
     ) {
         subFontSp = prefs.subtitles.fontSizeSp
         subBgAlpha = prefs.subtitles.backgroundOpacity
         subTextOpacity = prefs.subtitles.textOpacity
+        subBottomFrac = prefs.subtitles.bottomPaddingFraction
+        subTextColorArgb = prefs.subtitles.textColorArgb
+        subEdgeStyle = prefs.subtitles.edgeStyle
         subFontFamily = prefs.subtitles.fontFamily
     }
     LaunchedEffect(prefs.player.nightMode) {
@@ -255,6 +267,10 @@ fun PlayerScreen(
     var speedPopupVisible by remember { mutableStateOf(false) }
     var isTouchingTimeline by remember { mutableStateOf(false) }
     var dismissedSkipKeys by remember(streamUrl) { mutableStateOf(setOf<String>()) }
+    var autoSkippedKeys by remember(streamUrl) { mutableStateOf(setOf<String>()) }
+    var nextEpisodeDismissed by remember(streamUrl) { mutableStateOf(false) }
+    var nextEpisodeTriggered by remember(streamUrl) { mutableStateOf(false) }
+    var nextEpisodeCountdownSec by remember(streamUrl) { mutableIntStateOf(10) }
     var pausedClockTick by remember { mutableIntStateOf(0) }
     val toolbarLayout = remember(prefs.player.toolbarLayoutEncoded) {
         PlayerToolbarLayout.decode(prefs.player.toolbarLayoutEncoded)
@@ -340,6 +356,12 @@ fun PlayerScreen(
     val latestOnBack by rememberUpdatedState(onBack)
     val latestIsLive by rememberUpdatedState(isLiveStream)
     val latestIsBuffering by rememberUpdatedState(isBuffering)
+    val latestActiveSheet by rememberUpdatedState(activeSheet)
+    val latestSpeedPopup by rememberUpdatedState(speedPopupVisible)
+    val latestInfoHud by rememberUpdatedState(showInfoHud)
+    val latestTouchingTimeline by rememberUpdatedState(isTouchingTimeline)
+    val latestControlsVisible by rememberUpdatedState(controlsVisible)
+    val latestOnPlayNextEpisode by rememberUpdatedState(onPlayNextEpisode)
 
     // Guard system Back button when controls are locked, Info HUD, or Speed popup is open
     BackHandler(enabled = isLocked || showInfoHud || speedPopupVisible) {
@@ -490,9 +512,18 @@ fun PlayerScreen(
             viewModel.setNightMode(nightMode)
             if (prefs.player.volumeBoostPercent > 100) {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVol, 0)
+                lastAppliedSysVol = maxSystemVol
+                lastAppliedBoostPct = prefs.player.volumeBoostPercent
                 volumePercent = prefs.player.volumeBoostPercent.toFloat()
                 viewModel.setVolumeBoost(prefs.player.volumeBoostPercent)
             }
+            viewModel.loadSkipSegments(enabled = prefs.player.skipIntroEnabled, durationMs = 0L)
+        }
+    }
+
+    LaunchedEffect(durationMs, prefs.player.skipIntroEnabled, streamUrl) {
+        if (streamUrl.isNotBlank() && prefs.player.skipIntroEnabled && durationMs > 30_000L) {
+            viewModel.loadSkipSegments(enabled = true, durationMs = durationMs)
         }
     }
 
@@ -627,7 +658,7 @@ fun PlayerScreen(
         2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     }
-    val edgeType = when (prefs.subtitles.edgeStyle) {
+    val edgeType = when (subEdgeStyle) {
         SubtitleEdgeStyle.DROP_SHADOW -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
         SubtitleEdgeStyle.OUTLINE -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
         SubtitleEdgeStyle.RAISED -> CaptionStyleCompat.EDGE_TYPE_RAISED
@@ -674,11 +705,24 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(isLocked, activeSheet, prefs.player.holdToSpeedEnabled) {
-                // Hold anywhere for 2× temporary speed boost (YouTube/Netflix/Nuvio-style); honors toggle & cancels on drag.
-                if (!isLocked && activeSheet == PlayerSheet.NONE && prefs.player.holdToSpeedEnabled) {
+            .pointerInput(isLocked, activeSheet, speedPopupVisible, showInfoHud, isTouchingTimeline, prefs.player.holdToSpeedEnabled) {
+                // Hold anywhere on video canvas for 2× temporary speed boost; completely disabled when any panel/popup/slider is active.
+                if (
+                    !isLocked &&
+                    activeSheet == PlayerSheet.NONE &&
+                    !speedPopupVisible &&
+                    !showInfoHud &&
+                    !isTouchingTimeline &&
+                    prefs.player.holdToSpeedEnabled
+                ) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (down.isConsumed) return@awaitEachGesture
+                        val topDeadzone = 84.dp.toPx()
+                        val bottomDeadzone = 132.dp.toPx()
+                        if (latestControlsVisible && (down.position.y < topDeadzone || down.position.y > size.height - bottomDeadzone)) {
+                            return@awaitEachGesture
+                        }
                         val slop = viewConfiguration.touchSlop
                         var moved = false
                         val savedSpeed = latestSelectedSpeed
@@ -690,7 +734,10 @@ fun PlayerScreen(
                                     return@withTimeoutOrNull true
                                 }
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
-                                if (!ch.pressed) return@withTimeoutOrNull true
+                                if (!ch.pressed || ch.isConsumed) {
+                                    moved = true
+                                    return@withTimeoutOrNull true
+                                }
                                 if ((ch.position - down.position).getDistance() > slop) {
                                     moved = true
                                     return@withTimeoutOrNull true
@@ -700,6 +747,10 @@ fun PlayerScreen(
                         if (
                             upOrMove == null &&
                             !moved &&
+                            latestActiveSheet == PlayerSheet.NONE &&
+                            !latestSpeedPopup &&
+                            !latestInfoHud &&
+                            !latestTouchingTimeline &&
                             !latestIsBuffering &&
                             latestError == null &&
                             scrubPreviewMs == null &&
@@ -726,9 +777,11 @@ fun PlayerScreen(
                     }
                 }
             }
-            .pointerInput(isLocked, prefs.player.doubleTapSeekEnabled, skipStepMs) {
+            .pointerInput(isLocked, activeSheet, speedPopupVisible, showInfoHud, isTouchingTimeline, prefs.player.doubleTapSeekEnabled, skipStepMs) {
+                if (activeSheet != PlayerSheet.NONE || speedPopupVisible || showInfoHud || isTouchingTimeline) return@pointerInput
                 detectTapGestures(
                     onTap = { offset ->
+                        if (latestActiveSheet != PlayerSheet.NONE || latestSpeedPopup || latestInfoHud || latestTouchingTimeline) return@detectTapGestures
                         val activeSide = seekRippleSide
                         val p = latestPlayer
                         val isLive = session?.mediaType == "live" || p.isCurrentMediaItemLive
@@ -756,11 +809,10 @@ fun PlayerScreen(
                         interactionTick++
                     },
                     onDoubleTap = { offset ->
-                        if (isLocked) return@detectTapGestures
+                        if (isLocked || latestActiveSheet != PlayerSheet.NONE || latestSpeedPopup || latestInfoHud || latestTouchingTimeline) return@detectTapGestures
                         val p = latestPlayer
                         val isLive = session?.mediaType == "live" || p.isCurrentMediaItemLive
                         when {
-                            // Nuvio-style 3-zone double-tap with customizable step & clean vector side ripple (zero emojis!)
                             prefs.player.doubleTapSeekEnabled && offset.x < size.width * 0.34f -> {
                                 val target = (p.currentPosition - skipStepMs).coerceAtLeast(0L)
                                 p.seekTo(target)
@@ -789,10 +841,23 @@ fun PlayerScreen(
                     },
                 )
             }
-            .pointerInput(isLocked, prefs.player.sideGesturesEnabled, prefs.player.swipeToSeek, isSeekable) {
-                if (isLocked || (!prefs.player.sideGesturesEnabled && !(prefs.player.swipeToSeek && isSeekable))) return@pointerInput
+            .pointerInput(isLocked, activeSheet, speedPopupVisible, showInfoHud, isTouchingTimeline, prefs.player.sideGesturesEnabled, prefs.player.swipeToSeek, isSeekable) {
+                if (
+                    isLocked ||
+                    activeSheet != PlayerSheet.NONE ||
+                    speedPopupVisible ||
+                    showInfoHud ||
+                    isTouchingTimeline ||
+                    (!prefs.player.sideGesturesEnabled && !(prefs.player.swipeToSeek && isSeekable))
+                ) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    if (down.isConsumed) return@awaitEachGesture
+                    val topDeadzone = 84.dp.toPx()
+                    val bottomDeadzone = 132.dp.toPx()
+                    if (latestControlsVisible && (down.position.y < topDeadzone || down.position.y > size.height - bottomDeadzone)) {
+                        return@awaitEachGesture
+                    }
                     val slop = viewConfiguration.touchSlop
                     val startX = down.position.x
                     val startY = down.position.y
@@ -807,8 +872,10 @@ fun PlayerScreen(
                         while (true) {
                             val ev = awaitPointerEvent()
                             if (ev.changes.size > 1) break
+                            if (latestActiveSheet != PlayerSheet.NONE || latestSpeedPopup || latestInfoHud || latestTouchingTimeline) break
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) break
+                            if (mode == UnifiedDragMode.UNDECIDED && ch.isConsumed) break
                             if (holdBoostActive) {
                                 lastY = ch.position.y
                                 continue
@@ -867,8 +934,13 @@ fun PlayerScreen(
                                     if (!sideSynced) {
                                         sideSynced = true
                                         val curSys = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                        if (volumePercent <= 100f) {
+                                        if (curSys < maxSystemVol || volumePercent <= 100f) {
                                             volumePercent = (curSys.toFloat() / maxSystemVol * 100f).coerceIn(0f, 100f)
+                                            lastAppliedSysVol = curSys
+                                            if (curSys < maxSystemVol && lastAppliedBoostPct > 100) {
+                                                lastAppliedBoostPct = 100
+                                                viewModel.setVolumeBoost(100)
+                                            }
                                         }
                                     }
                                     val deltaY = ch.position.y - lastY
@@ -916,16 +988,16 @@ fun PlayerScreen(
                 pv.subtitleView?.apply {
                     val customPath = prefs.subtitles.customFontPath?.trim().orEmpty()
                     val shadowAlpha = (prefs.subtitles.shadowStrength.coerceIn(0f, 1f) * 255).roundToInt()
-                    val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|${prefs.subtitles.textColorArgb}|${prefs.subtitles.backgroundPerLine}|${prefs.subtitles.bottomPaddingFraction}"
+                    val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|$subTextColorArgb|${prefs.subtitles.backgroundPerLine}|$subBottomFrac"
                     if (tag != styleKey) {
                         tag = styleKey
                         setApplyEmbeddedStyles(false)
                         setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, subFontSp)
-                        setBottomPaddingFraction(prefs.subtitles.bottomPaddingFraction)
+                        setBottomPaddingFraction(subBottomFrac)
                         val bgAlpha = (subBgAlpha * 255).roundToInt().coerceIn(0, 255)
                         val bgColor = AndroidColor.argb(bgAlpha, 0, 0, 0)
                         val windowColor = if (prefs.subtitles.backgroundPerLine) AndroidColor.TRANSPARENT else bgColor
-                        val rawFg = prefs.subtitles.textColorArgb.toInt()
+                        val rawFg = subTextColorArgb.toInt()
                         val fgAlpha = (subTextOpacity * 255).roundToInt().coerceIn(51, 255)
                         val fgColor = AndroidColor.argb(
                             fgAlpha,
@@ -1257,6 +1329,7 @@ fun PlayerScreen(
                     Text("Net: ${info.transportEngine} · Recoveries: ${info.recoveryCount} · Seek: ${info.seekPrecision} · Cache: ${info.bufferProfile} (back ${info.backBufferSec.roundToInt()}s)", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                     Text("DSP: Night ${nightMode.label} · Vol ${volumePercent.roundToInt()}% · SilSkip ${if (info.skipSilence) "ON" else "OFF"} · ${selectedSpeed}× · $resizeLabel", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                     Text("Bitrate: ${info.bitrateKbps} kbps · Speed: ${"%.2f".format(info.downloadSpeedMbps)} Mbps · Buf: ${"%.1f".format(info.bufferAheadSec)}s · Drop: ${info.droppedFrames}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                    Text("Skip Meta: ${SkipIntervalRules.formatSkipSummary(skipIntervals)}", style = MaterialTheme.typography.labelSmall, color = if (skipIntervals.isNotEmpty()) tokens.accent else MythosColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1294,31 +1367,105 @@ fun PlayerScreen(
             )
         }
 
-        // Exact NuvioMobile-Enhanced floating Skip Intro / Recap / Outro pill
+        // Real community skip markers (TheIntroDB v4 + IntroDB.app + AniSkip v2) — NO fake "+85s" unless user opts in!
         val activeSkipPrompt = remember(
+            skipIntervals,
             positionMs,
             durationMs,
-            session?.introStartSec,
-            session?.introEndSec,
-            session?.recapEndSec,
-            session?.outroStartSec,
-            prefs.player.skipIntroOffsetSec,
+            isLiveStream,
             controlsVisible,
-            isSeekable,
-            latestIsLive,
+            prefs.player.manualSkipFallbackEnabled,
+            prefs.player.skipIntroOffsetSec,
         ) {
-            resolveSkipPrompt(
+            SkipIntervalRules.resolveActivePrompt(
+                intervals = skipIntervals,
                 positionMs = positionMs,
                 durationMs = durationMs,
-                introStartSec = session?.introStartSec,
-                introEndSec = session?.introEndSec,
-                recapEndSec = session?.recapEndSec,
-                outroStartSec = session?.outroStartSec,
-                manualOffsetSec = prefs.player.skipIntroOffsetSec,
+                isLive = isLiveStream,
                 controlsVisible = controlsVisible,
+                manualFallbackEnabled = prefs.player.manualSkipFallbackEnabled,
+                manualOffsetSec = prefs.player.skipIntroOffsetSec,
             )
         }
-        if (!isInPipMode && !isLocked && initialLoadCompleted && prefs.player.showSkipButtons && isSeekable && errorMsg == null && activeSkipPrompt != null) {
+        LaunchedEffect(
+            activeSkipPrompt?.key,
+            isPlaying,
+            initialLoadCompleted,
+            prefs.player.autoSkipIntro,
+            prefs.player.autoSkipRecap,
+            prefs.player.autoSkipOutro,
+        ) {
+            val prompt = activeSkipPrompt ?: return@LaunchedEffect
+            if (!initialLoadCompleted || !isPlaying || errorMsg != null) return@LaunchedEffect
+            if (prompt.key in autoSkippedKeys || prompt.key in dismissedSkipKeys) return@LaunchedEffect
+            val shouldAuto = SkipIntervalRules.shouldAutoSkip(
+                prompt = prompt,
+                autoSkipIntro = prefs.player.autoSkipIntro,
+                autoSkipRecap = prefs.player.autoSkipRecap,
+                autoSkipOutro = prefs.player.autoSkipOutro,
+            )
+            if (shouldAuto) {
+                autoSkippedKeys = autoSkippedKeys + prompt.key
+                dismissedSkipKeys = dismissedSkipKeys + prompt.key
+                val target = StreamPlaybackPolicy.clampSeekPosition(prompt.targetMs, latestDurationMs, latestIsLive)
+                latestPlayer.seekTo(target)
+                positionMs = target
+                gestureHud = "Auto-${prompt.label.replaceFirstChar { it.lowercase() }}"
+            }
+        }
+        val nextEp = session?.nextEpisode
+        val shouldShowNextEp = remember(
+            nextEp,
+            positionMs,
+            durationMs,
+            skipIntervals,
+            endedNaturally,
+            prefs.player.nextEpisodePromptEnabled,
+            prefs.player.nextEpisodeThresholdMode,
+            prefs.player.nextEpisodeThresholdPercent,
+            prefs.player.nextEpisodeThresholdMinutes,
+            isLiveStream,
+            errorMsg,
+            initialLoadCompleted,
+            isLocked,
+            activeSheet,
+            nextEpisodeDismissed,
+        ) {
+            nextEp != null &&
+                prefs.player.nextEpisodePromptEnabled &&
+                !isLiveStream &&
+                errorMsg == null &&
+                initialLoadCompleted &&
+                !isLocked &&
+                activeSheet == PlayerSheet.NONE &&
+                !nextEpisodeDismissed &&
+                SkipIntervalRules.shouldShowNextEpisodeCard(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    intervals = skipIntervals,
+                    thresholdMode = prefs.player.nextEpisodeThresholdMode,
+                    thresholdPercent = prefs.player.nextEpisodeThresholdPercent,
+                    thresholdMinutesBeforeEnd = prefs.player.nextEpisodeThresholdMinutes,
+                    isEnded = endedNaturally,
+                )
+        }
+        LaunchedEffect(shouldShowNextEp, prefs.player.autoPlayNextEpisode, isPlaying, endedNaturally, nextEp?.videoId) {
+            if (!shouldShowNextEp || nextEp == null || !prefs.player.autoPlayNextEpisode || nextEpisodeTriggered) {
+                nextEpisodeCountdownSec = 10
+                return@LaunchedEffect
+            }
+            if (!isPlaying && !endedNaturally) return@LaunchedEffect
+            nextEpisodeCountdownSec = 10
+            while (nextEpisodeCountdownSec > 0) {
+                delay(1_000L)
+                nextEpisodeCountdownSec--
+            }
+            if (!nextEpisodeDismissed && !nextEpisodeTriggered && session != null) {
+                nextEpisodeTriggered = true
+                latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
+            }
+        }
+        if (!isInPipMode && !isLocked && initialLoadCompleted && prefs.player.showSkipButtons && isSeekable && errorMsg == null && activeSkipPrompt != null && !shouldShowNextEp) {
             NuvioSkipIntroButton(
                 visible = activeSkipPrompt.key !in dismissedSkipKeys,
                 skipKey = activeSkipPrompt.key,
@@ -1338,6 +1485,30 @@ fun PlayerScreen(
                     interactionTick++
                 },
                 onDismiss = { dismissedSkipKeys = dismissedSkipKeys + activeSkipPrompt.key },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .then(safeMarginMod)
+                    .navigationBarsPadding()
+                    .padding(
+                        end = if (isCompactPlayerWidth) 16.dp else 24.dp,
+                        bottom = if (controlsVisible) 172.dp else 28.dp,
+                    ),
+            )
+        }
+        if (!isInPipMode && nextEp != null && session != null) {
+            NuvioNextEpisodeCard(
+                nextEpisode = nextEp,
+                visible = shouldShowNextEp,
+                countdownSec = if (prefs.player.autoPlayNextEpisode) nextEpisodeCountdownSec else null,
+                autoPlayEnabled = prefs.player.autoPlayNextEpisode,
+                accent = tokens.accent,
+                onPlayNext = {
+                    if (!nextEpisodeTriggered) {
+                        nextEpisodeTriggered = true
+                        latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
+                    }
+                },
+                onDismiss = { nextEpisodeDismissed = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .then(safeMarginMod)
@@ -2180,6 +2351,48 @@ fun PlayerScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    Text("Text Color", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SubtitleTextColor.entries.forEach { tc ->
+                            NuvioPanelButton(
+                                label = tc.label.substringBefore(" "),
+                                highlighted = subTextColorArgb == tc.argb,
+                                accent = tokens.accent,
+                                onClick = {
+                                    subTextColorArgb = tc.argb
+                                    viewModel.saveSubtitleStyle(prefs.subtitles.copy(textColorArgb = tc.argb))
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Edge Style", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SubtitleEdgeStyle.entries.forEach { edge ->
+                            NuvioPanelButton(
+                                label = edge.label.substringBefore(" "),
+                                highlighted = subEdgeStyle == edge,
+                                accent = tokens.accent,
+                                onClick = {
+                                    subEdgeStyle = edge
+                                    viewModel.saveSubtitleStyle(prefs.subtitles.copy(edgeStyle = edge))
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text("Subtitle Size: ${subFontSp.roundToInt()} sp", style = MaterialTheme.typography.labelMedium, color = Color.White)
                     Slider(
                         value = subFontSp,
@@ -2208,6 +2421,16 @@ fun PlayerScreen(
                             viewModel.saveSubtitleStyle(prefs.subtitles.copy(backgroundOpacity = subBgAlpha))
                         },
                         valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                    )
+                    Text("Bottom Position: ${(subBottomFrac * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Slider(
+                        value = subBottomFrac,
+                        onValueChange = { subBottomFrac = it },
+                        onValueChangeFinished = {
+                            viewModel.saveSubtitleStyle(prefs.subtitles.copy(bottomPaddingFraction = subBottomFrac))
+                        },
+                        valueRange = 0.02f..0.30f,
                         colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
                     )
                     Text("Sync-by-Ear Delay (external SRT/VTT): ${subDelayMs} ms", style = MaterialTheme.typography.labelMedium, color = Color.White)
@@ -2580,36 +2803,6 @@ fun PlayerScreen(
             },
         )
     }
-}
-
-private fun resolveSkipPrompt(
-    positionMs: Long,
-    durationMs: Long,
-    introStartSec: Int?,
-    introEndSec: Int?,
-    recapEndSec: Int?,
-    outroStartSec: Int?,
-    manualOffsetSec: Int,
-    controlsVisible: Boolean,
-): SkipPrompt? {
-    val posSec = (positionMs / 1000L).toInt().coerceAtLeast(0)
-    val durSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
-    if (recapEndSec != null && recapEndSec > 5 && posSec in 0 until recapEndSec) {
-        return SkipPrompt("recap_$recapEndSec", "Skip Recap", recapEndSec * 1_000L)
-    }
-    if (introStartSec != null && introEndSec != null && introEndSec > introStartSec && posSec in introStartSec until introEndSec) {
-        return SkipPrompt("intro_${introStartSec}_$introEndSec", "Skip Intro", introEndSec * 1_000L)
-    }
-    if (outroStartSec != null && durSec > outroStartSec && posSec >= outroStartSec && posSec < durSec - 3) {
-        return SkipPrompt("outro_$outroStartSec", "Skip Outro", ((durSec - 1).coerceAtLeast(outroStartSec)) * 1_000L)
-    }
-    val hasAnyRealInterval = (recapEndSec != null && recapEndSec > 5) ||
-        (introStartSec != null && introEndSec != null && introEndSec > introStartSec) ||
-        (outroStartSec != null && outroStartSec > 0)
-    if (!hasAnyRealInterval && controlsVisible && manualOffsetSec > 0) {
-        return SkipPrompt("manual_$manualOffsetSec", "Skip +${manualOffsetSec}s", positionMs + manualOffsetSec * 1_000L)
-    }
-    return null
 }
 
 @Composable

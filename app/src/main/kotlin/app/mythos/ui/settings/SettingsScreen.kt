@@ -103,6 +103,7 @@ import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
+import app.mythos.core.model.NextEpisodeThresholdMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerToolbarButton
@@ -299,7 +300,17 @@ class SettingsViewModel @Inject constructor(
     fun toggleAvoidNotch(v: Boolean) = viewModelScope.launch { repo.setAvoidNotch(v) }
     fun setControlsAutoHideSec(sec: Int) = viewModelScope.launch { repo.setControlsAutoHideSec(sec) }
     fun setToolbarAlignment(a: PlayerBarAlignment) = viewModelScope.launch { repo.setToolbarAlignment(a) }
+    fun toggleSkipIntroEnabled(v: Boolean) = viewModelScope.launch { repo.setSkipIntroEnabled(v) }
+    fun toggleAutoSkipIntro(v: Boolean) = viewModelScope.launch { repo.setAutoSkipIntro(v) }
+    fun toggleAutoSkipRecap(v: Boolean) = viewModelScope.launch { repo.setAutoSkipRecap(v) }
+    fun toggleAutoSkipOutro(v: Boolean) = viewModelScope.launch { repo.setAutoSkipOutro(v) }
+    fun toggleManualSkipFallback(v: Boolean) = viewModelScope.launch { repo.setManualSkipFallbackEnabled(v) }
     fun setSkipIntroOffset(sec: Int) = viewModelScope.launch { repo.setSkipIntroOffset(sec) }
+    fun toggleNextEpisodePrompt(v: Boolean) = viewModelScope.launch { repo.setNextEpisodePromptEnabled(v) }
+    fun toggleAutoPlayNextEpisode(v: Boolean) = viewModelScope.launch { repo.setAutoPlayNextEpisode(v) }
+    fun setNextEpisodeThresholdMode(m: NextEpisodeThresholdMode) = viewModelScope.launch { repo.setNextEpisodeThresholdMode(m) }
+    fun setNextEpisodeThresholdPercent(pct: Int) = viewModelScope.launch { repo.setNextEpisodeThresholdPercent(pct) }
+    fun setNextEpisodeThresholdMinutes(mins: Float) = viewModelScope.launch { repo.setNextEpisodeThresholdMinutes(mins) }
     fun toggleSwipeToSeek(v: Boolean) = viewModelScope.launch { repo.setSwipeToSeek(v) }
     fun toggleAutoPip(v: Boolean) = viewModelScope.launch { repo.setAutoPip(v) }
     fun setWatchedThreshold(pct: Int) = viewModelScope.launch { repo.setWatchedThreshold(pct) }
@@ -383,6 +394,7 @@ fun SettingsScreen(
     var subTextOpacityDraft by remember(prefs.subtitles.textOpacity) { mutableFloatStateOf(prefs.subtitles.textOpacity) }
     var subOpacityDraft by remember(prefs.subtitles.backgroundOpacity) { mutableFloatStateOf(prefs.subtitles.backgroundOpacity) }
     var subOffsetDraft by remember(prefs.subtitles.bottomPaddingFraction) { mutableFloatStateOf(prefs.subtitles.bottomPaddingFraction) }
+    var subShadowDraft by remember(prefs.subtitles.shadowStrength) { mutableFloatStateOf(prefs.subtitles.shadowStrength) }
 
     BackHandler(enabled = selectedCategory != null) {
         selectedCategory = null
@@ -857,18 +869,38 @@ fun SettingsScreen(
                                     ToggleRow("Show Title Logo in Player", prefs.player.showTitleLogo) { viewModel.toggleShowTitleLogo(it) }
                                     ToggleRow("Avoid Notch & Rounded Corners", prefs.player.avoidNotchAndCorners) { viewModel.toggleAvoidNotch(it) }
                                     SegmentedSettingBlock("Bottom Toolbar Alignment", PlayerBarAlignment.entries, prefs.player.toolbarAlignment, { it.label }) { viewModel.setToolbarAlignment(it) }
-                                    SegmentedSettingBlock("Controls Auto-Hide", listOf(3, 4, 6, 8), prefs.player.controlsAutoHideSec, { "${it}s" }, showDivider = false) { viewModel.setControlsAutoHideSec(it) }
+                                    SegmentedSettingBlock("Controls Auto-Hide", listOf(3, 4, 6, 8, 10, 12), prefs.player.controlsAutoHideSec, { "${it}s" }, showDivider = false) { viewModel.setControlsAutoHideSec(it) }
                                 }
                             }
                             item {
-                                SettingSectionLabel("Touch Gestures & Skip")
+                                SettingSectionLabel("Skip Intro, Credits & Next Episode")
+                                ObsidianSectionCard {
+                                    ToggleRow("Auto-Detect Intro / Recap / Outro (TheIntroDB + IntroDB + AniSkip)", prefs.player.skipIntroEnabled) { viewModel.toggleSkipIntroEnabled(it) }
+                                    ToggleRow("Auto-Skip Intro", prefs.player.autoSkipIntro) { viewModel.toggleAutoSkipIntro(it) }
+                                    ToggleRow("Auto-Skip Recap", prefs.player.autoSkipRecap) { viewModel.toggleAutoSkipRecap(it) }
+                                    ToggleRow("Auto-Skip Outro / Credits", prefs.player.autoSkipOutro) { viewModel.toggleAutoSkipOutro(it) }
+                                    ToggleRow("Show Next Episode Card", prefs.player.nextEpisodePromptEnabled) { viewModel.toggleNextEpisodePrompt(it) }
+                                    ToggleRow("Auto-Play Next Episode (10s Countdown)", prefs.player.autoPlayNextEpisode) { viewModel.toggleAutoPlayNextEpisode(it) }
+                                    SegmentedSettingBlock("Next Episode Trigger Mode", NextEpisodeThresholdMode.entries, prefs.player.nextEpisodeThresholdMode, { it.label }) { viewModel.setNextEpisodeThresholdMode(it) }
+                                    if (prefs.player.nextEpisodeThresholdMode == NextEpisodeThresholdMode.PERCENTAGE) {
+                                        SegmentedSettingBlock("Fallback Threshold (%)", listOf(90, 93, 95, 97, 98, 99), prefs.player.nextEpisodeThresholdPercent, { "$it%" }) { viewModel.setNextEpisodeThresholdPercent(it) }
+                                    } else {
+                                        SegmentedSettingBlock("Fallback Threshold (Minutes Left)", listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f), prefs.player.nextEpisodeThresholdMinutes, { "${it}m" }) { viewModel.setNextEpisodeThresholdMinutes(it) }
+                                    }
+                                    ToggleRow("Manual Skip Button When No Data Exists", prefs.player.manualSkipFallbackEnabled, showDivider = !prefs.player.manualSkipFallbackEnabled) { viewModel.toggleManualSkipFallback(it) }
+                                    if (prefs.player.manualSkipFallbackEnabled) {
+                                        SegmentedSettingBlock("Manual Skip Jump", listOf(15, 30, 60, 85, 120), prefs.player.skipIntroOffsetSec, { "${it}s" }, showDivider = false) { viewModel.setSkipIntroOffset(it) }
+                                    }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Touch Gestures")
                                 ObsidianSectionCard {
                                     ToggleRow("Double-Tap Left/Right Seek", prefs.player.doubleTapSeekEnabled) { viewModel.toggleDoubleTapSeek(it) }
                                     SegmentedSettingBlock("Double-Tap / Skip Step", listOf(5, 10, 15, 20, 30), prefs.player.doubleTapSeekSec, { "${it}s" }) { viewModel.setDoubleTapSeekSec(it) }
                                     ToggleRow("Press-and-Hold 2× Speed Boost", prefs.player.holdToSpeedEnabled) { viewModel.toggleHoldToSpeed(it) }
                                     ToggleRow("Side Swipe Brightness / Volume", prefs.player.sideGesturesEnabled) { viewModel.toggleSideGestures(it) }
-                                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek) { viewModel.toggleSwipeToSeek(it) }
-                                    SegmentedSettingBlock("Skip Intro Jump", listOf(15, 30, 60, 85, 120), prefs.player.skipIntroOffsetSec, { "${it}s" }, showDivider = false) { viewModel.setSkipIntroOffset(it) }
+                                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek, showDivider = false) { viewModel.toggleSwipeToSeek(it) }
                                 }
                             }
                             item {
@@ -938,6 +970,8 @@ fun SettingsScreen(
                                         Slider(value = subOpacityDraft, onValueChange = { subOpacityDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = subOpacityDraft)) }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
                                         SliderHeader("Bottom Offset", "${(subOffsetDraft * 100).roundToInt()}%")
                                         Slider(value = subOffsetDraft, onValueChange = { subOffsetDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) }, valueRange = 0.02f..0.30f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                                        SliderHeader("Edge / Shadow Strength", "${(subShadowDraft * 100).roundToInt()}%")
+                                        Slider(value = subShadowDraft, onValueChange = { subShadowDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(shadowStrength = subShadowDraft)) }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
                                     }
                                     HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                                     ToggleRow("Per-Line Background Box", prefs.subtitles.backgroundPerLine) { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundPerLine = it)) }
