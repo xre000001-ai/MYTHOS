@@ -1259,7 +1259,7 @@ fun PlayerScreen(
                                                 gestureHud = "Loop A: ${formatTime(now)}"
                                             }
                                             abEndMs == null -> {
-                                                val start = abStartMs!!
+                                                val start = abStartMs ?: now
                                                 if (now > start + 1_000L) {
                                                     abEndMs = now
                                                     gestureHud = StreamPlaybackPolicy.formatAbLoopLabel(start, now)
@@ -1695,7 +1695,8 @@ fun PlayerScreen(
                                 .clickable {
                                     val now = latestPlayer.currentPosition.coerceAtLeast(0L)
                                     abStartMs = now
-                                    if (abEndMs != null && abEndMs!! <= now) abEndMs = null
+                                    val existingEnd = abEndMs
+                                    if (existingEnd != null && existingEnd <= now) abEndMs = null
                                     gestureHud = "Loop A: ${formatTime(now)}"
                                 }
                                 .padding(vertical = 8.dp),

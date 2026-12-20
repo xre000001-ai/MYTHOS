@@ -71,6 +71,7 @@ import app.mythos.core.designsystem.components.MythosMonogram
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
+import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.SmartHeroFraming
 import app.mythos.core.designsystem.components.TopTenRankNumeral
 import app.mythos.core.designsystem.components.netflixPress
@@ -521,11 +522,10 @@ fun HomeScreen(
                                         .border(0.75.dp, MythosColors.HairlineSubtle, cwShape),
                                 ) {
                                     cachedMeta?.let { m ->
-                                        AsyncImage(
-                                            model = ImageUrlUpgrader.upgrade(m.backdropUrl ?: m.posterUrl, preferHighResBackdrop = true),
+                                        PortraitSafeLandscapeArtwork(
+                                            landscapeUrl = m.backdropUrl,
+                                            fallbackPosterUrl = m.posterUrl,
                                             contentDescription = m.title,
-                                            contentScale = ContentScale.Crop,
-                                            alignment = BiasAlignment(0f, -0.55f),
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -685,9 +685,9 @@ private fun AddonCatalogRail(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!rail.subtitle.isNullOrBlank()) {
+                rail.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
                     Text(
-                        text = rail.subtitle!!,
+                        text = sub,
                         style = MaterialTheme.typography.labelSmall,
                         color = MythosColors.TextMuted,
                         maxLines = 1,

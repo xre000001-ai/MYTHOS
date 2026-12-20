@@ -84,7 +84,7 @@ class HomeViewModel @Inject constructor(
             year = lib.year,
             rating = lib.rating,
             posterUrl = lib.posterUrl,
-            backdropUrl = lib.posterUrl,
+            backdropUrl = null,
         )
     }
 

@@ -801,7 +801,8 @@ class MythosPlayerController @Inject constructor(
             builtForBufferProfile != bufferProfile ||
             builtWithFallbackHttp != useFallbackHttp
 
-        val player = if (needsRebuild) createPlayerInternal(decoderMode) else exoPlayer!!
+        val existingPlayer = exoPlayer
+        val player = if (needsRebuild || existingPlayer == null) createPlayerInternal(decoderMode) else existingPlayer
         player.setSeekParameters(toMedia3SeekParameters(seekPrecision))
         player.skipSilenceEnabled = skipSilence
         applyLanguagePreferences(trackSelector)

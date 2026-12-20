@@ -420,8 +420,10 @@ fun LibraryScreen(
                                         contentDescription = "Remove download",
                                         tint = Color(0xFFFF6B6B),
                                         modifier = Modifier.size(20.dp).clickable {
-                                            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                                            dm.remove(dl.id)
+                                            runCatching {
+                                                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                                                dm.remove(dl.id)
+                                            }
                                             refreshDownloads()
                                         },
                                     )

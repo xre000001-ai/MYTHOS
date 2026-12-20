@@ -32,7 +32,7 @@ interface WatchProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(record: WatchProgressEntity)
 
-    @Query("SELECT lastStreamUrl FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId LIMIT 1")
+    @Query("SELECT lastStreamUrl FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId AND lastStreamUrl IS NOT NULL ORDER BY updatedAtEpochMs DESC LIMIT 1")
     suspend fun getLastStreamUrl(profileId: String, mediaId: String): String?
 
     @Query("DELETE FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId AND episodeKey = :episodeKey")

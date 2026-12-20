@@ -91,7 +91,7 @@ import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
-import app.mythos.core.designsystem.components.ObsidianSectionCard
+import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.surface.StreamGlassSheetContainer
@@ -164,10 +164,13 @@ fun DetailsScreen(
             if (targetEp != null) {
                 activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
                 activeStreamId = targetEp.id
+                activeStreamArtworkUrl = targetEp.stillUrl?.takeIf { u -> u.isNotBlank() }
+                    ?: it.backdropUrl ?: it.posterUrl.orEmpty()
                 showSourcesSheet = true
                 viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
             } else {
                 activeStreamId = mediaId
+                activeStreamArtworkUrl = it.backdropUrl ?: it.posterUrl.orEmpty()
                 showSourcesSheet = true
                 viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
             }
@@ -176,16 +179,18 @@ fun DetailsScreen(
 
     // Guarded with showSourcesSheet: dismissing the sheet mid-fetch NEVER ambush-launches the Player!
     LaunchedEffect(showSourcesSheet, ui.streamsLoading, ui.rankedStreams, autoOpenSources, prefs.smartAutoPlay) {
-        if (showSourcesSheet && autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && ui.item != null) {
+        val currentItem = ui.item
+        if (showSourcesSheet && autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && currentItem != null) {
             val best = ui.rankedStreams.first()
+            val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
             viewModel.markSmartAutoPlayDone()
             showSourcesSheet = false
             viewModel.preparePlaybackSession(
-                title = activeStreamLabel.ifBlank { ui.item!!.title },
+                title = activeStreamLabel.ifBlank { currentItem.title },
                 stream = best.candidate,
-                mediaId = ui.item!!.id,
+                mediaId = currentItem.id,
                 mediaType = mediaType,
-                episodeKey = activeStreamLabel.ifBlank { "main" },
+                episodeKey = epKey,
                 forceStartFromBeginning = forceRestart,
             )
             onOpenPlayer()
@@ -596,12 +601,12 @@ fun DetailsScreen(
                     }
                     if (detailRows.isNotEmpty()) {
                         Spacer(Modifier.height(20.dp))
-                        ObsidianSectionCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                        Column(modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)) {
                             detailRows.forEachIndexed { idx, (label, value) ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 9.dp),
+                                        .padding(vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.Top,
                                 ) {
@@ -623,7 +628,7 @@ fun DetailsScreen(
                                         Modifier
                                             .fillMaxWidth()
                                             .height(0.5.dp)
-                                            .background(MythosColors.HairlineSubtle),
+                                            .background(Color.White.copy(alpha = 0.08f)),
                                     )
                                 }
                             }
@@ -902,7 +907,8 @@ fun DetailsScreen(
                                         Button(
                                             onClick = {
                                                 showSourcesSheet = false
-                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, activeStreamLabel.ifBlank { "main" }, forceRestart)
+                                                val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, epKey, forceRestart)
                                                 onOpenPlayer()
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
@@ -1006,7 +1012,8 @@ fun DetailsScreen(
                                         .combinedClickable(
                                             onClick = {
                                                 showSourcesSheet = false
-                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, activeStreamLabel.ifBlank { "main" }, forceRestart)
+                                                val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
                                                 onOpenPlayer()
                                             },
                                             onLongClick = { showDeviceCapsDialog = true },
@@ -1153,12 +1160,6 @@ private fun DetailsMetaBadges(item: MediaItem) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (item.year > 0) {
-            Text(item.year.toString(), style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
-        }
-        item.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
-            Text(formatRuntimeMinutes(mins), style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
-        }
         if (item.ageRating.isNotBlank()) {
             NetflixBadge(
                 label = item.ageRating,
@@ -1166,17 +1167,18 @@ private fun DetailsMetaBadges(item: MediaItem) {
                 borderColor = Color.White.copy(alpha = 0.22f),
             )
         }
-        if (item.status.isNotBlank()) {
-            NetflixBadge(
-                label = item.status,
-                backgroundColor = Color.White.copy(alpha = 0.08f),
-                borderColor = Color.White.copy(alpha = 0.18f),
-            )
-        } else if (item.seasons.isNotEmpty()) {
-            NetflixBadge(
-                label = "${item.seasons.size} S",
-                backgroundColor = Color.White.copy(alpha = 0.12f),
-                borderColor = Color.White.copy(alpha = 0.22f),
+        val facts = buildList {
+            if (item.year > 0) add(item.year.toString())
+            item.runtimeMinutes?.takeIf { it > 0 }?.let { add(formatRuntimeMinutes(it)) }
+            if (item.status.isNotBlank()) add(item.status)
+            else if (item.seasons.isNotEmpty()) add("${item.seasons.size} ${if (item.seasons.size == 1) "Season" else "Seasons"}")
+        }
+        if (facts.isNotEmpty()) {
+            Text(
+                facts.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MythosColors.TextSecondary,
+                maxLines = 1,
             )
         }
         if (item.genres.isNotEmpty()) {
@@ -1224,11 +1226,10 @@ private fun EpisodeCardItem(
                 .background(MythosColors.Mist)
                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp)),
         ) {
-            AsyncImage(
-                model = ImageUrlUpgrader.upgrade(ep.stillUrl ?: item.backdropUrl ?: item.posterUrl, preferHighResBackdrop = true),
+            PortraitSafeLandscapeArtwork(
+                landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() } ?: item.backdropUrl?.takeIf { it != item.posterUrl },
+                fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, -0.55f),
                 modifier = Modifier.fillMaxSize(),
             )
             Box(

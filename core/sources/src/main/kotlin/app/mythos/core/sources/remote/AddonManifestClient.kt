@@ -524,7 +524,7 @@ class AddonManifestClient(
                                     (if (ep.overview.isNotBlank()) 3 else 0) +
                                     (if (ep.title != "Episode ${ep.episodeNumber}") 2 else 0) +
                                     (if (ep.runtimeMinutes > 0) 1 else 0)
-                            }!!
+                            } ?: dupes.first()
                         }.sortedBy { it.episodeNumber }
                         Season(
                             number = seasonNum,

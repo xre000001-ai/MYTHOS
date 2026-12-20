@@ -166,7 +166,7 @@ class DetailsViewModel @Inject constructor(
                 rec.episodeKey to pct
             }
 
-            var meta = metaJob.await() ?: cached
+            var meta = metaJob.await() ?: cached ?: if (isSameMedia) prev.item else null
             var subs = subsJob.await()
             val tmdbKey = prefs.tmdbApiKey.trim()
 
@@ -204,7 +204,9 @@ class DetailsViewModel @Inject constructor(
                 kind = if (mediaType.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
             )
 
-            rootSubtitles = subs
+            if (subs.isNotEmpty() || !isSameMedia) {
+                rootSubtitles = subs
+            }
             _state.value = _state.value.copy(
                 loading = false,
                 item = resolvedMeta,
@@ -647,6 +649,7 @@ class DetailsViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     watchedEpisodeKeys = _state.value.watchedEpisodeKeys - episodeKey,
                     episodeProgressMap = _state.value.episodeProgressMap - episodeKey,
+                    resumePositionMs = if (episodeKey == _state.value.lastEpisodeKey) 0L else _state.value.resumePositionMs,
                 )
             } else {
                 watchProgressDao.upsert(
