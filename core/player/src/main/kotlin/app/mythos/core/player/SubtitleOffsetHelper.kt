@@ -16,7 +16,7 @@ object SubtitleOffsetHelper {
 
     fun shiftSubtitleText(raw: String, offsetMs: Long): String {
         if (offsetMs == 0L || raw.isBlank()) return raw
-        val isVtt = raw.trimStart().startsWith("WEBVTT", ignoreCase = true)
+        val isVtt = raw.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("WEBVTT", ignoreCase = true)
         val sep = if (isVtt) '.' else ','
         return cueTimeRegex.replace(raw) { m ->
             val h1 = m.groupValues[1].ifBlank { "0" }

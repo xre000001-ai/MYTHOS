@@ -39,7 +39,7 @@ data class TmdbEnrichment(
  */
 object TmdbParser {
     private const val IMAGE_W780 = "https://image.tmdb.org/t/p/w780"
-    private const val IMAGE_W185 = "https://image.tmdb.org/t/p/w185"
+    private const val IMAGE_W342 = "https://image.tmdb.org/t/p/w342"
     private const val IMAGE_W1280 = "https://image.tmdb.org/t/p/w1280"
     private const val IMAGE_ORIGINAL = "https://image.tmdb.org/t/p/original"
 
@@ -144,7 +144,7 @@ object TmdbParser {
             CastMember(
                 name = name,
                 role = m.str("character").orEmpty(),
-                avatarUrl = imageUrl(m.str("profile_path"), IMAGE_W185),
+                avatarUrl = imageUrl(m.str("profile_path"), IMAGE_W342),
             )
         }?.take(16).orEmpty()
 

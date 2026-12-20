@@ -31,4 +31,12 @@ class SubtitleOffsetHelperTest {
         val srt = "1\n00:00:01,000 --> 00:00:02,000\nSame\n"
         assertThat(SubtitleOffsetHelper.shiftSubtitleText(srt, 0L)).isEqualTo(srt)
     }
+
+    @Test
+    fun shiftVttWithBom_preservesDotSeparator() {
+        val vtt = "\uFEFFWEBVTT\n\n00:00:02.000 --> 00:00:05.000\nBOM line\n"
+        val shifted = SubtitleOffsetHelper.shiftSubtitleText(vtt, 1_500L)
+        assertThat(shifted).contains("00:00:03.500 --> 00:00:06.500")
+        assertThat(shifted).doesNotContain("00:00:03,500")
+    }
 }

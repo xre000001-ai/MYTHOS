@@ -98,8 +98,9 @@ class DeviceCapabilityProbe @Inject constructor(
         val caps = cm.getNetworkCapabilities(active) ?: return NetworkType.OFFLINE
         return when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkType.ETHERNET
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkType.WIFI
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkType.CELLULAR
+            cm.isActiveNetworkMetered -> NetworkType.CELLULAR
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkType.WIFI
             else -> NetworkType.WIFI
         }
     }

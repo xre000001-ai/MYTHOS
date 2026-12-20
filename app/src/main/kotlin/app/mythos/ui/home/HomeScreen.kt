@@ -481,10 +481,16 @@ fun HomeScreen(
                             .padding(horizontal = layout.edgePadding, vertical = 72.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("No catalogs returned", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            if (ui.allCatalogsHidden) "All catalogs are hidden" else "No catalogs returned",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            ui.errorMessage ?: "Your installed addons did not return browseable catalogs yet.",
+                            when {
+                                ui.allCatalogsHidden -> "Re-enable one or more catalogs in Settings → Home & Catalogs."
+                                else -> ui.errorMessage ?: "Your installed addons did not return browseable catalogs yet."
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MythosColors.TextMuted,
                             textAlign = TextAlign.Center,

@@ -63,6 +63,7 @@ import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -144,8 +145,9 @@ class ProfilesViewModel @Inject constructor(
 
     fun updateProfile(entity: ProfileEntity, newName: String, backdropUrl: String) {
         val clean = newName.trim().ifBlank { entity.name }
+        val cleanBg = backdropUrl.trim().takeIf { CatalogOrganizer.isHttpUrl(it) }
         viewModelScope.launch {
-            profileDao.upsert(entity.copy(name = clean, customBackdropUrl = backdropUrl.trim().ifBlank { null }))
+            profileDao.upsert(entity.copy(name = clean, customBackdropUrl = cleanBg))
         }
     }
 

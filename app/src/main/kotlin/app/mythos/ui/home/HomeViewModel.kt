@@ -28,6 +28,7 @@ import javax.inject.Inject
 data class HomeUiState(
     val loading: Boolean = true,
     val installedAddonCount: Int = 0,
+    val allCatalogsHidden: Boolean = false,
     val filter: HomeFilter = HomeFilter.ALL,
     val heroes: List<MediaItem> = emptyList(),
     val rails: List<CatalogRail> = emptyList(),
@@ -160,6 +161,7 @@ class HomeViewModel @Inject constructor(
             _state.value = HomeUiState(
                 loading = false,
                 installedAddonCount = result.installedCount,
+                allCatalogsHidden = result.installedCount > 0 && result.rails.isEmpty() && cfg.hiddenKeys.isNotEmpty() && result.errors.isEmpty(),
                 filter = f,
                 heroes = heroes,
                 rails = styledRails,

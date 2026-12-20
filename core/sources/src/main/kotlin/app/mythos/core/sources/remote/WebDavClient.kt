@@ -79,16 +79,24 @@ class WebDavClient(
         val lenBuf = StringBuilder()
         var currentTag: String? = null
         var inResponse = false
+        var inResourceType = false
+        var isCollection = false
 
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
                 XmlPullParser.START_TAG -> {
                     currentTag = parser.name
-                    if (parser.name == "response") {
-                        inResponse = true
-                        hrefBuf.setLength(0)
-                        nameBuf.setLength(0)
-                        lenBuf.setLength(0)
+                    when (parser.name) {
+                        "response" -> {
+                            inResponse = true
+                            inResourceType = false
+                            isCollection = false
+                            hrefBuf.setLength(0)
+                            nameBuf.setLength(0)
+                            lenBuf.setLength(0)
+                        }
+                        "resourcetype" -> if (inResponse) inResourceType = true
+                        "collection" -> if (inResponse && inResourceType) isCollection = true
                     }
                 }
                 XmlPullParser.TEXT -> {
@@ -102,31 +110,38 @@ class WebDavClient(
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    if (parser.name == "response" && inResponse) {
-                        val rawHref = hrefBuf.toString().trim()
-                        val cleanHref = rawHref.substringBefore('?').substringBefore('#')
-                        val ext = cleanHref.substringAfterLast('.', "").lowercase()
-                        if (rawHref.isNotEmpty() && ext in mediaExtensions) {
-                            val resolvedUrl = runCatching { baseUri.resolve(rawHref).toString() }
-                                .getOrDefault(rawHref)
-                            val fallbackName = runCatching {
-                                URLDecoder.decode(cleanHref.substringAfterLast('/'), "UTF-8")
-                            }.getOrDefault(cleanHref.substringAfterLast('/'))
-                            val title = nameBuf.toString().trim().ifBlank { fallbackName }
-                            results += StreamCandidate(
-                                id = "dav_${resolvedUrl.hashCode()}",
-                                url = resolvedUrl,
-                                title = title,
-                                filename = title,
-                                providerId = sourceId,
-                                providerName = "WebDAV",
-                                resolution = inferResolution(title),
-                                releaseType = SourceReleaseType.LOCAL,
-                                fileSizeBytes = lenBuf.toString().trim().toLongOrNull(),
-                                headers = if (authHeader != null) mapOf("Authorization" to authHeader) else emptyMap(),
-                            )
+                    when (parser.name) {
+                        "resourcetype" -> inResourceType = false
+                        "response" -> if (inResponse) {
+                            val rawHref = hrefBuf.toString().trim()
+                            val cleanHref = rawHref.substringBefore('?').substringBefore('#')
+                            val ext = cleanHref.substringAfterLast('.', "").lowercase()
+                            if (!isCollection && rawHref.isNotEmpty() && !cleanHref.endsWith("/") && ext in mediaExtensions) {
+                                val safeHref = rawHref.replace(" ", "%20")
+                                val resolvedUrl = runCatching { baseUri.resolve(safeHref).toString() }
+                                    .getOrDefault(safeHref)
+                                val rawFileName = cleanHref.substringAfterLast('/')
+                                val fallbackName = runCatching {
+                                    URLDecoder.decode(rawFileName.replace("+", "%2B"), "UTF-8")
+                                }.getOrDefault(rawFileName)
+                                val title = nameBuf.toString().trim().ifBlank { fallbackName }
+                                results += StreamCandidate(
+                                    id = "dav_${resolvedUrl.hashCode()}",
+                                    url = resolvedUrl,
+                                    title = title,
+                                    filename = title,
+                                    providerId = sourceId,
+                                    providerName = "WebDAV",
+                                    resolution = inferResolution(title),
+                                    releaseType = SourceReleaseType.LOCAL,
+                                    fileSizeBytes = lenBuf.toString().trim().toLongOrNull(),
+                                    headers = if (authHeader != null) mapOf("Authorization" to authHeader) else emptyMap(),
+                                )
+                            }
+                            inResponse = false
+                            inResourceType = false
+                            isCollection = false
                         }
-                        inResponse = false
                     }
                     currentTag = null
                 }

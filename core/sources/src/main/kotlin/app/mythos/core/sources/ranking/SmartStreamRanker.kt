@@ -11,6 +11,7 @@ import app.mythos.core.model.StreamFilter
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -74,7 +75,7 @@ class SmartStreamRanker @Inject constructor() {
             StreamSortMode.HIGHEST_QUALITY -> scored.sortedWith(
                 pinnedComparator
                     .thenByDescending { it.candidate.resolution.heightPx }
-                    .thenByDescending { it.candidate.hdr.ordinal }
+                    .thenByDescending { hdrRank(it.candidate.hdr) }
                     .thenByDescending { it.candidate.fileSizeBytes ?: 0L },
             )
             StreamSortMode.SMALLEST_FILE -> scored.sortedWith(
@@ -165,7 +166,7 @@ class SmartStreamRanker @Inject constructor() {
                 sizeGb in 0.1f..2.5f -> 14
                 else -> 4
             }
-            factors += ScoreFactor("Mobile Data", cellDelta, "Data-saver active (${"%.1f".format(sizeGb)} GB)")
+            factors += ScoreFactor("Mobile Data", cellDelta, "Data-saver active (${String.format(Locale.US, "%.1f", sizeGb)} GB)")
         }
 
         // 6. Release quality & instant play
@@ -214,6 +215,14 @@ class SmartStreamRanker @Inject constructor() {
             isPinned = isPinned,
             factors = factors,
         )
+    }
+
+    private fun hdrRank(hdr: HdrFormat): Int = when (hdr) {
+        HdrFormat.DOLBY_VISION -> 4
+        HdrFormat.HDR10_PLUS -> 3
+        HdrFormat.HDR10 -> 2
+        HdrFormat.HLG -> 1
+        HdrFormat.SDR -> 0
     }
 
     companion object {

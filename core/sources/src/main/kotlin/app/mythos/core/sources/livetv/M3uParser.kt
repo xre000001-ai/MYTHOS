@@ -28,7 +28,7 @@ object M3uParser {
         var pendingReferrer: String? = null
         var channelNumber = 1
 
-        for (rawLine in content.lineSequence()) {
+        for (rawLine in content.removePrefix("\uFEFF").lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
             when {

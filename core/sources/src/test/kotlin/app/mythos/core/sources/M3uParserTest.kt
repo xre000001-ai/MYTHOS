@@ -25,4 +25,12 @@ class M3uParserTest {
         assertThat(parsed.channels.last().name).isEqualTo("Global Horizon 24")
         assertThat(parsed.channels.last().number).isEqualTo(2)
     }
+
+    @Test
+    fun stripsUtf8BomOnExtM3uHeader() {
+        val sample = "\uFEFF#EXTM3U url-tvg=\"https://epg.example.invalid/bom.xml\"\n#EXTINF:-1 tvg-id=\"a.1\",Alpha\nhttps://streams.example.invalid/a.m3u8"
+        val parsed = M3uParser.parse(sample, sourceId = "bom")
+        assertThat(parsed.epgUrls).containsExactly("https://epg.example.invalid/bom.xml")
+        assertThat(parsed.channels).hasSize(1)
+    }
 }
