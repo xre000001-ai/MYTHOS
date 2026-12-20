@@ -4,6 +4,7 @@ import app.mythos.core.model.AddonCatalogExtra
 import app.mythos.core.model.AddonCatalogSpec
 import app.mythos.core.model.AddonManifest
 import app.mythos.core.model.AddonResourceSpec
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CastMember
 import app.mythos.core.model.Episode
 import app.mythos.core.model.HdrFormat
@@ -509,7 +510,7 @@ class AddonManifestClient(
             val metas = root["metas"] as? JsonArray ?: return emptyList()
             return metas.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
-                runCatching { parseMetaObject(obj, sourceId, sourceName) }.getOrNull()
+                runCatching { parseMetaObject(obj, sourceId, sourceName, isCatalogPreview = true) }.getOrNull()
             }
         }
 
@@ -671,7 +672,12 @@ class AddonManifestClient(
                 }
         }
 
-        fun parseMetaObject(obj: JsonObject, sourceId: String, sourceName: String = ""): MediaItem {
+        fun parseMetaObject(
+            obj: JsonObject,
+            sourceId: String,
+            sourceName: String = "",
+            isCatalogPreview: Boolean = false,
+        ): MediaItem {
             val id = obj["id"].asTrimmedString() ?: throw IllegalArgumentException("Meta missing id")
             val name = obj["name"].asTrimmedString() ?: obj["title"].asTrimmedString() ?: id
             val type = obj["type"].asTrimmedString() ?: "movie"
@@ -693,9 +699,11 @@ class AddonManifestClient(
                 obj["fanart"].asTrimmedString().cleanImageUrl("w1280"),
                 obj["banner"].asTrimmedString().cleanImageUrl("w1280"),
             )
-            // Strongly prefer a true widescreen backdrop URL over anything that mirrors the poster or contains `/poster/`
-            val cleanBg = bgCandidates.firstOrNull { it != cleanPoster && "/poster/" !in it.lowercase() }
-                ?: bgCandidates.firstOrNull()
+            // Strongly prefer a true, working widescreen backdrop URL over any poster URL or RPDB free-tier 403 URL.
+            // Never silently copy `cleanPoster` into `backdropUrl` — keep `backdropUrl` honest (`null` if missing)
+            // so Hero selection, MetaMerger, and MythosHeroArtwork know to fetch/use a real backdrop first!
+            val cleanBg = bgCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it, cleanPoster) }
+                ?: if (isCatalogPreview) null else bgCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
             val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("w500")
                 ?: obj["logo_path"].asTrimmedString().cleanImageUrl("w500")
                 ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("w500")
@@ -746,7 +754,7 @@ class AddonManifestClient(
                 ageRating = certification,
                 genres = mergedGenres,
                 language = lang.ifBlank { "en" },
-                backdropUrl = cleanBg ?: cleanPoster,
+                backdropUrl = cleanBg,
                 posterUrl = cleanPoster,
                 posterShape = parsedShape,
                 logoUrl = cleanLogo,

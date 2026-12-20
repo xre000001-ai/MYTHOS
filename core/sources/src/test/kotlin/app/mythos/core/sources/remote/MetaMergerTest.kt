@@ -291,4 +291,51 @@ class MetaMergerTest {
         assertThat(item.backdropUrl).isEqualTo("https://cdn.example/landscape.jpg")
         assertThat(item.posterUrl).isEqualTo("https://cdn.example/poster.jpg")
     }
+
+    @Test
+    fun parseCatalogJson_neverSubstitutesPosterAsBackdropWhenBackgroundMissing() {
+        val raw = """
+            {
+              "metas": [
+                {
+                  "id": "tt0903747",
+                  "type": "series",
+                  "name": "Breaking Bad",
+                  "poster": "https://images.metahub.space/poster/small/tt0903747/img"
+                }
+              ]
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseCatalogJson(raw, sourceId = "cat", sourceName = "Catalog").single()
+        assertThat(item.posterUrl).isEqualTo("https://images.metahub.space/poster/small/tt0903747/img")
+        assertThat(item.backdropUrl).isNull()
+    }
+
+    @Test
+    fun artworkPolicy_rejectsPosterLikeAndBrokenRpdbFreeBackdropsAndMergesRealBackdrop() {
+        val poster = "https://api.ratingposterdb.com/t0-free-rpdb/imdb/poster-default/tt1160419.jpg"
+        val rpdb403 = "https://api.ratingposterdb.com/t0-free-rpdb/imdb/backdrop-default/tt1160419.jpg"
+        val kitsuPoster = "https://media.kitsu.io/anime/poster_images/123/large.jpg"
+        val realBg = "https://images.metahub.space/background/medium/tt1160419/img"
+
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(rpdb403, poster)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(kitsuPoster, poster)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(poster, poster)).isFalse()
+        assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(realBg, poster)).isTrue()
+        assertThat(app.mythos.core.model.ArtworkPolicy.metahubBackdropFallback("tt1160419:1:2"))
+            .isEqualTo("https://images.metahub.space/background/medium/tt1160419/img")
+        assertThat(app.mythos.core.model.ArtworkPolicy.metahubBackdropFallback("kitsu:42")).isNull()
+
+        val badAddon = AddonManifestClient.parseMetaEnvelopeJson(
+            """{ "meta": { "id": "tt1160419", "type": "movie", "name": "Dune", "poster": "$poster", "background": "$rpdb403" } }""",
+            sourceId = "rpdb",
+        )!!
+        val goodAddon = AddonManifestClient.parseMetaEnvelopeJson(
+            """{ "meta": { "id": "tt1160419", "type": "movie", "name": "Dune", "poster": "$poster", "background": "$realBg" } }""",
+            sourceId = "cine",
+        )!!
+        assertThat(badAddon.backdropUrl).isNull()
+        assertThat(MetaMerger.scoreRichness(goodAddon)).isGreaterThan(MetaMerger.scoreRichness(badAddon))
+        assertThat(MetaMerger.mergeAll(listOf(badAddon, goodAddon))!!.backdropUrl).isEqualTo(realBg)
+    }
 }

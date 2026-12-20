@@ -6,6 +6,7 @@ import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 
 data class HomeUiState(
@@ -123,6 +126,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private var refreshJob: Job? = null
+    private var heroMetaJob: Job? = null
     private var refreshGeneration: Int = 0
     private var railSources: Map<String, CatalogRef> = emptyMap()
     private val rawOffsets = mutableMapOf<String, Int>()
@@ -191,6 +195,7 @@ class HomeViewModel @Inject constructor(
 
     fun refresh(forceRefresh: Boolean = false) {
         refreshJob?.cancel()
+        heroMetaJob?.cancel()
         val gen = ++refreshGeneration
         _loadingMoreRails.value = emptySet()
         _exhaustedRails.value = emptySet()
@@ -254,18 +259,21 @@ class HomeViewModel @Inject constructor(
 
             val heroSourceItems = (topItems + result.rails.flatMap { it.items })
                 .distinctBy { it.id }
-                .distinctBy { (it.backdropUrl ?: it.posterUrl)?.takeIf { u -> u.isNotBlank() } ?: it.id }
+                .distinctBy {
+                    (it.backdropUrl?.takeIf { u -> ArtworkPolicy.hasRealBackdrop(u, it.posterUrl) } ?: it.posterUrl)
+                        ?.takeIf { u -> u.isNotBlank() } ?: it.id
+                }
             val backdropItems = heroSourceItems.filter { item ->
-                val bg = item.backdropUrl.orEmpty()
-                bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()
+                ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
             }
-            val heroPool = if (cfg.heroBackdropsOnly && backdropItems.isNotEmpty()) backdropItems else heroSourceItems
+            // Always prefer real widescreen backdrops for the Hero billboard when available
+            // so poster-only catalog items never displace titles that actually have backdrops.
+            val heroPool = if (backdropItems.isNotEmpty()) backdropItems else heroSourceItems
             // Prefer real widescreen backdrops & title logos for crisp billboards on tablet + phone
             val heroes = heroPool
                 .sortedByDescending { item ->
                     var score = 0
-                    val bg = item.backdropUrl.orEmpty()
-                    if (bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()) score += 4
+                    if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 6
                     if (!item.logoUrl.isNullOrBlank()) score += 2
                     if (item.overview.isNotBlank()) score += 1
                     if (item.tagline.isNotBlank()) score += 1
@@ -299,6 +307,47 @@ class HomeViewModel @Inject constructor(
                 rails = styledRails,
                 errorMessage = result.errors.firstOrNull(),
             )
+
+            // NuvioMobile-Enhanced `HomeHeroMetaRepository` pattern:
+            // Non-blocking background `/meta/` enrichment for Hero items missing a real backdrop,
+            // logo, or synopsis so catalog previews never leave a poster or blank text in the billboard!
+            val needsHeroMeta = heroes.filter { hero ->
+                !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
+                    hero.logoUrl.isNullOrBlank() ||
+                    hero.overview.isBlank()
+            }
+            if (needsHeroMeta.isNotEmpty()) {
+                heroMetaJob = viewModelScope.launch {
+                    val permits = Semaphore(3)
+                    needsHeroMeta.forEach { hero ->
+                        launch {
+                            permits.withPermit {
+                                val heroType = when (hero.kind) {
+                                    MediaKind.SERIES -> "series"
+                                    MediaKind.ANIME -> "anime"
+                                    else -> "movie"
+                                }
+                                val enriched = addonRepo.fetchMetaProgressive(heroType, hero.id) {} ?: return@withPermit
+                                if (gen != refreshGeneration) return@withPermit
+                                val cur = _state.value
+                                val idx = cur.heroes.indexOfFirst { it.id == hero.id }
+                                if (idx < 0) return@withPermit
+                                val existing = cur.heroes[idx]
+                                val existingScore = app.mythos.core.sources.remote.MetaMerger.scoreRichness(existing)
+                                val enrichedScore = app.mythos.core.sources.remote.MetaMerger.scoreRichness(enriched)
+                                val merged = if (enrichedScore >= existingScore) {
+                                    app.mythos.core.sources.remote.MetaMerger.merge(enriched, existing)
+                                } else {
+                                    app.mythos.core.sources.remote.MetaMerger.merge(existing, enriched)
+                                }
+                                val updated = cur.heroes.toMutableList()
+                                updated[idx] = merged
+                                _state.value = cur.copy(heroes = updated)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

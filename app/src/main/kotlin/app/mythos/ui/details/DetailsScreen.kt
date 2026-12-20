@@ -123,6 +123,7 @@ import app.mythos.core.designsystem.surface.nuvioStreamGlass
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.HdrFormat
@@ -335,6 +336,7 @@ fun DetailsScreen(
                         isWideViewport = isWide,
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
+                        mediaId = item.id,
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
@@ -826,10 +828,10 @@ fun DetailsScreen(
         val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
         // Always keep the main title's high-resolution backdrop behind the Stream Glass sheet
         // (never swap to a low-res episode still thumbnail when selecting an episode).
-        val sheetArtworkUrl = remember(item.backdropUrl, item.posterUrl) {
-            item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl && "/poster/" !in it.lowercase() }
+        val sheetArtworkUrl = remember(item.id, item.backdropUrl, item.posterUrl) {
+            item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                ?: ArtworkPolicy.metahubBackdropFallback(item.id)
                 ?: item.posterUrl?.takeIf { it.isNotBlank() }
-                ?: item.backdropUrl?.takeIf { it.isNotBlank() }
         }
         val streamsListState = rememberLazyListState()
         val glassTextShadow = remember {
@@ -901,6 +903,8 @@ fun DetailsScreen(
             StreamGlassSheetContainer(
                 artworkUrl = sheetArtworkUrl,
                 accent = tokens.accent,
+                mediaId = item.id,
+                fallbackPosterUrl = item.posterUrl,
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(if (layout.isShortLandscape) 0.94f else 0.86f)
@@ -1492,7 +1496,8 @@ private fun EpisodeCardItem(
         ) {
             PortraitSafeLandscapeArtwork(
                 landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() },
-                fallbackBackdropUrl = item.backdropUrl?.takeIf { it != item.posterUrl && "/poster/" !in it.lowercase() },
+                fallbackBackdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                    ?: ArtworkPolicy.metahubBackdropFallback(item.id),
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
                 modifier = Modifier.fillMaxSize(),

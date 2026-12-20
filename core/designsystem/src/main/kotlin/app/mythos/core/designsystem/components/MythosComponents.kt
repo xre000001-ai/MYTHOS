@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -513,42 +514,53 @@ fun MythosHeroArtwork(
     alignmentBiasX: Float = 0f,
     alignmentBiasY: Float = if (isWideViewport) -0.74f else -0.78f,
     modifier: Modifier = Modifier,
+    mediaId: String? = null,
 ) {
     val context = LocalContext.current
-    var primaryFailed by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
-    var useW1280Fallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
-    var useRawPrimaryFallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
-    var useRawSecondaryFallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
-    val primaryUrl = remember(backdropUrl, posterUrl) {
-        backdropUrl?.trim()?.takeIf { it.isNotEmpty() } ?: posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+    // Strict landscape-first chain:
+    // 1) Addon's real widescreen backdrop (upgraded, then /w1280/ if /original/, then raw e.g. /medium/ 191KB!)
+    // 2) Fast Stremio/Metahub 1280x720 widescreen backdrop for IMDb `tt...` IDs when addon backdrop is missing,
+    //    poster-like, RPDB-403, errored, OR actually returned a portrait image (height > width)!
+    // 3) `posterUrl` STRICTLY as the last resort when NO real widescreen backdrop exists.
+    val candidates = remember(backdropUrl, posterUrl, mediaId) {
+        buildList {
+            val cleanBg = backdropUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanBg != null && ArtworkPolicy.hasRealBackdrop(cleanBg, posterUrl)) {
+                val upgraded = ImageUrlUpgrader.upgrade(
+                    cleanBg,
+                    preferHighResBackdrop = true,
+                    preferOriginalBackdrop = false,
+                )
+                if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                    if (none { it.first == w1280 }) add(w1280 to false)
+                }
+                if (none { it.first == cleanBg }) add(cleanBg to false)
+            }
+            val metahubFallback = ArtworkPolicy.metahubBackdropFallback(mediaId)
+            if (metahubFallback != null && none { it.first == metahubFallback }) {
+                add(metahubFallback to false)
+            }
+            val cleanPoster = posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanPoster != null) {
+                val upgradedPoster = ImageUrlUpgrader.upgrade(
+                    cleanPoster,
+                    preferHighResBackdrop = false,
+                    preferOriginalBackdrop = false,
+                ) ?: cleanPoster
+                if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
+                if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) {
+                    add(cleanPoster to true)
+                }
+            }
+        }
     }
-    val fallbackUrl = remember(backdropUrl, posterUrl, primaryUrl) {
-        posterUrl?.trim()?.takeIf { it.isNotEmpty() && it != primaryUrl }
-    }
-    val rawUrl = if (primaryFailed) fallbackUrl else primaryUrl
-    val isKnownPosterFallback = remember(backdropUrl, posterUrl, primaryFailed) {
-        primaryFailed ||
-            backdropUrl.isNullOrBlank() ||
-            backdropUrl == posterUrl ||
-            backdropUrl.contains("/poster/", ignoreCase = true)
-    }
-    var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
-    val upgradedUrl = remember(rawUrl) {
-        ImageUrlUpgrader.upgrade(
-            rawUrl,
-            preferHighResBackdrop = true,
-            preferOriginalBackdrop = false,
-        )
-    }
-    val w1280RetryUrl = remember(upgradedUrl) {
-        upgradedUrl?.takeIf { "image.tmdb.org/t/p/original/" in it.lowercase() }
-            ?.replace("/original/", "/w1280/", ignoreCase = true)
-    }
-    val useRawNow = if (primaryFailed) useRawSecondaryFallback else useRawPrimaryFallback
-    val resolvedUrl = when {
-        !primaryFailed && useW1280Fallback && w1280RetryUrl != null -> w1280RetryUrl
-        useRawNow -> rawUrl
-        else -> upgradedUrl
+    var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
+    val activeCandidate = candidates.getOrNull(candidateIdx)
+    val resolvedUrl = activeCandidate?.first
+    var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
+        mutableStateOf(activeCandidate?.second ?: false)
     }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
@@ -574,17 +586,20 @@ fun MythosHeroArtwork(
                 onSuccess = { state ->
                     val im = state.result.image
                     if (im.width > 0 && im.height > 0) {
-                        loadedIsPortrait = im.height > im.width
+                        val isPortrait = im.height > im.width
+                        // If a supposed "backdrop" URL actually returned a portrait poster image,
+                        // skip to the next real widescreen backdrop candidate if one exists!
+                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                            candidateIdx += 1
+                        } else {
+                            loadedIsPortrait = isPortrait
+                        }
                     }
                 },
                 onError = {
-                    when {
-                        // Retry fast w1280 before ever abandoning a real TMDB /original/ backdrop for a portrait poster!
-                        !primaryFailed && !useW1280Fallback && w1280RetryUrl != null -> useW1280Fallback = true
-                        !useRawNow && rawUrl != null && rawUrl != upgradedUrl -> {
-                            if (primaryFailed) useRawSecondaryFallback = true else useRawPrimaryFallback = true
-                        }
-                        !primaryFailed && fallbackUrl != null -> primaryFailed = true
+                    if (candidateIdx < candidates.lastIndex) {
+                        candidateIdx += 1
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -618,9 +633,7 @@ fun PortraitSafeLandscapeArtwork(
     var useRawFallback by remember(candidates, candidateIdx) { mutableStateOf(false) }
     val rawUrl = candidates.getOrNull(candidateIdx)
     val isKnownPosterFallback = remember(rawUrl, fallbackPosterUrl) {
-        rawUrl.isNullOrBlank() ||
-            rawUrl == fallbackPosterUrl ||
-            rawUrl.contains("/poster/", ignoreCase = true)
+        ArtworkPolicy.isLikelyPosterUrl(rawUrl, fallbackPosterUrl)
     }
     var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
     val upgradedUrl = remember(rawUrl) {

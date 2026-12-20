@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.model.ArtworkPolicy
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -235,31 +237,45 @@ fun StreamGlassSheetContainer(
     artworkUrl: String?,
     accent: Color,
     modifier: Modifier = Modifier,
+    mediaId: String? = null,
+    fallbackPosterUrl: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val context = LocalContext.current
-    val rawUrl = remember(artworkUrl) { artworkUrl?.trim()?.takeIf { it.isNotEmpty() } }
-    val upgradedUrl = remember(rawUrl) {
-        ImageUrlUpgrader.upgrade(
-            rawUrl,
-            preferHighResBackdrop = true,
-            preferOriginalBackdrop = false,
-        )
+    val candidates = remember(artworkUrl, fallbackPosterUrl, mediaId) {
+        buildList {
+            val cleanBg = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanBg != null && ArtworkPolicy.hasRealBackdrop(cleanBg, fallbackPosterUrl)) {
+                val upgraded = ImageUrlUpgrader.upgrade(
+                    cleanBg,
+                    preferHighResBackdrop = true,
+                    preferOriginalBackdrop = false,
+                )
+                if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                    if (none { it.first == w1280 }) add(w1280 to false)
+                }
+                if (none { it.first == cleanBg }) add(cleanBg to false)
+            }
+            val metahubFallback = ArtworkPolicy.metahubBackdropFallback(mediaId)
+            if (metahubFallback != null && none { it.first == metahubFallback }) {
+                add(metahubFallback to false)
+            }
+            val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanPoster != null) {
+                val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
+                if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
+                if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) add(cleanPoster to true)
+            }
+        }
     }
-    val w1280RetryUrl = remember(upgradedUrl) {
-        upgradedUrl?.takeIf { "image.tmdb.org/t/p/original/" in it.lowercase() }
-            ?.replace("/original/", "/w1280/", ignoreCase = true)
-    }
-    var useW1280Fallback by remember(rawUrl) { mutableStateOf(false) }
-    var useRawFallback by remember(rawUrl) { mutableStateOf(false) }
-    var hideArtwork by remember(rawUrl) { mutableStateOf(false) }
-    var isPortraitArtwork by remember(rawUrl) {
-        mutableStateOf(rawUrl?.contains("/poster/", ignoreCase = true) == true)
-    }
-    val effectiveUrl = when {
-        useW1280Fallback && w1280RetryUrl != null -> w1280RetryUrl
-        useRawFallback -> rawUrl
-        else -> upgradedUrl
+    var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
+    var hideArtwork by remember(candidates) { mutableStateOf(false) }
+    val activeCandidate = candidates.getOrNull(candidateIdx)
+    val effectiveUrl = activeCandidate?.first
+    var isPortraitArtwork by remember(effectiveUrl, activeCandidate?.second) {
+        mutableStateOf(activeCandidate?.second ?: false)
     }
 
     val backdropRequest = remember(effectiveUrl) {
@@ -288,14 +304,20 @@ fun StreamGlassSheetContainer(
                 onSuccess = { state ->
                     val im = state.result.image
                     if (im.width > 0 && im.height > 0) {
-                        isPortraitArtwork = im.height > im.width
+                        val isPortrait = im.height > im.width
+                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                            candidateIdx += 1
+                        } else {
+                            isPortraitArtwork = isPortrait
+                        }
                     }
                 },
                 onError = {
-                    when {
-                        !useW1280Fallback && w1280RetryUrl != null -> useW1280Fallback = true
-                        !useRawFallback && rawUrl != null && rawUrl != upgradedUrl -> useRawFallback = true
-                        else -> hideArtwork = true
+                    if (candidateIdx < candidates.lastIndex) {
+                        candidateIdx += 1
+                    } else {
+                        hideArtwork = true
                     }
                 },
                 modifier = Modifier

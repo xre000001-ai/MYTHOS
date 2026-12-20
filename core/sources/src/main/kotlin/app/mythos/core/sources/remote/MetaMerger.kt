@@ -1,5 +1,6 @@
 package app.mythos.core.sources.remote
 
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CastMember
 import app.mythos.core.model.Episode
 import app.mythos.core.model.MediaItem
@@ -18,12 +19,11 @@ object MetaMerger {
     fun scoreRichness(item: MediaItem): Int {
         var score = 0
         val bg = item.backdropUrl?.takeIf { it.isNotBlank() }
-        val isDistinctBg = bg != null && bg != item.posterUrl && "/poster/" !in bg.lowercase(Locale.ROOT)
+        val isDistinctBg = ArtworkPolicy.hasRealBackdrop(bg, item.posterUrl)
         if (isDistinctBg) score += 20
-        else if (bg != null) score += 4
+        else if (bg != null && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(bg)) score += 4
         val poster = item.posterUrl?.takeIf { it.isNotBlank() }
-        val isDistinctPoster = poster != null && poster != item.backdropUrl &&
-            "/background/" !in poster.lowercase(Locale.ROOT) && "/backdrop/" !in poster.lowercase(Locale.ROOT)
+        val isDistinctPoster = poster != null && !ArtworkPolicy.isLikelyBackdropUrl(poster, item.backdropUrl)
         if (isDistinctPoster) score += 14
         else if (poster != null) score += 4
         if (!item.logoUrl.isNullOrBlank()) score += 18
@@ -57,17 +57,17 @@ object MetaMerger {
     }
 
     fun merge(primary: MediaItem, secondary: MediaItem): MediaItem {
-        val pDistinctBackdrop = primary.backdropUrl?.takeIf { it.isNotBlank() && it != primary.posterUrl && !it.contains("/poster/", ignoreCase = true) }
-        val sDistinctBackdrop = secondary.backdropUrl?.takeIf { it.isNotBlank() && it != secondary.posterUrl && !it.contains("/poster/", ignoreCase = true) }
+        val pDistinctBackdrop = primary.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl) }
+        val sDistinctBackdrop = secondary.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl) }
         val bestBackdrop = pDistinctBackdrop
             ?: sDistinctBackdrop
-            ?: primary.backdropUrl?.takeIf { it.isNotBlank() }
-            ?: secondary.backdropUrl?.takeIf { it.isNotBlank() }
+            ?: primary.backdropUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
+            ?: secondary.backdropUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
             ?: primary.posterUrl?.takeIf { it.isNotBlank() }
             ?: secondary.posterUrl?.takeIf { it.isNotBlank() }
 
-        val pDistinctPoster = primary.posterUrl?.takeIf { it.isNotBlank() && it != primary.backdropUrl && !it.contains("/background/", ignoreCase = true) && !it.contains("/backdrop/", ignoreCase = true) }
-        val sDistinctPoster = secondary.posterUrl?.takeIf { it.isNotBlank() && it != secondary.backdropUrl && !it.contains("/background/", ignoreCase = true) && !it.contains("/backdrop/", ignoreCase = true) }
+        val pDistinctPoster = primary.posterUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, primary.backdropUrl) }
+        val sDistinctPoster = secondary.posterUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, secondary.backdropUrl) }
         val bestPoster = pDistinctPoster
             ?: sDistinctPoster
             ?: primary.posterUrl?.takeIf { it.isNotBlank() }

@@ -259,6 +259,7 @@ fun HomeScreen(
                                 isWideViewport = isWide,
                                 alignmentBiasX = if (isWide) biasX else 0f,
                                 alignmentBiasY = biasY,
+                                mediaId = item.id,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

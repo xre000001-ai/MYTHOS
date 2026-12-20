@@ -3,6 +3,7 @@ package app.mythos.data
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.SourceProviderEntity
 import app.mythos.core.model.AddonManifest
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
@@ -745,9 +746,7 @@ class InstalledAddonRepository @Inject constructor(
         resultsChannel.close()
         if (receivedAny && mergedSoFar != null) {
             val finalMeta = mergedSoFar!!
-            val hasDistinctBg = !finalMeta.backdropUrl.isNullOrBlank() &&
-                finalMeta.backdropUrl != finalMeta.posterUrl &&
-                "/poster/" !in finalMeta.backdropUrl.orEmpty().lowercase()
+            val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
             val needsEpisodes = type.equals("series", true) || type.equals("anime", true)
             val hasEps = !needsEpisodes || finalMeta.seasons.any { it.episodes.isNotEmpty() }
             val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
