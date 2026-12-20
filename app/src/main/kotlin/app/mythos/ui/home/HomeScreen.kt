@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -83,6 +82,7 @@ import app.mythos.core.model.RailStyle
 import app.mythos.core.preferences.MythosAppPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Cinema-grade Netflix Home Screen — adaptive across phone portrait, phone landscape,
@@ -286,7 +286,7 @@ fun HomeScreen(
                                     }
                                     if (active.rating > 0f) {
                                         NetflixBadge(
-                                            label = "★ ${"%.1f".format(active.rating)}",
+                                            label = "★ ${String.format(Locale.US, "%.1f", active.rating)}",
                                             contentColor = MythosColors.GoldRating,
                                         )
                                     }
@@ -389,7 +389,7 @@ fun HomeScreen(
                                     }
                                     if (active.rating > 0f) {
                                         NetflixBadge(
-                                            label = "★ ${"%.1f".format(active.rating)}",
+                                            label = "★ ${String.format(Locale.US, "%.1f", active.rating)}",
                                             contentColor = MythosColors.GoldRating,
                                         )
                                     }

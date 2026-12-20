@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 
@@ -334,7 +335,7 @@ fun ProfilesScreen(
                         StatCard("Saved", "$savedCount", Modifier.weight(1f))
                         StatCard("Watched", "$watchedCount", Modifier.weight(1f))
                         StatCard("Minutes", "$minutesWatched", Modifier.weight(1f))
-                        StatCard("Avg Rating", if (avgRating > 0f) "%.1f".format(avgRating) else "—", Modifier.weight(1f))
+                        StatCard("Avg Rating", if (avgRating > 0f) String.format(Locale.US, "%.1f", avgRating) else "—", Modifier.weight(1f))
                     }
                 } else {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -344,7 +345,7 @@ fun ProfilesScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatCard("Minutes", "$minutesWatched", Modifier.weight(1f))
-                        StatCard("Avg Rating", if (avgRating > 0f) "%.1f".format(avgRating) else "—", Modifier.weight(1f))
+                        StatCard("Avg Rating", if (avgRating > 0f) String.format(Locale.US, "%.1f", avgRating) else "—", Modifier.weight(1f))
                     }
                 }
             }

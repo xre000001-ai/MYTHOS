@@ -1044,7 +1044,7 @@ fun PlayerScreen(
                 logoUrl = session?.logoUrl,
                 title = title,
                 statusMessage = if (durationMs <= 0L) "Starting stream..." else "Buffering...",
-                speedLabel = if (info.downloadSpeedMbps > 0.05f) "${"%.2f".format(info.downloadSpeedMbps)} Mbps" else null,
+                speedLabel = if (info.downloadSpeedMbps > 0.05f) "${String.format(Locale.US, "%.2f", info.downloadSpeedMbps)} Mbps" else null,
                 accent = tokens.accent,
                 safeMarginMod = safeMarginMod,
                 onBack = onBack,
@@ -1330,12 +1330,12 @@ fun PlayerScreen(
                                 .clickable { showInfoHud = false },
                         )
                     }
-                    Text("Video: ${info.videoCodec} · ${info.resolution} ${if (info.fps > 0) "@ ${"%.1f".format(info.fps)}fps" else ""} · MIME: ${info.containerMime}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Text("Video: ${info.videoCodec} · ${info.resolution} ${if (info.fps > 0) "@ ${String.format(Locale.US, "%.1f", info.fps)}fps" else ""} · MIME: ${info.containerMime}", style = MaterialTheme.typography.labelSmall, color = Color.White)
                     Text("V-Dec: ${info.videoDecoderName}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                     Text("Audio: ${info.audioCodec} · A-Dec: ${info.audioDecoderName}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                     Text("Net: ${info.transportEngine} · Recoveries: ${info.recoveryCount} · Seek: ${info.seekPrecision} · Cache: ${info.bufferProfile} (back ${info.backBufferSec.roundToInt()}s)", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                     Text("DSP: Night ${nightMode.label} · Vol ${volumePercent.roundToInt()}% · SilSkip ${if (info.skipSilence) "ON" else "OFF"} · ${selectedSpeed}× · $resizeLabel", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                    Text("Bitrate: ${info.bitrateKbps} kbps · Speed: ${"%.2f".format(info.downloadSpeedMbps)} Mbps · Buf: ${"%.1f".format(info.bufferAheadSec)}s · Drop: ${info.droppedFrames}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                    Text("Bitrate: ${info.bitrateKbps} kbps · Speed: ${String.format(Locale.US, "%.2f", info.downloadSpeedMbps)} Mbps · Buf: ${String.format(Locale.US, "%.1f", info.bufferAheadSec)}s · Drop: ${info.droppedFrames}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                     Text("Skip Meta: ${SkipIntervalRules.formatSkipSummary(skipIntervals)}", style = MaterialTheme.typography.labelSmall, color = if (skipIntervals.isNotEmpty()) tokens.accent else MythosColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -2128,7 +2128,7 @@ fun PlayerScreen(
                     val codec = info.videoCodec.substringAfter("/").uppercase()
                     if (codec.isNotBlank() && codec != "—") add(codec)
                     if (info.dynamicRange.isNotBlank() && info.dynamicRange != "SDR") add(info.dynamicRange)
-                    if (info.bitrateKbps > 0) add("${"%.1f".format(info.bitrateKbps / 1000f)} Mbps")
+                                    if (info.bitrateKbps > 0) add("${String.format(Locale.US, "%.1f", info.bitrateKbps / 1000f)} Mbps")
                 }.joinToString(" · ")
             }
             NuvioPanelHeader(

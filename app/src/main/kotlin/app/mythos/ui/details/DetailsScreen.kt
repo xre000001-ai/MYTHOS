@@ -116,6 +116,7 @@ import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
+import java.util.Locale
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -1017,7 +1018,7 @@ fun DetailsScreen(
                         } else {
                             ui.rankedStreams.firstOrNull()?.let { best ->
                                 item(key = "best_match_cta") {
-                                    val bestSize = best.candidate.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
+                                    val bestSize = best.candidate.fileSizeBytes?.let { "${String.format(Locale.US, "%.1f", it / (1024f * 1024f * 1024f))} GB" }
                                     val bestDetail = listOfNotNull(
                                         best.candidate.resolution.label,
                                         best.candidate.codec.label.takeIf { best.candidate.codec != VideoCodec.UNKNOWN },
@@ -1105,7 +1106,7 @@ fun DetailsScreen(
                                 val s = ranked.candidate
                                 val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
                                 val isSelectedGlass = isBest || ranked.isPinned || s.isLastUsed
-                                val sizeLabel = s.fileSizeBytes?.let { "${"%.1f".format(it / (1024f * 1024f * 1024f))} GB" }
+                                val sizeLabel = s.fileSizeBytes?.let { "${String.format(Locale.US, "%.1f", it / (1024f * 1024f * 1024f))} GB" }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()

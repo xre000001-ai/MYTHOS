@@ -60,6 +60,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -1051,7 +1052,8 @@ class MythosPlayerController @Inject constructor(
                         r.body?.string().orEmpty()
                     }
                     val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
-                    val ext = if (sub.url.contains(".vtt", true)) "vtt" else "srt"
+                    val isVttContent = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("WEBVTT", ignoreCase = true)
+                    val ext = if (isVttContent || sub.url.contains(".vtt", true)) "vtt" else "srt"
                     val out = File(cacheDir, "sub_${urlHash}_${idx}_${offsetMs}.$ext")
                     out.writeText(shifted)
                     shiftedCount++
@@ -1283,7 +1285,7 @@ class MythosPlayerController @Inject constructor(
                 val id = "v_${gIdx}_${tIdx}"
                 qList += QualityOption(
                     id = id,
-                    label = heightLabel + if (kbps > 0) " · ${"%.1f".format(kbps / 1000f)} Mbps" else "",
+                    label = heightLabel + if (kbps > 0) " · ${String.format(Locale.US, "%.1f", kbps / 1000f)} Mbps" else "",
                     subLabel = buildString {
                         if (f.width > 0 && f.height > 0) append("${f.width}×${f.height}")
                         if (codecShort.isNotBlank()) append(" · $codecShort")

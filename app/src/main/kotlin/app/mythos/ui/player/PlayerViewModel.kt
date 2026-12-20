@@ -154,15 +154,19 @@ class PlayerViewModel @Inject constructor(
             return
         }
         val embedded = buildList {
-            if (s.recapEndSec != null && s.recapEndSec > 5) {
-                add(SkipInterval(0L, s.recapEndSec * 1_000L, SkipSegmentType.RECAP, "addon"))
+            val recapEnd = s.recapEndSec
+            val introStart = s.introStartSec
+            val introEnd = s.introEndSec
+            val outroStart = s.outroStartSec
+            if (recapEnd != null && recapEnd > 5) {
+                add(SkipInterval(0L, recapEnd * 1_000L, SkipSegmentType.RECAP, "addon"))
             }
-            if (s.introStartSec != null && s.introEndSec != null && s.introEndSec > s.introStartSec) {
-                add(SkipInterval(s.introStartSec * 1_000L, s.introEndSec * 1_000L, SkipSegmentType.INTRO, "addon"))
+            if (introStart != null && introEnd != null && introEnd > introStart) {
+                add(SkipInterval(introStart * 1_000L, introEnd * 1_000L, SkipSegmentType.INTRO, "addon"))
             }
-            if (s.outroStartSec != null && s.outroStartSec > 0 && durationMs > s.outroStartSec * 1_000L) {
+            if (outroStart != null && outroStart > 0 && durationMs > outroStart * 1_000L) {
                 val type = if (s.mediaType.equals("movie", ignoreCase = true)) SkipSegmentType.MOVIE_CREDITS else SkipSegmentType.OUTRO
-                add(SkipInterval(s.outroStartSec * 1_000L, durationMs, type, "addon"))
+                add(SkipInterval(outroStart * 1_000L, durationMs, type, "addon"))
             }
         }
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
