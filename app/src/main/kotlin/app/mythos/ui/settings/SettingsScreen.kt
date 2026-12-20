@@ -173,7 +173,7 @@ private enum class SettingsCategory(
         title = "Home & Catalogs",
         icon = Icons.Rounded.ViewCarousel,
         group = SettingsGroup.PERSONALIZATION,
-        searchKeywords = "catalog organize reorder move top bottom up down hide all show all rename rail row home discover top 10 backdrop hero limit max items addon preview filter",
+        searchKeywords = "catalog organize reorder move top bottom up down hide all show all rename rail row home discover curated backdrop hero limit max items addon preview filter",
     ),
     SEARCH(
         title = "Search & Discover",
@@ -244,22 +244,23 @@ class SettingsViewModel @Inject constructor(
 
     val catalogRefs: StateFlow<List<CatalogRef>> = addonRepo.installedAddons
         .map { addons ->
-            addons.filter { it.enabled }.flatMap { addon ->
-                addon.manifest.catalogs.map { cat ->
-                    CatalogRef(
-                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
-                        addonId = addon.id,
-                        addonName = addon.manifest.name,
-                        catalogId = cat.id,
-                        type = cat.type,
-                        originalName = cat.name,
-                        requiresExtra = cat.requiresExtra(),
-                        supportsSearch = cat.supportsSearch(),
-                    )
+            listOf(CatalogOrganizer.topCatalogRef()) +
+                addons.filter { it.enabled }.flatMap { addon ->
+                    addon.manifest.catalogs.map { cat ->
+                        CatalogRef(
+                            key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                            addonId = addon.id,
+                            addonName = addon.manifest.name,
+                            catalogId = cat.id,
+                            type = cat.type,
+                            originalName = cat.name,
+                            requiresExtra = cat.requiresExtra(),
+                            supportsSearch = cat.supportsSearch(),
+                        )
+                    }
                 }
-            }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), listOf(CatalogOrganizer.topCatalogRef()))
 
     val profiles: StateFlow<List<ProfileEntity>> = profileDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -500,7 +501,7 @@ fun SettingsScreen(
             else {
                 val hidden = orderedCatalogs.count { it.key in prefs.catalogConfig.hiddenKeys }
                 val shown = orderedCatalogs.size - hidden
-                "$shown shown · $hidden hidden${if (prefs.catalogConfig.showTopTenRail) " · Top 10" else ""}"
+                "$shown shown · $hidden hidden${if (prefs.catalogConfig.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in prefs.catalogConfig.hiddenKeys) " · Top" else ""}"
             }
         }
         SettingsCategory.SEARCH -> "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}${if (prefs.recentSearchesEnabled) " · ${prefs.recentSearches.size} recent" else " · History off"}"
@@ -1021,8 +1022,16 @@ fun SettingsScreen(
                             item {
                                 SettingSectionLabel("Home & Hero Behavior")
                                 ObsidianSectionCard {
-                                    ToggleRow("Show Top 10 Ranked Rail", prefs.catalogConfig.showTopTenRail) { enabled ->
-                                        viewModel.saveCatalogConfig(prefs.catalogConfig.copy(showTopTenRail = enabled))
+                                    val topIsEnabled = prefs.catalogConfig.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in prefs.catalogConfig.hiddenKeys
+                                    ToggleRow("Show Curated Top Catalog", topIsEnabled) { enabled ->
+                                        val nextHidden = if (enabled) {
+                                            prefs.catalogConfig.hiddenKeys - CatalogOrganizer.MYTHOS_TOP_KEY
+                                        } else {
+                                            prefs.catalogConfig.hiddenKeys + CatalogOrganizer.MYTHOS_TOP_KEY
+                                        }
+                                        viewModel.saveCatalogConfig(
+                                            prefs.catalogConfig.copy(showTopTenRail = enabled, hiddenKeys = nextHidden),
+                                        )
                                     }
                                     ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly) { enabled ->
                                         viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroBackdropsOnly = enabled))
@@ -1301,9 +1310,11 @@ fun SettingsScreen(
                                                                     RoundedCornerShape(8.dp),
                                                                 )
                                                                 .clickable {
-                                                                    viewModel.saveCatalogConfig(
-                                                                        CatalogOrganizer.toggleVisible(ref.key, prefs.catalogConfig),
-                                                                    )
+                                                                    val toggled = CatalogOrganizer.toggleVisible(ref.key, prefs.catalogConfig)
+                                                                    val synced = if (ref.key == CatalogOrganizer.MYTHOS_TOP_KEY) {
+                                                                        toggled.copy(showTopTenRail = ref.key !in toggled.hiddenKeys)
+                                                                    } else toggled
+                                                                    viewModel.saveCatalogConfig(synced)
                                                                 },
                                                             contentAlignment = Alignment.Center,
                                                         ) {

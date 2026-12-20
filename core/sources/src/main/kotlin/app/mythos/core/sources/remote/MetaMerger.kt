@@ -3,6 +3,7 @@ package app.mythos.core.sources.remote
 import app.mythos.core.model.CastMember
 import app.mythos.core.model.Episode
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.Season
 import java.util.Locale
 
@@ -18,7 +19,8 @@ object MetaMerger {
         var score = 0
         if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 20
         else if (!item.backdropUrl.isNullOrBlank()) score += 5
-        if (!item.posterUrl.isNullOrBlank()) score += 10
+        if (!item.posterUrl.isNullOrBlank() && item.posterUrl != item.backdropUrl) score += 14
+        else if (!item.posterUrl.isNullOrBlank()) score += 4
         if (!item.logoUrl.isNullOrBlank()) score += 18
         if (item.overview.isNotBlank()) score += (item.overview.length / 25).coerceIn(4, 24)
         if (item.tagline.isNotBlank()) score += 6
@@ -50,8 +52,8 @@ object MetaMerger {
     }
 
     fun merge(primary: MediaItem, secondary: MediaItem): MediaItem {
-        val pDistinctBackdrop = primary.backdropUrl?.takeIf { it.isNotBlank() && it != primary.posterUrl }
-        val sDistinctBackdrop = secondary.backdropUrl?.takeIf { it.isNotBlank() && it != secondary.posterUrl }
+        val pDistinctBackdrop = primary.backdropUrl?.takeIf { it.isNotBlank() && it != primary.posterUrl && !it.contains("/poster/", ignoreCase = true) }
+        val sDistinctBackdrop = secondary.backdropUrl?.takeIf { it.isNotBlank() && it != secondary.posterUrl && !it.contains("/poster/", ignoreCase = true) }
         val bestBackdrop = pDistinctBackdrop
             ?: sDistinctBackdrop
             ?: primary.backdropUrl?.takeIf { it.isNotBlank() }
@@ -59,9 +61,18 @@ object MetaMerger {
             ?: primary.posterUrl?.takeIf { it.isNotBlank() }
             ?: secondary.posterUrl?.takeIf { it.isNotBlank() }
 
-        val bestPoster = primary.posterUrl?.takeIf { it.isNotBlank() }
+        val pDistinctPoster = primary.posterUrl?.takeIf { it.isNotBlank() && it != primary.backdropUrl && !it.contains("/background/", ignoreCase = true) && !it.contains("/backdrop/", ignoreCase = true) }
+        val sDistinctPoster = secondary.posterUrl?.takeIf { it.isNotBlank() && it != secondary.backdropUrl && !it.contains("/background/", ignoreCase = true) && !it.contains("/backdrop/", ignoreCase = true) }
+        val bestPoster = pDistinctPoster
+            ?: sDistinctPoster
+            ?: primary.posterUrl?.takeIf { it.isNotBlank() }
             ?: secondary.posterUrl?.takeIf { it.isNotBlank() }
-            ?: bestBackdrop
+
+        val bestShape = when {
+            primary.posterShape != PosterShape.POSTER -> primary.posterShape
+            secondary.posterShape != PosterShape.POSTER -> secondary.posterShape
+            else -> PosterShape.POSTER
+        }
 
         val bestOverview = when {
             primary.overview.length >= secondary.overview.length -> primary.overview
@@ -88,6 +99,7 @@ object MetaMerger {
             language = primary.language.takeIf { it.isNotBlank() && it != "en" } ?: secondary.language.ifBlank { primary.language },
             backdropUrl = bestBackdrop,
             posterUrl = bestPoster,
+            posterShape = bestShape,
             logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: secondary.logoUrl?.takeIf { it.isNotBlank() },
             trailerUrl = primary.trailerUrl?.takeIf { it.isNotBlank() } ?: secondary.trailerUrl?.takeIf { it.isNotBlank() },
             cast = mergeCast(primary.cast, secondary.cast),

@@ -78,6 +78,7 @@ import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.RailStyle
 import app.mythos.core.preferences.MythosAppPreferences
 import kotlinx.coroutines.delay
@@ -87,7 +88,7 @@ import java.util.Locale
 /**
  * Cinema-grade Netflix Home Screen — adaptive across phone portrait, phone landscape,
  * and rotated tablets (left-aligned widescreen billboard on tablet, centered poster
- * card/full-bleed hero on phone, clean borderless poster wall, real overlapping Top 10).
+ * card/full-bleed hero on phone, clean borderless poster wall, curated Top catalog).
  * Loads strictly from user-installed enabled addons (ZERO default addons, ZERO demo content).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -114,6 +115,10 @@ fun HomeScreen(
 
     LaunchedEffect(prefs.catalogConfig) {
         viewModel.setCatalogConfig(prefs.catalogConfig)
+    }
+
+    LaunchedEffect(prefs.tmdbApiKey) {
+        viewModel.setTmdbApiKey(prefs.tmdbApiKey)
     }
 
     LaunchedEffect(homeReselectTick) {
@@ -714,8 +719,16 @@ private fun AddonCatalogRail(
 ) {
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
-    val isTopRanked = rail.style == RailStyle.TOP_RANKED && !landscape
-    val cardWidth = if (landscape) layout.landscapeCardWidth else layout.posterWidth
+    val isTopRanked = rail.style == RailStyle.TOP_RANKED
+    val isNativeLandscape = rail.posterShape == PosterShape.LANDSCAPE
+    val isNativeSquare = rail.posterShape == PosterShape.SQUARE
+    val effectiveLandscape = !isTopRanked && (isNativeLandscape || (landscape && !isNativeSquare))
+    val effectiveSquare = !isTopRanked && isNativeSquare && !effectiveLandscape
+    val cardWidth = when {
+        effectiveLandscape -> layout.landscapeCardWidth
+        effectiveSquare -> (layout.posterWidth * 1.12f)
+        else -> layout.posterWidth
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -725,7 +738,7 @@ private fun AddonCatalogRail(
         ) {
             if (isTopRanked) {
                 NetflixBadge(
-                    label = "TOP ${rail.items.size.coerceAtMost(10)}",
+                    label = "TOP",
                     backgroundColor = tokens.accent,
                     borderColor = Color.Transparent,
                 )
@@ -758,12 +771,15 @@ private fun AddonCatalogRail(
             horizontalArrangement = Arrangement.spacedBy(if (isTopRanked) 18.dp else 10.dp),
         ) {
             itemsIndexed(rail.items, key = { i, it -> "${rail.id}_${it.id}_$i" }) { index, item ->
-                val img = if (landscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl)
+                val itemIsLandscape = effectiveLandscape ||
+                    (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())))
+                val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
+                val img = if (itemIsLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl)
                 if (isTopRanked) {
                     Box(contentAlignment = Alignment.BottomStart) {
                         TopTenRankNumeral(
                             rank = index + 1,
-                            fontSize = if (layout.isExpanded) 108.sp else 86.sp,
+                            fontSize = if (layout.isExpanded) 110.sp else 88.sp,
                             modifier = Modifier
                                 .offset(x = 0.dp, y = 10.dp)
                                 .zIndex(0f),
@@ -774,6 +790,20 @@ private fun AddonCatalogRail(
                             landscape = false,
                             rating = item.rating,
                             onClick = { onItemClick(item) },
+                            topEndOverlay = if (item.rating > 0f) {
+                                {
+                                    Text(
+                                        text = "★ ${String.format(Locale.US, "%.1f", item.rating)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                        color = MythosColors.GoldRating,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                }
+                            } else null,
                             modifier = Modifier
                                 .padding(start = if (index >= 9) 56.dp else 36.dp)
                                 .width(cardWidth)
@@ -784,10 +814,11 @@ private fun AddonCatalogRail(
                     MythosPosterCard(
                         title = item.title,
                         imageUrl = img,
-                        landscape = landscape,
+                        landscape = itemIsLandscape,
+                        aspectRatioOverride = if (itemIsSquare) 1f else null,
                         rating = item.rating,
                         onClick = { onItemClick(item) },
-                        modifier = Modifier.width(cardWidth),
+                        modifier = Modifier.width(if (itemIsLandscape) layout.landscapeCardWidth else cardWidth),
                     )
                 }
             }

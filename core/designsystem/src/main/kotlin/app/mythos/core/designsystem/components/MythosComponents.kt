@@ -153,7 +153,7 @@ fun NetflixBadge(
 }
 
 /**
- * Authentic Netflix-style oversized outlined numeral for Top 10 ranked rails.
+ * Sculptural editorial rank numeral for MYTHOS curated "Top" catalog rail.
  */
 @Composable
 fun TopTenRankNumeral(
@@ -161,6 +161,7 @@ fun TopTenRankNumeral(
     fontSize: TextUnit = 88.sp,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = LocalMythosTokens.current
     val baseStyle = TextStyle(
         fontWeight = FontWeight.Black,
         fontSize = fontSize,
@@ -171,13 +172,21 @@ fun TopTenRankNumeral(
         Text(
             text = "$rank",
             style = baseStyle.copy(
-                color = Color.White.copy(alpha = 0.56f),
-                drawStyle = Stroke(width = 4.5f, join = StrokeJoin.Round),
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.92f),
+                        tokens.accent.copy(alpha = 0.56f),
+                        Color(0xFF141822),
+                    ),
+                ),
             ),
         )
         Text(
             text = "$rank",
-            style = baseStyle.copy(color = Color(0xFF0A0A0E)),
+            style = baseStyle.copy(
+                color = Color.White.copy(alpha = 0.72f),
+                drawStyle = Stroke(width = 2.4f, join = StrokeJoin.Round),
+            ),
         )
     }
 }
@@ -654,6 +663,7 @@ fun MythosPosterCard(
     rating: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    aspectRatioOverride: Float? = null,
     topEndOverlay: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -667,13 +677,25 @@ fun MythosPosterCard(
     var loadedIsPortrait by remember(activeUrl, landscape) {
         mutableStateOf(landscape && (activeUrl?.contains("/poster/", ignoreCase = true) == true))
     }
-    val shape = RoundedCornerShape(if (landscape) 10.dp else 8.dp)
+    val shape = RoundedCornerShape(if (landscape) 10.dp else 9.dp)
     val showImage = !activeUrl.isNullOrBlank() && !imageFailed
-    val imageRequest = remember(activeUrl, landscape) {
+    val isSquare = aspectRatioOverride != null && aspectRatioOverride in 0.9f..1.1f
+    val imageRequest = remember(activeUrl, landscape, isSquare) {
         activeUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(if (landscape) 1280 else 720, if (landscape) 720 else 1080)
+                .size(
+                    when {
+                        landscape -> 1280
+                        isSquare -> 800
+                        else -> 800
+                    },
+                    when {
+                        landscape -> 720
+                        isSquare -> 800
+                        else -> 1200
+                    },
+                )
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -681,7 +703,7 @@ fun MythosPosterCard(
 
     Box(
         modifier = modifier
-            .aspectRatio(if (landscape) 16f / 9f else 2f / 3f)
+            .aspectRatio(aspectRatioOverride ?: if (landscape) 16f / 9f else 2f / 3f)
             .netflixPress(onClick = onClick)
             .clip(shape)
             .background(

@@ -212,6 +212,33 @@ class DetailsViewModel @Inject constructor(
                 episodeProgressMap = progressMap,
             )
 
+            // Early parallel TMDB enrichment when we already know the ID or cached title/year
+            // so crisp high-res official poster + backdrop + logo appear FAST without waiting on slow addons!
+            val tmdbKey = prefs.tmdbApiKey.trim()
+            var earlyTmdbLaunched = false
+            if (tmdbKey.isNotBlank() && (mediaId.startsWith("tt", ignoreCase = true) || cached != null) && !mediaId.startsWith("tmdb:", ignoreCase = true)) {
+                earlyTmdbLaunched = true
+                launch {
+                    val enriched = tmdbClient.fetchEnrichment(
+                        rawId = mediaId,
+                        mediaType = mediaType,
+                        title = cached?.title.orEmpty(),
+                        year = cached?.year ?: 0,
+                        apiKey = tmdbKey,
+                    ) ?: return@launch
+                    if (loadedMediaKey != mediaKey) return@launch
+                    val cur = _state.value.item
+                    val merged = if (cur == null) enriched.meta else MetaMerger.merge(cur, enriched.meta)
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        item = merged,
+                        recommendations = enriched.recommendations,
+                        collectionTitle = enriched.collectionTitle,
+                        collectionItems = enriched.collectionItems,
+                    )
+                }
+            }
+
             // Progressive metadata: render immediately as the FIRST fast addon replies, then merge slower addons!
             var meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
                 if (loadedMediaKey == mediaKey) {
@@ -223,7 +250,6 @@ class DetailsViewModel @Inject constructor(
                     )
                 }
             } ?: cached ?: if (isSameMedia) prev.item else null
-            val tmdbKey = prefs.tmdbApiKey.trim()
 
             // If user tapped a TMDB recommendation/collection card ("tmdb:123") and addons didn't recognize it,
             // resolve its IMDb ID through TMDB first so all Stremio addons supply full episodes & streams!
@@ -299,8 +325,8 @@ class DetailsViewModel @Inject constructor(
                 }
             }
 
-            // Non-blocking TMDB enrichment (More Like This, Franchise Collections, cast photos & missing metadata)
-            if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
+            // Non-blocking TMDB enrichment fallback when not launched early (e.g. title only known after addon meta)
+            if (!earlyTmdbLaunched && preloadedTmdb == null && tmdbKey.isNotBlank()) {
                 launch {
                     val enriched = tmdbClient.fetchEnrichment(
                         rawId = resolvedMeta.id,

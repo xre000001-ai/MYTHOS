@@ -32,8 +32,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -44,6 +46,8 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -84,6 +88,7 @@ import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SearchGroupingMode
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
@@ -387,14 +392,6 @@ fun DiscoverScreen(
     val allItemsAcrossAddons = remember(sections) {
         sections.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }
     }
-    val movieCount = remember(sections, selectedAddonId) {
-        val src = if (selectedAddonId == null) sections else sections.filter { it.addonId == selectedAddonId }
-        src.flatMap { it.items }.filter { it.kind != MediaKind.SERIES }.distinctBy { it.id }.size
-    }
-    val seriesCount = remember(sections, selectedAddonId) {
-        val src = if (selectedAddonId == null) sections else sections.filter { it.addonId == selectedAddonId }
-        src.flatMap { it.items }.filter { it.kind == MediaKind.SERIES }.distinctBy { it.id }.size
-    }
     val countByAddon = remember(sections) {
         sections.groupBy { it.addonId }.mapValues { (_, secs) ->
             secs.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }.size
@@ -667,142 +664,282 @@ fun DiscoverScreen(
             }
         }
 
-        // === COMPACT FILTER STRIPS ===
+        // === CLEAN NUVIO ENHANCED DROPDOWN SELECTORS (Select Type · Select Catalog · Select Genre) ===
         if (activeAddonCount > 0) {
-            // Row 1: Type pills + live counts + Clear Filters
+            var showTypeMenu by remember { mutableStateOf(false) }
+            var showCatalogMenu by remember { mutableStateOf(false) }
+            var showGenreMenu by remember { mutableStateOf(false) }
+            var showAddonMenu by remember { mutableStateOf(false) }
+
+            val activeTypeLabel = when (selectedType) {
+                "movie" -> "Movies"
+                "series" -> "Series"
+                else -> "Type: All"
+            }
+            val activeCatalogLabel = selectedCatalogRef?.let {
+                CatalogOrganizer.resolveTitle(it, prefs.catalogConfig)
+            } ?: "Catalog: All"
+            val activeGenreLabel = selectedGenre ?: "Genre: All"
+            val activeAddonLabel = selectedAddonId?.let { id ->
+                activeAddons.firstOrNull { it.id == id }?.name
+            } ?: "Addon: All"
+
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val typeOptions = listOf(
-                    Triple(null, "All", if (hasLoadedOnce && !loading && !isWaitingForMoreChars && selectedType == null) movieCount + seriesCount else null),
-                    Triple("movie", "Movies", if (hasLoadedOnce && !loading && !isWaitingForMoreChars && selectedType == null) movieCount else null),
-                    Triple("series", "Series", if (hasLoadedOnce && !loading && !isWaitingForMoreChars && selectedType == null) seriesCount else null),
-                )
-                items(typeOptions, key = { "type_${it.second}" }) { (id, lbl, count) ->
-                    val sel = selectedType == id
-                    val chipText = if (count != null && count > 0) "$lbl · $count" else lbl
-                    FilterPill(
-                        label = chipText,
-                        selected = sel,
-                        selectedBg = Color.White,
-                        selectedFg = Color.Black,
-                        onClick = {
-                            selectedType = id
-                            selectedCatalogKey = null
-                            expandedGroup = ExpandedGroup.NONE
-                            expandedSectionId = null
-                        },
-                    )
+                // 1. Select Type
+                item(key = "sel_type") {
+                    Box {
+                        DiscoverSelectDropdownPill(
+                            label = activeTypeLabel,
+                            active = selectedType != null,
+                            accent = tokens.accent,
+                            onClick = { showTypeMenu = true },
+                        )
+                        DropdownMenu(
+                            expanded = showTypeMenu,
+                            onDismissRequest = { showTypeMenu = false },
+                            modifier = Modifier.background(Color(0xFF141824)),
+                        ) {
+                            listOf(
+                                null to "All Types",
+                                "movie" to "Movies",
+                                "series" to "Series",
+                            ).forEach { (id, lbl) ->
+                                val sel = selectedType == id
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            lbl,
+                                            color = if (sel) tokens.accent else Color.White,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                    trailingIcon = if (sel) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        selectedType = id
+                                        selectedCatalogKey = null
+                                        expandedGroup = ExpandedGroup.NONE
+                                        expandedSectionId = null
+                                        showTypeMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
+
+                // 2. Browse mode -> Select Catalog (Nuvio Enhanced!)
+                if (!isSearchMode && browseCatalogPills.isNotEmpty()) {
+                    item(key = "sel_catalog") {
+                        Box {
+                            DiscoverSelectDropdownPill(
+                                label = activeCatalogLabel,
+                                active = selectedCatalogKey != null,
+                                accent = tokens.accent,
+                                onClick = { showCatalogMenu = true },
+                            )
+                            DropdownMenu(
+                                expanded = showCatalogMenu,
+                                onDismissRequest = { showCatalogMenu = false },
+                                modifier = Modifier.background(Color(0xFF141824)).widthIn(min = 210.dp, max = 300.dp),
+                            ) {
+                                val allSel = selectedCatalogKey == null
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "All Catalogs",
+                                            color = if (allSel) tokens.accent else Color.White,
+                                            fontWeight = if (allSel) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                    trailingIcon = if (allSel) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        selectedCatalogKey = null
+                                        showCatalogMenu = false
+                                    },
+                                )
+                                browseCatalogPills.forEach { ref ->
+                                    val sel = selectedCatalogKey == ref.key
+                                    val title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    title,
+                                                    color = if (sel) tokens.accent else Color.White,
+                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    "${ref.addonName} · ${ref.type.uppercase()}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MythosColors.TextMuted,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (sel) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            selectedCatalogKey = ref.key
+                                            showCatalogMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Browse mode -> Select Genre (Nuvio Enhanced!)
+                if (!isSearchMode && genres.isNotEmpty()) {
+                    item(key = "sel_genre") {
+                        Box {
+                            DiscoverSelectDropdownPill(
+                                label = activeGenreLabel,
+                                active = selectedGenre != null,
+                                accent = tokens.accent,
+                                onClick = { showGenreMenu = true },
+                            )
+                            DropdownMenu(
+                                expanded = showGenreMenu,
+                                onDismissRequest = { showGenreMenu = false },
+                                modifier = Modifier.background(Color(0xFF141824)).widthIn(min = 180.dp, max = 260.dp),
+                            ) {
+                                val allSel = selectedGenre == null
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "All Genres",
+                                            color = if (allSel) tokens.accent else Color.White,
+                                            fontWeight = if (allSel) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                    trailingIcon = if (allSel) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        selectedGenre = null
+                                        showGenreMenu = false
+                                    },
+                                )
+                                genres.forEach { g ->
+                                    val sel = selectedGenre == g
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                g,
+                                                color = if (sel) tokens.accent else Color.White,
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        trailingIcon = if (sel) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            selectedGenre = g
+                                            showGenreMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Search mode -> Select Addon (keeps Search uncluttered!)
+                if (isSearchMode && activeAddons.size > 1) {
+                    item(key = "sel_addon") {
+                        Box {
+                            DiscoverSelectDropdownPill(
+                                label = activeAddonLabel,
+                                active = selectedAddonId != null,
+                                accent = tokens.accent,
+                                onClick = { showAddonMenu = true },
+                            )
+                            DropdownMenu(
+                                expanded = showAddonMenu,
+                                onDismissRequest = { showAddonMenu = false },
+                                modifier = Modifier.background(Color(0xFF141824)).widthIn(min = 190.dp, max = 280.dp),
+                            ) {
+                                val allSel = selectedAddonId == null
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "All Addons",
+                                            color = if (allSel) tokens.accent else Color.White,
+                                            fontWeight = if (allSel) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                    trailingIcon = if (allSel) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        selectedAddonId = null
+                                        expandedSectionId = null
+                                        selectedCatalogKey = null
+                                        showAddonMenu = false
+                                    },
+                                )
+                                activeAddons.forEach { addon ->
+                                    val sel = selectedAddonId == addon.id
+                                    val count = countByAddon[addon.id]
+                                    val lbl = if (count != null && count > 0) "${addon.name} ($count)" else addon.name
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                lbl,
+                                                color = if (sel) tokens.accent else Color.White,
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        trailingIcon = if (sel) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            selectedAddonId = addon.id
+                                            expandedSectionId = null
+                                            selectedCatalogKey = null
+                                            showAddonMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (hasActiveFilters) {
                     item(key = "clear_filters") {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(tokens.accent.copy(alpha = 0.16f))
-                                .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(tokens.accent.copy(alpha = 0.14f))
+                                .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                                 .clickable(onClick = clearFilters)
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Rounded.Close, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(14.dp))
                             Text(
-                                "Clear Filters",
+                                "Reset",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = tokens.accent,
                             )
                         }
-                    }
-                }
-            }
-
-            // Row 2: Addon filter chips (isolates any addon with live count!)
-            if (activeAddons.size > 1) {
-                Spacer(Modifier.height(7.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item(key = "addon_all") {
-                        FilterPill(
-                            label = "All Addons",
-                            selected = selectedAddonId == null,
-                            selectedBg = tokens.accent,
-                            selectedFg = Color.White,
-                            onClick = {
-                                selectedAddonId = null
-                                expandedSectionId = null
-                                selectedCatalogKey = null
-                            },
-                        )
-                    }
-                    items(activeAddons, key = { "addon_${it.id}" }) { addon ->
-                        val sel = selectedAddonId == addon.id
-                        val count = countByAddon[addon.id]
-                        val lbl = if (count != null && count > 0) "${addon.name} ($count)" else addon.name
-                        FilterPill(
-                            label = lbl,
-                            selected = sel,
-                            selectedBg = tokens.accent,
-                            selectedFg = Color.White,
-                            onClick = {
-                                selectedAddonId = if (sel) null else addon.id
-                                expandedSectionId = null
-                                selectedCatalogKey = null
-                            },
-                        )
-                    }
-                }
-            }
-
-            // Row 3: Catalog Picker pills (Browse mode — jump straight into any catalog's full grid!)
-            if (!isSearchMode && browseCatalogPills.size > 1) {
-                Spacer(Modifier.height(7.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item(key = "cat_all") {
-                        FilterPill(
-                            label = "All Catalogs",
-                            selected = selectedCatalogKey == null,
-                            selectedBg = Color.White.copy(alpha = 0.92f),
-                            selectedFg = Color.Black,
-                            onClick = { selectedCatalogKey = null },
-                        )
-                    }
-                    items(browseCatalogPills, key = { "cat_${it.key}" }) { ref ->
-                        val sel = selectedCatalogKey == ref.key
-                        val title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
-                        FilterPill(
-                            label = title,
-                            selected = sel,
-                            selectedBg = tokens.accent.copy(alpha = 0.88f),
-                            selectedFg = Color.White,
-                            onClick = { selectedCatalogKey = if (sel) null else ref.key },
-                        )
-                    }
-                }
-            }
-
-            // Row 4: Toggleable Genre pills (Browse mode, filtered to active type!)
-            if (!isSearchMode && genres.isNotEmpty()) {
-                Spacer(Modifier.height(7.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item(key = "genre_all") {
-                        FilterPill(
-                            label = "All Genres",
-                            selected = selectedGenre == null,
-                            selectedBg = Color.White,
-                            selectedFg = Color.Black,
-                            onClick = { selectedGenre = null },
-                        )
-                    }
-                    items(genres, key = { "genre_$it" }) { g ->
-                        val sel = selectedGenre == g
-                        FilterPill(
-                            label = g,
-                            selected = sel,
-                            selectedBg = Color.White,
-                            selectedFg = Color.Black,
-                            onClick = { selectedGenre = if (sel) null else g },
-                        )
                     }
                 }
             }
@@ -1040,19 +1177,32 @@ fun DiscoverScreen(
                             borderColor = MythosColors.HairlineSubtle,
                         )
                     }
+                    val gridIsLandscape = prefs.landscapeGrid ||
+                        (visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.LANDSCAPE) ||
+                        (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.LANDSCAPE || (it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank()) } >= (gridItems.size * 0.55f))
+                    val gridIsSquare = !gridIsLandscape &&
+                        ((visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.SQUARE) ||
+                            (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.SQUARE } >= (gridItems.size * 0.55f)))
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(
-                            minSize = if (prefs.landscapeGrid) layout.landscapeGridMinSize else layout.posterGridMinSize,
+                            minSize = when {
+                                gridIsLandscape -> layout.landscapeGridMinSize
+                                gridIsSquare -> (layout.posterGridMinSize * 1.15f)
+                                else -> layout.posterGridMinSize
+                            },
                         ),
                         contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         itemsIndexed(gridItems, key = { idx, it -> "grid_${it.sourceId}_${it.kind}_${it.id}_$idx" }) { _, item ->
+                            val itemLandscape = gridIsLandscape || item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())
+                            val itemSquare = !itemLandscape && (gridIsSquare || item.posterShape == PosterShape.SQUARE)
                             MythosPosterCard(
                                 title = item.title,
-                                imageUrl = if (prefs.landscapeGrid) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
-                                landscape = prefs.landscapeGrid,
+                                imageUrl = if (itemLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                                landscape = itemLandscape,
+                                aspectRatioOverride = if (itemSquare) 1f else null,
                                 rating = item.rating,
                                 onClick = { openResult(item) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -1162,13 +1312,23 @@ fun DiscoverScreen(
                             Spacer(Modifier.height(10.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 itemsIndexed(section.items, key = { idx, it -> "${section.id}_${it.id}_$idx" }) { _, item ->
+                                    val secLandscape = prefs.landscapeGrid || section.posterShape == PosterShape.LANDSCAPE ||
+                                        item.posterShape == PosterShape.LANDSCAPE ||
+                                        (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())
+                                    val secSquare = !secLandscape && (section.posterShape == PosterShape.SQUARE || item.posterShape == PosterShape.SQUARE)
+                                    val itemWidth = when {
+                                        secLandscape -> layout.landscapeCardWidth
+                                        secSquare -> (layout.posterWidth * 1.12f)
+                                        else -> layout.posterWidth
+                                    }
                                     MythosPosterCard(
                                         title = item.title,
-                                        imageUrl = if (prefs.landscapeGrid) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
-                                        landscape = prefs.landscapeGrid,
+                                        imageUrl = if (secLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                                        landscape = secLandscape,
+                                        aspectRatioOverride = if (secSquare) 1f else null,
                                         rating = item.rating,
                                         onClick = { openResult(item) },
-                                        modifier = Modifier.width(cardWidth),
+                                        modifier = Modifier.width(itemWidth),
                                     )
                                 }
                             }
@@ -1363,16 +1523,58 @@ private fun UnifiedMediaRow(
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(items, key = { idx, it -> "${title}_${it.id}_$idx" }) { _, item ->
+                val itemLandscape = landscape || item.posterShape == PosterShape.LANDSCAPE ||
+                    (item.posterUrl.isNullOrBlank() && !item.backdropUrl.isNullOrBlank())
+                val itemSquare = !itemLandscape && item.posterShape == PosterShape.SQUARE
                 MythosPosterCard(
                     title = item.title,
-                    imageUrl = if (landscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
-                    landscape = landscape,
+                    imageUrl = if (itemLandscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                    landscape = itemLandscape,
+                    aspectRatioOverride = if (itemSquare) 1f else null,
                     rating = item.rating,
                     onClick = { onOpenItem(item) },
-                    modifier = Modifier.width(cardWidth),
+                    modifier = Modifier.width(if (itemLandscape && !landscape) (cardWidth * 1.65f) else cardWidth),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DiscoverSelectDropdownPill(
+    label: String,
+    active: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) accent.copy(alpha = 0.22f) else MythosColors.Mist)
+            .border(
+                width = 0.75.dp,
+                color = if (active) accent.copy(alpha = 0.65f) else MythosColors.HairlineSubtle,
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold),
+            color = if (active) Color.White else MythosColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 140.dp),
+        )
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = null,
+            tint = if (active) accent else MythosColors.TextSecondary,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -1392,32 +1594,5 @@ private fun SearchModePill(
             .background(if (selected) accent else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
-}
-
-@Composable
-private fun FilterPill(
-    label: String,
-    selected: Boolean,
-    selectedBg: Color,
-    selectedFg: Color,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
-        color = if (selected) selectedFg else Color.White,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) selectedBg else MythosColors.Mist)
-            .border(
-                width = 0.75.dp,
-                color = if (selected) selectedBg else MythosColors.HairlineSubtle,
-                shape = RoundedCornerShape(50),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }

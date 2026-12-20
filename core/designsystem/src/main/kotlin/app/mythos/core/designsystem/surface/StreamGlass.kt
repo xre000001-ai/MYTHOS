@@ -1,6 +1,8 @@
 package app.mythos.core.designsystem.surface
 
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
@@ -74,48 +76,48 @@ import kotlinx.coroutines.withContext
  */
 object StreamGlassTokens {
     val SheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val SheetBaseColor: Color = Color(0xFF0A0D16)
-    val CardShape: Shape = RoundedCornerShape(20.dp)
+    val SheetBaseColor: Color = Color(0xFF060911)
+    val CardShape: Shape = RoundedCornerShape(22.dp)
     val PillShape: Shape = RoundedCornerShape(50)
 
-    private val CardDarkBase: Color = Color(0xFF1A2233).copy(alpha = 0.28f)
-    private val PillDarkBase: Color = Color(0xFF1A2233).copy(alpha = 0.24f)
+    private val CardGlassTint: Color = Color(0xFF0A0F1A).copy(alpha = 0.16f)
+    private val PillGlassTint: Color = Color(0xFF0A0F1A).copy(alpha = 0.14f)
 
     private val NeutralRim = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.58f),
-            Color.White.copy(alpha = 0.16f),
-            Color.White.copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.74f),
+            Color.White.copy(alpha = 0.18f),
+            Color.White.copy(alpha = 0.46f),
         ),
     )
 
     private val NeutralFill = Brush.linearGradient(
         colors = listOf(
             Color.White.copy(alpha = 0.24f),
-            Color.White.copy(alpha = 0.085f),
-            Color.White.copy(alpha = 0.145f),
+            Color.White.copy(alpha = 0.055f),
+            Color.White.copy(alpha = 0.135f),
         ),
     )
 
     private val NeutralPillFill = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.22f),
-            Color.White.copy(alpha = 0.09f),
+            Color.White.copy(alpha = 0.24f),
+            Color.White.copy(alpha = 0.07f),
         ),
     )
 
-    fun cardDarkBase(): Color = CardDarkBase
-    fun pillDarkBase(): Color = PillDarkBase
+    fun cardDarkBase(): Color = CardGlassTint
+    fun pillDarkBase(): Color = PillGlassTint
     fun neutralRim(): Brush = NeutralRim
     fun neutralFill(): Brush = NeutralFill
     fun neutralPillFill(): Brush = NeutralPillFill
 }
 
 /**
- * Tactile frosted Liquid Glass modifier modeled after NuvioMobile-Enhanced:
- * - Translucent cool-slate frosted base so white text stays crisp without flattening cards black.
- * - Multi-stop diagonal acrylic sheen letting vivid blurred backdrop colors refract through.
- * - Top inner specular glass highlight + refractive outer bevel rim.
+ * Pure polished Liquid Glass modifier (Apple iOS 26 / NuvioMobile-Enhanced style):
+ * - Crystal-clear translucent lens letting the blurred cover picture glow right behind cards.
+ * - Curved upper-left glare + crisp top specular meniscus + subtle lower internal bounce light.
+ * - Razor-sharp refractive gradient rim.
  */
 fun Modifier.nuvioStreamGlass(
     shape: Shape = StreamGlassTokens.CardShape,
@@ -133,7 +135,7 @@ fun Modifier.nuvioStreamGlass(
             Brush.linearGradient(
                 colors = listOf(
                     accent.copy(alpha = 0.26f),
-                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.12f),
                     accent.copy(alpha = 0.10f),
                 ),
             )
@@ -146,37 +148,65 @@ fun Modifier.nuvioStreamGlass(
     )
     .drawWithContent {
         drawContent()
-        val sheenAlpha = if (isHighlighted) 0.62f else 0.44f
+        val sheenAlpha = if (isHighlighted) 0.86f else 0.72f
+        // Subtle convex upper sheen + delicate lower bounce reflection inside the glass lens
         drawRect(
             brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = sheenAlpha * 0.30f),
-                0.18f to Color.Transparent,
-                0.86f to Color.Transparent,
-                1f to Color.Black.copy(alpha = 0.16f),
+                0f to Color.White.copy(alpha = if (isPill) 0.18f else 0.14f),
+                0.24f to Color.Transparent,
+                0.82f to Color.Transparent,
+                1f to Color.White.copy(alpha = if (isHighlighted) 0.18f else 0.11f),
             ),
         )
+        // Soft curved optical glare across top-left glass edge
+        if (!isPill) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isHighlighted) 0.16f else 0.11f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.18f, -size.height * 0.25f),
+                    radius = size.width * 0.62f,
+                ),
+            )
+        }
+        // Razor-sharp top meniscus highlight
         drawLine(
             brush = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
                     Color.White.copy(alpha = sheenAlpha),
-                    Color.White.copy(alpha = sheenAlpha * 0.42f),
+                    Color.White.copy(alpha = sheenAlpha * 0.50f),
                     Color.Transparent,
                 ),
             ),
-            start = Offset(size.width * 0.10f, 1.dp.toPx()),
-            end = Offset(size.width * 0.90f, 1.dp.toPx()),
-            strokeWidth = 1.dp.toPx(),
+            start = Offset(size.width * 0.08f, 1.dp.toPx()),
+            end = Offset(size.width * 0.92f, 1.dp.toPx()),
+            strokeWidth = 1.1.dp.toPx(),
+        )
+        // Delicate bottom internal bounce line
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = if (isHighlighted) 0.34f else 0.22f),
+                    Color.Transparent,
+                ),
+            ),
+            start = Offset(size.width * 0.18f, size.height - 1.dp.toPx()),
+            end = Offset(size.width * 0.82f, size.height - 1.dp.toPx()),
+            strokeWidth = 0.8.dp.toPx(),
         )
     }
     .border(
-        width = if (isHighlighted) 1.15.dp else 0.95.dp,
+        width = if (isHighlighted) 1.25.dp else 1.05.dp,
         brush = if (isHighlighted) {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.72f),
-                    accent.copy(alpha = 0.45f),
-                    accent.copy(alpha = 0.68f),
+                    Color.White.copy(alpha = 0.86f),
+                    accent.copy(alpha = 0.52f),
+                    Color.White.copy(alpha = 0.54f),
                 ),
             )
         } else {
@@ -271,7 +301,7 @@ fun StreamGlassSheetContainer(
     LaunchedEffect(legacyRawBitmap) {
         val src = legacyRawBitmap ?: return@LaunchedEffect
         legacyBlurredBitmap = withContext(Dispatchers.Default) {
-            runCatching { blurBitmapForGlass(src, maxWidth = 180, radius = 12, passes = 3).asImageBitmap() }.getOrNull()
+            runCatching { blurBitmapForGlass(src, maxWidth = 220, radius = 7, passes = 2).asImageBitmap() }.getOrNull()
         }
     }
 
@@ -279,7 +309,7 @@ fun StreamGlassSheetContainer(
         effectiveUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(if (supportsRenderEffect) 960 else 360, if (supportsRenderEffect) 540 else 203)
+                .size(if (supportsRenderEffect) 1080 else 420, if (supportsRenderEffect) 608 else 236)
                 .precision(Precision.INEXACT)
                 .allowHardware(supportsRenderEffect)
                 .build()
@@ -292,14 +322,14 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Layer 1: Single full-sheet frosted artwork backdrop (center-upper framing so artwork colors shine through!)
+        // Layer 1: Full-sheet cover artwork glowing crisply behind the Liquid Glass lens
         if (backdropRequest != null && !hideArtwork) {
             if (supportsRenderEffect) {
                 AsyncImage(
                     model = backdropRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, -0.20f),
+                    alignment = BiasAlignment(0f, -0.22f),
                     onError = {
                         if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
                             useRawFallback = true
@@ -311,18 +341,19 @@ fun StreamGlassSheetContainer(
                         .fillMaxSize()
                         .graphicsLayer {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                scaleX = 1.24f
-                                scaleY = 1.24f
+                                scaleX = 1.12f
+                                scaleY = 1.12f
                                 compositingStrategy = CompositingStrategy.Offscreen
-                                renderEffect = RenderEffect
-                                    .createBlurEffect(48f, 48f, Shader.TileMode.CLAMP)
-                                    .asComposeRenderEffect()
+                                val sat = ColorMatrix().apply { setSaturation(1.24f) }
+                                val blur = RenderEffect.createBlurEffect(22f, 22f, Shader.TileMode.CLAMP)
+                                val vivid = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(sat), blur)
+                                renderEffect = vivid.asComposeRenderEffect()
                             }
                         }
-                        .alpha(0.94f),
+                        .alpha(1f),
                 )
             } else {
-                // Hidden loader triggers fast off-main 3-pass separable box blur for smooth Android 8–11 glass
+                // Hidden loader triggers fast off-main 2-pass separable box blur for smooth Android 8–11 glass
                 if (legacyBlurredBitmap == null) {
                     AsyncImage(
                         model = backdropRequest,
@@ -349,29 +380,29 @@ fun StreamGlassSheetContainer(
                         bitmap = blurred,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(0f, -0.20f),
+                        alignment = BiasAlignment(0f, -0.22f),
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.18f
-                                scaleY = 1.18f
+                                scaleX = 1.10f
+                                scaleY = 1.10f
                             }
-                            .alpha(0.92f),
+                            .alpha(0.98f),
                     )
                 }
             }
         }
 
-        // Layer 2: Lighter translucent atmospheric wash keeping vivid glass glow & sharp typography
+        // Layer 2: Ultra-light optical veil so cover picture shines clearly behind pure Liquid Glass cards
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.16f),
-                        0.32f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.26f),
-                        0.72f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.42f),
-                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.56f),
+                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.06f),
+                        0.32f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.14f),
+                        0.72f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.24f),
+                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.42f),
                     ),
                 ),
         )

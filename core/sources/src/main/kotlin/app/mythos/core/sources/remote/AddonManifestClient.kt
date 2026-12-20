@@ -9,6 +9,7 @@ import app.mythos.core.model.Episode
 import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.Season
 import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
@@ -124,6 +125,7 @@ data class AddonMetaDto(
     val tagline: String? = null,
     val description: String = "",
     val poster: String? = null,
+    val posterShape: String? = null,
     val background: String? = null,
     val logo: String? = null,
     val releaseInfo: JsonElement? = null,
@@ -554,6 +556,7 @@ class AddonManifestClient(
             val cleanPoster = dto.poster.cleanHttpUrl()
             val cleanBg = dto.background.cleanHttpUrl()
             val cleanLogo = dto.logo.cleanHttpUrl()
+            val parsedShape = PosterShape.fromRaw(dto.posterShape)
 
             val linkGenres = dto.links.filter { it.category.equals("genres", true) || it.category.equals("genre", true) }.map { it.name }
             val mergedGenres = (dto.genres + dto.genre + linkGenres)
@@ -642,7 +645,8 @@ class AddonManifestClient(
                 genres = mergedGenres,
                 language = lang.ifBlank { "en" },
                 backdropUrl = cleanBg ?: cleanPoster,
-                posterUrl = cleanPoster ?: cleanBg,
+                posterUrl = cleanPoster,
+                posterShape = parsedShape,
                 logoUrl = cleanLogo,
                 trailerUrl = extractTrailerUrl(dto),
                 cast = extractCastList(dto.cast, dto.app_extras, dto.links),

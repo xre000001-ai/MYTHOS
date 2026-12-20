@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,7 +79,9 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -838,8 +841,8 @@ fun DetailsScreen(
                 },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 shape = StreamGlassTokens.SheetShape,
-                containerColor = StreamGlassTokens.SheetBaseColor,
-                scrimColor = Color.Black.copy(alpha = 0.64f),
+                containerColor = Color.Transparent,
+                scrimColor = Color.Black.copy(alpha = 0.44f),
                 dragHandle = null,
             ) {
                 StreamGlassSheetContainer(
@@ -1108,9 +1111,15 @@ fun DetailsScreen(
                                 val isSelectedGlass = isBest || ranked.isPinned || s.isLastUsed
                                 val rawHeader = s.addonDisplayName.ifBlank { s.providerName }
                                 val rawBody = s.rawDescription.ifBlank { s.title }
+                                val glassTextShadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    offset = Offset(0f, 1.2f),
+                                    blurRadius = 5f,
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
                                         .nuvioStreamGlass(
                                             shape = StreamGlassTokens.CardShape,
                                             isHighlighted = isSelectedGlass,
@@ -1126,20 +1135,24 @@ fun DetailsScreen(
                                             onLongClick = { showDeviceCapsDialog = true },
                                         )
                                         .padding(horizontal = 14.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.Top,
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    // Left column: Exact addon `name` label preserved verbatim (multi-line, emojis, resolution tags!)
+                                    // Left column: Exact addon `name` vertically & horizontally centered!
+                                    // Short titles like "Fly" sit perfectly balanced instead of stuck at the top.
                                     Column(
-                                        modifier = Modifier.widthIn(min = 78.dp, max = 108.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.widthIn(min = 82.dp, max = 112.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                                     ) {
                                         Text(
                                             text = rawHeader,
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 lineHeight = 17.sp,
+                                                shadow = glassTextShadow,
                                             ),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             color = if (isBest) tokens.accent else Color.White,
                                             maxLines = 5,
                                             overflow = TextOverflow.Ellipsis,
@@ -1154,23 +1167,33 @@ fun DetailsScreen(
                                         if (s.isLastUsed) {
                                             NetflixBadge(
                                                 label = "LAST",
-                                                backgroundColor = Color.White.copy(alpha = 0.20f),
-                                                borderColor = Color.White.copy(alpha = 0.36f),
+                                                backgroundColor = Color.White.copy(alpha = 0.22f),
+                                                borderColor = Color.White.copy(alpha = 0.42f),
                                             )
                                         }
                                     }
 
-                                    // Center/Right: Exact addon `description` / `title` preserved verbatim with all line breaks!
+                                    // Crisp subtle vertical glass hairline separator
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.75.dp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 2.dp)
+                                            .background(Color.White.copy(alpha = 0.24f)),
+                                    )
+
+                                    // Right column: Exact addon `description` / `title` preserved verbatim with all line breaks!
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
                                     ) {
                                         Text(
                                             text = rawBody,
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 lineHeight = 19.sp,
+                                                shadow = glassTextShadow,
                                             ),
-                                            color = Color.White.copy(alpha = 0.94f),
+                                            color = Color.White.copy(alpha = 0.96f),
                                             maxLines = 12,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -1186,8 +1209,8 @@ fun DetailsScreen(
                                                     if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
                                                     if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
                                                 }.joinToString(" · "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.66f),
+                                                style = MaterialTheme.typography.labelSmall.copy(shadow = glassTextShadow),
+                                                color = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.78f),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -1199,13 +1222,13 @@ fun DetailsScreen(
                                                 Icon(
                                                     Icons.Rounded.PushPin,
                                                     contentDescription = "Pin addon",
-                                                    tint = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.66f),
+                                                    tint = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.78f),
                                                     modifier = Modifier.size(18.dp).clickable { viewModel.togglePinSource(s.providerId, prefs) },
                                                 )
                                                 Icon(
                                                     Icons.Rounded.Download,
                                                     contentDescription = "Download",
-                                                    tint = Color.White.copy(alpha = 0.84f),
+                                                    tint = Color.White.copy(alpha = 0.90f),
                                                     modifier = Modifier.size(18.dp).clickable {
                                                         viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
                                                     },

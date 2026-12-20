@@ -50,6 +50,21 @@ object CatalogOrganizer {
         encodeDefaults = false
     }
 
+    const val MYTHOS_TOP_ADDON_ID = "mythos"
+    const val MYTHOS_TOP_CATALOG_ID = "top"
+    const val MYTHOS_TOP_KEY = "mythos::all::top"
+
+    fun topCatalogRef(): CatalogRef = CatalogRef(
+        key = MYTHOS_TOP_KEY,
+        addonId = MYTHOS_TOP_ADDON_ID,
+        addonName = "MYTHOS",
+        catalogId = MYTHOS_TOP_CATALOG_ID,
+        type = "all",
+        originalName = "Top",
+        requiresExtra = false,
+        supportsSearch = false,
+    )
+
     fun keyOf(addonId: String, type: String, catalogId: String): String =
         "${addonId.trim()}::${type.trim().lowercase()}::${catalogId.trim()}"
 

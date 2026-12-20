@@ -7,10 +7,13 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.CatalogOrganizationConfig
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.RailStyle
+import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -47,6 +50,7 @@ class HomeViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
     private val watchProgressDao: WatchProgressDao,
     private val libraryDao: LibraryDao,
+    private val tmdbClient: TmdbClient,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
@@ -54,6 +58,7 @@ class HomeViewModel @Inject constructor(
 
     private val _activeProfileId = MutableStateFlow("default")
     private val _catalogConfig = MutableStateFlow(CatalogOrganizationConfig())
+    private val _tmdbApiKey = MutableStateFlow("")
 
     val continueWatching: StateFlow<List<WatchProgressEntity>> = _activeProfileId
         .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
@@ -81,6 +86,14 @@ class HomeViewModel @Inject constructor(
     fun setCatalogConfig(config: CatalogOrganizationConfig) {
         if (_catalogConfig.value != config) {
             _catalogConfig.value = config
+            refresh()
+        }
+    }
+
+    fun setTmdbApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        if (_tmdbApiKey.value != clean) {
+            _tmdbApiKey.value = clean
             refresh()
         }
     }
@@ -121,20 +134,62 @@ class HomeViewModel @Inject constructor(
         refreshJob = viewModelScope.launch {
             val f = _state.value.filter
             val cfg = _catalogConfig.value
+            val tmdbKey = _tmdbApiKey.value
             _state.value = _state.value.copy(loading = true, errorMessage = null)
             val result = addonRepo.fetchHomeRails(
                 typeFilter = f.typeArg,
                 catalogConfig = cfg,
                 forceRefresh = forceRefresh,
             )
-            val distinctItems = result.rails.flatMap { it.items }
+            // Build MYTHOS curated "Top" catalog (default ON; user can hide/reorder from Catalog Settings!)
+            val topEnabled = cfg.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in cfg.hiddenKeys
+            val topItems: List<MediaItem> = if (topEnabled) {
+                val tmdbTop = if (tmdbKey.isNotBlank()) {
+                    tmdbClient.fetchTopCatalog(f.typeArg, tmdbKey)
+                } else {
+                    emptyList()
+                }
+                if (tmdbTop.isNotEmpty()) {
+                    tmdbTop.forEach { addonRepo.cacheItem(it) }
+                    tmdbTop.take(15)
+                } else {
+                    result.rails.flatMap { it.items }
+                        .filter { !it.posterUrl.isNullOrBlank() && it.posterUrl != it.backdropUrl }
+                        .distinctBy { it.id }
+                        .distinctBy { it.title.trim().lowercase() }
+                        .sortedByDescending { item ->
+                            var score = item.rating * 12f
+                            if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 20f
+                            if (!item.logoUrl.isNullOrBlank()) score += 10f
+                            if (item.overview.isNotBlank()) score += 5f
+                            if (item.year >= 2022) score += 4f
+                            score
+                        }
+                        .take(12)
+                }
+            } else {
+                emptyList()
+            }
+
+            val topRail = if (topItems.isNotEmpty()) {
+                CatalogRail(
+                    id = CatalogOrganizer.MYTHOS_TOP_KEY,
+                    title = CatalogOrganizer.resolveTitle(CatalogOrganizer.MYTHOS_TOP_KEY, "Top", cfg),
+                    subtitle = if (tmdbKey.isNotBlank() && topItems.firstOrNull()?.sourceName == "TMDB") "MYTHOS · TRENDING & TOP RATED" else "MYTHOS · CURATED PICKS",
+                    style = RailStyle.TOP_RANKED,
+                    posterShape = PosterShape.POSTER,
+                    items = topItems,
+                )
+            } else null
+
+            val heroSourceItems = (topItems + result.rails.flatMap { it.items })
                 .distinctBy { it.id }
                 .distinctBy { (it.backdropUrl ?: it.posterUrl)?.takeIf { u -> u.isNotBlank() } ?: it.id }
-            val backdropItems = distinctItems.filter { item ->
+            val backdropItems = heroSourceItems.filter { item ->
                 val bg = item.backdropUrl.orEmpty()
                 bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()
             }
-            val heroPool = if (cfg.heroBackdropsOnly && backdropItems.isNotEmpty()) backdropItems else distinctItems
+            val heroPool = if (cfg.heroBackdropsOnly && backdropItems.isNotEmpty()) backdropItems else heroSourceItems
             // Prefer real widescreen backdrops & title logos for crisp billboards on tablet + phone
             val heroes = heroPool
                 .sortedByDescending { item ->
@@ -149,23 +204,26 @@ class HomeViewModel @Inject constructor(
                 }
                 .take(6)
 
-            // Promote first rich catalog (>= 5 items) to Netflix Top 10 overlapping rank styling when enabled
-            var topAssigned = !cfg.showTopTenRail
-            val styledRails = result.rails.map { rail ->
-                if (!topAssigned && rail.items.size >= 5) {
-                    topAssigned = true
-                    rail.copy(
-                        style = RailStyle.TOP_RANKED,
-                        items = rail.items.take(10),
-                    )
+            // Position the curated "Top" catalog at the user's configured order (default: right at the top!)
+            val styledRails = if (topRail != null) {
+                val explicitIdx = cfg.orderedKeys.indexOf(CatalogOrganizer.MYTHOS_TOP_KEY)
+                if (explicitIdx < 0) {
+                    listOf(topRail) + result.rails
                 } else {
-                    rail
+                    val visibleBeforeCount = cfg.orderedKeys
+                        .take(explicitIdx)
+                        .count { it !in cfg.hiddenKeys }
+                    val combined = result.rails.toMutableList()
+                    combined.add(visibleBeforeCount.coerceIn(0, combined.size), topRail)
+                    combined
                 }
+            } else {
+                result.rails
             }
             _state.value = HomeUiState(
                 loading = false,
                 installedAddonCount = result.installedCount,
-                allCatalogsHidden = result.installedCount > 0 && result.rails.isEmpty() && cfg.hiddenKeys.isNotEmpty() && result.errors.isEmpty(),
+                allCatalogsHidden = result.installedCount > 0 && styledRails.isEmpty() && cfg.hiddenKeys.isNotEmpty() && result.errors.isEmpty(),
                 filter = f,
                 heroes = heroes,
                 rails = styledRails,

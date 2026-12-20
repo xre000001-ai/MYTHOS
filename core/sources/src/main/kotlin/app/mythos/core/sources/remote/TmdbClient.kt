@@ -10,6 +10,8 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -357,6 +359,66 @@ class TmdbClient @Inject constructor(
 
     private val resolvedIdCache = object : LinkedHashMap<String, CachedIdEntry>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedIdEntry>?): Boolean = size > 80
+    }
+
+    private data class CachedTopEntry(val items: List<MediaItem>, val expiresAtNs: Long)
+
+    private val topCatalogCache = object : LinkedHashMap<String, CachedTopEntry>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedTopEntry>?): Boolean = size > 8
+    }
+
+    /**
+     * Fetches a curated, high-resolution "Top" catalog directly from TMDB
+     * (Weekly Trending + Top Rated, strictly released titles with official w780 posters & w1280 backdrops).
+     */
+    suspend fun fetchTopCatalog(
+        typeFilter: String?,
+        apiKey: String,
+    ): List<MediaItem> {
+        val key = apiKey.trim()
+        if (key.isBlank()) return emptyList()
+        val scopeKey = typeFilter?.trim()?.lowercase().orEmpty().ifBlank { "all" }
+        val now = System.nanoTime()
+        synchronized(lock) {
+            topCatalogCache[scopeKey]?.takeIf { it.expiresAtNs > now }?.let { return it.items }
+        }
+        val todayIso = LocalDate.now().toString()
+        val combined = coroutineScope {
+            val trendingPath = when (scopeKey) {
+                "movie" -> "/trending/movie/week"
+                "series", "tv" -> "/trending/tv/week"
+                else -> "/trending/all/week"
+            }
+            val topPath = when (scopeKey) {
+                "series", "tv" -> "/tv/top_rated"
+                else -> "/movie/top_rated"
+            }
+            val trendingJob = async { getJsonObject(trendingPath, key) }
+            val topJob = async { getJsonObject(topPath, key) }
+            val defaultType = if (scopeKey == "series" || scopeKey == "tv") "series" else "movie"
+            val trending = TmdbParser.parseRecommendations(
+                results = trendingJob.await()?.get("results") as? JsonArray,
+                mediaType = defaultType,
+                todayIso = todayIso,
+                limit = 20,
+            )
+            val topRated = TmdbParser.parseRecommendations(
+                results = topJob.await()?.get("results") as? JsonArray,
+                mediaType = defaultType,
+                todayIso = todayIso,
+                limit = 16,
+            )
+            (trending + topRated)
+                .filter { !it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank() && it.posterUrl != it.backdropUrl }
+                .distinctBy { it.id }
+                .take(20)
+        }
+        if (combined.isNotEmpty()) {
+            synchronized(lock) {
+                topCatalogCache[scopeKey] = CachedTopEntry(combined, System.nanoTime() + 15L * 60L * 1_000_000_000L)
+            }
+        }
+        return combined
     }
 
     suspend fun fetchEnrichment(

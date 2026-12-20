@@ -8,6 +8,7 @@ import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonManifestClient
@@ -52,7 +53,20 @@ data class AddonSearchSection(
     val catalogName: String,
     val mediaType: String,
     val items: List<MediaItem>,
+    val posterShape: PosterShape = PosterShape.POSTER,
 )
+
+fun dominantPosterShapeOf(items: List<MediaItem>): PosterShape {
+    if (items.isEmpty()) return PosterShape.POSTER
+    val landscapeCount = items.count { it.posterShape == PosterShape.LANDSCAPE || (it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank()) }
+    val squareCount = items.count { it.posterShape == PosterShape.SQUARE }
+    val threshold = (items.size * 0.55f)
+    return when {
+        landscapeCount >= threshold -> PosterShape.LANDSCAPE
+        squareCount >= threshold -> PosterShape.SQUARE
+        else -> PosterShape.POSTER
+    }
+}
 
 data class AddonGroupedResult(
     val sections: List<AddonSearchSection>,
@@ -222,20 +236,21 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     suspend fun getAllCatalogRefs(): List<CatalogRef> =
-        installedAddons.first().filter { it.enabled }.flatMap { addon ->
-            addon.manifest.catalogs.map { cat ->
-                CatalogRef(
-                    key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
-                    addonId = addon.id,
-                    addonName = addon.manifest.name,
-                    catalogId = cat.id,
-                    type = cat.type,
-                    originalName = cat.name,
-                    requiresExtra = cat.requiresExtra(),
-                    supportsSearch = cat.supportsSearch(),
-                )
+        listOf(CatalogOrganizer.topCatalogRef()) +
+            installedAddons.first().filter { it.enabled }.flatMap { addon ->
+                addon.manifest.catalogs.map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = cat.requiresExtra(),
+                        supportsSearch = cat.supportsSearch(),
+                    )
+                }
             }
-        }
 
     suspend fun fetchHomeRails(
         typeFilter: String? = null,
@@ -297,6 +312,7 @@ class InstalledAddonRepository @Inject constructor(
                                     id = "${addon.id}_${ref.type}_${ref.catalogId}",
                                     title = displayTitle,
                                     subtitle = "${addon.manifest.name} · ${ref.type.uppercase()}",
+                                    posterShape = dominantPosterShapeOf(trimmed),
                                     items = trimmed,
                                 )
                             }
@@ -362,6 +378,7 @@ class InstalledAddonRepository @Inject constructor(
                     catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
                     mediaType = ref.type,
                     items = unique,
+                    posterShape = dominantPosterShapeOf(unique),
                 )
                 putTimed(singleCatalogCache, cacheKey, sec, CATALOG_TTL_NS, maxEntries = 24)
                 sec
@@ -436,6 +453,7 @@ class InstalledAddonRepository @Inject constructor(
                                     catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
                                     mediaType = ref.type,
                                     items = unique,
+                                    posterShape = dominantPosterShapeOf(unique),
                                 )
                             }
                         },
@@ -522,6 +540,7 @@ class InstalledAddonRepository @Inject constructor(
                                     catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
                                     mediaType = ref.type,
                                     items = unique,
+                                    posterShape = dominantPosterShapeOf(unique),
                                 )
                             }
                         },

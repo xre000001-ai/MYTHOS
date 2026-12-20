@@ -12,6 +12,22 @@ enum class MediaKind {
 }
 
 @Serializable
+enum class PosterShape {
+    POSTER,
+    LANDSCAPE,
+    SQUARE,
+    ;
+
+    companion object {
+        fun fromRaw(raw: String?): PosterShape = when (raw?.trim()?.lowercase()) {
+            "landscape", "wide", "backdrop", "16:9" -> LANDSCAPE
+            "square", "1:1" -> SQUARE
+            else -> POSTER
+        }
+    }
+}
+
+@Serializable
 data class MediaItem(
     val id: String,
     val title: String,
@@ -27,6 +43,7 @@ data class MediaItem(
     val language: String = "en",
     val backdropUrl: String? = null,
     val posterUrl: String? = null,
+    val posterShape: PosterShape = PosterShape.POSTER,
     val logoUrl: String? = null,
     val trailerUrl: String? = null,
     val dominantHex: String = "#D8B46C",
@@ -98,6 +115,7 @@ data class CatalogRail(
     val title: String,
     val subtitle: String? = null,
     val style: RailStyle = RailStyle.POSTER,
+    val posterShape: PosterShape = PosterShape.POSTER,
     val items: List<MediaItem>,
 )
 
