@@ -730,8 +730,15 @@ class InstalledAddonRepository @Inject constructor(
         }
         resultsChannel.close()
         if (receivedAny && mergedSoFar != null) {
-            putTimed(metaCache, metaKey, mergedSoFar!!, META_TTL_NS, maxEntries = 64)
-            return mergedSoFar
+            val finalMeta = mergedSoFar!!
+            val hasDistinctBg = !finalMeta.backdropUrl.isNullOrBlank() &&
+                finalMeta.backdropUrl != finalMeta.posterUrl &&
+                "/poster/" !in finalMeta.backdropUrl.orEmpty().lowercase()
+            val needsEpisodes = type.equals("series", true) || type.equals("anime", true)
+            val hasEps = !needsEpisodes || finalMeta.seasons.any { it.episodes.isNotEmpty() }
+            val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
+            putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
+            return finalMeta
         }
         return cached
     }
@@ -812,5 +819,6 @@ class InstalledAddonRepository @Inject constructor(
         private const val CATALOG_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 3L * 60L * 1_000_000_000L
         private const val META_TTL_NS = 10L * 60L * 1_000_000_000L
+        private const val SPARSE_META_TTL_NS = 30L * 1_000_000_000L
     }
 }

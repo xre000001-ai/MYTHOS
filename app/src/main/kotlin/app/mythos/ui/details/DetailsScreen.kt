@@ -1,13 +1,23 @@
 package app.mythos.ui.details
 
 import android.content.Intent
-import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,17 +69,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -90,8 +98,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.core.net.toUri
+import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
@@ -127,7 +139,6 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 
 @kotlin.OptIn(
-    ExperimentalMaterial3Api::class,
     ExperimentalFoundationApi::class,
     ExperimentalLayoutApi::class,
 )
@@ -527,7 +538,7 @@ fun DetailsScreen(
                                 item {
                                     ActionIcon(Icons.Rounded.OpenInNew, "Trailer") {
                                         runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailer)))
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, trailer.toUri()))
                                         }
                                     }
                                 }
@@ -802,69 +813,114 @@ fun DetailsScreen(
             }
         }
 
-        // === SMART STREAMS SHEET (fixed-height, pinned controls, zero GPU blur jank, poster-safe top strip) ===
-        if (showSourcesSheet) {
-            val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
-            // Always keep the main title's high-resolution backdrop behind the Stream Glass sheet
-            // (never swap to a low-res episode still thumbnail when selecting an episode).
-            val sheetArtworkUrl = remember(item.backdropUrl, item.posterUrl) {
-                item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl && "/poster/" !in it.lowercase() }
-                    ?: item.posterUrl?.takeIf { it.isNotBlank() }
-                    ?: item.backdropUrl?.takeIf { it.isNotBlank() }
-            }
-            val streamsListState = rememberLazyListState()
-            val glassTextShadow = remember {
-                Shadow(
-                    color = Color.Black.copy(alpha = 0.50f),
-                    offset = Offset(0f, 1f),
-                    blurRadius = 0f,
-                )
-            }
-            val keyedStreams = remember(ui.rankedStreams) {
-                val seen = mutableMapOf<String, Int>()
-                ui.rankedStreams.map { ranked ->
-                    val base = "${ranked.candidate.providerId}|${ranked.candidate.id}|${ranked.candidate.url.hashCode()}"
-                    val count = seen.getOrDefault(base, 0)
-                    seen[base] = count + 1
-                    val key = if (count == 0) base else "$base#$count"
-                    key to ranked
-                }
-            }
-            val hasActiveFilters = ui.streamQuery.isNotBlank() ||
-                ui.selectedResolution != null ||
-                ui.selectedHdr != null ||
-                ui.selectedCodec != null ||
-                ui.instantOnly ||
-                ui.selectedProviderId != null
+        // === SMART STREAMS IN-WINDOW SHEET (NO ModalBottomSheet nested-scroll fighting, NO Dialog window switch!) ===
+        val dismissSourcesSheet = {
+            showSourcesSheet = false
+            // Keep cached results intact; only cancel smartAutoPlay ambush if dismissed mid-fetch
+            if (ui.streamsLoading) viewModel.markSmartAutoPlayDone()
+        }
+        BackHandler(enabled = showSourcesSheet) {
+            dismissSourcesSheet()
+        }
 
-            ModalBottomSheet(
-                onDismissRequest = {
-                    showSourcesSheet = false
-                    // Keep cached results intact; only cancel smartAutoPlay ambush if dismissed mid-fetch
-                    if (ui.streamsLoading) viewModel.markSmartAutoPlayDone()
+        val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
+        // Always keep the main title's high-resolution backdrop behind the Stream Glass sheet
+        // (never swap to a low-res episode still thumbnail when selecting an episode).
+        val sheetArtworkUrl = remember(item.backdropUrl, item.posterUrl) {
+            item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl && "/poster/" !in it.lowercase() }
+                ?: item.posterUrl?.takeIf { it.isNotBlank() }
+                ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+        }
+        val streamsListState = rememberLazyListState()
+        val glassTextShadow = remember {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.50f),
+                offset = Offset(0f, 1f),
+                blurRadius = 0f,
+            )
+        }
+        val keyedStreams = remember(ui.rankedStreams) {
+            val seen = mutableMapOf<String, Int>()
+            ui.rankedStreams.map { ranked ->
+                val base = "${ranked.candidate.providerId}|${ranked.candidate.id}|${ranked.candidate.url.hashCode()}"
+                val count = seen.getOrDefault(base, 0)
+                seen[base] = count + 1
+                val key = if (count == 0) base else "$base#$count"
+                key to ranked
+            }
+        }
+        val hasActiveFilters = ui.streamQuery.isNotBlank() ||
+            ui.selectedResolution != null ||
+            ui.selectedHdr != null ||
+            ui.selectedCodec != null ||
+            ui.instantOnly ||
+            ui.selectedProviderId != null
+
+        AnimatedVisibility(
+            visible = showSourcesSheet,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize().zIndex(40f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.44f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = dismissSourcesSheet,
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showSourcesSheet,
+            enter = slideInVertically(tween(240)) { it },
+            exit = slideOutVertically(tween(190)) { it },
+            modifier = Modifier.align(Alignment.BottomCenter).zIndex(41f),
+        ) {
+            var sheetDragY by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(showSourcesSheet) {
+                if (showSourcesSheet) sheetDragY = 0f
+            }
+            val headerDragState = rememberDraggableState { delta ->
+                sheetDragY = (sheetDragY + delta).coerceAtLeast(0f)
+            }
+            val headerDragModifier = Modifier.draggable(
+                state = headerDragState,
+                orientation = Orientation.Vertical,
+                onDragStopped = { velocity ->
+                    if (sheetDragY > 220f || velocity > 900f) {
+                        dismissSourcesSheet()
+                    }
+                    sheetDragY = 0f
                 },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                shape = StreamGlassTokens.SheetShape,
-                containerColor = Color.Transparent,
-                scrimColor = Color.Black.copy(alpha = 0.44f),
-                dragHandle = null,
+            )
+
+            StreamGlassSheetContainer(
+                artworkUrl = sheetArtworkUrl,
+                accent = tokens.accent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(if (layout.isShortLandscape) 0.94f else 0.86f)
+                    .offset { IntOffset(0, sheetDragY.roundToInt()) }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .navigationBarsPadding()
+                    .imePadding(),
             ) {
-                StreamGlassSheetContainer(
-                    artworkUrl = sheetArtworkUrl,
-                    accent = tokens.accent,
+                // Pinned header + search/filter controls (drag-to-dismiss ONLY on this header — NEVER intercepts LazyColumn!)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight(if (layout.isShortLandscape) 0.94f else 0.86f)
-                        .navigationBarsPadding()
-                        .imePadding(),
+                        .then(headerDragModifier)
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Pinned header + search/filter controls (never disappear on scroll, never resize sheet!)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1105,135 +1161,30 @@ fun DetailsScreen(
                             ) { (_, ranked) ->
                                 val s = ranked.candidate
                                 val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
-                                val isSelectedGlass = isBest || ranked.isPinned || s.isLastUsed
-                                val rawHeader = s.addonDisplayName.ifBlank { s.providerName }
-                                val rawBody = s.rawDescription.ifBlank { s.title }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .nuvioStreamGlass(
-                                            shape = StreamGlassTokens.CardShape,
-                                            isHighlighted = isSelectedGlass,
-                                            accent = tokens.accent,
-                                        )
-                                        .combinedClickable(
-                                            onClick = {
-                                                showSourcesSheet = false
-                                                val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
-                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
-                                                onOpenPlayer()
-                                            },
-                                            onLongClick = { showDeviceCapsDialog = true },
-                                        )
-                                        .padding(horizontal = 14.dp, vertical = 13.dp)
-                                        .drawWithCache {
-                                            val dividerX = 102.dp.toPx() + 6.dp.toPx()
-                                            val padV = 2.dp.toPx()
-                                            val strokePx = 0.75.dp.toPx()
-                                            val dividerColor = Color.White.copy(alpha = 0.24f)
-                                            onDrawBehind {
-                                                if (size.height > padV * 2f) {
-                                                    drawLine(
-                                                        color = dividerColor,
-                                                        start = Offset(dividerX, padV),
-                                                        end = Offset(dividerX, size.height - padV),
-                                                        strokeWidth = strokePx,
-                                                    )
-                                                }
-                                            }
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    // Left column: Exact addon `name` vertically & horizontally centered (single measure pass)!
-                                    Column(
-                                        modifier = Modifier.width(102.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                                    ) {
-                                        Text(
-                                            text = rawHeader,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                lineHeight = 17.sp,
-                                                shadow = glassTextShadow,
-                                            ),
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            color = if (isBest) tokens.accent else Color.White,
-                                            maxLines = 5,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (isBest) {
-                                            NetflixBadge(
-                                                label = "BEST",
-                                                backgroundColor = tokens.accent,
-                                                borderColor = Color.Transparent,
-                                            )
-                                        }
-                                        if (s.isLastUsed) {
-                                            NetflixBadge(
-                                                label = "LAST",
-                                                backgroundColor = Color.White.copy(alpha = 0.22f),
-                                                borderColor = Color.White.copy(alpha = 0.42f),
-                                            )
-                                        }
-                                    }
-
-                                    // Right column: Exact addon `description` / `title` preserved verbatim with all line breaks!
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                                    ) {
-                                        Text(
-                                            text = rawBody,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                lineHeight = 19.sp,
-                                                shadow = glassTextShadow,
-                                            ),
-                                            color = Color.White.copy(alpha = 0.96f),
-                                            maxLines = 12,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = buildList {
-                                                    if (ranked.isPinned) add("PINNED")
-                                                    if (s.providerName.isNotBlank()) add(s.providerName)
-                                                    if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
-                                                    if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
-                                                }.joinToString(" · "),
-                                                style = MaterialTheme.typography.labelSmall.copy(shadow = glassTextShadow),
-                                                color = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.78f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                            )
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.PushPin,
-                                                    contentDescription = "Pin addon",
-                                                    tint = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.78f),
-                                                    modifier = Modifier.size(18.dp).clickable { viewModel.togglePinSource(s.providerId, prefs) },
-                                                )
-                                                Icon(
-                                                    Icons.Rounded.Download,
-                                                    contentDescription = "Download",
-                                                    tint = Color.White.copy(alpha = 0.90f),
-                                                    modifier = Modifier.size(18.dp).clickable {
-                                                        viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                StreamGlassCardItem(
+                                    header = s.addonDisplayName.ifBlank { s.providerName },
+                                    body = s.rawDescription.ifBlank { s.title },
+                                    providerName = s.providerName,
+                                    subtitlesCount = s.subtitles.size,
+                                    totalScore = ranked.totalScore,
+                                    smartSortingEnabled = prefs.smartSortingEnabled,
+                                    isBest = isBest,
+                                    isPinned = ranked.isPinned,
+                                    isLastUsed = s.isLastUsed,
+                                    accent = tokens.accent,
+                                    textShadow = glassTextShadow,
+                                    onClick = {
+                                        showSourcesSheet = false
+                                        val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                        viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
+                                        onOpenPlayer()
+                                    },
+                                    onLongClick = { showDeviceCapsDialog = true },
+                                    onPinClick = { viewModel.togglePinSource(s.providerId, prefs) },
+                                    onDownloadClick = {
+                                        viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
+                                    },
+                                )
                             }
 
                             if (ui.legalLinks.isNotEmpty()) {
@@ -1250,7 +1201,7 @@ fun DetailsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .nuvioStreamGlass(shape = StreamGlassTokens.CardShape)
-                                            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.externalUrl))) } }
+                                            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.externalUrl.toUri())) } }
                                             .padding(14.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1277,6 +1228,149 @@ fun DetailsScreen(
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StreamGlassCardItem(
+    header: String,
+    body: String,
+    providerName: String,
+    subtitlesCount: Int,
+    totalScore: Int,
+    smartSortingEnabled: Boolean,
+    isBest: Boolean,
+    isPinned: Boolean,
+    isLastUsed: Boolean,
+    accent: Color,
+    textShadow: Shadow,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onPinClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+) {
+    val isHighlighted = isBest || isPinned || isLastUsed
+    val metaLine = remember(isPinned, providerName, subtitlesCount, smartSortingEnabled, totalScore) {
+        buildList {
+            if (isPinned) add("PINNED")
+            if (providerName.isNotBlank()) add(providerName)
+            if (subtitlesCount > 0) add("$subtitlesCount Subs")
+            if (smartSortingEnabled) add("Score $totalScore")
+        }.joinToString(" · ")
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .nuvioStreamGlass(
+                shape = StreamGlassTokens.CardShape,
+                isHighlighted = isHighlighted,
+                accent = accent,
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 13.dp)
+            .drawWithCache {
+                val dividerX = 102.dp.toPx() + 6.dp.toPx()
+                val padV = 2.dp.toPx()
+                val strokePx = 0.75.dp.toPx()
+                val dividerColor = Color.White.copy(alpha = 0.24f)
+                onDrawBehind {
+                    if (size.height > padV * 2f) {
+                        drawLine(
+                            color = dividerColor,
+                            start = Offset(dividerX, padV),
+                            end = Offset(dividerX, size.height - padV),
+                            strokeWidth = strokePx,
+                        )
+                    }
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Left column: Exact addon `name` vertically & horizontally centered (single measure pass)!
+        Column(
+            modifier = Modifier.width(102.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                text = header,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 17.sp,
+                    shadow = textShadow,
+                ),
+                textAlign = TextAlign.Center,
+                color = if (isBest) accent else Color.White,
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isBest) {
+                NetflixBadge(
+                    label = "BEST",
+                    backgroundColor = accent,
+                    borderColor = Color.Transparent,
+                )
+            }
+            if (isLastUsed) {
+                NetflixBadge(
+                    label = "LAST",
+                    backgroundColor = Color.White.copy(alpha = 0.22f),
+                    borderColor = Color.White.copy(alpha = 0.42f),
+                )
+            }
+        }
+
+        // Right column: Exact addon `description` / `title` preserved verbatim with all line breaks!
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    lineHeight = 19.sp,
+                    shadow = textShadow,
+                ),
+                color = Color.White.copy(alpha = 0.96f),
+                maxLines = 12,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                    color = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.PushPin,
+                        contentDescription = "Pin addon",
+                        tint = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(18.dp).clickable(onClick = onPinClick),
+                    )
+                    Icon(
+                        Icons.Rounded.Download,
+                        contentDescription = "Download",
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(18.dp).clickable(onClick = onDownloadClick),
+                    )
                 }
             }
         }

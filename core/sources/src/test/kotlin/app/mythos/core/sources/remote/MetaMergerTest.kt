@@ -172,4 +172,102 @@ class MetaMergerTest {
         assertThat(stream.subtitles[1].lang).isEqualTo("Korean")
         assertThat(stream.subtitles[1].label).isEqualTo("Korean")
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_survivesMalformedFieldsAndKeepsBackdropAndEpisodes() {
+        val raw = """
+            {
+              "meta": {
+                "id": "tt9990001",
+                "type": "series",
+                "name": "Edge Case Show",
+                "description": null,
+                "overview": "Real series overview.",
+                "poster": "https://images.metahub.space/poster/small/tt9990001/img",
+                "background": "https://images.metahub.space/poster/medium/tt9990001/img",
+                "backdrop_path": "/realBg.jpg",
+                "logo": "//cdn.example/logo.png",
+                "genres": "Sci-Fi, Mystery",
+                "runtime": ["48 min", "52 min"],
+                "links": [{ "name": null, "category": "cast" }, { "name": "Drama", "category": "genres" }],
+                "trailers": ["YoHD9XEInc0"],
+                "videos": [
+                  { "id": null, "thumbnail": false, "overview": false },
+                  { "id": "tt9990001:2:5", "title": "The Fifth", "plot": "Recovered from id", "still_path": "/ep25.jpg", "air_date": "2025-04-11T00:00:00Z", "vote_average": 8.6 },
+                  { "id": "kitsu:42:3", "name": "Anime Ep", "image": "https://cdn.example/ep3.jpg", "duration": "24 min" }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, sourceId = "aio", sourceName = "AIOMetadata")!!
+        assertThat(item.overview).isEqualTo("Real series overview.")
+        // Poster URL in `background` MUST be ignored in favor of real `backdrop_path`!
+        assertThat(item.backdropUrl).isEqualTo("https://image.tmdb.org/t/p/w1280/realBg.jpg")
+        assertThat(item.logoUrl).isEqualTo("https://cdn.example/logo.png")
+        assertThat(item.genres).containsAtLeast("Sci-Fi", "Mystery", "Drama")
+        assertThat(item.runtimeMinutes).isEqualTo(48)
+        assertThat(item.trailerUrl).isEqualTo("https://www.youtube.com/watch?v=YoHD9XEInc0")
+        assertThat(item.seasons).hasSize(2)
+        val s1Ep = item.seasons.first { it.number == 1 }.episodes.single()
+        assertThat(s1Ep.episodeNumber).isEqualTo(3)
+        assertThat(s1Ep.runtimeMinutes).isEqualTo(24)
+        assertThat(s1Ep.stillUrl).isEqualTo("https://cdn.example/ep3.jpg")
+        val s2Ep = item.seasons.first { it.number == 2 }.episodes.single()
+        assertThat(s2Ep.episodeNumber).isEqualTo(5)
+        assertThat(s2Ep.title).isEqualTo("The Fifth")
+        assertThat(s2Ep.overview).isEqualTo("Recovered from id")
+        assertThat(s2Ep.stillUrl).isEqualTo("https://image.tmdb.org/t/p/w1280/ep25.jpg")
+        assertThat(s2Ep.airDate).isEqualTo("2025-04-11")
+        assertThat(s2Ep.rating).isWithin(0.01f).of(8.6f)
+    }
+
+    @Test
+    fun parseCatalogJson_skipsMalformedItemWithoutDroppingPage() {
+        val raw = """
+            {
+              "metas": [
+                { "id": null, "name": "Broken" },
+                { "id": "tt111", "type": "movie", "name": "Good One", "poster": "https://img/p1.jpg", "backdrop": "https://img/b1.jpg", "genres": "Action" }
+              ]
+            }
+        """.trimIndent()
+        val items = AddonManifestClient.parseCatalogJson(raw, sourceId = "cat", sourceName = "Catalog")
+        assertThat(items).hasSize(1)
+        assertThat(items.single().id).isEqualTo("tt111")
+        assertThat(items.single().backdropUrl).isEqualTo("https://img/b1.jpg")
+    }
+
+    @Test
+    fun scoreRichness_prefersRealBackdropOverMetahubPosterInBackground() {
+        val fakeBg = AddonManifestClient.parseMetaEnvelopeJson(
+            """
+            {
+              "meta": {
+                "id": "tt777",
+                "type": "movie",
+                "name": "Test",
+                "poster": "https://images.metahub.space/poster/small/tt777/img",
+                "background": "https://images.metahub.space/poster/medium/tt777/img"
+              }
+            }
+            """.trimIndent(),
+            sourceId = "a",
+        )!!
+        val realBg = AddonManifestClient.parseMetaEnvelopeJson(
+            """
+            {
+              "meta": {
+                "id": "tt777",
+                "type": "movie",
+                "name": "Test",
+                "poster": "https://images.metahub.space/poster/small/tt777/img",
+                "background": "https://images.metahub.space/background/medium/tt777/img"
+              }
+            }
+            """.trimIndent(),
+            sourceId = "b",
+        )!!
+        assertThat(MetaMerger.scoreRichness(realBg)).isGreaterThan(MetaMerger.scoreRichness(fakeBg))
+    }
 }

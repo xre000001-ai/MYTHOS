@@ -2,7 +2,7 @@ package app.mythos.ui.settings
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -2012,7 +2012,7 @@ private fun computeCacheSizeLabel(context: Context): String = formatBytesLabel(c
 
 private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = runCatching {
     val pm = context.packageManager
-    val probe = Intent(Intent.ACTION_VIEW).apply { setDataAndType(Uri.parse("https://example.invalid/v.mp4"), "video/*") }
+    val probe = Intent(Intent.ACTION_VIEW).apply { setDataAndType("https://example.invalid/v.mp4".toUri(), "video/*") }
     pm.queryIntentActivities(probe, 0)
         .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
         .distinctBy { it.second }

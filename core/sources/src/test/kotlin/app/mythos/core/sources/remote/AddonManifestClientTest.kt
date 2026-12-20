@@ -145,4 +145,35 @@ class AddonManifestClientTest {
         assertThat(manifest.configurationRequired).isFalse()
         assertThat(manifest.isP2p).isTrue()
     }
+
+    @Test
+    fun parsesExtraSupportedExtraRequiredGenresAndCaseInsensitivePrefixes() {
+        val raw = """
+            {
+              "id": "org.meta.aio",
+              "name": "AIO Meta",
+              "version": "3.0.0",
+              "types": ["movie", "series"],
+              "idPrefixes": ["TT", "tmdb:"],
+              "resources": ["catalog", "meta"],
+              "catalogs": [
+                {
+                  "id": "genre-cat",
+                  "type": "series",
+                  "name": "By Genre",
+                  "extraSupported": ["genre", "skip"],
+                  "extraRequired": ["genre"],
+                  "genres": ["Drama", "Sci-Fi"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val manifest = AddonManifestClient.parseManifestJson(raw, json)
+        assertThat(manifest.supportsResource("meta", "series", "tt1234567")).isTrue()
+        assertThat(manifest.supportsResource("meta", "movie", "TMDB:42")).isTrue()
+        val cat = manifest.catalogs.single()
+        assertThat(cat.requiresExtra()).isTrue()
+        assertThat(cat.requiresGenreOnly()).isTrue()
+        assertThat(cat.genreOptions()).containsExactly("Drama", "Sci-Fi")
+    }
 }

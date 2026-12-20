@@ -107,7 +107,7 @@ data class AddonManifest(
             if (spec.name != resourceName) return@any false
             val typeOk = type == null || spec.types.isEmpty() || spec.types.any { it.equals(type, true) }
             val prefixes = if (spec.idPrefixes.isNotEmpty()) spec.idPrefixes else idPrefixes
-            val idOk = mediaId == null || prefixes.isEmpty() || prefixes.any { mediaId.startsWith(it) }
+            val idOk = mediaId == null || prefixes.isEmpty() || prefixes.any { mediaId.startsWith(it, ignoreCase = true) }
             typeOk && idOk
         }
     }

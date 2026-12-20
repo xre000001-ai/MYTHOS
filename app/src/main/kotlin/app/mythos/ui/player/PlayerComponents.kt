@@ -1,6 +1,7 @@
 package app.mythos.ui.player
 
 import android.graphics.Bitmap
+import androidx.core.graphics.get
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
@@ -333,7 +334,7 @@ internal fun NuvioPauseMetadataOverlay(
     episodeTitle: String?,
     overview: String,
     providerName: String,
-    safeMarginMod: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -382,7 +383,7 @@ internal fun NuvioPauseMetadataOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(safeMarginMod)
+                    .then(modifier)
                     .padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = bottomPad),
                 verticalArrangement = Arrangement.Bottom,
             ) {
@@ -546,7 +547,7 @@ private fun detectDarkBitmapLogo(image: coil3.Image): Boolean = runCatching {
     while (idx < total) {
         val x = idx % bmp.width
         val y = idx / bmp.width
-        val pixel = bmp.getPixel(x, y)
+        val pixel = bmp[x, y]
         val a = (pixel ushr 24) and 255
         if (a >= 160) {
             val r = (pixel ushr 16) and 255

@@ -515,6 +515,7 @@ fun MythosHeroArtwork(
 ) {
     val context = LocalContext.current
     var primaryFailed by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
+    var useW1280Fallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
     var useRawPrimaryFallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
     var useRawSecondaryFallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
     val primaryUrl = remember(backdropUrl, posterUrl) {
@@ -535,16 +536,24 @@ fun MythosHeroArtwork(
         ImageUrlUpgrader.upgrade(
             rawUrl,
             preferHighResBackdrop = true,
-            preferOriginalBackdrop = true,
+            preferOriginalBackdrop = false,
         )
     }
+    val w1280RetryUrl = remember(upgradedUrl) {
+        upgradedUrl?.takeIf { "image.tmdb.org/t/p/original/" in it.lowercase() }
+            ?.replace("/original/", "/w1280/", ignoreCase = true)
+    }
     val useRawNow = if (primaryFailed) useRawSecondaryFallback else useRawPrimaryFallback
-    val resolvedUrl = if (useRawNow) rawUrl else upgradedUrl
+    val resolvedUrl = when {
+        !primaryFailed && useW1280Fallback && w1280RetryUrl != null -> w1280RetryUrl
+        useRawNow -> rawUrl
+        else -> upgradedUrl
+    }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(2560, 1440)
+                .size(1920, 1080)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -568,10 +577,13 @@ fun MythosHeroArtwork(
                     }
                 },
                 onError = {
-                    if (!useRawNow && rawUrl != null && rawUrl != upgradedUrl) {
-                        if (primaryFailed) useRawSecondaryFallback = true else useRawPrimaryFallback = true
-                    } else if (!primaryFailed && fallbackUrl != null) {
-                        primaryFailed = true
+                    when {
+                        // Retry fast w1280 before ever abandoning a real TMDB /original/ backdrop for a portrait poster!
+                        !primaryFailed && !useW1280Fallback && w1280RetryUrl != null -> useW1280Fallback = true
+                        !useRawNow && rawUrl != null && rawUrl != upgradedUrl -> {
+                            if (primaryFailed) useRawSecondaryFallback = true else useRawPrimaryFallback = true
+                        }
+                        !primaryFailed && fallbackUrl != null -> primaryFailed = true
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

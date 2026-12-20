@@ -17,10 +17,15 @@ object MetaMerger {
 
     fun scoreRichness(item: MediaItem): Int {
         var score = 0
-        if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 20
-        else if (!item.backdropUrl.isNullOrBlank()) score += 5
-        if (!item.posterUrl.isNullOrBlank() && item.posterUrl != item.backdropUrl) score += 14
-        else if (!item.posterUrl.isNullOrBlank()) score += 4
+        val bg = item.backdropUrl?.takeIf { it.isNotBlank() }
+        val isDistinctBg = bg != null && bg != item.posterUrl && "/poster/" !in bg.lowercase(Locale.ROOT)
+        if (isDistinctBg) score += 20
+        else if (bg != null) score += 4
+        val poster = item.posterUrl?.takeIf { it.isNotBlank() }
+        val isDistinctPoster = poster != null && poster != item.backdropUrl &&
+            "/background/" !in poster.lowercase(Locale.ROOT) && "/backdrop/" !in poster.lowercase(Locale.ROOT)
+        if (isDistinctPoster) score += 14
+        else if (poster != null) score += 4
         if (!item.logoUrl.isNullOrBlank()) score += 18
         if (item.overview.isNotBlank()) score += (item.overview.length / 25).coerceIn(4, 24)
         if (item.tagline.isNotBlank()) score += 6

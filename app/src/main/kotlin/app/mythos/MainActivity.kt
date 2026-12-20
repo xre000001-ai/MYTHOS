@@ -3,6 +3,7 @@ package app.mythos
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -98,11 +99,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun buildPipParams(): PictureInPictureParams? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+    private fun buildPipParams(): PictureInPictureParams {
+        val hintRect = Rect()
+        val hasHint = window?.decorView?.getGlobalVisibleRect(hintRect) == true && !hintRect.isEmpty
         return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
             .apply {
+                if (hasHint) {
+                    setSourceRectHint(hintRect)
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     setAutoEnterEnabled(isPlayerActive && autoPipEnabled)
                 }
@@ -111,15 +116,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun syncPipParams() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            buildPipParams()?.let { runCatching { setPictureInPictureParams(it) } }
-        }
+        runCatching { setPictureInPictureParams(buildPipParams()) }
     }
 
     fun enterMythosPip() {
-        buildPipParams()?.let { params ->
-            runCatching { enterPictureInPictureMode(params) }
-        }
+        runCatching { enterPictureInPictureMode(buildPipParams()) }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

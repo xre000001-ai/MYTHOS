@@ -204,9 +204,9 @@ fun MythosNavHost(
             ImageUrlUpgrader.upgrade(
                 prefs.appBackgroundUrl.takeIf { it.isNotBlank() },
                 preferHighResBackdrop = true,
-                preferOriginalBackdrop = true,
+                preferOriginalBackdrop = false,
             )?.let {
-                ImageRequest.Builder(context).data(it).size(2560, 1440).precision(Precision.INEXACT).build()
+                ImageRequest.Builder(context).data(it).size(1280, 720).precision(Precision.INEXACT).build()
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {

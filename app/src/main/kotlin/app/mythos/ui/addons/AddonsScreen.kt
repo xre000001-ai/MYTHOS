@@ -1,7 +1,7 @@
 package app.mythos.ui.addons
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -299,7 +299,7 @@ fun AddonsScreen(
     val openConfigurePage: (InstalledAddon) -> Unit = { addon ->
         val configUrl = AddonManifestClient.configureUrl(addon.manifestUrl)
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(configUrl)))
+            context.startActivity(Intent(Intent.ACTION_VIEW, configUrl.toUri()))
         }.onFailure {
             viewModel.showInfo("Could not open browser for configuration", isError = true)
         }

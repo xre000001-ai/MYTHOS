@@ -2,7 +2,7 @@ package app.mythos.ui.details
 
 import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -562,7 +562,7 @@ class DetailsViewModel @Inject constructor(
             val safeFolder = subfolder.trim().replace(SAFE_FILE_CHARS, "_").ifBlank { "MYTHOS" }
             val safeName = title.replace(SAFE_FILE_CHARS, "_").take(80).ifBlank { "video" }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val req = DownloadManager.Request(Uri.parse(cleanUrl))
+            val req = DownloadManager.Request(cleanUrl.toUri())
                 .setTitle(title)
                 .setDescription("${stream.providerName} · ${stream.resolution.label}")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

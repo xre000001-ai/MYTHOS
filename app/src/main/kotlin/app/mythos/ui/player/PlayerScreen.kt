@@ -7,7 +7,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.media.AudioManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -629,7 +629,7 @@ fun PlayerScreen(
         if (streamUrl.isBlank()) return
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.parse(streamUrl), "video/*")
+                setDataAndType(streamUrl.toUri(), "video/*")
                 putExtra("title", title)
                 val headers = session?.headers.orEmpty()
                 if (headers.isNotEmpty()) {
@@ -647,7 +647,7 @@ fun PlayerScreen(
         }.onFailure {
             runCatching {
                 val fallback = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(Uri.parse(streamUrl), "video/*")
+                    setDataAndType(streamUrl.toUri(), "video/*")
                     putExtra("title", title)
                 }
                 context.startActivity(Intent.createChooser(fallback, "Open in external player"))
@@ -1062,7 +1062,7 @@ fun PlayerScreen(
                 episodeTitle = session?.episodeTitle,
                 overview = session?.overview.orEmpty(),
                 providerName = session?.providerName.orEmpty(),
-                safeMarginMod = safeMarginMod,
+                modifier = safeMarginMod,
             )
         }
 

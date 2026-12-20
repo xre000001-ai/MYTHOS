@@ -94,8 +94,8 @@ object StreamGlassTokens {
 
 /**
  * Soft polished clear glass modifier (zero blur, silky optical sheen, subtle refined rim):
- * Uses `drawWithCache` to cache the outline, stroke, and ALL gradient brushes once per size
- * so scrolling through 100+ stream cards allocates ZERO Brush/Outline objects per frame.
+ * Uses `drawWithCache` to cache the outline, stroke, and gradient brushes once per size
+ * AND merges tint + sheen into a single fill pass (half the GPU overdraw while scrolling!).
  */
 fun Modifier.nuvioStreamGlass(
     shape: Shape = StreamGlassTokens.CardShape,
@@ -111,26 +111,25 @@ fun Modifier.nuvioStreamGlass(
         val specY = 0.75.dp.toPx()
         val specStart = Offset(size.width * 0.12f, specY)
         val specEnd = Offset(size.width * 0.88f, specY)
-        val tintBase = if (isPill) StreamGlassTokens.pillDarkBase() else StreamGlassTokens.cardDarkBase()
         val fillBrush = when {
             isHighlighted -> Brush.verticalGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.22f),
-                    Color.White.copy(alpha = 0.09f),
-                    accent.copy(alpha = 0.08f),
-                ),
+                0f to accent.copy(alpha = 0.28f),
+                0.45f to Color(0xFF0E1420).copy(alpha = 0.40f),
+                1f to accent.copy(alpha = 0.18f),
                 endY = size.height,
             )
-            isPill -> StreamGlassTokens.neutralPillFill()
-            else -> StreamGlassTokens.neutralFill()
+            isPill -> Brush.verticalGradient(
+                0f to Color(0xFF1F2735).copy(alpha = 0.42f),
+                1f to Color(0xFF0E1420).copy(alpha = 0.36f),
+                endY = size.height,
+            )
+            else -> Brush.verticalGradient(
+                0f to Color(0xFF232C3C).copy(alpha = 0.46f),
+                0.45f to Color(0xFF101622).copy(alpha = 0.38f),
+                1f to Color(0xFF161E2D).copy(alpha = 0.42f),
+                endY = size.height,
+            )
         }
-        val sheenBrush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = if (isHighlighted) 0.13f else 0.09f),
-            0.28f to Color.Transparent,
-            0.85f to Color.Transparent,
-            1f to Color.White.copy(alpha = if (isHighlighted) 0.09f else 0.05f),
-            endY = size.height,
-        )
         val specularBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
@@ -156,10 +155,8 @@ fun Modifier.nuvioStreamGlass(
         val rimStroke = Stroke(width = strokeWidthPx)
 
         onDrawWithContent {
-            drawOutline(outline = outline, color = tintBase)
             drawOutline(outline = outline, brush = fillBrush)
             drawContent()
-            drawOutline(outline = outline, brush = sheenBrush)
             drawLine(
                 brush = specularBrush,
                 start = specStart,
@@ -246,21 +243,30 @@ fun StreamGlassSheetContainer(
         ImageUrlUpgrader.upgrade(
             rawUrl,
             preferHighResBackdrop = true,
-            preferOriginalBackdrop = true,
+            preferOriginalBackdrop = false,
         )
     }
+    val w1280RetryUrl = remember(upgradedUrl) {
+        upgradedUrl?.takeIf { "image.tmdb.org/t/p/original/" in it.lowercase() }
+            ?.replace("/original/", "/w1280/", ignoreCase = true)
+    }
+    var useW1280Fallback by remember(rawUrl) { mutableStateOf(false) }
     var useRawFallback by remember(rawUrl) { mutableStateOf(false) }
     var hideArtwork by remember(rawUrl) { mutableStateOf(false) }
     var isPortraitArtwork by remember(rawUrl) {
         mutableStateOf(rawUrl?.contains("/poster/", ignoreCase = true) == true)
     }
-    val effectiveUrl = if (useRawFallback) rawUrl else upgradedUrl
+    val effectiveUrl = when {
+        useW1280Fallback && w1280RetryUrl != null -> w1280RetryUrl
+        useRawFallback -> rawUrl
+        else -> upgradedUrl
+    }
 
     val backdropRequest = remember(effectiveUrl) {
         effectiveUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(1920, 1080)
+                .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -272,7 +278,7 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Layer 1: Razor-sharp, unblurred, unzoomed cover picture directly behind the polished glass cards
+        // Layer 1: Sharp, unblurred cover picture decoded at fast HD resolution (1280x720) behind the scrolling cards
         if (backdropRequest != null && !hideArtwork) {
             AsyncImage(
                 model = backdropRequest,
@@ -286,10 +292,10 @@ fun StreamGlassSheetContainer(
                     }
                 },
                 onError = {
-                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
-                        useRawFallback = true
-                    } else {
-                        hideArtwork = true
+                    when {
+                        !useW1280Fallback && w1280RetryUrl != null -> useW1280Fallback = true
+                        !useRawFallback && rawUrl != null && rawUrl != upgradedUrl -> useRawFallback = true
+                        else -> hideArtwork = true
                     }
                 },
                 modifier = Modifier
