@@ -186,8 +186,6 @@ class DetailsViewModel @Inject constructor(
                 )
             }
 
-            val metaJob = async { addonRepo.fetchMeta(mediaType, mediaId) }
-            val subsJob = async { addonRepo.fetchSubtitles(mediaType, mediaId) }
             val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
             val lastUrl = suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) }
             val pinned = suspendOrNull {
@@ -202,7 +200,29 @@ class DetailsViewModel @Inject constructor(
                 rec.episodeKey to pct
             }
 
-            var meta = metaJob.await() ?: cached ?: if (isSameMedia) prev.item else null
+            // Apply DB state right away so Play/Resume/Saved reflect immediately
+            _state.value = _state.value.copy(
+                isSaved = savedRow != null,
+                userRating = savedRow?.userRating ?: 0,
+                pinnedSourceIds = pinned,
+                lastStreamUrl = lastUrl,
+                lastEpisodeKey = latest?.episodeKey,
+                resumePositionMs = latest?.positionMs ?: 0L,
+                watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                episodeProgressMap = progressMap,
+            )
+
+            // Progressive metadata: render immediately as the FIRST fast addon replies, then merge slower addons!
+            var meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
+                if (loadedMediaKey == mediaKey) {
+                    val cur = _state.value.item
+                    val mergedPartial = if (cur == null || cur.id != partial.id) partial else MetaMerger.merge(cur, partial)
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        item = mergedPartial,
+                    )
+                }
+            } ?: cached ?: if (isSameMedia) prev.item else null
             val tmdbKey = prefs.tmdbApiKey.trim()
 
             // If user tapped a TMDB recommendation/collection card ("tmdb:123") and addons didn't recognize it,
@@ -260,7 +280,7 @@ class DetailsViewModel @Inject constructor(
             // Non-blocking subtitle resolution so slow subtitle addons never stall Details rendering
             val imdbSubId = resolvedImdbForSubs
             launch {
-                val primarySubs = suspendOrNull { subsJob.await() }.orEmpty()
+                val primarySubs = suspendOrNull { addonRepo.fetchSubtitles(mediaType, mediaId) }.orEmpty()
                 val imdbSubs = if (!imdbSubId.isNullOrBlank()) {
                     suspendOrNull { addonRepo.fetchSubtitles(mediaType, imdbSubId) }.orEmpty()
                 } else {
@@ -647,30 +667,36 @@ class DetailsViewModel @Inject constructor(
         } else {
             0L
         }
-        val fallbackQueue = _state.value.rankedStreams
-            .asSequence()
-            .map { it.candidate }
-            .filter { it.url.isNotBlank() && it.url != stream.url }
-            .distinctBy { it.url }
-            .take(5)
-            .map { cand ->
-                val candSubs = cand.subtitles.mapNotNull { sub ->
-                    val u = sub.url.trim()
-                    if (!u.startsWith("https://") && !u.startsWith("http://")) return@mapNotNull null
-                    ExternalSubtitleInput(
-                        url = u,
-                        language = sub.lang.ifBlank { "und" },
-                        label = sub.label.ifBlank { sub.lang.uppercase() },
-                    )
-                }
-                FallbackStreamCandidate(
-                    url = cand.url,
-                    headers = cand.headers,
-                    providerName = cand.providerName,
-                    streamLabel = cand.title,
-                    subtitles = (candSubs + addonSubs).distinctBy { it.url },
+        fun toFallbackCandidate(cand: StreamCandidate): FallbackStreamCandidate {
+            val candSubs = cand.subtitles.mapNotNull { sub ->
+                val u = sub.url.trim()
+                if (!u.startsWith("https://") && !u.startsWith("http://")) return@mapNotNull null
+                ExternalSubtitleInput(
+                    url = u,
+                    language = sub.lang.ifBlank { "und" },
+                    label = sub.label.ifBlank { sub.lang.uppercase() },
                 )
             }
+            return FallbackStreamCandidate(
+                url = cand.url,
+                headers = cand.headers,
+                providerName = cand.providerName,
+                addonDisplayName = cand.addonDisplayName,
+                streamLabel = cand.title,
+                rawDescription = cand.rawDescription,
+                subtitles = (candSubs + addonSubs).distinctBy { it.url },
+            )
+        }
+        val rankedUrls = _state.value.rankedStreams.asSequence().map { it.candidate }
+        val allAvailable = (rankedUrls + _state.value.allRawStreams.asSequence())
+            .filter { it.url.isNotBlank() }
+            .distinctBy { it.url }
+            .toList()
+        val fallbackQueue = rankedUrls
+            .filter { it.url.isNotBlank() && it.url != stream.url }
+            .distinctBy { it.url }
+            .take(8)
+            .map(::toFallbackCandidate)
             .toList()
         val item = _state.value.item
         val parsedSeMatch = SE_REGEX.find(episodeKey)
@@ -716,11 +742,17 @@ class DetailsViewModel @Inject constructor(
                     url = stream.url,
                     headers = stream.headers,
                     providerName = stream.providerName,
+                    addonDisplayName = stream.addonDisplayName,
                     streamLabel = stream.title,
+                    rawDescription = stream.rawDescription,
                     subtitles = extSubs,
                 ),
             )
-            addAll(fallbackQueue)
+            allAvailable.forEach { cand ->
+                if (cand.url != stream.url) {
+                    add(toFallbackCandidate(cand))
+                }
+            }
         }.distinctBy { it.url }
         sessionStore.current = ActivePlaybackSession(
             title = title,

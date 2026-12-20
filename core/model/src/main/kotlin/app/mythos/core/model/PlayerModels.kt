@@ -248,7 +248,7 @@ data class PlayerControlConfig(
     val manualSkipFallbackEnabled: Boolean = false,
     val skipIntroOffsetSec: Int = 30,
     val nextEpisodePromptEnabled: Boolean = true,
-    val autoPlayNextEpisode: Boolean = true,
+    val autoPlayNextEpisode: Boolean = false,
     val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
     val nextEpisodeThresholdPercent: Int = 97,
     val nextEpisodeThresholdMinutes: Float = 1.5f,

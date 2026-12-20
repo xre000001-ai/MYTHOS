@@ -40,6 +40,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,33 +74,33 @@ import kotlinx.coroutines.withContext
  */
 object StreamGlassTokens {
     val SheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val SheetBaseColor: Color = Color(0xFF07090F)
+    val SheetBaseColor: Color = Color(0xFF0A0D16)
     val CardShape: Shape = RoundedCornerShape(20.dp)
     val PillShape: Shape = RoundedCornerShape(50)
 
-    private val CardDarkBase: Color = Color(0xFF0D111A).copy(alpha = 0.44f)
-    private val PillDarkBase: Color = Color(0xFF0E121C).copy(alpha = 0.38f)
+    private val CardDarkBase: Color = Color(0xFF1A2233).copy(alpha = 0.28f)
+    private val PillDarkBase: Color = Color(0xFF1A2233).copy(alpha = 0.24f)
 
     private val NeutralRim = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.44f),
-            Color.White.copy(alpha = 0.09f),
-            Color.White.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.58f),
+            Color.White.copy(alpha = 0.16f),
+            Color.White.copy(alpha = 0.34f),
         ),
     )
 
     private val NeutralFill = Brush.linearGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.145f),
-            Color.White.copy(alpha = 0.045f),
+            Color.White.copy(alpha = 0.24f),
             Color.White.copy(alpha = 0.085f),
+            Color.White.copy(alpha = 0.145f),
         ),
     )
 
     private val NeutralPillFill = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.15f),
-            Color.White.copy(alpha = 0.055f),
+            Color.White.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.09f),
         ),
     )
 
@@ -111,9 +112,10 @@ object StreamGlassTokens {
 }
 
 /**
- * Smoked translucent Liquid Glass modifier for Smart Streams cards, pills, and buttons.
- * Separates cards sharply from the vivid blurred backdrop while letting rich artwork
- * colors glow straight through, framed by a bright top specular glass rim.
+ * Tactile frosted Liquid Glass modifier modeled after NuvioMobile-Enhanced:
+ * - Translucent cool-slate frosted base so white text stays crisp without flattening cards black.
+ * - Multi-stop diagonal acrylic sheen letting vivid blurred backdrop colors refract through.
+ * - Top inner specular glass highlight + refractive outer bevel rim.
  */
 fun Modifier.nuvioStreamGlass(
     shape: Shape = StreamGlassTokens.CardShape,
@@ -130,9 +132,9 @@ fun Modifier.nuvioStreamGlass(
         brush = if (isHighlighted) {
             Brush.linearGradient(
                 colors = listOf(
-                    accent.copy(alpha = 0.30f),
-                    accent.copy(alpha = 0.11f),
-                    Color.White.copy(alpha = 0.08f),
+                    accent.copy(alpha = 0.26f),
+                    Color.White.copy(alpha = 0.14f),
+                    accent.copy(alpha = 0.10f),
                 ),
             )
         } else if (isPill) {
@@ -142,14 +144,39 @@ fun Modifier.nuvioStreamGlass(
         },
         shape = shape,
     )
+    .drawWithContent {
+        drawContent()
+        val sheenAlpha = if (isHighlighted) 0.62f else 0.44f
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = sheenAlpha * 0.30f),
+                0.18f to Color.Transparent,
+                0.86f to Color.Transparent,
+                1f to Color.Black.copy(alpha = 0.16f),
+            ),
+        )
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = sheenAlpha),
+                    Color.White.copy(alpha = sheenAlpha * 0.42f),
+                    Color.Transparent,
+                ),
+            ),
+            start = Offset(size.width * 0.10f, 1.dp.toPx()),
+            end = Offset(size.width * 0.90f, 1.dp.toPx()),
+            strokeWidth = 1.dp.toPx(),
+        )
+    }
     .border(
-        width = if (isHighlighted) 1.1.dp else 0.85.dp,
+        width = if (isHighlighted) 1.15.dp else 0.95.dp,
         brush = if (isHighlighted) {
             Brush.verticalGradient(
                 colors = listOf(
-                    accent.copy(alpha = 0.90f),
-                    Color.White.copy(alpha = 0.28f),
-                    accent.copy(alpha = 0.48f),
+                    Color.White.copy(alpha = 0.72f),
+                    accent.copy(alpha = 0.45f),
+                    accent.copy(alpha = 0.68f),
                 ),
             )
         } else {
@@ -244,7 +271,7 @@ fun StreamGlassSheetContainer(
     LaunchedEffect(legacyRawBitmap) {
         val src = legacyRawBitmap ?: return@LaunchedEffect
         legacyBlurredBitmap = withContext(Dispatchers.Default) {
-            runCatching { blurBitmapForGlass(src, maxWidth = 180, radius = 9, passes = 3).asImageBitmap() }.getOrNull()
+            runCatching { blurBitmapForGlass(src, maxWidth = 180, radius = 12, passes = 3).asImageBitmap() }.getOrNull()
         }
     }
 
@@ -265,14 +292,14 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Layer 1: Single full-sheet frosted artwork backdrop (silky on API 26–36)
+        // Layer 1: Single full-sheet frosted artwork backdrop (center-upper framing so artwork colors shine through!)
         if (backdropRequest != null && !hideArtwork) {
             if (supportsRenderEffect) {
                 AsyncImage(
                     model = backdropRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, -0.88f),
+                    alignment = BiasAlignment(0f, -0.20f),
                     onError = {
                         if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
                             useRawFallback = true
@@ -284,15 +311,15 @@ fun StreamGlassSheetContainer(
                         .fillMaxSize()
                         .graphicsLayer {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                scaleX = 1.18f
-                                scaleY = 1.18f
+                                scaleX = 1.24f
+                                scaleY = 1.24f
                                 compositingStrategy = CompositingStrategy.Offscreen
                                 renderEffect = RenderEffect
-                                    .createBlurEffect(28f, 28f, Shader.TileMode.CLAMP)
+                                    .createBlurEffect(48f, 48f, Shader.TileMode.CLAMP)
                                     .asComposeRenderEffect()
                             }
                         }
-                        .alpha(0.88f),
+                        .alpha(0.94f),
                 )
             } else {
                 // Hidden loader triggers fast off-main 3-pass separable box blur for smooth Android 8–11 glass
@@ -322,29 +349,29 @@ fun StreamGlassSheetContainer(
                         bitmap = blurred,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(0f, -0.88f),
+                        alignment = BiasAlignment(0f, -0.20f),
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.14f
-                                scaleY = 1.14f
+                                scaleX = 1.18f
+                                scaleY = 1.18f
                             }
-                            .alpha(0.86f),
+                            .alpha(0.92f),
                     )
                 }
             }
         }
 
-        // Layer 2: Rich dark atmospheric wash preserving vivid blurred colors & sharp typography
+        // Layer 2: Lighter translucent atmospheric wash keeping vivid glass glow & sharp typography
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.22f),
-                        0.32f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.40f),
-                        0.72f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.56f),
-                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.72f),
+                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.16f),
+                        0.32f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.26f),
+                        0.72f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.42f),
+                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.56f),
                     ),
                 ),
         )

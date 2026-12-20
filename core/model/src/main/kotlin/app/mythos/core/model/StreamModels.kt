@@ -86,6 +86,8 @@ data class StreamCandidate(
     val title: String,
     val providerId: String,
     val providerName: String,
+    val addonDisplayName: String = "",
+    val rawDescription: String = "",
     val filename: String = "",
     val resolution: VideoResolution = VideoResolution.FHD_1080,
     val hdr: HdrFormat = HdrFormat.SDR,

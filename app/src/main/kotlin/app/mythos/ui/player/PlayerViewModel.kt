@@ -205,7 +205,17 @@ class PlayerViewModel @Inject constructor(
         preferredSubtitleLanguage: String,
     ) {
         val cur = sessionStore.current ?: return
-        val pool = cur.allSources.ifEmpty { listOf(FallbackStreamCandidate(cur.streamUrl, cur.headers, cur.providerName, cur.streamLabel, cur.subtitles)) + cur.fallbackStreams }
+        val pool = cur.allSources.ifEmpty {
+            listOf(
+                FallbackStreamCandidate(
+                    url = cur.streamUrl,
+                    headers = cur.headers,
+                    providerName = cur.providerName,
+                    streamLabel = cur.streamLabel,
+                    subtitles = cur.subtitles,
+                ),
+            ) + cur.fallbackStreams
+        }
         val updated = cur.copy(
             streamUrl = candidate.url,
             headers = candidate.headers,
@@ -213,7 +223,7 @@ class PlayerViewModel @Inject constructor(
             providerName = candidate.providerName,
             streamLabel = candidate.streamLabel,
             startPositionMs = resumePositionMs.coerceAtLeast(0L),
-            fallbackStreams = pool.filter { it.url != candidate.url },
+            fallbackStreams = pool.filter { it.url != candidate.url }.take(8),
             allSources = pool,
         )
         sessionStore.current = updated
@@ -242,7 +252,17 @@ class PlayerViewModel @Inject constructor(
         val cur = sessionStore.current ?: return null
         val next = cur.fallbackStreams.firstOrNull() ?: return null
         val remaining = cur.fallbackStreams.drop(1)
-        val pool = cur.allSources.ifEmpty { listOf(FallbackStreamCandidate(cur.streamUrl, cur.headers, cur.providerName, cur.streamLabel, cur.subtitles)) + cur.fallbackStreams }
+        val pool = cur.allSources.ifEmpty {
+            listOf(
+                FallbackStreamCandidate(
+                    url = cur.streamUrl,
+                    headers = cur.headers,
+                    providerName = cur.providerName,
+                    streamLabel = cur.streamLabel,
+                    subtitles = cur.subtitles,
+                ),
+            ) + cur.fallbackStreams
+        }
         val updated = cur.copy(
             streamUrl = next.url,
             headers = next.headers,

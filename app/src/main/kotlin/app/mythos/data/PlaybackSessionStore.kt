@@ -9,7 +9,9 @@ data class FallbackStreamCandidate(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val providerName: String = "",
+    val addonDisplayName: String = "",
     val streamLabel: String = "",
+    val rawDescription: String = "",
     val subtitles: List<ExternalSubtitleInput> = emptyList(),
 )
 

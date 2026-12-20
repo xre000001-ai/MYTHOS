@@ -123,6 +123,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import androidx.compose.ui.platform.LocalContext
+import java.util.Locale
 import kotlin.math.abs
 
 // Exact NuvioMobile-Enhanced PlayerLiquidGlass tokens
@@ -952,7 +953,7 @@ internal fun NuvioSkipIntroButton(
         val shape = RoundedCornerShape(14.dp)
         Column(
             modifier = Modifier
-                .widthIn(min = 112.dp)
+                .widthIn(min = 116.dp, max = 224.dp)
                 .graphicsLayer {
                     translationX = animOffsetX
                     compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -990,6 +991,8 @@ internal fun NuvioSkipIntroButton(
                     color = contentColor,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (!controlsVisible && !autoHidden) {
@@ -1370,7 +1373,7 @@ internal fun NuvioNextEpisodeCard(
         val shape = RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
-                .widthIn(min = 248.dp, max = 312.dp)
+                .widthIn(min = 244.dp, max = 304.dp)
                 .graphicsLayer { translationX = animOffsetX }
                 .clip(shape)
                 .background(Color(0xFF14141C).copy(alpha = 0.92f), shape)
@@ -1432,16 +1435,18 @@ internal fun NuvioNextEpisodeCard(
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val epTag = String.format(Locale.US, "S%02dE%02d", nextEpisode.seasonNumber, nextEpisode.episodeNumber)
                     val headerText = if (autoPlayEnabled && countdownSec != null && countdownSec > 0) {
-                        "NEXT IN ${countdownSec}S · S%02dE%02d".format(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
+                        "NEXT IN ${countdownSec}S · $epTag"
                     } else {
-                        "UP NEXT · S%02dE%02d".format(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
+                        "UP NEXT · $epTag"
                     }
                     Text(
                         text = headerText,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                         color = accent,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -1451,12 +1456,20 @@ internal fun NuvioNextEpisodeCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!autoPlayEnabled) {
+                        Text(
+                            text = "Tap to play",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = Color.White.copy(alpha = 0.64f),
+                            maxLines = 1,
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(Color.White.copy(alpha = 0.10f))
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {

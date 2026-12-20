@@ -18,10 +18,12 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
@@ -544,45 +546,71 @@ class InstalledAddonRepository @Inject constructor(
             .flatMap { it.items }
             .distinctBy { "${it.kind}_${it.id}" }
 
-    suspend fun fetchMeta(type: String, id: String): MediaItem? {
+    suspend fun fetchMeta(type: String, id: String): MediaItem? =
+        fetchMetaProgressive(type = type, id = id, onPartial = {})
+
+    /**
+     * Streams metadata as soon as the FIRST healthy addon responds (typically ~150ms),
+     * then progressively merges slower secondary meta addons without blocking the UI.
+     */
+    suspend fun fetchMetaProgressive(
+        type: String,
+        id: String,
+        onPartial: suspend (MediaItem) -> Unit,
+    ): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
         val metaKey = "${addonSignature(addons)}::$type::$id"
-        getValid(metaCache, metaKey)?.let { return it }
+        getValid(metaCache, metaKey)?.let {
+            onPartial(it)
+            return it
+        }
         val cached = getCachedItem(id)
         val matching = addons.filter { it.manifest.supportsResource("meta", type, id) }
             .ifEmpty {
                 // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
                 addons.filter { it.id == cached?.sourceId && "meta" in it.manifest.resources }
             }
-        val fetched = if (matching.isEmpty()) {
-            emptyList()
-        } else {
-            coroutineScope {
-                matching.map { addon ->
-                    async {
-                        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                        client.fetchMeta(
-                            type = type,
-                            id = id,
-                            sourceId = addon.id,
-                            sourceName = addon.manifest.name,
-                        ).fold(
-                            onSuccess = { it },
-                            onFailure = { err ->
-                                if (err is CancellationException) throw err
-                                null
-                            },
-                        )
-                    }
-                }.awaitAll().filterNotNull()
+        if (matching.isEmpty()) {
+            return cached
+        }
+        val resultsChannel = Channel<MediaItem?>(capacity = matching.size)
+        var mergedSoFar: MediaItem? = cached
+        var receivedAny = false
+        coroutineScope {
+            matching.forEach { addon ->
+                launch {
+                    val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                    val res = client.fetchMeta(
+                        type = type,
+                        id = id,
+                        sourceId = addon.id,
+                        sourceName = addon.manifest.name,
+                    ).fold(
+                        onSuccess = { it },
+                        onFailure = { err ->
+                            if (err is CancellationException) throw err
+                            null
+                        },
+                    )
+                    resultsChannel.send(res)
+                }
+            }
+            repeat(matching.size) {
+                val item = resultsChannel.receive() ?: return@repeat
+                receivedAny = true
+                mergedSoFar = if (mergedSoFar == null) item else MetaMerger.merge(mergedSoFar!!, item)
+                mergedSoFar?.let { partial ->
+                    cacheItem(partial)
+                    onPartial(partial)
+                }
             }
         }
-        val merged = MetaMerger.mergeAll(fetched + listOfNotNull(cached)) ?: return null
-        cacheItem(merged)
-        if (fetched.isNotEmpty()) {
-            putTimed(metaCache, metaKey, merged, META_TTL_NS, maxEntries = 64)
+        resultsChannel.close()
+        val finalItem = mergedSoFar ?: return null
+        if (receivedAny) {
+            putTimed(metaCache, metaKey, finalItem, META_TTL_NS, maxEntries = 64)
         }
-        return merged
+        return finalItem
     }
 
     suspend fun fetchStreamsWithErrors(type: String, id: String): AddonStreamsFetchResult {

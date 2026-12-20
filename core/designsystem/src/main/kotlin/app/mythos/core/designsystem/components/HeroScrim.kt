@@ -144,11 +144,11 @@ object SmartHeroFraming {
     ): Pair<Float, Float> {
         if (aspectHeight == 0) return 0f to -1.0f
         if (isWideViewport) {
-            // Top-anchor widescreen/landscape billboards (-1f = exact top edge) so heads/titles never clip
-            return 0.06f to -0.96f
+            // Balanced upper-center framing for 16:9 widescreen billboards (never pinned to empty top sky)
+            return 0.04f to -0.38f
         }
         val isWideBackdrop = aspectWidth.toFloat() / aspectHeight.toFloat() > 1.4f
         val x = if (isWideBackdrop) ((subjectXFraction - 0.5f) * 2f).coerceIn(-0.4f, 0.4f) else 0f
-        return x to -0.90f
+        return x to -0.26f
     }
 }

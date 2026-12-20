@@ -289,7 +289,7 @@ class MythosPreferencesRepository @Inject constructor(
                 manualSkipFallbackEnabled = p[Keys.MANUAL_SKIP_FALLBACK] ?: false,
                 skipIntroOffsetSec = (p[Keys.SKIP_INTRO_SEC] ?: 30).coerceIn(10, 300),
                 nextEpisodePromptEnabled = p[Keys.NEXT_EP_PROMPT] ?: true,
-                autoPlayNextEpisode = p[Keys.AUTO_PLAY_NEXT_EP] ?: true,
+                autoPlayNextEpisode = p[Keys.AUTO_PLAY_NEXT_EP] ?: false,
                 nextEpisodeThresholdMode = NextEpisodeThresholdMode.entries.firstOrNull { it.name == p[Keys.NEXT_EP_THRESHOLD_MODE] } ?: NextEpisodeThresholdMode.PERCENTAGE,
                 nextEpisodeThresholdPercent = (p[Keys.NEXT_EP_THRESHOLD_PCT] ?: 97).coerceIn(85, 99),
                 nextEpisodeThresholdMinutes = (p[Keys.NEXT_EP_THRESHOLD_MIN] ?: 1.5f).coerceIn(0.5f, 3.5f),

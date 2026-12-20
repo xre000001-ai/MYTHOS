@@ -500,8 +500,8 @@ fun MythosHeroArtwork(
     posterUrl: String?,
     contentDescription: String,
     isWideViewport: Boolean,
-    alignmentBiasX: Float = if (isWideViewport) 0.06f else 0f,
-    alignmentBiasY: Float = if (isWideViewport) -0.96f else -0.90f,
+    alignmentBiasX: Float = if (isWideViewport) 0.04f else 0f,
+    alignmentBiasY: Float = if (isWideViewport) -0.38f else -0.26f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -535,7 +535,7 @@ fun MythosHeroArtwork(
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(2560, 1440)
+                .size(1920, 1080)
                 .precision(Precision.INEXACT)
                 .build()
         }

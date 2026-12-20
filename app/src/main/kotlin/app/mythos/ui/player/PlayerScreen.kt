@@ -1521,6 +1521,7 @@ fun PlayerScreen(
                     .then(safeMarginMod)
                     .navigationBarsPadding()
                     .padding(
+                        start = 16.dp,
                         end = if (isCompactPlayerWidth) 16.dp else 24.dp,
                         bottom = if (controlsVisible) 172.dp else 28.dp,
                     ),
@@ -2854,10 +2855,11 @@ fun PlayerScreen(
                 items(sources, key = { it.url }) { src ->
                     val isCurrent = src.url == streamUrl
                     TrackRow(
-                        title = src.providerName.ifBlank { "Source" },
-                        subtitle = src.streamLabel.ifBlank { src.url.take(64) },
+                        title = src.addonDisplayName.ifBlank { src.providerName.ifBlank { "Source" } },
+                        subtitle = src.rawDescription.ifBlank { src.streamLabel.ifBlank { src.url.take(64) } },
                         selected = isCurrent,
                         accent = tokens.accent,
+                        maxSubtitleLines = 6,
                     ) {
                         if (!isCurrent) {
                             lastStartedStreamUrl = src.url
@@ -2897,7 +2899,14 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun TrackRow(title: String, subtitle: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+private fun TrackRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    accent: Color,
+    maxSubtitleLines: Int = 3,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2913,9 +2922,23 @@ private fun TrackRow(title: String, subtitle: String, selected: Boolean, accent:
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                    color = MythosColors.TextSecondary,
+                    maxLines = maxSubtitleLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = accent)
     }

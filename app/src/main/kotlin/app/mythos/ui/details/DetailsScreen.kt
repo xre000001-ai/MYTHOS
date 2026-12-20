@@ -317,8 +317,8 @@ fun DetailsScreen(
                         posterUrl = item.posterUrl,
                         contentDescription = item.title,
                         isWideViewport = isWide,
-                        alignmentBiasX = if (isWide) 0.06f else 0f,
-                        alignmentBiasY = if (isWide) -0.96f else -0.90f,
+                        alignmentBiasX = if (isWide) 0.04f else 0f,
+                        alignmentBiasY = if (isWide) -0.38f else -0.26f,
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
@@ -1106,8 +1106,9 @@ fun DetailsScreen(
                                 val s = ranked.candidate
                                 val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
                                 val isSelectedGlass = isBest || ranked.isPinned || s.isLastUsed
-                                val sizeLabel = s.fileSizeBytes?.let { "${String.format(Locale.US, "%.1f", it / (1024f * 1024f * 1024f))} GB" }
-                                Column(
+                                val rawHeader = s.addonDisplayName.ifBlank { s.providerName }
+                                val rawBody = s.rawDescription.ifBlank { s.title }
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .nuvioStreamGlass(
@@ -1124,62 +1125,94 @@ fun DetailsScreen(
                                             },
                                             onLongClick = { showDeviceCapsDialog = true },
                                         )
-                                        .padding(16.dp),
+                                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.Top,
+                                    // Left column: Exact addon `name` label preserved verbatim (multi-line, emojis, resolution tags!)
+                                    Column(
+                                        modifier = Modifier.widthIn(min = 78.dp, max = 108.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                                            modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                        ) {
-                                            if (isBest) NetflixBadge(label = "BEST MATCH", backgroundColor = tokens.accent, borderColor = Color.Transparent)
-                                            NetflixBadge(label = s.resolution.label, backgroundColor = tokens.accent.copy(alpha = 0.24f), borderColor = tokens.accent.copy(alpha = 0.48f))
-                                            if (s.hdr != HdrFormat.SDR) NetflixBadge(label = s.hdr.label, backgroundColor = Color.White.copy(alpha = 0.12f), borderColor = Color.White.copy(alpha = 0.22f))
-                                            if (s.codec != VideoCodec.UNKNOWN) NetflixBadge(label = s.codec.label, backgroundColor = Color.White.copy(alpha = 0.12f), borderColor = Color.White.copy(alpha = 0.22f))
-                                            sizeLabel?.let { NetflixBadge(label = it, backgroundColor = Color.White.copy(alpha = 0.10f), borderColor = Color.White.copy(alpha = 0.18f)) }
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                Icons.Rounded.PushPin,
-                                                contentDescription = "Pin addon",
-                                                tint = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.58f),
-                                                modifier = Modifier.size(19.dp).clickable { viewModel.togglePinSource(s.providerId, prefs) },
+                                        Text(
+                                            text = rawHeader,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 17.sp,
+                                            ),
+                                            color = if (isBest) tokens.accent else Color.White,
+                                            maxLines = 5,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (isBest) {
+                                            NetflixBadge(
+                                                label = "BEST",
+                                                backgroundColor = tokens.accent,
+                                                borderColor = Color.Transparent,
                                             )
-                                            Icon(
-                                                Icons.Rounded.Download,
-                                                contentDescription = "Download",
-                                                tint = Color.White.copy(alpha = 0.80f),
-                                                modifier = Modifier.size(19.dp).clickable {
-                                                    viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
-                                                },
+                                        }
+                                        if (s.isLastUsed) {
+                                            NetflixBadge(
+                                                label = "LAST",
+                                                backgroundColor = Color.White.copy(alpha = 0.20f),
+                                                borderColor = Color.White.copy(alpha = 0.36f),
                                             )
                                         }
                                     }
-                                    Spacer(Modifier.height(7.dp))
-                                    Text(
-                                        s.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Color.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = buildList {
-                                            if (ranked.isPinned) add("PINNED")
-                                            if (s.isLastUsed) add("LAST USED")
-                                            add(s.providerName)
-                                            add(s.releaseType.label)
-                                            if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
-                                            if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
-                                        }.joinToString(" · "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (ranked.isPinned || s.isLastUsed) tokens.accent else Color.White.copy(alpha = 0.68f),
-                                    )
+
+                                    // Center/Right: Exact addon `description` / `title` preserved verbatim with all line breaks!
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = rawBody,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                lineHeight = 19.sp,
+                                            ),
+                                            color = Color.White.copy(alpha = 0.94f),
+                                            maxLines = 12,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = buildList {
+                                                    if (ranked.isPinned) add("PINNED")
+                                                    if (s.providerName.isNotBlank()) add(s.providerName)
+                                                    if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
+                                                    if (prefs.smartSortingEnabled) add("Score ${ranked.totalScore}")
+                                                }.joinToString(" · "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.66f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.PushPin,
+                                                    contentDescription = "Pin addon",
+                                                    tint = if (ranked.isPinned) tokens.accent else Color.White.copy(alpha = 0.66f),
+                                                    modifier = Modifier.size(18.dp).clickable { viewModel.togglePinSource(s.providerId, prefs) },
+                                                )
+                                                Icon(
+                                                    Icons.Rounded.Download,
+                                                    contentDescription = "Download",
+                                                    tint = Color.White.copy(alpha = 0.84f),
+                                                    modifier = Modifier.size(18.dp).clickable {
+                                                        viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

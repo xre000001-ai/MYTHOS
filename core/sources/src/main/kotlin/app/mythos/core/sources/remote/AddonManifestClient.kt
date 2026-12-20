@@ -709,9 +709,11 @@ class AddonManifestClient(
             val skipped = mutableListOf<String>()
 
             for ((idx, dto) in resp.streams.withIndex()) {
+                val rawName = dto.name?.trim().orEmpty()
+                val rawDesc = (dto.description?.takeIf { it.isNotBlank() } ?: dto.title)?.trim().orEmpty()
                 val displayTitle = listOfNotNull(
-                    dto.name?.trim()?.takeIf { it.isNotEmpty() },
-                    (dto.description ?: dto.title)?.trim()?.takeIf { it.isNotEmpty() },
+                    rawName.takeIf { it.isNotEmpty() },
+                    rawDesc.takeIf { it.isNotEmpty() },
                 ).joinToString(" · ").ifBlank { "Stream ${idx + 1}" }
                 val streamUrl = dto.url?.trim()
                 val extUrl = dto.externalUrl?.trim()
@@ -745,6 +747,8 @@ class AddonManifestClient(
                             title = displayTitle,
                             providerId = providerId,
                             providerName = addonName,
+                            addonDisplayName = rawName,
+                            rawDescription = rawDesc,
                             filename = filename,
                             resolution = parseResolution(inspect),
                             hdr = parseHdr(inspect),
