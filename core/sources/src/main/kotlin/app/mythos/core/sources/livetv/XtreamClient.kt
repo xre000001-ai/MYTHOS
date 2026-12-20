@@ -9,6 +9,8 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -50,34 +52,42 @@ class XtreamClient @Inject constructor(
         val encUser = URLEncoder.encode(config.username, "UTF-8").replace("+", "%20")
         val encPass = URLEncoder.encode(config.password, "UTF-8").replace("+", "%20")
 
-        val categories = try {
-            val catResp = httpClient.get("$base/player_api.php") {
-                parameter("username", config.username)
-                parameter("password", config.password)
-                parameter("action", "get_live_categories")
+        val (categories, rawText) = coroutineScope {
+            val catDeferred = async {
+                try {
+                    val catResp = httpClient.get("$base/player_api.php") {
+                        parameter("username", config.username)
+                        parameter("password", config.password)
+                        parameter("action", "get_live_categories")
+                    }
+                    if (!catResp.status.isSuccess()) {
+                        emptyMap()
+                    } else {
+                        json.decodeFromString<List<XtreamCategoryDto>>(catResp.bodyAsText())
+                            .mapNotNull { dto ->
+                                val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                                cid to dto.categoryName
+                            }.toMap()
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyMap()
+                }
             }
-            if (!catResp.status.isSuccess()) {
-                emptyMap()
-            } else {
-                json.decodeFromString<List<XtreamCategoryDto>>(catResp.bodyAsText())
-                    .mapNotNull { dto ->
-                        val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-                        cid to dto.categoryName
-                    }.toMap()
+            val streamsDeferred = async {
+                val streamResp = httpClient.get("$base/player_api.php") {
+                    parameter("username", config.username)
+                    parameter("password", config.password)
+                    parameter("action", "get_live_streams")
+                }
+                check(streamResp.status.isSuccess()) { "Xtream HTTP ${streamResp.status.value}" }
+                streamResp.bodyAsText().trim()
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            emptyMap()
+            val text = streamsDeferred.await()
+            val cats = catDeferred.await()
+            cats to text
         }
-
-        val streamResp = httpClient.get("$base/player_api.php") {
-            parameter("username", config.username)
-            parameter("password", config.password)
-            parameter("action", "get_live_streams")
-        }
-        check(streamResp.status.isSuccess()) { "Xtream HTTP ${streamResp.status.value}" }
-        val rawText = streamResp.bodyAsText().trim()
         require(rawText.startsWith("[")) { "Invalid Xtream credentials or unexpected response." }
         val streams = json.decodeFromString<List<XtreamStreamDto>>(rawText)
 

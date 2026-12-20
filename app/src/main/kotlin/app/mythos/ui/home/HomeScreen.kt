@@ -497,7 +497,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(16.dp))
                         Button(
-                            onClick = { viewModel.refresh() },
+                            onClick = { viewModel.refresh(forceRefresh = true) },
                             colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
                             shape = RoundedCornerShape(8.dp),
                         ) {
@@ -518,7 +518,7 @@ fun HomeScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(MythosColors.Mist)
                             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
-                            .clickable { viewModel.refresh() }
+                            .clickable { viewModel.refresh(forceRefresh = true) }
                             .padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,

@@ -10,6 +10,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -20,10 +21,20 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject lateinit var okHttpClient: OkHttpClient
 
-    override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context)
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        // Dedicated Dispatcher prevents poster bursts from starving addon/stream/TMDB JSON calls
+        // while still sharing the warm ConnectionPool and DynamicDohResolver.
+        val imageClient = okHttpClient.newBuilder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 48
+                    maxRequestsPerHost = 16
+                },
+            )
+            .build()
+        return ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
             }
             .memoryCache {
                 MemoryCache.Builder()
@@ -41,4 +52,5 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             // Disable global crossfade so rapid flinging across 60/90/120Hz LazyRows/Grids recycles frames cleanly.
             .crossfade(false)
             .build()
+    }
 }

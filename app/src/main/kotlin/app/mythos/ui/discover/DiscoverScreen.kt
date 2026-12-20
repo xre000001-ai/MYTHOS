@@ -178,6 +178,7 @@ class DiscoverViewModel @Inject constructor(
         genre: String?,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         selectedCatalogRef: CatalogRef? = null,
+        forceRefresh: Boolean = false,
     ) {
         // Cancel any in-flight request so slower earlier responses never overwrite newer results.
         loadJob?.cancel()
@@ -191,6 +192,7 @@ class DiscoverViewModel @Inject constructor(
                         query = cleanQuery,
                         typeFilter = typeFilter,
                         catalogConfig = catalogConfig,
+                        forceRefresh = forceRefresh,
                     )
                     _sections.value = grouped.sections
                     _errors.value = grouped.errors
@@ -200,6 +202,7 @@ class DiscoverViewModel @Inject constructor(
                         ref = selectedCatalogRef,
                         genre = genre,
                         catalogConfig = catalogConfig,
+                        forceRefresh = forceRefresh,
                     ).fold(
                         onSuccess = { sec ->
                             _sections.value = listOfNotNull(sec)
@@ -216,6 +219,7 @@ class DiscoverViewModel @Inject constructor(
                         typeFilter = typeFilter,
                         genre = genre,
                         catalogConfig = catalogConfig,
+                        forceRefresh = forceRefresh,
                     )
                     _sections.value = grouped.sections
                     _errors.value = grouped.errors
@@ -276,6 +280,7 @@ fun DiscoverScreen(
     var expandedGroup by remember { mutableStateOf(ExpandedGroup.NONE) }
     var expandedSectionId by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableIntStateOf(0) }
+    var handledRetryTick by remember { mutableIntStateOf(0) }
     var forcedShortQuery by remember { mutableStateOf<String?>(null) }
 
     val sections by viewModel.sections.collectAsStateWithLifecycle()
@@ -345,8 +350,10 @@ fun DiscoverScreen(
         if (trimmedQuery.length == 1 && forcedShortQuery != trimmedQuery) {
             return@LaunchedEffect
         }
-        if (trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
-            delay(280L)
+        val forceRefresh = retryTick != handledRetryTick
+        handledRetryTick = retryTick
+        if (!forceRefresh && trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
+            delay(320L)
         }
         viewModel.load(
             query = trimmedQuery,
@@ -354,6 +361,7 @@ fun DiscoverScreen(
             genre = if (trimmedQuery.isEmpty()) selectedGenre else null,
             catalogConfig = prefs.catalogConfig,
             selectedCatalogRef = if (trimmedQuery.isEmpty()) selectedCatalogRef else null,
+            forceRefresh = forceRefresh,
         )
     }
 

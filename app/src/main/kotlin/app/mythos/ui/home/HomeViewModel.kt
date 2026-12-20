@@ -113,16 +113,20 @@ class HomeViewModel @Inject constructor(
     fun setFilter(filter: HomeFilter) {
         if (filter == _state.value.filter) return
         _state.value = _state.value.copy(filter = filter)
-        refresh()
+        refresh(forceRefresh = false)
     }
 
-    fun refresh() {
+    fun refresh(forceRefresh: Boolean = false) {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             val f = _state.value.filter
             val cfg = _catalogConfig.value
             _state.value = _state.value.copy(loading = true, errorMessage = null)
-            val result = addonRepo.fetchHomeRails(typeFilter = f.typeArg, catalogConfig = cfg)
+            val result = addonRepo.fetchHomeRails(
+                typeFilter = f.typeArg,
+                catalogConfig = cfg,
+                forceRefresh = forceRefresh,
+            )
             val distinctItems = result.rails.flatMap { it.items }
                 .distinctBy { it.id }
                 .distinctBy { (it.backdropUrl ?: it.posterUrl)?.takeIf { u -> u.isNotBlank() } ?: it.id }

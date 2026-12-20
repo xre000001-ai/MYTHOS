@@ -133,13 +133,13 @@ class MythosPlayerController @Inject constructor(
     // HTTP/1.1 eliminates HTTP/2 RST_STREAM / CANCEL seek errors on Debrid, CDN, nginx, and IPTV hosts.
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_1_1))
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
         .build()
 
     private val extractorsFactory = DefaultExtractorsFactory()
@@ -287,8 +287,8 @@ class MythosPlayerController @Inject constructor(
         val httpFactory: HttpDataSource.Factory = if (useFallback) {
             DefaultHttpDataSource.Factory()
                 .setUserAgent(sanitized.userAgent)
-                .setConnectTimeoutMs(20_000)
-                .setReadTimeoutMs(45_000)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(20_000)
                 .setAllowCrossProtocolRedirects(true)
                 .setKeepPostFor302Redirects(true)
                 .setDefaultRequestProperties(sanitized.headers)
@@ -390,6 +390,7 @@ class MythosPlayerController @Inject constructor(
         sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         reqBuilder.header("User-Agent", sanitized.userAgent)
         val client = streamingOkHttpClient.newBuilder()
+            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
             .callTimeout(timeoutSec, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
             .build()
@@ -980,7 +981,7 @@ class MythosPlayerController @Inject constructor(
         if (StreamPlaybackPolicy.looksLikeManifestRelayUrl(url)) {
             probeExecutor.execute {
                 if (gen != streamGeneration) return@execute
-                val sniffed = sniffRemoteManifestMime(url, headers, timeoutSec = 3L)
+                val sniffed = sniffRemoteManifestMime(url, headers, timeoutSec = 2L)
                 mainHandler.post {
                     if (gen != streamGeneration || exoPlayer !== player || lastUrl != url) return@post
                     if (sniffed != null) {
@@ -1047,7 +1048,12 @@ class MythosPlayerController @Inject constructor(
                     } else {
                         reqBuilder.header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
                     }
-                    val body = streamingOkHttpClient.newCall(reqBuilder.build()).execute().use { r ->
+                    val subClient = streamingOkHttpClient.newBuilder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(8, TimeUnit.SECONDS)
+                        .callTimeout(10, TimeUnit.SECONDS)
+                        .build()
+                    val body = subClient.newCall(reqBuilder.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }

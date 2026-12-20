@@ -75,10 +75,49 @@ class InstalledAddonRepository @Inject constructor(
     private val httpClient: HttpClient,
     private val json: Json,
 ) {
+    private data class TimedEntry<T>(val value: T, val expiresAtNs: Long)
+
     private val itemCacheLock = Any()
     private val itemCache = object : LinkedHashMap<String, MediaItem>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaItem>?): Boolean =
             size > MAX_CACHE_ITEMS
+    }
+    private val homeCache = ConcurrentHashMap<String, TimedEntry<HomeAddonResult>>()
+    private val browseCache = ConcurrentHashMap<String, TimedEntry<AddonGroupedResult>>()
+    private val singleCatalogCache = ConcurrentHashMap<String, TimedEntry<AddonSearchSection>>()
+    private val searchCache = ConcurrentHashMap<String, TimedEntry<AddonGroupedResult>>()
+    private val metaCache = ConcurrentHashMap<String, TimedEntry<MediaItem>>()
+    private val subtitleCache = ConcurrentHashMap<String, TimedEntry<List<AddonSubtitleDto>>>()
+
+    private fun addonSignature(addons: List<InstalledAddon>): String =
+        addons.joinToString("|") { "${it.id}@${it.manifestUrl}" }
+
+    private fun <T> getValid(cache: ConcurrentHashMap<String, TimedEntry<T>>, key: String): T? {
+        val hit = cache[key] ?: return null
+        return if (hit.expiresAtNs > System.nanoTime()) hit.value else {
+            cache.remove(key)
+            null
+        }
+    }
+
+    private fun <T> putTimed(
+        cache: ConcurrentHashMap<String, TimedEntry<T>>,
+        key: String,
+        value: T,
+        ttlNs: Long,
+        maxEntries: Int = 32,
+    ) {
+        if (cache.size >= maxEntries) cache.clear()
+        cache[key] = TimedEntry(value, System.nanoTime() + ttlNs)
+    }
+
+    fun clearResponseCaches() {
+        homeCache.clear()
+        browseCache.clear()
+        singleCatalogCache.clear()
+        searchCache.clear()
+        metaCache.clear()
+        subtitleCache.clear()
     }
 
     val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
@@ -127,6 +166,7 @@ class InstalledAddonRepository @Inject constructor(
             enabled = existingRow?.enabled ?: true,
         )
         sourceDao.upsert(entity)
+        clearResponseCaches()
         Result.success(
             InstalledAddon(
                 id = manifest.id,
@@ -166,10 +206,12 @@ class InstalledAddonRepository @Inject constructor(
                 enabled = enabled,
             ),
         )
+        clearResponseCaches()
     }
 
     suspend fun removeAddon(id: String) {
         sourceDao.delete(id)
+        clearResponseCaches()
     }
 
     suspend fun runDiagnostics(manifestUrl: String): List<AddonDiagnosticStep> {
@@ -196,10 +238,15 @@ class InstalledAddonRepository @Inject constructor(
     suspend fun fetchHomeRails(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+        forceRefresh: Boolean = false,
     ): HomeAddonResult {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
             return HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
+        }
+        val cacheKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
+        if (!forceRefresh) {
+            getValid(homeCache, cacheKey)?.let { return it }
         }
         val addonsById = addons.associateBy { it.id }
         val rawRefs = addons.flatMap { addon ->
@@ -261,7 +308,11 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }.awaitAll().filterNotNull()
         }
-        return HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
+        val result = HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
+        if (result.rails.isNotEmpty() || result.errors.isEmpty()) {
+            putTimed(homeCache, cacheKey, result, CATALOG_TTL_NS, maxEntries = 12)
+        }
+        return result
     }
 
     suspend fun getAvailableGenres(typeFilter: String? = null): List<String> {
@@ -280,9 +331,15 @@ class InstalledAddonRepository @Inject constructor(
         ref: CatalogRef,
         genre: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+        forceRefresh: Boolean = false,
     ): Result<AddonSearchSection?> = try {
-        val addon = installedAddons.first().firstOrNull { it.enabled && it.id == ref.addonId }
+        val addons = installedAddons.first().filter { it.enabled }
+        val addon = addons.firstOrNull { it.id == ref.addonId }
             ?: return Result.success(null)
+        val cacheKey = "${addonSignature(addons)}::${ref.key}::${genre.orEmpty()}::${catalogConfig.hashCode()}"
+        if (!forceRefresh) {
+            getValid(singleCatalogCache, cacheKey)?.let { return Result.success(it) }
+        }
         val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
         client.fetchCatalog(
             type = ref.type,
@@ -295,7 +352,7 @@ class InstalledAddonRepository @Inject constructor(
             if (unique.isEmpty()) null
             else {
                 unique.forEach { cacheItem(it) }
-                AddonSearchSection(
+                val sec = AddonSearchSection(
                     id = ref.key,
                     addonId = addon.id,
                     addonName = addon.manifest.name,
@@ -304,6 +361,8 @@ class InstalledAddonRepository @Inject constructor(
                     mediaType = ref.type,
                     items = unique,
                 )
+                putTimed(singleCatalogCache, cacheKey, sec, CATALOG_TTL_NS, maxEntries = 24)
+                sec
             }
         }
     } catch (ce: CancellationException) {
@@ -316,9 +375,14 @@ class InstalledAddonRepository @Inject constructor(
         typeFilter: String? = null,
         genre: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+        forceRefresh: Boolean = false,
     ): AddonGroupedResult {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val cacheKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${genre.orEmpty()}::${catalogConfig.hashCode()}"
+        if (!forceRefresh) {
+            getValid(browseCache, cacheKey)?.let { return it }
+        }
         val addonsById = addons.associateBy { it.id }
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
         val rawRefs = addons.flatMap { addon ->
@@ -382,7 +446,11 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }.awaitAll().filterNotNull()
         }
-        return AddonGroupedResult(sections = sections, errors = errors.toList())
+        val result = AddonGroupedResult(sections = sections, errors = errors.toList())
+        if (result.sections.isNotEmpty() || result.errors.isEmpty()) {
+            putTimed(browseCache, cacheKey, result, CATALOG_TTL_NS, maxEntries = 24)
+        }
+        return result
     }
 
     suspend fun fetchBrowseItems(typeFilter: String? = null, genre: String? = null): List<MediaItem> =
@@ -394,11 +462,16 @@ class InstalledAddonRepository @Inject constructor(
         query: String,
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+        forceRefresh: Boolean = false,
     ): AddonGroupedResult {
         val clean = query.trim()
         if (clean.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val cacheKey = "${addonSignature(addons)}::${clean.lowercase()}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
+        if (!forceRefresh) {
+            getValid(searchCache, cacheKey)?.let { return it }
+        }
         val addonsById = addons.associateBy { it.id }
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
         val rawRefs = addons.flatMap { addon ->
@@ -459,7 +532,11 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }.awaitAll().filterNotNull()
         }
-        return AddonGroupedResult(sections = sections, errors = errors.toList())
+        val result = AddonGroupedResult(sections = sections, errors = errors.toList())
+        if (result.sections.isNotEmpty() || result.errors.isEmpty()) {
+            putTimed(searchCache, cacheKey, result, SEARCH_TTL_NS, maxEntries = 32)
+        }
+        return result
     }
 
     suspend fun search(query: String, typeFilter: String? = null): List<MediaItem> =
@@ -469,6 +546,8 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun fetchMeta(type: String, id: String): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
+        val metaKey = "${addonSignature(addons)}::$type::$id"
+        getValid(metaCache, metaKey)?.let { return it }
         val cached = getCachedItem(id)
         val matching = addons.filter { it.manifest.supportsResource("meta", type, id) }
             .ifEmpty {
@@ -500,6 +579,9 @@ class InstalledAddonRepository @Inject constructor(
         }
         val merged = MetaMerger.mergeAll(fetched + listOfNotNull(cached)) ?: return null
         cacheItem(merged)
+        if (fetched.isNotEmpty()) {
+            putTimed(metaCache, metaKey, merged, META_TTL_NS, maxEntries = 64)
+        }
         return merged
     }
 
@@ -547,8 +629,10 @@ class InstalledAddonRepository @Inject constructor(
     suspend fun fetchSubtitles(type: String, id: String): List<AddonSubtitleDto> {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return emptyList()
+        val subKey = "${addonSignature(addons)}::$type::$id"
+        getValid(subtitleCache, subKey)?.let { return it }
 
-        return coroutineScope {
+        val subs = coroutineScope {
             addons.filter { it.manifest.supportsResource("subtitles", type, id) }
                 .map { addon ->
                     async {
@@ -563,6 +647,10 @@ class InstalledAddonRepository @Inject constructor(
                     }
                 }.awaitAll().flatten()
         }
+        if (subs.isNotEmpty()) {
+            putTimed(subtitleCache, subKey, subs, CATALOG_TTL_NS, maxEntries = 64)
+        }
+        return subs
     }
 
     private fun normalizeManifestUrl(input: String): String =
@@ -570,5 +658,8 @@ class InstalledAddonRepository @Inject constructor(
 
     companion object {
         private const val MAX_CACHE_ITEMS = 400
+        private const val CATALOG_TTL_NS = 5L * 60L * 1_000_000_000L
+        private const val SEARCH_TTL_NS = 3L * 60L * 1_000_000_000L
+        private const val META_TTL_NS = 10L * 60L * 1_000_000_000L
     }
 }

@@ -353,6 +353,11 @@ class TmdbClient @Inject constructor(
     private val collectionCache = object : LinkedHashMap<Long, Pair<String, List<MediaItem>>>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<String, List<MediaItem>>>?): Boolean = size > 32
     }
+    private data class CachedIdEntry(val tmdbId: Long, val expiresAtNs: Long)
+
+    private val resolvedIdCache = object : LinkedHashMap<String, CachedIdEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedIdEntry>?): Boolean = size > 80
+    }
 
     suspend fun fetchEnrichment(
         rawId: String,
@@ -370,7 +375,19 @@ class TmdbClient @Inject constructor(
 
         synchronized(lock) { enrichmentCache[cacheKey]?.let { return it } }
 
-        val tmdbId = resolveTmdbId(rawId, isSeries, title, year, key) ?: return null
+        val now = System.nanoTime()
+        val cachedEntry = synchronized(lock) { resolvedIdCache[cacheKey] }
+        val tmdbId = if (cachedEntry != null && cachedEntry.expiresAtNs > now) {
+            if (cachedEntry.tmdbId <= 0L) return null else cachedEntry.tmdbId
+        } else {
+            val resolved = resolveTmdbId(rawId, isSeries, title, year, key)
+            val ttlNs = if (resolved != null && resolved > 0L) 30L * 60L * 1_000_000_000L else 60L * 1_000_000_000L
+            synchronized(lock) {
+                resolvedIdCache[cacheKey] = CachedIdEntry(resolved ?: -1L, System.nanoTime() + ttlNs)
+            }
+            val resolvedTmdbId = resolved ?: return null
+            resolvedTmdbId
+        }
         val detailJson = getJsonObject(
             path = "/$kindPath/$tmdbId",
             apiKey = key,

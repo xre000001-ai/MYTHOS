@@ -221,9 +221,9 @@ enum class BufferProfile(
     val rebufferMs: Int,
     val backBufferMs: Int,
 ) {
-    LOW_LATENCY("Low Latency (Live/Fast)", "LOW", 5_000, 30_000, 1_000, 2_000, 15_000),
-    BALANCED("Balanced (Default)", "BAL", 15_000, 90_000, 2_000, 4_500, 30_000),
-    CINEMA_CACHE("Cinema Cache (4K/Slow ISP)", "PRO", 30_000, 180_000, 3_000, 6_000, 60_000),
+    LOW_LATENCY("Low Latency (Live/Fast)", "LOW", 4_000, 30_000, 500, 1_500, 15_000),
+    BALANCED("Balanced (Default)", "BAL", 12_000, 90_000, 1_200, 2_500, 30_000),
+    CINEMA_CACHE("Cinema Cache (4K/Slow ISP)", "PRO", 25_000, 180_000, 2_500, 4_500, 60_000),
 }
 
 @Serializable

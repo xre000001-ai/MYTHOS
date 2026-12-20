@@ -178,6 +178,14 @@ class DetailsViewModel @Inject constructor(
                 return@launch
             }
 
+            // Instant cache-first render so tapping any Home/Discover card shows artwork immediately while refreshing
+            if (cached != null && (!cached.posterUrl.isNullOrBlank() || cached.overview.isNotBlank())) {
+                _state.value = _state.value.copy(
+                    loading = false,
+                    item = cached,
+                )
+            }
+
             val metaJob = async { addonRepo.fetchMeta(mediaType, mediaId) }
             val subsJob = async { addonRepo.fetchSubtitles(mediaType, mediaId) }
             val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
@@ -195,12 +203,12 @@ class DetailsViewModel @Inject constructor(
             }
 
             var meta = metaJob.await() ?: cached ?: if (isSameMedia) prev.item else null
-            var subs = subsJob.await()
             val tmdbKey = prefs.tmdbApiKey.trim()
 
             // If user tapped a TMDB recommendation/collection card ("tmdb:123") and addons didn't recognize it,
             // resolve its IMDb ID through TMDB first so all Stremio addons supply full episodes & streams!
             var preloadedTmdb: app.mythos.core.sources.remote.TmdbEnrichment? = null
+            var resolvedImdbForSubs: String? = null
             if (meta == null && mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
                 preloadedTmdb = tmdbClient.fetchEnrichment(
                     rawId = mediaId,
@@ -211,11 +219,8 @@ class DetailsViewModel @Inject constructor(
                 )
                 val imdbId = preloadedTmdb?.imdbId
                 if (!imdbId.isNullOrBlank()) {
-                    val addonByImdbJob = async { addonRepo.fetchMeta(mediaType, imdbId) }
-                    val subsByImdbJob = async { addonRepo.fetchSubtitles(mediaType, imdbId) }
-                    val addonMeta = addonByImdbJob.await()
-                    val imdbSubs = subsByImdbJob.await()
-                    if (imdbSubs.isNotEmpty()) subs = imdbSubs
+                    resolvedImdbForSubs = imdbId
+                    val addonMeta = addonRepo.fetchMeta(mediaType, imdbId)
                     meta = if (addonMeta != null) {
                         MetaMerger.merge(addonMeta, preloadedTmdb.meta)
                     } else {
@@ -232,9 +237,6 @@ class DetailsViewModel @Inject constructor(
                 kind = if (mediaType.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
             )
 
-            if (subs.isNotEmpty() || !isSameMedia) {
-                rootSubtitles = subs
-            }
             _state.value = _state.value.copy(
                 loading = false,
                 item = resolvedMeta,
@@ -245,7 +247,7 @@ class DetailsViewModel @Inject constructor(
                 userRating = savedRow?.userRating ?: 0,
                 subtitles = mergeAddonSubtitles(
                     episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
-                    rootSubtitles,
+                    if (isSameMedia) rootSubtitles else emptyList(),
                 ),
                 pinnedSourceIds = pinned,
                 lastStreamUrl = lastUrl,
@@ -254,6 +256,28 @@ class DetailsViewModel @Inject constructor(
                 watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
                 episodeProgressMap = progressMap,
             )
+
+            // Non-blocking subtitle resolution so slow subtitle addons never stall Details rendering
+            val imdbSubId = resolvedImdbForSubs
+            launch {
+                val primarySubs = suspendOrNull { subsJob.await() }.orEmpty()
+                val imdbSubs = if (!imdbSubId.isNullOrBlank()) {
+                    suspendOrNull { addonRepo.fetchSubtitles(mediaType, imdbSubId) }.orEmpty()
+                } else {
+                    emptyList()
+                }
+                val finalSubs = if (imdbSubs.isNotEmpty()) imdbSubs else primarySubs
+                if (loadedMediaKey != mediaKey) return@launch
+                if (finalSubs.isNotEmpty() || !isSameMedia) {
+                    rootSubtitles = finalSubs
+                    _state.value = _state.value.copy(
+                        subtitles = mergeAddonSubtitles(
+                            episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
+                            rootSubtitles,
+                        ),
+                    )
+                }
+            }
 
             // Non-blocking TMDB enrichment (More Like This, Franchise Collections, cast photos & missing metadata)
             if (preloadedTmdb == null && tmdbKey.isNotBlank()) {

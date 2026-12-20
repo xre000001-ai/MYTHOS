@@ -18,6 +18,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -247,7 +250,9 @@ class AddonManifestClient(
 
     private inline fun <T> suspendCatching(block: () -> T): Result<T> = try {
         Result.success(block())
-    } catch (ce: kotlinx.coroutines.CancellationException) {
+    } catch (te: TimeoutCancellationException) {
+        Result.failure(Exception("Addon timed out", te))
+    } catch (ce: CancellationException) {
         throw ce
     } catch (t: Throwable) {
         Result.failure(t)
@@ -256,9 +261,11 @@ class AddonManifestClient(
     suspend fun fetchManifest(): Result<AddonManifest> = suspendCatching {
         val clean = normalizeManifestUrl(manifestUrl)
         require(clean.startsWith("https://")) { "Addon manifest URL must start with https://" }
-        val resp = httpClient.get(clean)
-        check(resp.status.isSuccess()) { "Manifest HTTP ${resp.status.value}" }
-        parseManifestJson(resp.bodyAsText(), json)
+        withTimeout(MANIFEST_TIMEOUT_MS) {
+            val resp = httpClient.get(clean)
+            check(resp.status.isSuccess()) { "Manifest HTTP ${resp.status.value}" }
+            parseManifestJson(resp.bodyAsText(), json)
+        }
     }
 
     suspend fun fetchCatalog(
@@ -284,10 +291,12 @@ class AddonManifestClient(
         val extraPath = if (extras.isNotEmpty()) "/${extras.joinToString("&")}" else ""
         val encodedCatalogId = URLEncoder.encode(catalogId, "UTF-8").replace("+", "%20").replace("%3A", ":")
         val url = buildUrl("catalog/$type/$encodedCatalogId$extraPath.json")
-        val httpResp = httpClient.get(url)
-        check(httpResp.status.isSuccess()) { "Catalog HTTP ${httpResp.status.value}" }
-        val resp = json.decodeFromString<AddonCatalogResponse>(httpResp.bodyAsText())
-        resp.metas.map { it.toMediaItem(sourceId, sourceName) }
+        withTimeout(CATALOG_TIMEOUT_MS) {
+            val httpResp = httpClient.get(url)
+            check(httpResp.status.isSuccess()) { "Catalog HTTP ${httpResp.status.value}" }
+            val resp = json.decodeFromString<AddonCatalogResponse>(httpResp.bodyAsText())
+            resp.metas.map { it.toMediaItem(sourceId, sourceName) }
+        }
     }
 
     suspend fun fetchMeta(
@@ -297,10 +306,12 @@ class AddonManifestClient(
         sourceName: String = "",
     ): Result<MediaItem> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
-        val httpResp = httpClient.get(buildUrl("meta/$type/$encodedId.json"))
-        check(httpResp.status.isSuccess()) { "Meta HTTP ${httpResp.status.value}" }
-        val env = json.decodeFromString<AddonMetaEnvelope>(httpResp.bodyAsText())
-        requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId, sourceName)
+        withTimeout(META_TIMEOUT_MS) {
+            val httpResp = httpClient.get(buildUrl("meta/$type/$encodedId.json"))
+            check(httpResp.status.isSuccess()) { "Meta HTTP ${httpResp.status.value}" }
+            val env = json.decodeFromString<AddonMetaEnvelope>(httpResp.bodyAsText())
+            requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId, sourceName)
+        }
     }
 
     suspend fun fetchStreamBundle(
@@ -310,10 +321,12 @@ class AddonManifestClient(
         providerId: String = rootUrl,
     ): Result<AddonStreamBundle> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
-        val httpResp = httpClient.get(buildUrl("stream/$type/$encodedId.json"))
-        check(httpResp.status.isSuccess()) { "Stream HTTP ${httpResp.status.value}" }
-        val resp = json.decodeFromString<AddonStreamResponse>(httpResp.bodyAsText())
-        parseStreamBundle(resp, providerId, addonName)
+        withTimeout(STREAM_TIMEOUT_MS) {
+            val httpResp = httpClient.get(buildUrl("stream/$type/$encodedId.json"))
+            check(httpResp.status.isSuccess()) { "Stream HTTP ${httpResp.status.value}" }
+            val resp = json.decodeFromString<AddonStreamResponse>(httpResp.bodyAsText())
+            parseStreamBundle(resp, providerId, addonName)
+        }
     }
 
     suspend fun fetchStreams(
@@ -326,11 +339,13 @@ class AddonManifestClient(
 
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
-        val httpResp = httpClient.get(buildUrl("subtitles/$type/$encodedId.json"))
-        check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
-        json.decodeFromString<AddonSubtitlesResponse>(httpResp.bodyAsText()).subtitles.filter {
-            val u = it.url.trim()
-            u.startsWith("https://") || u.startsWith("http://")
+        withTimeout(SUBTITLES_TIMEOUT_MS) {
+            val httpResp = httpClient.get(buildUrl("subtitles/$type/$encodedId.json"))
+            check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
+            json.decodeFromString<AddonSubtitlesResponse>(httpResp.bodyAsText()).subtitles.filter {
+                val u = it.url.trim()
+                u.startsWith("https://") || u.startsWith("http://")
+            }
         }
     }
 
@@ -371,6 +386,12 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
+        private const val MANIFEST_TIMEOUT_MS = 10_000L
+        private const val CATALOG_TIMEOUT_MS = 8_000L
+        private const val META_TIMEOUT_MS = 6_500L
+        private const val STREAM_TIMEOUT_MS = 12_000L
+        private const val SUBTITLES_TIMEOUT_MS = 6_000L
+
         fun normalizeManifestUrl(input: String): String {
             val withoutFrag = input.trim().substringBefore('#')
             val upgraded = when {
