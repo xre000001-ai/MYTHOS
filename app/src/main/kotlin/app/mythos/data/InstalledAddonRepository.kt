@@ -738,14 +738,15 @@ class InstalledAddonRepository @Inject constructor(
                     else -> MetaMerger.merge(mergedSoFar!!, item)
                 }
                 mergedSoFar?.let { partial ->
-                    cacheItem(partial)
-                    onPartial(partial)
+                    val preserved = preserveCachedBackdrop(partial, cached)
+                    cacheItem(preserved)
+                    onPartial(preserved)
                 }
             }
         }
         resultsChannel.close()
         if (receivedAny && mergedSoFar != null) {
-            val finalMeta = mergedSoFar!!
+            val finalMeta = preserveCachedBackdrop(mergedSoFar!!, cached)
             val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
             val needsEpisodes = type.equals("series", true) || type.equals("anime", true)
             val hasEps = !needsEpisodes || finalMeta.seasons.any { it.episodes.isNotEmpty() }
@@ -754,6 +755,17 @@ class InstalledAddonRepository @Inject constructor(
             return finalMeta
         }
         return cached
+    }
+
+    private fun preserveCachedBackdrop(primary: MediaItem, cached: MediaItem?): MediaItem {
+        if (cached == null) return primary
+        if (ArtworkPolicy.hasRealBackdrop(primary.backdropUrl, primary.posterUrl)) return primary
+        val cachedBg = cached.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, cached.posterUrl) }
+            ?: return primary
+        return primary.copy(
+            backdropUrl = cachedBg,
+            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: cached.logoUrl,
+        )
     }
 
     suspend fun fetchStreamsWithErrors(type: String, id: String): AddonStreamsFetchResult {

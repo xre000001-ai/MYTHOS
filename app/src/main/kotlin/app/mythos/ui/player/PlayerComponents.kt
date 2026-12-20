@@ -75,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +116,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.NextEpisodeInfo
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerToolbarLayout
@@ -164,6 +166,7 @@ internal fun NuvioOpeningOverlay(
     accent: Color,
     safeMarginMod: Modifier,
     onBack: () -> Unit,
+    mediaId: String? = null,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -190,12 +193,33 @@ internal fun NuvioOpeningOverlay(
         var lightenLogo by remember(logoUrl) { mutableStateOf(false) }
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
         val context = LocalContext.current
-        val backdropReq = remember(artworkUrl) {
-            ImageUrlUpgrader.upgrade(
-                artworkUrl?.takeIf { it.isNotBlank() },
-                preferHighResBackdrop = true,
-                preferOriginalBackdrop = true,
-            )?.let {
+        val backdropCandidates = remember(artworkUrl, mediaId) {
+            buildList {
+                val raw = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
+                if (raw != null && !ArtworkPolicy.isLikelyPosterUrl(raw) && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(raw)) {
+                    val upgraded = ImageUrlUpgrader.upgrade(
+                        raw,
+                        preferHighResBackdrop = true,
+                        preferOriginalBackdrop = false,
+                    )
+                    if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                    if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                        val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                        if (none { it.first == w1280 }) add(w1280 to false)
+                    }
+                    if (none { it.first == raw }) add(raw to false)
+                }
+                val metahubFallback = ArtworkPolicy.metahubBackdropFallback(mediaId)
+                if (metahubFallback != null && none { it.first == metahubFallback }) {
+                    add(metahubFallback to false)
+                }
+                if (raw != null && none { it.first == raw }) add(raw to true)
+            }
+        }
+        var backdropIdx by remember(backdropCandidates) { mutableIntStateOf(0) }
+        val activeBg = backdropCandidates.getOrNull(backdropIdx)
+        val backdropReq = remember(activeBg?.first) {
+            activeBg?.first?.let {
                 ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
             }
         }
@@ -221,6 +245,18 @@ internal fun NuvioOpeningOverlay(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        val hasLaterBg = (backdropIdx + 1 until backdropCandidates.size).any { !backdropCandidates[it].second }
+                        if (im.height > im.width && activeBg?.second == false && hasLaterBg) {
+                            backdropIdx += 1
+                        }
+                    },
+                    onError = {
+                        if (backdropIdx < backdropCandidates.lastIndex) {
+                            backdropIdx += 1
+                        }
+                    },
                 )
                 Box(
                     modifier = Modifier

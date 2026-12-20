@@ -76,6 +76,7 @@ import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
@@ -573,7 +574,8 @@ fun HomeScreen(
                                 ) {
                                     cachedMeta?.let { m ->
                                         PortraitSafeLandscapeArtwork(
-                                            landscapeUrl = m.backdropUrl,
+                                            landscapeUrl = m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
+                                            fallbackBackdropUrl = ArtworkPolicy.metahubBackdropFallback(rec.mediaId),
                                             fallbackPosterUrl = m.posterUrl,
                                             contentDescription = m.title,
                                             modifier = Modifier.fillMaxSize(),

@@ -1048,6 +1048,7 @@ fun PlayerScreen(
                 accent = tokens.accent,
                 safeMarginMod = safeMarginMod,
                 onBack = onBack,
+                mediaId = session?.mediaId,
             )
         }
 

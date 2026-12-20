@@ -11,6 +11,7 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.EpisodeSortOrder
@@ -214,7 +215,7 @@ class DetailsViewModel @Inject constructor(
                     addonMetaReceived = true
                     _state.value = _state.value.copy(
                         loading = false,
-                        item = partial,
+                        item = preserveRealBackdrop(partial, cached),
                     )
                 }
             }
@@ -237,7 +238,7 @@ class DetailsViewModel @Inject constructor(
                     val addonMeta = addonRepo.fetchMeta(mediaType, imdbId)
                     if (addonMeta != null) {
                         addonMetaReceived = true
-                        meta = addonMeta
+                        meta = preserveRealBackdrop(addonMeta, preloadedTmdb.meta ?: cached)
                     } else {
                         meta = preloadedTmdb.meta
                     }
@@ -248,6 +249,8 @@ class DetailsViewModel @Inject constructor(
 
             if (meta == null) {
                 meta = cached ?: if (isSameMedia) prev.item else null
+            } else {
+                meta = preserveRealBackdrop(meta, cached ?: preloadedTmdb?.meta)
             }
 
             val resolvedMeta = meta ?: MediaItem(
@@ -323,6 +326,17 @@ class DetailsViewModel @Inject constructor(
 
     fun hasCachedStreams(streamId: String, mediaType: String): Boolean =
         "$mediaType::$streamId" in streamCache
+
+    private fun preserveRealBackdrop(primary: MediaItem, fallback: MediaItem?): MediaItem {
+        if (fallback == null) return primary
+        if (ArtworkPolicy.hasRealBackdrop(primary.backdropUrl, primary.posterUrl)) return primary
+        val fbBg = fallback.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, fallback.posterUrl) }
+            ?: return primary
+        return primary.copy(
+            backdropUrl = fbBg,
+            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: fallback.logoUrl,
+        )
+    }
 
     fun cancelStreamFetch() {
         streamFetchJob?.cancel()
@@ -720,7 +734,10 @@ class DetailsViewModel @Inject constructor(
                 seasonNumber = ep.seasonNumber,
                 episodeNumber = ep.episodeNumber,
                 title = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
-                stillUrl = ep.stillUrl?.takeIf { it.isNotBlank() } ?: item?.backdropUrl ?: item?.posterUrl,
+                stillUrl = ep.stillUrl?.takeIf { it.isNotBlank() }
+                    ?: item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                    ?: ArtworkPolicy.metahubBackdropFallback(mediaId)
+                    ?: item?.posterUrl,
                 overview = ep.overview,
                 airDate = ep.airDate,
             )
@@ -764,7 +781,10 @@ class DetailsViewModel @Inject constructor(
             providerName = stream.providerName,
             streamLabel = stream.title,
             logoUrl = item?.logoUrl,
-            backdropUrl = matchedEpisode?.stillUrl ?: item?.backdropUrl ?: item?.posterUrl,
+            backdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                ?: matchedEpisode?.stillUrl?.takeIf { it.isNotBlank() }
+                ?: ArtworkPolicy.metahubBackdropFallback(mediaId)
+                ?: item?.posterUrl,
             overview = matchedEpisode?.overview?.ifBlank { item?.overview.orEmpty() } ?: item?.overview.orEmpty(),
             releaseInfo = releaseLine,
             seasonNumber = seasonNum,
