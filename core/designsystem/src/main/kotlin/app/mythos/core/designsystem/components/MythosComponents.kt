@@ -476,12 +476,11 @@ fun MythosTitleLogo(
 
 /**
  * Full-resolution, full-bleed hero artwork for Home & Details billboards.
- * - Real widescreen backdrops: top-anchored (`-0.94f` wide / `-0.86f` portrait) so upper edges,
- *   heads, and titles never clip off the top.
- * - Missing backdrop (using a vertical `2:3` poster as the full-bleed backdrop): still renders
- *   full-bleed `ContentScale.Crop` (no blank void, no floating card, no blurred duplicate),
- *   but switches to centered upper framing (`-0.32f` wide / `-0.22f` portrait) so faces and
- *   poster centerpieces stay framed instead of pinning to the empty top margin.
+ * - Real widescreen backdrops: top-anchored (`-0.96f` wide / `-0.90f` portrait).
+ * - Missing backdrop (using a vertical `2:3` poster as the full-bleed backdrop):
+ *   renders full-bleed `ContentScale.Crop` anchored to exact `Alignment.TopCenter`
+ *   (`BiasAlignment(0f, -1.0f)`) so 0% is sliced from the top and actors' heads,
+ *   hair, and titles never get cut off.
  */
 @Composable
 fun MythosHeroArtwork(
@@ -489,8 +488,8 @@ fun MythosHeroArtwork(
     posterUrl: String?,
     contentDescription: String,
     isWideViewport: Boolean,
-    alignmentBiasX: Float = if (isWideViewport) 0.08f else 0f,
-    alignmentBiasY: Float = if (isWideViewport) -0.94f else -0.86f,
+    alignmentBiasX: Float = if (isWideViewport) 0.06f else 0f,
+    alignmentBiasY: Float = if (isWideViewport) -0.96f else -0.90f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -522,11 +521,7 @@ fun MythosHeroArtwork(
         }
     }
     val effectiveBiasX = if (loadedIsPortrait) 0f else alignmentBiasX
-    val effectiveBiasY = if (loadedIsPortrait) {
-        if (isWideViewport) -0.32f else -0.22f
-    } else {
-        alignmentBiasY
-    }
+    val effectiveBiasY = if (loadedIsPortrait) -1.0f else alignmentBiasY
 
     Box(
         modifier = modifier.background(MythosColors.Void),
@@ -556,8 +551,8 @@ fun MythosHeroArtwork(
 
 /**
  * Full-bleed `16:9` artwork tile for Continue Watching & Episode stills.
- * Real landscape stills anchor near the top (`-0.88f`); vertical poster fallbacks
- * frame the focal center (`-0.34f`) so faces & subjects stay centered cleanly.
+ * Anchors real landscape stills near the top (`-0.92f`) and portrait poster fallbacks
+ * at exact top (`-1.0f`) so heads/titles are never sliced off.
  */
 @Composable
 fun PortraitSafeLandscapeArtwork(
@@ -597,7 +592,7 @@ fun PortraitSafeLandscapeArtwork(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, if (loadedIsPortrait) -0.34f else -0.88f),
+                alignment = BiasAlignment(0f, if (loadedIsPortrait) -1.0f else -0.92f),
                 onSuccess = { state ->
                     val im = state.result.image
                     if (im.width > 0 && im.height > 0) {
@@ -677,9 +672,9 @@ fun MythosPosterCard(
                 alignment = BiasAlignment(
                     0f,
                     when {
-                        landscape && loadedIsPortrait -> -0.34f
-                        landscape -> -0.88f
-                        else -> -0.50f
+                        landscape && loadedIsPortrait -> -1.0f
+                        landscape -> -0.92f
+                        else -> -0.75f
                     },
                 ),
                 onSuccess = { state ->

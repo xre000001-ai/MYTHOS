@@ -197,10 +197,9 @@ fun StreamGlassSearchField(
 
 /**
  * Full-bleed Liquid Glass sheet container modeled after NuvioMobile-Enhanced v1.0.0 (157):
- * 1. Downscaled static artwork fills 100% of the sheet (`RenderEffect` blur once on API 31+,
- *    soft low-alpha tint on API 26–30) so glowing artwork colors shine behind EVERY card.
- * 2. Seamless upper artwork header window melts smoothly into the full frosted backdrop
- *    (zero harsh seam between header artwork and lower stream list).
+ * 1. SINGLE downscaled static artwork layer fills 100% of the sheet (`RenderEffect` blur once
+ *    on API 31+, soft low-alpha wash on API 26–30) — NO duplicated second image stacked on top.
+ * 2. Smooth translucent dark wash keeps text sharp while glowing colors shine through ALL cards.
  * 3. Specular top edge sheen + translucent handle pill.
  */
 @Composable
@@ -216,11 +215,8 @@ fun StreamGlassSheetContainer(
         ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = true)
     }
     var hideArtwork by remember(candidateUrl) { mutableStateOf(false) }
-    var isPortraitArtwork by remember(candidateUrl) {
-        mutableStateOf(candidateUrl?.contains("/poster/", ignoreCase = true) == true)
-    }
 
-    val blurRequest = remember(candidateUrl) {
+    val backdropRequest = remember(candidateUrl) {
         candidateUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
@@ -228,16 +224,7 @@ fun StreamGlassSheetContainer(
                 .build()
         }
     }
-    val headerRequest = remember(candidateUrl) {
-        candidateUrl?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .size(1080, 608)
-                .build()
-        }
-    }
     val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val headerBiasY = if (isPortraitArtwork) -0.32f else -0.82f
 
     Box(
         modifier = modifier
@@ -245,33 +232,27 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Layer 1: Full-sheet static blurred artwork backdrop (glows behind ALL cards at 60/120fps)
-        if (blurRequest != null && !hideArtwork) {
+        // Layer 1: Single full-sheet frosted artwork backdrop (glows behind ALL cards at 60/120fps)
+        if (backdropRequest != null && !hideArtwork) {
             AsyncImage(
-                model = blurRequest,
+                model = backdropRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, headerBiasY),
-                onSuccess = { state ->
-                    val im = state.result.image
-                    if (im.width > 0 && im.height > 0) {
-                        isPortraitArtwork = im.height > im.width
-                    }
-                },
+                alignment = BiasAlignment(0f, -1.0f),
                 onError = { hideArtwork = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            scaleX = 1.22f
-                            scaleY = 1.22f
+                            scaleX = 1.24f
+                            scaleY = 1.24f
                             compositingStrategy = CompositingStrategy.Offscreen
                             renderEffect = RenderEffect
-                                .createBlurEffect(62f, 62f, Shader.TileMode.CLAMP)
+                                .createBlurEffect(68f, 68f, Shader.TileMode.CLAMP)
                                 .asComposeRenderEffect()
                         }
                     }
-                    .alpha(if (supportsRenderEffect) 0.78f else 0.36f),
+                    .alpha(if (supportsRenderEffect) 0.82f else 0.36f),
             )
         }
 
@@ -281,48 +262,15 @@ fun StreamGlassSheetContainer(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.34f),
-                        0.32f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.50f),
-                        0.72f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.62f),
-                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.72f),
+                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.28f),
+                        0.32f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.44f),
+                        0.72f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.56f),
+                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.66f),
                     ),
                 ),
         )
 
-        // Layer 3: Subtle unblurred episode/movie header window seamlessly fading into the frosted glass
-        if (headerRequest != null && !hideArtwork) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(236.dp)
-                    .align(Alignment.TopCenter),
-            ) {
-                AsyncImage(
-                    model = headerRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, headerBiasY),
-                    onError = { hideArtwork = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (supportsRenderEffect) 0.42f else 0.24f),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.45f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.16f),
-                                0.80f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.46f),
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                )
-            }
-        }
-
-        // Layer 4: Ambient corner color refraction glows for depth when artwork is absent or dark
+        // Layer 3: Ambient corner color refraction glows for depth when artwork is absent or dark
         Box(
             modifier = Modifier
                 .fillMaxSize()

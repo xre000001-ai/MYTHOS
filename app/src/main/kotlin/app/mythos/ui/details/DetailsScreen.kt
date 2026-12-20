@@ -320,8 +320,8 @@ fun DetailsScreen(
                         posterUrl = item.posterUrl,
                         contentDescription = item.title,
                         isWideViewport = isWide,
-                        alignmentBiasX = if (isWide) 0.08f else 0f,
-                        alignmentBiasY = if (isWide) -0.94f else -0.86f,
+                        alignmentBiasX = if (isWide) 0.06f else 0f,
+                        alignmentBiasY = if (isWide) -0.96f else -0.90f,
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(

@@ -142,13 +142,13 @@ object SmartHeroFraming {
         isWideViewport: Boolean = false,
         subjectXFraction: Float = 0.56f,
     ): Pair<Float, Float> {
-        if (aspectHeight == 0) return 0f to -0.88f
+        if (aspectHeight == 0) return 0f to -1.0f
         if (isWideViewport) {
-            // Top-anchor widescreen/landscape billboards (-1f = top edge) so heads/titles never clip at top
-            return 0.08f to -0.94f
+            // Top-anchor widescreen/landscape billboards (-1f = exact top edge) so heads/titles never clip
+            return 0.06f to -0.96f
         }
         val isWideBackdrop = aspectWidth.toFloat() / aspectHeight.toFloat() > 1.4f
         val x = if (isWideBackdrop) ((subjectXFraction - 0.5f) * 2f).coerceIn(-0.4f, 0.4f) else 0f
-        return x to -0.86f
+        return x to -0.90f
     }
 }

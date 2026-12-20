@@ -81,7 +81,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -154,7 +153,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class PlayerSheet { NONE, QUALITY, TRACKS, SPEED_DSP }
+private enum class PlayerSheet { NONE, QUALITY, AUDIO, SUBTITLES, SPEED_DSP }
 private enum class SideSwipeKind { BRIGHTNESS, VOLUME }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1044,6 +1043,12 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                Icon(
+                                    Icons.Rounded.Memory,
+                                    contentDescription = null,
+                                    tint = if (decoderMode == DecoderMode.SOFTWARE) tokens.accent else Color.White,
+                                    modifier = Modifier.size(13.dp),
+                                )
                                 Text(
                                     text = decoderBadge,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp),
@@ -1227,7 +1232,7 @@ fun PlayerScreen(
                             )
                         }
 
-                        // Clean bottom controls bar (Audio fixed to open TRACKS sheet; Engine opens SPEED_DSP; zero hidden chevron!)
+                        // Clean bottom controls bar (Audio & Subtitles open separate dedicated sheets; Decoder restores classic Memory icon!)
                         val speedLabel = if (selectedSpeed == selectedSpeed.toInt().toFloat()) "${selectedSpeed.toInt()}.0×" else "${selectedSpeed}×"
                         Row(
                             modifier = Modifier
@@ -1238,11 +1243,11 @@ fun PlayerScreen(
                         ) {
                             PlayerControlPill(Icons.Rounded.Audiotrack, "Audio") {
                                 interactionTick++
-                                activeSheet = PlayerSheet.TRACKS
+                                activeSheet = PlayerSheet.AUDIO
                             }
                             PlayerControlPill(Icons.Rounded.Subtitles, "Subtitles") {
                                 interactionTick++
-                                activeSheet = PlayerSheet.TRACKS
+                                activeSheet = PlayerSheet.SUBTITLES
                             }
                             PlayerControlPill(Icons.Rounded.HighQuality, "Quality") {
                                 interactionTick++
@@ -1258,8 +1263,8 @@ fun PlayerScreen(
                                 activeSheet = PlayerSheet.SPEED_DSP
                             }
                             PlayerControlPill(
-                                icon = Icons.Rounded.Tune,
-                                label = "Engine",
+                                icon = Icons.Rounded.Memory,
+                                label = "Decoder",
                                 highlighted = decoderMode == DecoderMode.SOFTWARE || nightMode != NightModeLevel.OFF,
                                 accent = tokens.accent,
                             ) {
@@ -1371,8 +1376,8 @@ fun PlayerScreen(
             }
         }
 
-        // === AUDIO & SUBTITLES SHEET ===
-        if (activeSheet == PlayerSheet.TRACKS) {
+        // === DEDICATED AUDIO TRACKS SHEET ===
+        if (activeSheet == PlayerSheet.AUDIO) {
             ModalBottomSheet(
                 onDismissRequest = { activeSheet = PlayerSheet.NONE },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1389,26 +1394,59 @@ fun PlayerScreen(
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Audiotrack, contentDescription = null, tint = tokens.accent)
-                            Text("Audio Tracks (${audioTracks.size})", style = MaterialTheme.typography.titleMedium)
+                            Text("Audio Tracks (${audioTracks.size})", style = MaterialTheme.typography.headlineSmall)
                         }
                     }
                     if (audioTracks.isEmpty()) {
-                        item { Text("Default audio track only.", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted) }
+                        item {
+                            Text(
+                                "Default audio track only.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MythosColors.TextMuted,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
                     } else {
                         items(audioTracks, key = { it.id }) { tr ->
-                            TrackRow(tr.label, tr.subLabel, tr.isSelected, tokens.accent) { viewModel.selectAudio(tr) }
+                            TrackRow(tr.label, tr.subLabel, tr.isSelected, tokens.accent) {
+                                viewModel.selectAudio(tr)
+                                gestureHud = "Audio: ${tr.label}"
+                                activeSheet = PlayerSheet.NONE
+                            }
                         }
                     }
+                    item { Spacer(Modifier.height(20.dp)) }
+                }
+            }
+        }
 
+        // === DEDICATED SUBTITLES SHEET ===
+        if (activeSheet == PlayerSheet.SUBTITLES) {
+            ModalBottomSheet(
+                onDismissRequest = { activeSheet = PlayerSheet.NONE },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = MythosColors.Abyss,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     item {
-                        Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = tokens.accent)
-                            Text("Subtitles (${(subtitleTracks.size - 1).coerceAtLeast(0)})", style = MaterialTheme.typography.titleMedium)
+                            Text("Subtitles (${(subtitleTracks.size - 1).coerceAtLeast(0)})", style = MaterialTheme.typography.headlineSmall)
                         }
                     }
                     items(subtitleTracks, key = { it.id }) { tr ->
-                        TrackRow(tr.label, tr.subLabel, tr.isSelected, tokens.accent) { viewModel.selectSubtitle(tr) }
+                        TrackRow(tr.label, tr.subLabel, tr.isSelected, tokens.accent) {
+                            viewModel.selectSubtitle(tr)
+                            gestureHud = "Subtitle: ${tr.label}"
+                            activeSheet = PlayerSheet.NONE
+                        }
                     }
 
                     item {
@@ -1522,8 +1560,8 @@ fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = tokens.accent)
-                        Text("Pro Playback Engine & DSP", style = MaterialTheme.typography.headlineSmall)
+                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = tokens.accent)
+                        Text("Decoder Engine & DSP", style = MaterialTheme.typography.headlineSmall)
                     }
 
                     Text(

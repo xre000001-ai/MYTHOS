@@ -269,6 +269,12 @@ fun HomeScreen(
                                     if (active.year > 0) {
                                         NetflixBadge(label = active.year.toString())
                                     }
+                                    if (active.rating > 0f) {
+                                        NetflixBadge(
+                                            label = "★ ${"%.1f".format(active.rating)}",
+                                            contentColor = MythosColors.GoldRating,
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 MythosTitleLogo(
@@ -365,6 +371,12 @@ fun HomeScreen(
                                     if (active.year > 0) {
                                         NetflixBadge(label = active.year.toString())
                                     }
+                                    if (active.rating > 0f) {
+                                        NetflixBadge(
+                                            label = "★ ${"%.1f".format(active.rating)}",
+                                            contentColor = MythosColors.GoldRating,
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 MythosTitleLogo(
@@ -383,6 +395,18 @@ fun HomeScreen(
                                         color = MythosColors.TextPrimary.copy(alpha = 0.86f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (active.overview.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = active.overview,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MythosColors.TextSecondary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp),
                                     )
                                 }
                                 Spacer(Modifier.height(16.dp))
