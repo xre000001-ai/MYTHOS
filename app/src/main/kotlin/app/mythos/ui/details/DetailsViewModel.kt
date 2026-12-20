@@ -313,22 +313,24 @@ class DetailsViewModel @Inject constructor(
 
             // Non-blocking subtitle resolution STRICTLY for movie-like titles so episode 1 subs
             // never contaminate later episodes of a series/anime (episodes fetch their own subs in loadStreams).
-            val isSeriesLike = mediaType.equals("series", true) ||
-                mediaType.equals("anime", true) ||
-                mediaType.equals("tv", true) ||
-                resolvedMeta.kind == MediaKind.SERIES ||
-                resolvedMeta.kind == MediaKind.ANIME
+            val isSeriesLike = when (resolvedMeta.kind) {
+                MediaKind.MOVIE -> false
+                MediaKind.SERIES -> true
+                MediaKind.ANIME -> resolvedMeta.seasons.sumOf { it.episodes.size } > 1
+                else -> mediaType.equals("series", true) || mediaType.equals("tv", true)
+            }
+            val effectiveSubType = if (resolvedMeta.kind == MediaKind.MOVIE && mediaType.equals("anime", true)) "movie" else mediaType
             if (!isSeriesLike) {
                 val subLookupIds = listOfNotNull(
-                    resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
                     resolvedMeta.imdbId?.takeIf { it.isNotBlank() },
                     preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() },
+                    resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
                     mediaId.takeIf { it.isNotBlank() },
                 ).distinct()
                 launch {
                     var finalSubs = emptyList<app.mythos.core.sources.remote.AddonSubtitleDto>()
                     for (sid in subLookupIds) {
-                        val found = suspendOrNull { addonRepo.fetchSubtitles(mediaType, sid) }.orEmpty()
+                        val found = suspendOrNull { addonRepo.fetchSubtitles(effectiveSubType, sid) }.orEmpty()
                         if (found.isNotEmpty()) {
                             finalSubs = found
                             break
@@ -411,13 +413,25 @@ class DetailsViewModel @Inject constructor(
         val matchedEp = item?.seasons?.asSequence()
             ?.flatMap { it.episodes.asSequence() }
             ?.firstOrNull { it.id == streamId }
-        val epMappedImdb = matchedEp?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }?.let { epImdb ->
-            val s = matchedEp.imdbSeason ?: matchedEp.seasonNumber
-            val e = matchedEp.imdbEpisode ?: matchedEp.episodeNumber
-            if (e > 0) "$epImdb:$s:$e" else null
-        }
         val imdb = item?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }
         val parts = streamId.split(":")
+        val isRootMoviePrefix = parts.size == 2 && (
+            streamId.startsWith("tmdb:", ignoreCase = true) ||
+                streamId.startsWith("kitsu:", ignoreCase = true) ||
+                streamId.startsWith("mal:", ignoreCase = true) ||
+                streamId.startsWith("anilist:", ignoreCase = true) ||
+                streamId.startsWith("anidb:", ignoreCase = true)
+            )
+        val isMovieLike = item?.kind == MediaKind.MOVIE || !streamId.contains(":") || isRootMoviePrefix
+        val epMappedImdb = matchedEp?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }?.let { epImdb ->
+            if (isMovieLike) {
+                epImdb
+            } else {
+                val s = matchedEp.imdbSeason ?: matchedEp.seasonNumber
+                val e = matchedEp.imdbEpisode ?: matchedEp.episodeNumber
+                if (e > 0) "$epImdb:$s:$e" else null
+            }
+        }
         // Series episode formatted as `tmdb:<id>:<season>:<episode>` -> also match `tt<id>:<season>:<episode>`
         if (streamId.startsWith("tmdb:", ignoreCase = true) && parts.size >= 4) {
             val s = parts[parts.size - 2].toIntOrNull()
@@ -426,13 +440,13 @@ class DetailsViewModel @Inject constructor(
             return listOfNotNull(epMappedImdb, tmdbToImdb).filter { it != streamId }.distinct()
         }
         // Episode IDs (e.g. `tt123:1:1` or `kitsu:7442:1`): ONLY add an addon-supplied `imdb_id` mapping (never invent one!)
-        val isMovieLike = !streamId.contains(":") || (streamId.startsWith("tmdb:", ignoreCase = true) && parts.size == 2)
         if (!isMovieLike) {
             return listOfNotNull(epMappedImdb).filter { it != streamId }.distinct()
         }
         return listOfNotNull(
-            item?.defaultVideoId,
             imdb,
+            epMappedImdb,
+            item?.defaultVideoId,
             item?.id,
             loadedRootMediaId?.takeIf { it.isNotBlank() },
         ).map { it.trim() }
@@ -474,6 +488,7 @@ class DetailsViewModel @Inject constructor(
     ) {
         val cacheKey = "$mediaType::$streamId"
         val currentItem = _state.value.item
+        val effectiveType = if (mediaType.equals("anime", true) && currentItem?.kind == MediaKind.MOVIE) "movie" else mediaType
         val altIds = buildAlternateStreamIds(streamId, currentItem)
         val embeddedStreams = findEmbeddedStreams(currentItem, streamId)
 
@@ -528,14 +543,14 @@ class DetailsViewModel @Inject constructor(
                     )
                 }
                 val needEpisodeSubs = streamId.isNotBlank() &&
-                    streamId != loadedRootMediaId &&
+                    (streamId != loadedRootMediaId || rootSubtitles.isEmpty()) &&
                     (forceRefresh || streamId !in episodeSubtitleCache)
                 val episodeSubsJob = if (needEpisodeSubs) {
-                    async { addonRepo.fetchSubtitles(mediaType, streamId, altIds, forceRefresh = forceRefresh) }
+                    async { addonRepo.fetchSubtitles(effectiveType, streamId, altIds, forceRefresh = forceRefresh) }
                 } else {
                     null
                 }
-                val res = addonRepo.fetchStreamsProgressive(mediaType, streamId, altIds) { partial ->
+                val res = addonRepo.fetchStreamsProgressive(effectiveType, streamId, altIds) { partial ->
                     if (inFlightStreamKey == cacheKey) {
                         val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.url }
                         val partialBundle = CachedStreamBundle(

@@ -79,6 +79,8 @@ class StreamPlaybackPolicyTest {
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ssa")).isEqualTo("text/x-ssa")
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.ttml")).isEqualTo("application/ttml+xml")
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://a.com/en.srt?dl=1")).isEqualTo("application/x-subrip")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://subs5.strem.io/en/download/file/1952160592", "movie.en.vtt")).isEqualTo("text/vtt")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://subs5.strem.io/en/download/file/1952160592", "ep1.ass")).isEqualTo("text/x-ssa")
     }
 
     @Test

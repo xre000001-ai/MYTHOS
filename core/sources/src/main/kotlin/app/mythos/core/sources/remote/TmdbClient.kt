@@ -173,7 +173,8 @@ object TmdbParser {
         val trailerUrl = extractTrailerUrl(obj["videos"] as? JsonObject)
         val logoUrl = extractLogoUrl(obj["images"] as? JsonObject)
         val externalIds = obj["external_ids"] as? JsonObject
-        val imdbId = (externalIds?.str("imdb_id") ?: obj.str("imdb_id"))?.takeIf { it.startsWith("tt") }
+        val imdbId = (externalIds?.str("imdb_id") ?: obj.str("imdb_id"))
+            ?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
 
         val collectionObj = obj["belongs_to_collection"] as? JsonObject
         val collectionId = collectionObj?.long("id")
@@ -188,11 +189,16 @@ object TmdbParser {
 
         val meta = MediaItem(
             id = imdbId ?: requestedId,
+            imdbId = imdbId,
             title = title,
             originalTitle = originalTitle,
             tagline = obj.str("tagline").orEmpty(),
             overview = obj.str("overview").orEmpty(),
-            kind = if (isSeries) MediaKind.SERIES else MediaKind.MOVIE,
+            kind = when {
+                mediaType.equals("anime", true) -> MediaKind.ANIME
+                isSeries -> MediaKind.SERIES
+                else -> MediaKind.MOVIE
+            },
             year = parseYear(dateStr),
             runtimeMinutes = runtime,
             rating = (obj.double("vote_average") ?: 0.0).toFloat(),
@@ -500,10 +506,12 @@ class TmdbClient @Inject constructor(
     ): Long? {
         val clean = rawId.trim()
         if (clean.startsWith("tmdb:", ignoreCase = true)) {
-            return clean.substringAfter(':').substringBefore(':').toLongOrNull()
+            return clean.split(':').drop(1)
+                .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+                ?.toLongOrNull()
         }
         val imdbBase = clean.substringBefore(':')
-        if (imdbBase.startsWith("tt") && imdbBase.drop(2).all { it.isDigit() }) {
+        if (imdbBase.length > 2 && imdbBase.startsWith("tt", ignoreCase = true) && imdbBase.drop(2).all { it.isDigit() }) {
             val found = getJsonObject(
                 path = "/find/$imdbBase",
                 apiKey = apiKey,

@@ -132,7 +132,7 @@ object StreamPlaybackPolicy {
         else -> null
     }
 
-    fun guessSubtitleMimeType(url: String): String {
+    fun guessSubtitleMimeType(url: String, hintFilename: String? = null): String {
         val withoutFragment = url.trim().lowercase(Locale.ROOT).substringBefore('#')
         val path = withoutFragment.substringBefore('?')
         val query = if ('?' in withoutFragment) withoutFragment.substringAfter('?') else ""
@@ -149,6 +149,9 @@ object StreamPlaybackPolicy {
                     "srt", "subrip" -> return "application/x-subrip"
                 }
             }
+        }
+        hintFilename?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }?.let { hint ->
+            subtitleMimeFromPathOrToken(hint)?.let { return it }
         }
         return "application/x-subrip"
     }

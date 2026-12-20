@@ -1089,7 +1089,7 @@ class MythosPlayerController @Inject constructor(
             val clean = sub.url.trim()
             if (!CatalogOrganizer.isHttpUrl(clean) && !clean.startsWith("file://", ignoreCase = true)) return@mapNotNull null
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(clean))
-                .setMimeType(StreamPlaybackPolicy.guessSubtitleMimeType(sub.url))
+                .setMimeType(StreamPlaybackPolicy.guessSubtitleMimeType(sub.url, sub.label))
                 .setLanguage(sub.language)
                 .setLabel(sub.label.ifBlank { sub.language.uppercase() })
                 .build()

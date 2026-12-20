@@ -182,11 +182,13 @@ fun DetailsScreen(
         }
         if (autoOpenSources && !autoSourcesRequested && !ui.loading && ui.metaFinalized) {
             autoSourcesRequested = true
-            val isSeriesLike = mediaType.equals("series", true) ||
-                mediaType.equals("anime", true) ||
-                mediaType.equals("tv", true) ||
-                it.kind == MediaKind.SERIES ||
-                it.kind == MediaKind.ANIME
+            val isSeriesLike = it.kind != MediaKind.MOVIE && (
+                mediaType.equals("series", true) ||
+                    mediaType.equals("anime", true) ||
+                    mediaType.equals("tv", true) ||
+                    it.kind == MediaKind.SERIES ||
+                    it.kind == MediaKind.ANIME
+                )
             if (isSeriesLike) {
                 val allEps = seasons.flatMap { s -> s.episodes }
                 val targetEp = (if (autoEpisodeId.isNotBlank()) allEps.firstOrNull { ep -> ep.id == autoEpisodeId } else null)
@@ -222,7 +224,7 @@ fun DetailsScreen(
         val currentItem = ui.item
         if (showSourcesSheet && autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && currentItem != null) {
             val best = ui.rankedStreams.first()
-            val isSeriesEp = (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || currentItem.kind == MediaKind.SERIES || currentItem.kind == MediaKind.ANIME)
+            val isSeriesEp = currentItem.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || currentItem.kind == MediaKind.SERIES || currentItem.kind == MediaKind.ANIME)
             val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
             viewModel.markSmartAutoPlayDone()
             showSourcesSheet = false
@@ -288,9 +290,12 @@ fun DetailsScreen(
         viewModel.loadStreams(streamId, mediaType, prefs, forceRefresh = forceRefresh)
     }
 
+    val isMovieItem = item.kind == MediaKind.MOVIE
     val allEpisodes = item.seasons.flatMap { it.episodes }
-    val defaultEp = allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
-        ?: currentEpisodes.firstOrNull()
+    val defaultEp = if (isMovieItem) null else {
+        allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
+            ?: currentEpisodes.firstOrNull()
+    }
     val defaultStreamId = defaultEp?.id
         ?: item.defaultVideoId?.takeIf { it.isNotBlank() }
         ?: item.imdbId?.takeIf { it.isNotBlank() }
@@ -688,7 +693,7 @@ fun DetailsScreen(
                         }
                     }
 
-                    if (item.seasons.isNotEmpty()) {
+                    if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
                         Spacer(Modifier.height(26.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -723,7 +728,7 @@ fun DetailsScreen(
                 }
             }
 
-            if (item.seasons.isNotEmpty()) {
+            if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
                 item(key = "season_tabs") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = layout.edgePadding),
@@ -1105,7 +1110,7 @@ fun DetailsScreen(
                                     Button(
                                         onClick = {
                                             showSourcesSheet = false
-                                            val isSeriesEp = mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME
+                                            val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
                                             val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
                                             viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, epKey, forceRestart)
                                             onOpenPlayer()
@@ -1202,7 +1207,7 @@ fun DetailsScreen(
                                     textShadow = glassTextShadow,
                                     onClick = {
                                         showSourcesSheet = false
-                                        val isSeriesEp = mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME
+                                        val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
                                         val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
                                         viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
                                         onOpenPlayer()
@@ -1463,7 +1468,7 @@ private fun DetailsMetaBadges(item: MediaItem) {
             if (item.year > 0) add(item.year.toString())
             item.runtimeMinutes?.takeIf { it > 0 }?.let { add(formatRuntimeMinutes(it)) }
             if (item.status.isNotBlank()) add(item.status)
-            else if (item.seasons.isNotEmpty()) add("${item.seasons.size} ${if (item.seasons.size == 1) "Season" else "Seasons"}")
+            else if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) add("${item.seasons.size} ${if (item.seasons.size == 1) "Season" else "Seasons"}")
         }
         if (facts.isNotEmpty()) {
             Text(

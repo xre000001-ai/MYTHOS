@@ -102,4 +102,21 @@ class TmdbClientTest {
         assertThat(name).isEqualTo("Dune Collection")
         assertThat(parts.map { it.title }).containsExactly("Dune", "Dune: Part Two").inOrder()
     }
+
+    @Test
+    fun parseDetails_setsImdbIdAndPreservesAnimeKind() {
+        val raw = """
+            {
+              "id": 1429,
+              "name": "Attack on Titan",
+              "first_air_date": "2013-04-07",
+              "external_ids": { "imdb_id": "tt2560140" }
+            }
+        """.trimIndent()
+        val obj = json.parseToJsonElement(raw) as JsonObject
+        val enriched = TmdbParser.parseDetails(obj, mediaType = "anime", requestedId = "kitsu:7442", todayIso = "2026-12-19")!!
+        assertThat(enriched.imdbId).isEqualTo("tt2560140")
+        assertThat(enriched.meta.imdbId).isEqualTo("tt2560140")
+        assertThat(enriched.meta.kind).isEqualTo(MediaKind.ANIME)
+    }
 }
