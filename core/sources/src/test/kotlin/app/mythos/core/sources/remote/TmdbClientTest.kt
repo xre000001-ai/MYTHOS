@@ -77,7 +77,7 @@ class TmdbClientTest {
         assertThat(enriched.meta.writers).containsExactly("Jon Spaihts")
         assertThat(enriched.meta.trailerUrl).isEqualTo("https://www.youtube.com/watch?v=trailer1")
         assertThat(enriched.meta.logoUrl).isEqualTo("https://image.tmdb.org/t/p/original/dune2_logo.png")
-        assertThat(enriched.meta.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w185/tc.jpg")
+        assertThat(enriched.meta.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w342/tc.jpg")
         assertThat(enriched.recommendations).hasSize(1)
         assertThat(enriched.recommendations.first().id).isEqualTo("tmdb:438631")
         assertThat(enriched.recommendations.first().genres).containsExactly("Sci-Fi")

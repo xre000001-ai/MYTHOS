@@ -61,7 +61,7 @@ class MetaMergerTest {
         assertThat(item.directors).containsExactly("Christopher Nolan")
         assertThat(item.writers).containsExactly("Christopher Nolan")
         assertThat(item.trailerUrl).isEqualTo("https://www.youtube.com/watch?v=YoHD9XEInc0")
-        assertThat(item.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w185/abc.jpg")
+        assertThat(item.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w342/abc.jpg")
         assertThat(item.cast.first().role).isEqualTo("Dom Cobb")
         assertThat(item.seasons.map { it.title }).containsExactly("Season 1", "Specials").inOrder()
         assertThat(item.seasons.first().episodes.first().runtimeMinutes).isEqualTo(52)
