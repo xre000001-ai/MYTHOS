@@ -112,18 +112,18 @@ data class MythosLayoutSpec(
 
     val heroHeight: Dp
         get() = when {
-            isShortLandscape -> (heightDp * 0.88f).coerceIn(300f, 430f).dp
-            isWideBillboard -> (heightDp * 0.72f).coerceIn(440f, 600f).dp
-            isMediumOrWider -> (heightDp * 0.64f).coerceIn(480f, 620f).dp
-            else -> (heightDp * 0.68f).coerceIn(500f, 650f).dp
+            isShortLandscape -> (heightDp * 0.80f).coerceIn(260f, 360f).dp
+            isWideBillboard -> (heightDp * 0.60f).coerceIn(380f, 520f).dp
+            isMediumOrWider -> (heightDp * 0.54f).coerceIn(400f, 520f).dp
+            else -> (heightDp * 0.54f).coerceIn(390f, 500f).dp
         }
 
     val detailsHeroHeight: Dp
         get() = when {
-            isShortLandscape -> (heightDp * 0.82f).coerceIn(280f, 400f).dp
-            isWideBillboard -> (heightDp * 0.64f).coerceIn(380f, 520f).dp
-            isMediumOrWider -> (heightDp * 0.54f).coerceIn(430f, 560f).dp
-            else -> (heightDp * 0.52f).coerceIn(420f, 540f).dp
+            isShortLandscape -> (heightDp * 0.78f).coerceIn(260f, 360f).dp
+            isWideBillboard -> (heightDp * 0.56f).coerceIn(340f, 480f).dp
+            isMediumOrWider -> (widthDp * 0.52f).coerceIn(320f, 460f).dp
+            else -> (widthDp * 0.60f).coerceIn(236f, 340f).dp
         }
 
     val bottomContentPadding: Dp

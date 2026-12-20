@@ -127,6 +127,7 @@ object TmdbParser {
                 ?.firstOrNull()
                 ?.let { (it as? JsonPrimitive)?.intOrNull }
                 ?.takeIf { it > 0 }
+                ?: (obj["last_episode_to_air"] as? JsonObject)?.int("runtime")?.takeIf { it > 0 }
         } else {
             obj.int("runtime")?.takeIf { it > 0 }
         }

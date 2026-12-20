@@ -248,6 +248,9 @@ class InstalledAddonRepository @Inject constructor(
                         originalName = cat.name,
                         requiresExtra = cat.requiresExtra(),
                         supportsSearch = cat.supportsSearch(),
+                        supportsGenre = cat.supportsGenre(),
+                        requiresGenreOnly = cat.requiresGenreOnly(),
+                        genres = cat.genreOptions(),
                     )
                 }
             }
@@ -333,16 +336,27 @@ class InstalledAddonRepository @Inject constructor(
         return result
     }
 
-    suspend fun getAvailableGenres(typeFilter: String? = null): List<String> {
+    suspend fun getAvailableGenres(
+        typeFilter: String? = null,
+        selectedCatalogRef: CatalogRef? = null,
+    ): List<String> {
         val addons = installedAddons.first().filter { it.enabled }
-        return addons.flatMap { addon ->
-            addon.manifest.catalogs
-                .filter { typeFilter == null || it.type.equals(typeFilter, true) }
-                .filter { cat -> cat.extra.none { it.isRequired && !it.name.equals("genre", true) } }
-                .flatMap { cat ->
-                    cat.extra.filter { it.name.equals("genre", true) }.flatMap { it.options }
-                }
-        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(32)
+        val cats = if (selectedCatalogRef != null) {
+            addons.firstOrNull { it.id == selectedCatalogRef.addonId }
+                ?.manifest?.catalogs
+                ?.filter { it.id == selectedCatalogRef.catalogId && it.type.equals(selectedCatalogRef.type, true) }
+                .orEmpty()
+        } else {
+            addons.flatMap { addon ->
+                addon.manifest.catalogs
+                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
+                    .filter { !it.requiresNonGenreExtra() }
+            }
+        }
+        return cats
+            .flatMap { it.genreOptions() }
+            .distinctBy { it.lowercase() }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
     }
 
     suspend fun fetchSingleCatalog(
@@ -354,7 +368,18 @@ class InstalledAddonRepository @Inject constructor(
         val addons = installedAddons.first().filter { it.enabled }
         val addon = addons.firstOrNull { it.id == ref.addonId }
             ?: return Result.success(null)
-        val cacheKey = "${addonSignature(addons)}::${ref.key}::${genre.orEmpty()}::${catalogConfig.hashCode()}"
+        val spec = addon.manifest.catalogs.firstOrNull {
+            it.id == ref.catalogId && it.type.equals(ref.type, true)
+        }
+        val opts = spec?.genreOptions().orEmpty()
+        val effectiveGenre = when {
+            spec == null || !spec.supportsGenre() -> null
+            !genre.isNullOrBlank() -> opts.firstOrNull { it.equals(genre.trim(), ignoreCase = true) }
+                ?: if (opts.isEmpty()) genre.trim() else null
+            spec.requiresGenreOnly() -> opts.firstOrNull()
+            else -> null
+        }
+        val cacheKey = "${addonSignature(addons)}::${ref.key}::${effectiveGenre.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
             getValid(singleCatalogCache, cacheKey)?.let { return Result.success(it) }
         }
@@ -362,7 +387,7 @@ class InstalledAddonRepository @Inject constructor(
         client.fetchCatalog(
             type = ref.type,
             catalogId = ref.catalogId,
-            genre = genre,
+            genre = effectiveGenre,
             sourceId = addon.id,
             sourceName = addon.manifest.name,
         ).map { rawItems ->
@@ -404,16 +429,14 @@ class InstalledAddonRepository @Inject constructor(
         }
         val addonsById = addons.associateBy { it.id }
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
-        val rawRefs = addons.flatMap { addon ->
+        val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() }
+        val explicitMatches = mutableListOf<Pair<CatalogRef, String?>>()
+        val openMatches = mutableListOf<Pair<CatalogRef, String?>>()
+        addons.forEach { addon ->
             addon.manifest.catalogs
                 .filter { typeFilter == null || it.type.equals(typeFilter, true) }
-                .filter { cat ->
-                    if (genre.isNullOrBlank()) !cat.requiresExtra()
-                    else cat.extra.none { it.isRequired && !it.name.equals("genre", true) } &&
-                        cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
-                }
-                .map { cat ->
-                    CatalogRef(
+                .forEach { cat ->
+                    val ref = CatalogRef(
                         key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
                         addonId = addon.id,
                         addonName = addon.manifest.name,
@@ -422,11 +445,27 @@ class InstalledAddonRepository @Inject constructor(
                         originalName = cat.name,
                         requiresExtra = cat.requiresExtra(),
                         supportsSearch = cat.supportsSearch(),
+                        supportsGenre = cat.supportsGenre(),
+                        requiresGenreOnly = cat.requiresGenreOnly(),
+                        genres = cat.genreOptions(),
                     )
+                    if (cleanGenre == null) {
+                        if (!cat.requiresExtra()) explicitMatches += ref to null
+                    } else if (!cat.requiresNonGenreExtra() && cat.supportsGenre()) {
+                        val opts = cat.genreOptions()
+                        val exact = opts.firstOrNull { it.equals(cleanGenre, ignoreCase = true) }
+                        if (exact != null) {
+                            explicitMatches += ref to exact
+                        } else if (opts.isEmpty()) {
+                            openMatches += ref to cleanGenre
+                        }
+                    }
                 }
         }
-        // Apply user ordering & visibility BEFORE capping so favorites are never dropped!
-        val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = false).take(24)
+        // Only query catalogs that explicitly declare the selected genre (never pollute results with unrelated catalogs!)
+        val matchedPairs = if (explicitMatches.isNotEmpty()) explicitMatches else openMatches
+        val exactGenreByKey = matchedPairs.associate { it.first.key to it.second }
+        val orderedRefs = CatalogOrganizer.sortAndFilter(matchedPairs.map { it.first }, catalogConfig, includeHidden = false).take(60)
         val errors = ConcurrentHashMap.newKeySet<String>()
         val sections = coroutineScope {
             orderedRefs.map { ref ->
@@ -436,7 +475,7 @@ class InstalledAddonRepository @Inject constructor(
                     client.fetchCatalog(
                         type = ref.type,
                         catalogId = ref.catalogId,
-                        genre = genre,
+                        genre = exactGenreByKey[ref.key],
                         sourceId = addon.id,
                         sourceName = addon.manifest.name,
                     ).fold(

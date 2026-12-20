@@ -60,6 +60,9 @@ data class StremioCatalogDto(
     val type: String,
     val name: String = "",
     val extra: List<StremioCatalogExtraDto> = emptyList(),
+    val extraSupported: List<String> = emptyList(),
+    val extraRequired: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
 )
 
 @Serializable
@@ -676,17 +679,47 @@ class AddonManifestClient(
                 }
             }
             val catalogSpecs = dto.catalogs.map { c ->
+                val extraByName = LinkedHashMap<String, AddonCatalogExtra>()
+                val topLevelGenres = c.genres.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+                c.extra.forEach { e ->
+                    val key = e.name.trim().lowercase()
+                    if (key.isEmpty()) return@forEach
+                    val opts = e.options.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+                    val mergedOpts = if (key == "genre" && opts.isEmpty()) topLevelGenres else opts
+                    extraByName[key] = AddonCatalogExtra(
+                        name = e.name.trim(),
+                        isRequired = e.isRequired || c.extraRequired.any { it.equals(e.name, true) },
+                        options = mergedOpts,
+                    )
+                }
+                (c.extraSupported + c.extraRequired).forEach { rawName ->
+                    val clean = rawName.trim()
+                    val key = clean.lowercase()
+                    if (key.isEmpty()) return@forEach
+                    val isReq = c.extraRequired.any { it.equals(clean, true) }
+                    val existing = extraByName[key]
+                    if (existing == null) {
+                        extraByName[key] = AddonCatalogExtra(
+                            name = clean,
+                            isRequired = isReq,
+                            options = if (key == "genre") topLevelGenres else emptyList(),
+                        )
+                    } else if (isReq && !existing.isRequired) {
+                        extraByName[key] = existing.copy(isRequired = true)
+                    }
+                }
+                if ("genre" !in extraByName && topLevelGenres.isNotEmpty()) {
+                    extraByName["genre"] = AddonCatalogExtra(
+                        name = "genre",
+                        isRequired = false,
+                        options = topLevelGenres,
+                    )
+                }
                 AddonCatalogSpec(
                     id = c.id,
                     type = c.type,
                     name = c.name.ifBlank { c.id },
-                    extra = c.extra.map { e ->
-                        AddonCatalogExtra(
-                            name = e.name,
-                            isRequired = e.isRequired,
-                            options = e.options,
-                        )
-                    },
+                    extra = extraByName.values.toList(),
                 )
             }
             return AddonManifest(

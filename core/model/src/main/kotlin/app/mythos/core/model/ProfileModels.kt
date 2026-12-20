@@ -121,5 +121,14 @@ data class AddonCatalogSpec(
     val extra: List<AddonCatalogExtra> = emptyList(),
 ) {
     fun requiresExtra(): Boolean = extra.any { it.isRequired }
+    fun requiresNonGenreExtra(): Boolean = extra.any { it.isRequired && !it.name.equals("genre", true) }
+    fun requiresGenreOnly(): Boolean = requiresExtra() && !requiresNonGenreExtra()
     fun supportsSearch(): Boolean = extra.any { it.name.equals("search", true) }
+    fun genreExtra(): AddonCatalogExtra? = extra.firstOrNull { it.name.equals("genre", true) }
+    fun supportsGenre(): Boolean = genreExtra() != null
+    fun genreOptions(): List<String> = genreExtra()?.options
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.distinctBy { it.lowercase() }
+        .orEmpty()
 }

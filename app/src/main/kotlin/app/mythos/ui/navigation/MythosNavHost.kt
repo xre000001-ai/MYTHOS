@@ -142,12 +142,14 @@ fun MythosNavHost(
     }
 
     var homeReselectTick by remember { mutableIntStateOf(0) }
+    var searchReselectTick by remember { mutableIntStateOf(0) }
 
     fun navigateTab(dest: String) {
         val currentRoute = navController.currentBackStackEntry?.destination?.route ?: route
         if (dest == currentRoute) {
-            if (dest == MythosRoutes.HOME) {
-                homeReselectTick++
+            when (dest) {
+                MythosRoutes.HOME -> homeReselectTick++
+                MythosRoutes.SEARCH -> searchReselectTick++
             }
             return
         }
@@ -253,6 +255,7 @@ fun MythosNavHost(
                 composable(MythosRoutes.SEARCH) {
                     DiscoverScreen(
                         prefs = prefs,
+                        searchReselectTick = searchReselectTick,
                         onOpenDetails = { type, id -> openDetails(type, id, false) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                     )

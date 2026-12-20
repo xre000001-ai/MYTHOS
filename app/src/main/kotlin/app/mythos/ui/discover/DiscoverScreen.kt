@@ -61,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -142,6 +144,9 @@ class DiscoverViewModel @Inject constructor(
                         originalName = cat.name,
                         requiresExtra = cat.requiresExtra(),
                         supportsSearch = cat.supportsSearch(),
+                        supportsGenre = cat.supportsGenre(),
+                        requiresGenreOnly = cat.requiresGenreOnly(),
+                        genres = cat.genreOptions(),
                     )
                 }
             }
@@ -165,8 +170,10 @@ class DiscoverViewModel @Inject constructor(
 
     private var loadJob: Job? = null
 
-    fun refreshGenres(typeFilter: String? = null) {
-        viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres(typeFilter) }
+    fun refreshGenres(typeFilter: String? = null, selectedCatalogRef: CatalogRef? = null) {
+        viewModelScope.launch {
+            _genres.value = addonRepo.getAvailableGenres(typeFilter, selectedCatalogRef)
+        }
     }
 
     fun clear() {
@@ -269,6 +276,7 @@ class DiscoverViewModel @Inject constructor(
 @Composable
 fun DiscoverScreen(
     prefs: MythosAppPreferences,
+    searchReselectTick: Int = 0,
     onOpenDetails: (type: String, id: String) -> Unit,
     onOpenAddons: () -> Unit,
     viewModel: DiscoverViewModel = hiltViewModel(),
@@ -276,6 +284,15 @@ fun DiscoverScreen(
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(searchReselectTick) {
+        if (searchReselectTick > 0) {
+            delay(60L)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<String?>(null) }
@@ -301,10 +318,10 @@ fun DiscoverScreen(
     val isSearchMode = trimmedQuery.isNotEmpty()
     val isWaitingForMoreChars = isSearchMode && trimmedQuery.length == 1 && forcedShortQuery != trimmedQuery
 
-    // Ordered catalog pills for Browse mode (respects Settings → Home & Catalogs!)
+    // Ordered catalog dropdown items for Browse mode (includes genre-required catalogs too, respects Settings!)
     val browseCatalogPills = remember(allCatalogRefs, prefs.catalogConfig, selectedType, selectedAddonId) {
         val eligible = allCatalogRefs.filter { ref ->
-            !ref.requiresExtra &&
+            (!ref.requiresExtra || ref.requiresGenreOnly) &&
                 (selectedType == null || ref.type.equals(selectedType, true)) &&
                 (selectedAddonId == null || ref.addonId == selectedAddonId)
         }
@@ -315,17 +332,24 @@ fun DiscoverScreen(
         else browseCatalogPills.firstOrNull { it.key == selectedCatalogKey }
     }
 
-    // Keep filters valid if addons or type change
-    LaunchedEffect(activeAddons, selectedType) {
+    // Keep filters valid & scope Genre dropdown accurately to the active catalog/type!
+    LaunchedEffect(activeAddons, selectedType, selectedCatalogRef) {
         if (selectedAddonId != null && activeAddons.none { it.id == selectedAddonId }) {
             selectedAddonId = null
         }
         if (activeAddons.isNotEmpty()) {
-            viewModel.refreshGenres(selectedType)
+            viewModel.refreshGenres(selectedType, selectedCatalogRef)
         }
     }
-    LaunchedEffect(genres, selectedGenre) {
-        if (selectedGenre != null && genres.isNotEmpty() && selectedGenre !in genres) {
+    LaunchedEffect(selectedCatalogRef) {
+        if (selectedCatalogRef != null && selectedCatalogRef.requiresGenreOnly && selectedGenre == null) {
+            selectedCatalogRef.genres.firstOrNull()?.let { selectedGenre = it }
+        }
+    }
+    LaunchedEffect(genres, selectedGenre, selectedCatalogRef) {
+        if (selectedGenre != null && genres.isNotEmpty() && genres.none { it.equals(selectedGenre, ignoreCase = true) }) {
+            selectedGenre = if (selectedCatalogRef?.requiresGenreOnly == true) genres.firstOrNull() else null
+        } else if (selectedGenre != null && selectedCatalogRef != null && !selectedCatalogRef.supportsGenre) {
             selectedGenre = null
         }
     }
@@ -529,6 +553,7 @@ fun DiscoverScreen(
 
         // === NUVIO SEARCH BAR (ImeAction.Search + Clear + Accent Glow) ===
         val searchBoxModifier = (if (layout.isMediumOrWider) Modifier.widthIn(max = 600.dp) else Modifier.fillMaxWidth())
+            .focusRequester(searchFocusRequester)
             .then(
                 if (isSearchMode) {
                     Modifier.border(1.dp, tokens.accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
