@@ -476,10 +476,12 @@ fun MythosTitleLogo(
 
 /**
  * Full-resolution, full-bleed hero artwork for Home & Details billboards.
- * Uses `backdropUrl` when available and falls back seamlessly to `posterUrl`
- * cropped full-bleed with upper bias (both on missing backdrop and on load error),
- * matching classic Mythos behavior — no blank voids, no letterbox shrinking,
- * no blurred duplicate backdrop, and no floating poster card.
+ * - Real widescreen backdrops: top-anchored (`-0.94f` wide / `-0.86f` portrait) so upper edges,
+ *   heads, and titles never clip off the top.
+ * - Missing backdrop (using a vertical `2:3` poster as the full-bleed backdrop): still renders
+ *   full-bleed `ContentScale.Crop` (no blank void, no floating card, no blurred duplicate),
+ *   but switches to centered upper framing (`-0.32f` wide / `-0.22f` portrait) so faces and
+ *   poster centerpieces stay framed instead of pinning to the empty top margin.
  */
 @Composable
 fun MythosHeroArtwork(
@@ -500,6 +502,13 @@ fun MythosHeroArtwork(
         posterUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
     }
     val rawUrl = if (primaryFailed) fallbackUrl else primaryUrl
+    val isKnownPosterFallback = remember(backdropUrl, posterUrl, primaryFailed) {
+        primaryFailed ||
+            backdropUrl.isNullOrBlank() ||
+            backdropUrl == posterUrl ||
+            backdropUrl.contains("/poster/", ignoreCase = true)
+    }
+    var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
     val resolvedUrl = remember(rawUrl) {
         ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
     }
@@ -512,6 +521,12 @@ fun MythosHeroArtwork(
                 .build()
         }
     }
+    val effectiveBiasX = if (loadedIsPortrait) 0f else alignmentBiasX
+    val effectiveBiasY = if (loadedIsPortrait) {
+        if (isWideViewport) -0.32f else -0.22f
+    } else {
+        alignmentBiasY
+    }
 
     Box(
         modifier = modifier.background(MythosColors.Void),
@@ -521,7 +536,13 @@ fun MythosHeroArtwork(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(alignmentBiasX, alignmentBiasY),
+                alignment = BiasAlignment(effectiveBiasX, effectiveBiasY),
+                onSuccess = { state ->
+                    val im = state.result.image
+                    if (im.width > 0 && im.height > 0) {
+                        loadedIsPortrait = im.height > im.width
+                    }
+                },
                 onError = {
                     if (!primaryFailed && fallbackUrl != null) {
                         primaryFailed = true
@@ -535,8 +556,8 @@ fun MythosHeroArtwork(
 
 /**
  * Full-bleed `16:9` artwork tile for Continue Watching & Episode stills.
- * Uses the landscape still when available and falls back seamlessly to the poster
- * cropped full-bleed with top-weighted bias so titles never clip off the top.
+ * Real landscape stills anchor near the top (`-0.88f`); vertical poster fallbacks
+ * frame the focal center (`-0.34f`) so faces & subjects stay centered cleanly.
  */
 @Composable
 fun PortraitSafeLandscapeArtwork(
@@ -548,6 +569,13 @@ fun PortraitSafeLandscapeArtwork(
     val context = LocalContext.current
     var primaryFailed by remember(landscapeUrl) { mutableStateOf(false) }
     val rawUrl = landscapeUrl?.takeIf { it.isNotBlank() && !primaryFailed } ?: fallbackPosterUrl
+    val isKnownPosterFallback = remember(landscapeUrl, fallbackPosterUrl, primaryFailed) {
+        primaryFailed ||
+            landscapeUrl.isNullOrBlank() ||
+            landscapeUrl == fallbackPosterUrl ||
+            landscapeUrl.contains("/poster/", ignoreCase = true)
+    }
+    var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
     val resolvedUrl = remember(rawUrl) {
         ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
     }
@@ -569,7 +597,13 @@ fun PortraitSafeLandscapeArtwork(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, -0.88f),
+                alignment = BiasAlignment(0f, if (loadedIsPortrait) -0.34f else -0.88f),
+                onSuccess = { state ->
+                    val im = state.result.image
+                    if (im.width > 0 && im.height > 0) {
+                        loadedIsPortrait = im.height > im.width
+                    }
+                },
                 onError = {
                     if (!primaryFailed && !fallbackPosterUrl.isNullOrBlank() && rawUrl != fallbackPosterUrl) {
                         primaryFailed = true
@@ -601,6 +635,9 @@ fun MythosPosterCard(
         ImageUrlUpgrader.upgrade(imageUrl, preferHighResBackdrop = landscape)
     }
     var imageFailed by remember(upgradedUrl) { mutableStateOf(false) }
+    var loadedIsPortrait by remember(upgradedUrl, landscape) {
+        mutableStateOf(landscape && (upgradedUrl?.contains("/poster/", ignoreCase = true) == true))
+    }
     val shape = RoundedCornerShape(if (landscape) 10.dp else 8.dp)
     val showImage = !upgradedUrl.isNullOrBlank() && !imageFailed
     val imageRequest = remember(upgradedUrl, landscape) {
@@ -637,7 +674,22 @@ fun MythosPosterCard(
                 model = imageRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, if (landscape) -0.88f else -0.50f),
+                alignment = BiasAlignment(
+                    0f,
+                    when {
+                        landscape && loadedIsPortrait -> -0.34f
+                        landscape -> -0.88f
+                        else -> -0.50f
+                    },
+                ),
+                onSuccess = { state ->
+                    if (landscape) {
+                        val im = state.result.image
+                        if (im.width > 0 && im.height > 0) {
+                            loadedIsPortrait = im.height > im.width
+                        }
+                    }
+                },
                 onError = { imageFailed = true },
                 modifier = Modifier.fillMaxSize(),
             )

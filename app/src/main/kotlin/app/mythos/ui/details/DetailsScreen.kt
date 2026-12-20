@@ -98,6 +98,7 @@ import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
+import app.mythos.core.designsystem.surface.StreamGlassSearchField
 import app.mythos.core.designsystem.surface.StreamGlassSheetContainer
 import app.mythos.core.designsystem.surface.StreamGlassTokens
 import app.mythos.core.designsystem.surface.nuvioStreamGlass
@@ -934,11 +935,11 @@ fun DetailsScreen(
 
                         if (!ui.streamsLoading && ui.allRawStreams.isNotEmpty()) {
                             if (prefs.showStreamSearchBar) {
-                                MythosInputField(
+                                StreamGlassSearchField(
                                     value = ui.streamQuery,
                                     onValueChange = { viewModel.updateStreamQuery(it, prefs) },
                                     placeholder = "Filter (1080 hevc dv eng...)",
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                                    accent = tokens.accent,
                                 )
                             }
 
@@ -978,7 +979,7 @@ fun DetailsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(0.5.dp)
-                                .background(Color.White.copy(alpha = 0.08f)),
+                                .background(Color.White.copy(alpha = 0.14f)),
                         )
                     }
 
@@ -1021,10 +1022,19 @@ fun DetailsScreen(
                                             viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, epKey, forceRestart)
                                             onOpenPlayer()
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color.White.copy(alpha = 0.90f),
+                                            contentColor = Color.Black,
+                                        ),
+                                        shape = RoundedCornerShape(14.dp),
                                         contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(
+                                                0.75.dp,
+                                                Color.White.copy(alpha = 0.65f),
+                                                RoundedCornerShape(14.dp),
+                                            ),
                                     ) {
                                         Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -1395,20 +1405,37 @@ private fun FilterChipPill(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(50)
-    val baseModifier = if (glassPill && !selected) {
-        Modifier.nuvioStreamGlass(shape = shape)
+    val baseModifier = if (glassPill) {
+        if (selected) {
+            Modifier
+                .clip(shape)
+                .background(activeBg.copy(alpha = if (activeBg == Color.White) 0.88f else 0.30f))
+                .border(
+                    0.9.dp,
+                    activeBg.copy(alpha = if (activeBg == Color.White) 0.95f else 0.82f),
+                    shape,
+                )
+        } else {
+            Modifier.nuvioStreamGlass(shape = shape, isPill = true)
+        }
     } else {
         Modifier
             .clip(shape)
             .background(if (selected) activeBg else MythosColors.Mist)
             .border(0.75.dp, if (selected) activeBg else MythosColors.HairlineSubtle, shape)
     }
+    val textColor = when {
+        glassPill && selected && activeBg == Color.White -> Color.Black
+        glassPill && selected -> Color.White
+        selected -> Color.Black
+        else -> Color.White.copy(alpha = if (glassPill) 0.90f else 1f)
+    }
     Text(
         text = label,
         style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         ),
-        color = if (selected) Color.Black else Color.White,
+        color = textColor,
         maxLines = 1,
         softWrap = false,
         modifier = baseModifier
