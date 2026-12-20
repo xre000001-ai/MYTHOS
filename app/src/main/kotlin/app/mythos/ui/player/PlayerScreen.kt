@@ -1469,7 +1469,7 @@ fun PlayerScreen(
                 delay(1_000L)
                 nextEpisodeCountdownSec--
             }
-            if (!nextEpisodeDismissed && !nextEpisodeTriggered && session != null) {
+            if (!nextEpisodeDismissed && !nextEpisodeTriggered) {
                 nextEpisodeTriggered = true
                 latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
             }
@@ -1504,7 +1504,7 @@ fun PlayerScreen(
                     ),
             )
         }
-        if (!isInPipMode && nextEp != null && session != null) {
+        if (!isInPipMode && nextEp != null) {
             NuvioNextEpisodeCard(
                 nextEpisode = nextEp,
                 visible = shouldShowNextEp,
