@@ -178,14 +178,14 @@ class DetailsViewModel @Inject constructor(
 
             val metaJob = async { addonRepo.fetchMeta(mediaType, mediaId) }
             val subsJob = async { addonRepo.fetchSubtitles(mediaType, mediaId) }
-            val savedRow = runCatching { libraryDao.getItem(profileId, mediaId) }.getOrNull()
-            val lastUrl = runCatching { watchProgressDao.getLastStreamUrl(profileId, mediaId) }.getOrNull()
-            val pinned = runCatching {
+            val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
+            val lastUrl = suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) }
+            val pinned = suspendOrNull {
                 sourceDao.observeSources().first().filter { it.isPinned }.map { it.id }.toSet()
-            }.getOrDefault(emptySet())
-            val history = runCatching {
+            }.orEmpty()
+            val history = suspendOrNull {
                 watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
-            }.getOrDefault(emptyList())
+            }.orEmpty()
             val latest = history.maxByOrNull { it.updatedAtEpochMs }
             val progressMap = history.associate { rec ->
                 val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
@@ -346,7 +346,7 @@ class DetailsViewModel @Inject constructor(
                 }
                 val res = addonRepo.fetchStreamsWithErrors(mediaType, streamId)
                 if (episodeSubsJob != null) {
-                    val fetchedEpSubs = runCatching { episodeSubsJob.await() }.getOrDefault(emptyList())
+                    val fetchedEpSubs = suspendOrNull { episodeSubsJob.await() }.orEmpty()
                     episodeSubtitleCache[streamId] = fetchedEpSubs
                 }
                 val cachedBundle = CachedStreamBundle(
@@ -781,6 +781,14 @@ class DetailsViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    private suspend inline fun <T> suspendOrNull(crossinline block: suspend () -> T): T? = try {
+        block()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
     }
 
     companion object {

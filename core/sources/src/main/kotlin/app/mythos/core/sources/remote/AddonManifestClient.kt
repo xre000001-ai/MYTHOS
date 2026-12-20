@@ -282,7 +282,7 @@ class AddonManifestClient(
             }
         }
         val extraPath = if (extras.isNotEmpty()) "/${extras.joinToString("&")}" else ""
-        val encodedCatalogId = URLEncoder.encode(catalogId, "UTF-8").replace("%3A", ":")
+        val encodedCatalogId = URLEncoder.encode(catalogId, "UTF-8").replace("+", "%20").replace("%3A", ":")
         val url = buildUrl("catalog/$type/$encodedCatalogId$extraPath.json")
         val httpResp = httpClient.get(url)
         check(httpResp.status.isSuccess()) { "Catalog HTTP ${httpResp.status.value}" }
@@ -296,7 +296,7 @@ class AddonManifestClient(
         sourceId: String = rootUrl,
         sourceName: String = "",
     ): Result<MediaItem> = suspendCatching {
-        val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
+        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
         val httpResp = httpClient.get(buildUrl("meta/$type/$encodedId.json"))
         check(httpResp.status.isSuccess()) { "Meta HTTP ${httpResp.status.value}" }
         val env = json.decodeFromString<AddonMetaEnvelope>(httpResp.bodyAsText())
@@ -309,7 +309,7 @@ class AddonManifestClient(
         addonName: String,
         providerId: String = rootUrl,
     ): Result<AddonStreamBundle> = suspendCatching {
-        val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
+        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
         val httpResp = httpClient.get(buildUrl("stream/$type/$encodedId.json"))
         check(httpResp.status.isSuccess()) { "Stream HTTP ${httpResp.status.value}" }
         val resp = json.decodeFromString<AddonStreamResponse>(httpResp.bodyAsText())
@@ -325,7 +325,7 @@ class AddonManifestClient(
         fetchStreamBundle(type, id, addonName, providerId).map { it.directPlayable }
 
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = suspendCatching {
-        val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
+        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
         val httpResp = httpClient.get(buildUrl("subtitles/$type/$encodedId.json"))
         check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
         json.decodeFromString<AddonSubtitlesResponse>(httpResp.bodyAsText()).subtitles.filter {

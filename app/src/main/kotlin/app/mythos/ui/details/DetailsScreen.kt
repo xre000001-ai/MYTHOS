@@ -1195,7 +1195,7 @@ fun DetailsScreen(
                                         modifier = Modifier.padding(top = 6.dp),
                                     )
                                 }
-                                items(ui.legalLinks.distinctBy { it.externalUrl }, key = { "ext_${it.externalUrl.hashCode()}" }) { link ->
+                                items(ui.legalLinks.distinctBy { it.externalUrl }, key = { "ext_${it.externalUrl}" }) { link ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()

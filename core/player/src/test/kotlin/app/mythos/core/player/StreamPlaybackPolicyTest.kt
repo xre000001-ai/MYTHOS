@@ -170,7 +170,8 @@ class StreamPlaybackPolicyTest {
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun1.warmsquare.top/b3f8/master.m3u8")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun2.warmsquare.top/hls/index.m3u8?t=1")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://cdn.example/movie.mp4")).isFalse()
-        assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT).contains("MYTHOS/1.6.3")
+        assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+            .matches("""MYTHOS/\d+\.\d+\.\d+ \(Android; Media3; FFmpeg\)""")
 
         assertThat(StreamPlaybackPolicy.isManifestParsingError(3002, "Input does not start with the #EXTM3U header.")).isTrue()
         assertThat(StreamPlaybackPolicy.isManifestParsingError(2004, "HTTP 403")).isFalse()

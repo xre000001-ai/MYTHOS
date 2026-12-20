@@ -4,6 +4,8 @@ import app.mythos.core.model.EpgProgram
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedInputStream
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -25,7 +27,7 @@ object XmltvParser {
         windowEndMs: Long = Long.MAX_VALUE,
     ): List<EpgProgram> {
         val input = BufferedInputStream(rawStream)
-        val sourceStream = if (isGzipped) GZIPInputStream(input) else input
+        val sourceStream = if (isGzipped) BoundedInputStream(GZIPInputStream(input), MAX_DECOMPRESSED_BYTES) else input
         sourceStream.use { stream ->
             val parser = XmlPullParserFactory.newInstance().newPullParser().apply {
                 setInput(stream, "UTF-8")
@@ -97,6 +99,33 @@ object XmltvParser {
                 event = parser.next()
             }
             return programs
+        }
+    }
+
+    private const val MAX_DECOMPRESSED_BYTES = 120L * 1024L * 1024L
+
+    private class BoundedInputStream(
+        input: InputStream,
+        private val maxBytes: Long,
+    ) : FilterInputStream(input) {
+        private var bytesRead: Long = 0L
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b != -1) {
+                bytesRead++
+                if (bytesRead > maxBytes) throw IOException("XMLTV feed exceeded decompressed size limit.")
+            }
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) {
+                bytesRead += n
+                if (bytesRead > maxBytes) throw IOException("XMLTV feed exceeded decompressed size limit.")
+            }
+            return n
         }
     }
 
