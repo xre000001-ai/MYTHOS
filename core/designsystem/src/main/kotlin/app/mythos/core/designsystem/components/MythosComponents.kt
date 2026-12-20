@@ -623,38 +623,41 @@ fun PortraitSafeLandscapeArtwork(
 ) {
     val context = LocalContext.current
     val candidates = remember(landscapeUrl, fallbackBackdropUrl, fallbackPosterUrl) {
-        buildList {
-            fun addLandscapeCandidate(raw: String?) {
-                val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
-                if (!ArtworkPolicy.hasRealBackdrop(clean, fallbackPosterUrl)) return
-                if (ArtworkPolicy.isMetahubMediumBackdrop(clean)) {
-                    // Metahub /medium/ is already 1280x720–1920x1080; skip 3–10x heavier 4K /large/ on 16:9 tiles.
-                    if (none { it.first == clean }) add(clean to false)
-                    return
-                }
-                val upgraded = ImageUrlUpgrader.upgrade(
-                    clean,
-                    preferHighResBackdrop = true,
-                    preferOriginalBackdrop = false,
-                )
-                if (!upgraded.isNullOrBlank() && none { it.first == upgraded }) add(upgraded to false)
-                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
-                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
-                    if (none { it.first == w1280 }) add(w1280 to false)
-                }
-                if (none { it.first == clean }) add(clean to false)
-            }
-            addLandscapeCandidate(landscapeUrl)
-            addLandscapeCandidate(fallbackBackdropUrl)
-            val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
-            if (cleanPoster != null) {
-                val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
-                if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
-                if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) add(cleanPoster to true)
-            }
-            val rawPrimary = landscapeUrl?.trim()?.takeIf { it.isNotEmpty() }
-            if (rawPrimary != null && none { it.first == rawPrimary }) add(rawPrimary to true)
+        val list = mutableListOf<Pair<String, Boolean>>()
+        fun addUnique(url: String, isPoster: Boolean) {
+            if (list.none { it.first == url }) list.add(url to isPoster)
         }
+        fun addLandscapeCandidate(raw: String?) {
+            val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            if (!ArtworkPolicy.hasRealBackdrop(clean, fallbackPosterUrl)) return
+            if (ArtworkPolicy.isMetahubMediumBackdrop(clean)) {
+                // Metahub /medium/ is already 1280x720–1920x1080; skip 3–10x heavier 4K /large/ on 16:9 tiles.
+                addUnique(clean, false)
+                return
+            }
+            val upgraded = ImageUrlUpgrader.upgrade(
+                clean,
+                preferHighResBackdrop = true,
+                preferOriginalBackdrop = false,
+            )
+            if (!upgraded.isNullOrBlank()) addUnique(upgraded, false)
+            if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                addUnique(w1280, false)
+            }
+            addUnique(clean, false)
+        }
+        addLandscapeCandidate(landscapeUrl)
+        addLandscapeCandidate(fallbackBackdropUrl)
+        val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPoster != null) {
+            val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
+            addUnique(upgradedPoster, true)
+            if (upgradedPoster != cleanPoster) addUnique(cleanPoster, true)
+        }
+        val rawPrimary = landscapeUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (rawPrimary != null) addUnique(rawPrimary, true)
+        list.toList()
     }
     var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
