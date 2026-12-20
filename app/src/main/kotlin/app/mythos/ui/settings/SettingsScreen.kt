@@ -105,6 +105,9 @@ import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerBarAlignment
+import app.mythos.core.model.PlayerToolbarButton
+import app.mythos.core.model.PlayerToolbarLayout
+import app.mythos.core.model.PlayerToolbarPlacement
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
@@ -281,7 +284,14 @@ class SettingsViewModel @Inject constructor(
     fun setDoubleTapSeekSec(sec: Int) = viewModelScope.launch { repo.setDoubleTapSeekSec(sec) }
     fun toggleHoldToSpeed(v: Boolean) = viewModelScope.launch { repo.setHoldToSpeedEnabled(v) }
     fun toggleSideGestures(v: Boolean) = viewModelScope.launch { repo.setSideGesturesEnabled(v) }
-    fun toggleShowSpeedRail(v: Boolean) = viewModelScope.launch { repo.setShowSpeedRail(v) }
+    fun toggleShowSpeedRail(v: Boolean, currentEncoded: String) = viewModelScope.launch {
+        repo.setShowSpeedRail(v)
+        val next = PlayerToolbarLayout.decode(currentEncoded).withPlacement(
+            PlayerToolbarButton.SPEED,
+            if (v) PlayerToolbarPlacement.BAR else PlayerToolbarPlacement.HIDDEN,
+        )
+        repo.setToolbarLayoutEncoded(next.encode())
+    }
     fun toggleQualityChipsOnPause(v: Boolean) = viewModelScope.launch { repo.setShowQualityChipsOnPause(v) }
     fun toggleBufferedRange(v: Boolean) = viewModelScope.launch { repo.setShowBufferedRange(v) }
     fun toggleShowEndTime(v: Boolean) = viewModelScope.launch { repo.setShowEndTime(v) }
@@ -797,7 +807,7 @@ fun SettingsScreen(
                                                 .clickable {
                                                     viewModel.toggleGlassControls(false)
                                                     viewModel.toggleShowSkip(true)
-                                                    viewModel.toggleShowSpeedRail(true)
+                                                    viewModel.toggleShowSpeedRail(true, prefs.player.toolbarLayoutEncoded)
                                                     viewModel.toggleShowEndTime(true)
                                                     viewModel.toggleQualityChipsOnPause(true)
                                                     viewModel.toggleBufferedRange(true)
@@ -818,7 +828,7 @@ fun SettingsScreen(
                                                 .clickable {
                                                     viewModel.toggleGlassControls(true)
                                                     viewModel.toggleShowSkip(true)
-                                                    viewModel.toggleShowSpeedRail(true)
+                                                    viewModel.toggleShowSpeedRail(true, prefs.player.toolbarLayoutEncoded)
                                                     viewModel.toggleShowEndTime(true)
                                                     viewModel.toggleQualityChipsOnPause(true)
                                                     viewModel.toggleBufferedRange(true)
@@ -830,8 +840,15 @@ fun SettingsScreen(
                                     HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                                     ToggleRow("Start Player in Landscape", prefs.player.defaultLandscapeLock) { viewModel.toggleDefaultLandscapeLock(it) }
                                     ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) }
-                                    ToggleRow("Show Skip Buttons (-/+, Intro)", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) }
-                                    ToggleRow("Show Speed Control in Toolbar", prefs.player.showSpeedRail) { viewModel.toggleShowSpeedRail(it) }
+                                    ToggleRow("Show Skip Buttons (-/+, Intro/Recap/Outro)", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) }
+                                    val speedInToolbar = remember(prefs.player.toolbarLayoutEncoded) {
+                                        PlayerToolbarLayout.decode(prefs.player.toolbarLayoutEncoded)
+                                            .entries.firstOrNull { it.button == PlayerToolbarButton.SPEED }
+                                            ?.placement != PlayerToolbarPlacement.HIDDEN
+                                    }
+                                    ToggleRow("Show Speed Control in Toolbar", speedInToolbar) {
+                                        viewModel.toggleShowSpeedRail(it, prefs.player.toolbarLayoutEncoded)
+                                    }
                                     ToggleRow("Show Quality Badges in Overlay", prefs.player.showQualityChipsOnPause) { viewModel.toggleQualityChipsOnPause(it) }
                                     ToggleRow("Show Buffered Range on Seekbar", prefs.player.showBufferedRange) { viewModel.toggleBufferedRange(it) }
                                     ToggleRow("Show 'Ends at' Clock Time", prefs.player.showEndTime) { viewModel.toggleShowEndTime(it) }

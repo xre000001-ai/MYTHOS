@@ -30,7 +30,12 @@ data class ActivePlaybackSession(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val episodeTitle: String? = null,
+    val introStartSec: Int? = null,
+    val introEndSec: Int? = null,
+    val recapEndSec: Int? = null,
+    val outroStartSec: Int? = null,
     val fallbackStreams: List<FallbackStreamCandidate> = emptyList(),
+    val allSources: List<FallbackStreamCandidate> = emptyList(),
 )
 
 /**

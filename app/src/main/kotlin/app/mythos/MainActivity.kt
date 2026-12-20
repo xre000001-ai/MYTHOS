@@ -128,6 +128,9 @@ class MainActivity : ComponentActivity() {
                 else -> null
             }
             if (command != null) {
+                if (event != null && event.repeatCount > 0 && (command is PlayerKeyCommand.TogglePlayPause || command is PlayerKeyCommand.ExitPlayer)) {
+                    return true
+                }
                 keyCommands.tryEmit(command)
                 return true
             }

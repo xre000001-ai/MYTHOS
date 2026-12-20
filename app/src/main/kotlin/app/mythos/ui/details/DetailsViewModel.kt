@@ -642,6 +642,18 @@ class DetailsViewModel @Inject constructor(
             item?.ageRating?.takeIf { it.isNotBlank() }?.let { add(it) }
             if (stream.providerName.isNotBlank()) add(stream.providerName)
         }.joinToString(" · ")
+        val allSourceCandidates = buildList {
+            add(
+                FallbackStreamCandidate(
+                    url = stream.url,
+                    headers = stream.headers,
+                    providerName = stream.providerName,
+                    streamLabel = stream.title,
+                    subtitles = extSubs,
+                ),
+            )
+            addAll(fallbackQueue)
+        }.distinctBy { it.url }
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = stream.url,
@@ -660,7 +672,12 @@ class DetailsViewModel @Inject constructor(
             seasonNumber = seasonNum,
             episodeNumber = episodeNum,
             episodeTitle = matchedEpisode?.title?.takeIf { it.isNotBlank() },
+            introStartSec = matchedEpisode?.introStartSec,
+            introEndSec = matchedEpisode?.introEndSec,
+            recapEndSec = matchedEpisode?.recapEndSec,
+            outroStartSec = matchedEpisode?.outroStartSec,
             fallbackStreams = fallbackQueue,
+            allSources = allSourceCandidates,
         )
     }
 

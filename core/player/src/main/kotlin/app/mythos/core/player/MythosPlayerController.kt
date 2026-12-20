@@ -229,6 +229,9 @@ class MythosPlayerController @Inject constructor(
     private val _isBuffering = MutableStateFlow(true)
     val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
 
+    private val _firstFrameRendered = MutableStateFlow(false)
+    val firstFrameRendered: StateFlow<Boolean> = _firstFrameRendered.asStateFlow()
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
@@ -484,6 +487,11 @@ class MythosPlayerController @Inject constructor(
                 dsp.applyVolumeBoost(lastVolumeBoost)
             }
 
+            override fun onRenderedFirstFrame() {
+                if (exoPlayer !== player) return
+                _firstFrameRendered.value = true
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (exoPlayer !== player) return
                 _isBuffering.value = playbackState == Player.STATE_BUFFERING
@@ -496,6 +504,9 @@ class MythosPlayerController @Inject constructor(
                     dsp.applyVolumeBoost(lastVolumeBoost)
                     refreshTracks(player.currentTracks)
                     refreshPlaybackInfo()
+                    if (player.videoFormat == null && player.audioFormat != null) {
+                        _firstFrameRendered.value = true
+                    }
                 }
             }
 
@@ -880,6 +891,7 @@ class MythosPlayerController @Inject constructor(
         _errorMessage.value = null
         _endedNaturally.value = false
         _isBuffering.value = true
+        _firstFrameRendered.value = false
         _availableQualities.value = emptyList()
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
@@ -906,7 +918,7 @@ class MythosPlayerController @Inject constructor(
         player.skipSilenceEnabled = skipSilence
         applyLanguagePreferences(trackSelector)
 
-        val startPos = startPositionMs.coerceAtLeast(0L)
+        val startPos = if (startPositionMs > 0L) startPositionMs else C.TIME_UNSET
         // Fast-path pre-probe relay URLs (e.g. Vidy Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>`)
         // so playback starts with the exact real MIME on attempt #1 without a parser error flash!
         if (StreamPlaybackPolicy.looksLikeManifestRelayUrl(url)) {
@@ -964,10 +976,19 @@ class MythosPlayerController @Inject constructor(
                     continue
                 }
                 val result = runCatching {
-                    val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
                     val reqBuilder = Request.Builder().url(sub.url)
-                    sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-                    reqBuilder.header("User-Agent", sanitized.userAgent)
+                    val sameHost = runCatching {
+                        val subHost = Uri.parse(sub.url).host?.lowercase().orEmpty()
+                        val vidHost = Uri.parse(snapshotUrl).host?.lowercase().orEmpty()
+                        subHost.isNotBlank() && subHost == vidHost
+                    }.getOrDefault(false)
+                    if (sameHost) {
+                        val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
+                        sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        reqBuilder.header("User-Agent", sanitized.userAgent)
+                    } else {
+                        reqBuilder.header("User-Agent", "MYTHOS/1.6")
+                    }
                     val body = streamingOkHttpClient.newCall(reqBuilder.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         r.body?.string().orEmpty()
@@ -1297,6 +1318,7 @@ class MythosPlayerController @Inject constructor(
         _errorMessage.value = null
         _endedNaturally.value = false
         _isBuffering.value = false
+        _firstFrameRendered.value = false
     }
 
     fun release() {

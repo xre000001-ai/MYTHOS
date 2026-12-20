@@ -55,6 +55,7 @@ class PlayerViewModel @Inject constructor(
     val audioTracks: StateFlow<List<TrackOption>> = controller.audioTracks
     val subtitleTracks: StateFlow<List<TrackOption>> = controller.subtitleTracks
     val isBuffering: StateFlow<Boolean> = controller.isBuffering
+    val firstFrameRendered: StateFlow<Boolean> = controller.firstFrameRendered
     val errorMessage: StateFlow<String?> = controller.errorMessage
     val endedNaturally: StateFlow<Boolean> = controller.endedNaturally
     val selectedSpeed: StateFlow<Float> = controller.selectedSpeed
@@ -133,6 +134,40 @@ class PlayerViewModel @Inject constructor(
     }
     fun setSeekIncrementSec(sec: Int) = controller.setSeekIncrementSec(sec)
     fun hasNextFallbackSource(): Boolean = sessionStore.current?.fallbackStreams?.isNotEmpty() == true
+    fun switchToSource(
+        candidate: FallbackStreamCandidate,
+        resumePositionMs: Long,
+        preferredAudioLanguage: String,
+        preferredSubtitleLanguage: String,
+    ) {
+        val cur = sessionStore.current ?: return
+        val pool = cur.allSources.ifEmpty { listOf(FallbackStreamCandidate(cur.streamUrl, cur.headers, cur.providerName, cur.streamLabel, cur.subtitles)) + cur.fallbackStreams }
+        val updated = cur.copy(
+            streamUrl = candidate.url,
+            headers = candidate.headers,
+            subtitles = candidate.subtitles.ifEmpty { cur.subtitles },
+            providerName = candidate.providerName,
+            streamLabel = candidate.streamLabel,
+            startPositionMs = resumePositionMs.coerceAtLeast(0L),
+            fallbackStreams = pool.filter { it.url != candidate.url },
+            allSources = pool,
+        )
+        sessionStore.current = updated
+        controller.loadStream(
+            url = updated.streamUrl,
+            startPositionMs = updated.startPositionMs,
+            headers = updated.headers,
+            subtitles = updated.subtitles,
+            initialSpeed = controller.selectedSpeed.value,
+            preferredAudioLanguage = preferredAudioLanguage,
+            preferredSubtitleLanguage = preferredSubtitleLanguage,
+            decoderMode = controller.decoderMode.value,
+            seekPrecision = controller.seekPrecision.value,
+            bufferProfile = controller.bufferProfile.value,
+            transportMode = controller.transportMode.value,
+            skipSilence = controller.skipSilence.value,
+        )
+    }
     fun switchToNextFallbackSource(
         resumePositionMs: Long,
         preferredAudioLanguage: String,
@@ -141,6 +176,7 @@ class PlayerViewModel @Inject constructor(
         val cur = sessionStore.current ?: return null
         val next = cur.fallbackStreams.firstOrNull() ?: return null
         val remaining = cur.fallbackStreams.drop(1)
+        val pool = cur.allSources.ifEmpty { listOf(FallbackStreamCandidate(cur.streamUrl, cur.headers, cur.providerName, cur.streamLabel, cur.subtitles)) + cur.fallbackStreams }
         val updated = cur.copy(
             streamUrl = next.url,
             headers = next.headers,
@@ -149,6 +185,7 @@ class PlayerViewModel @Inject constructor(
             streamLabel = next.streamLabel,
             startPositionMs = resumePositionMs.coerceAtLeast(0L),
             fallbackStreams = remaining,
+            allSources = pool,
         )
         sessionStore.current = updated
         controller.loadStream(

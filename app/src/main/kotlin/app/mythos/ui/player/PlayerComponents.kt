@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -644,6 +646,7 @@ internal fun NuvioSidePanel(
     visible: Boolean,
     onDismiss: () -> Unit,
     width: Dp = 440.dp,
+    avoidNotch: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
@@ -686,6 +689,8 @@ internal fun NuvioSidePanel(
                         indication = null,
                         onClick = {},
                     )
+                    .statusBarsPadding()
+                    .then(if (avoidNotch) Modifier.displayCutoutPadding() else Modifier)
                     .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
@@ -863,6 +868,7 @@ internal fun NuvioSpeedPopup(
 @Composable
 internal fun NuvioSkipIntroButton(
     visible: Boolean,
+    skipKey: String,
     label: String,
     controlsVisible: Boolean,
     accent: Color,
@@ -870,8 +876,8 @@ internal fun NuvioSkipIntroButton(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var autoHidden by remember(label) { mutableStateOf(false) }
-    val progress = remember(label) { Animatable(0f) }
+    var autoHidden by remember(skipKey) { mutableStateOf(false) }
+    val progress = remember(skipKey) { Animatable(0f) }
 
     LaunchedEffect(visible, autoHidden, controlsVisible) {
         if (visible && !autoHidden && !controlsVisible) {
@@ -984,11 +990,12 @@ internal fun NuvioToolbarEditorPanel(
     layout: PlayerToolbarLayout,
     alignment: PlayerBarAlignment,
     accent: Color,
+    avoidNotch: Boolean = true,
     onLayoutChange: (PlayerToolbarLayout) -> Unit,
     onAlignmentChange: (PlayerBarAlignment) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    NuvioSidePanel(visible = visible, onDismiss = onDismiss, width = 420.dp) {
+    NuvioSidePanel(visible = visible, onDismiss = onDismiss, width = 420.dp, avoidNotch = avoidNotch) {
         NuvioPanelHeader(
             title = "Customize Toolbar",
             actions = {
@@ -1141,6 +1148,7 @@ internal fun NuvioCapsuleSeekbar(
     bufferedMs: Long,
     durationMs: Long,
     isSeekable: Boolean,
+    isLive: Boolean = false,
     accentColor: Color,
     onTouchChange: (Boolean) -> Unit,
     onScrubChange: (Long) -> Unit,
@@ -1153,8 +1161,8 @@ internal fun NuvioCapsuleSeekbar(
     val latestOnChange by rememberUpdatedState(onScrubChange)
     val latestOnFinish by rememberUpdatedState(onScrubFinished)
 
-    val playedFrac = if (durationMs > 0L) (positionMs.toFloat() / safeDur).coerceIn(0f, 1f) else 0f
-    val bufferedFrac = if (durationMs > 0L) (bufferedMs.toFloat() / safeDur).coerceIn(0f, 1f) else 0f
+    val playedFrac = if (isLive) 1f else if (durationMs > 0L) (positionMs.toFloat() / safeDur).coerceIn(0f, 1f) else 0f
+    val bufferedFrac = if (isLive || !isSeekable) 0f else if (durationMs > 0L) (bufferedMs.toFloat() / safeDur).coerceIn(0f, 1f) else 0f
     val trackThickness by animateDpAsState(
         targetValue = if (dragging) 10.dp else 6.dp,
         animationSpec = tween(durationMillis = if (dragging) 140 else 180),
