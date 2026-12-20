@@ -58,6 +58,7 @@ data class CachedStreamBundle(
 
 data class DetailsUiState(
     val loading: Boolean = true,
+    val metaFinalized: Boolean = false,
     val streamsLoading: Boolean = false,
     val activeStreamId: String? = null,
     val isStreamsFromCache: Boolean = false,
@@ -118,7 +119,9 @@ class DetailsViewModel @Inject constructor(
     private val episodeSubtitleCache = mutableMapOf<String, List<AddonSubtitleDto>>()
     private var rootSubtitles: List<AddonSubtitleDto> = emptyList()
     private var loadedRootMediaId: String? = null
+    private var loadedMediaType: String = "movie"
     private var loadedMediaKey: String? = null
+    private var loadJob: Job? = null
     private var streamFetchJob: Job? = null
     private var inFlightStreamKey: String? = null
 
@@ -127,20 +130,26 @@ class DetailsViewModel @Inject constructor(
         val mediaKey = "$mediaType::$mediaId"
         val isSameMedia = loadedMediaKey == mediaKey
         loadedMediaKey = mediaKey
+        loadedMediaType = mediaType
+        loadJob?.cancel()
         if (!isSameMedia) {
+            streamFetchJob?.cancel()
+            streamFetchJob = null
+            inFlightStreamKey = null
             streamCache.clear()
             episodeSubtitleCache.clear()
             rootSubtitles = emptyList()
             loadedRootMediaId = mediaId
         }
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             val cached = addonRepo.getCachedItem(mediaId)
             val prev = _state.value
             val fastReturnFromPlayer = isSameMedia && prev.item != null && !prev.loading
             _state.value = if (fastReturnFromPlayer) {
                 // Preserve complete loaded metadata, fetched streams, filters, and cache state when returning from PlayerScreen!
                 prev.copy(
+                    metaFinalized = true,
                     hideLowQuality = prefs.hideLowQualityStreams,
                     sortMode = prefs.defaultStreamSortMode,
                 )
@@ -148,6 +157,7 @@ class DetailsViewModel @Inject constructor(
                 // Wait for full metadata (overview, cast, seasons/episodes) before revealing the Details screen
                 DetailsUiState(
                     loading = true,
+                    metaFinalized = false,
                     item = null,
                     hideLowQuality = prefs.hideLowQualityStreams,
                     sortMode = prefs.defaultStreamSortMode,
@@ -264,7 +274,8 @@ class DetailsViewModel @Inject constructor(
                 }
             }
 
-            val resolvedMeta = meta ?: MediaItem(
+            if (loadedMediaKey != mediaKey) return@launch
+            val rawResolvedMeta = meta ?: MediaItem(
                 id = mediaId,
                 title = mediaId,
                 kind = when {
@@ -273,9 +284,15 @@ class DetailsViewModel @Inject constructor(
                     else -> MediaKind.MOVIE
                 },
             )
+            val resolvedMeta = if (mediaType.equals("anime", true) && rawResolvedMeta.kind == MediaKind.SERIES) {
+                rawResolvedMeta.copy(kind = MediaKind.ANIME)
+            } else {
+                rawResolvedMeta
+            }
 
             _state.value = _state.value.copy(
                 loading = false,
+                metaFinalized = true,
                 item = resolvedMeta,
                 recommendations = preloadedTmdb?.recommendations ?: _state.value.recommendations,
                 collectionTitle = preloadedTmdb?.collectionTitle ?: _state.value.collectionTitle,
@@ -294,32 +311,39 @@ class DetailsViewModel @Inject constructor(
                 episodeProgressMap = progressMap,
             )
 
-            // Non-blocking subtitle resolution across `defaultVideoId`, `imdbId`, and raw `mediaId`
-            // so `tt`-only subtitle addons work seamlessly for `tmdb:` & `kitsu:` titles that expose an IMDb ID.
-            val subLookupIds = listOfNotNull(
-                resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
-                resolvedMeta.imdbId?.takeIf { it.isNotBlank() },
-                preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() },
-                mediaId.takeIf { it.isNotBlank() },
-            ).distinct()
-            launch {
-                var finalSubs = emptyList<app.mythos.core.sources.remote.AddonSubtitleDto>()
-                for (sid in subLookupIds) {
-                    val found = suspendOrNull { addonRepo.fetchSubtitles(mediaType, sid) }.orEmpty()
-                    if (found.isNotEmpty()) {
-                        finalSubs = found
-                        break
+            // Non-blocking subtitle resolution STRICTLY for movie-like titles so episode 1 subs
+            // never contaminate later episodes of a series/anime (episodes fetch their own subs in loadStreams).
+            val isSeriesLike = mediaType.equals("series", true) ||
+                mediaType.equals("anime", true) ||
+                mediaType.equals("tv", true) ||
+                resolvedMeta.kind == MediaKind.SERIES ||
+                resolvedMeta.kind == MediaKind.ANIME
+            if (!isSeriesLike) {
+                val subLookupIds = listOfNotNull(
+                    resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
+                    resolvedMeta.imdbId?.takeIf { it.isNotBlank() },
+                    preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() },
+                    mediaId.takeIf { it.isNotBlank() },
+                ).distinct()
+                launch {
+                    var finalSubs = emptyList<app.mythos.core.sources.remote.AddonSubtitleDto>()
+                    for (sid in subLookupIds) {
+                        val found = suspendOrNull { addonRepo.fetchSubtitles(mediaType, sid) }.orEmpty()
+                        if (found.isNotEmpty()) {
+                            finalSubs = found
+                            break
+                        }
                     }
-                }
-                if (loadedMediaKey != mediaKey) return@launch
-                if (finalSubs.isNotEmpty() || !isSameMedia) {
-                    rootSubtitles = finalSubs
-                    _state.value = _state.value.copy(
-                        subtitles = mergeAddonSubtitles(
-                            episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
-                            rootSubtitles,
-                        ),
-                    )
+                    if (loadedMediaKey != mediaKey) return@launch
+                    if (finalSubs.isNotEmpty() || !isSameMedia) {
+                        rootSubtitles = finalSubs
+                        _state.value = _state.value.copy(
+                            subtitles = mergeAddonSubtitles(
+                                episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
+                                rootSubtitles,
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -416,6 +440,32 @@ class DetailsViewModel @Inject constructor(
             .distinct()
     }
 
+    /** Exact Nuvio `MetaDetails.findEmbeddedStreams(videoId)` matcher. */
+    private fun findEmbeddedStreams(item: MediaItem?, videoId: String): List<StreamCandidate> {
+        item ?: return emptyList()
+        val withStreams = item.seasons.asSequence()
+            .flatMap { it.episodes.asSequence() }
+            .filter { it.embeddedStreams.isNotEmpty() }
+            .toList()
+        if (withStreams.isEmpty()) return emptyList()
+        withStreams.firstOrNull { it.id == videoId }?.let { return it.embeddedStreams }
+        val parts = videoId.split(":")
+        if (parts.size >= 3) {
+            val s = parts[parts.size - 2].toIntOrNull()
+            val e = parts[parts.size - 1].toIntOrNull()
+            if (s != null && e != null) {
+                withStreams.firstOrNull { it.seasonNumber == s && it.episodeNumber == e }
+                    ?.let { return it.embeddedStreams }
+            }
+        }
+        withStreams.firstOrNull { it.id.startsWith("$videoId:") }?.let { return it.embeddedStreams }
+        if (videoId == item.id || videoId == item.imdbId || videoId == item.defaultVideoId) {
+            return if (withStreams.size == 1) withStreams.first().embeddedStreams
+            else withStreams.flatMap { it.embeddedStreams }.distinctBy { it.url }
+        }
+        return emptyList()
+    }
+
     fun loadStreams(
         streamId: String,
         mediaType: String,
@@ -425,11 +475,7 @@ class DetailsViewModel @Inject constructor(
         val cacheKey = "$mediaType::$streamId"
         val currentItem = _state.value.item
         val altIds = buildAlternateStreamIds(streamId, currentItem)
-        val embeddedStreams = currentItem?.seasons?.asSequence()
-            ?.flatMap { it.episodes.asSequence() }
-            ?.firstOrNull { it.id == streamId }
-            ?.embeddedStreams
-            .orEmpty()
+        val embeddedStreams = findEmbeddedStreams(currentItem, streamId)
 
         // 1. Instant cache hit (NEVER auto-refetch when sheet is reopened after results arrived!)
         if (!forceRefresh) {
@@ -466,11 +512,26 @@ class DetailsViewModel @Inject constructor(
                 legalLinks = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.legalLinks,
             )
             try {
+                if (embeddedStreams.isNotEmpty()) {
+                    applyStreamBundle(
+                        streamId = streamId,
+                        bundle = CachedStreamBundle(
+                            directPlayable = embeddedStreams,
+                            externalLinks = emptyList(),
+                            skippedP2pCount = 0,
+                            addonErrors = emptyList(),
+                            fetchedAtEpochMs = System.currentTimeMillis(),
+                        ),
+                        prefs = prefs,
+                        fromCache = false,
+                        stillLoading = true,
+                    )
+                }
                 val needEpisodeSubs = streamId.isNotBlank() &&
                     streamId != loadedRootMediaId &&
                     (forceRefresh || streamId !in episodeSubtitleCache)
                 val episodeSubsJob = if (needEpisodeSubs) {
-                    async { addonRepo.fetchSubtitles(mediaType, streamId, altIds) }
+                    async { addonRepo.fetchSubtitles(mediaType, streamId, altIds, forceRefresh = forceRefresh) }
                 } else {
                     null
                 }
@@ -556,14 +617,18 @@ class DetailsViewModel @Inject constructor(
         )
         reRank(prefs)
         val s = _state.value
-        val err = when {
-            s.rankedStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
-                "Installed addons returned ${s.skippedP2pCount} P2P/torrent source(s) only. Direct HTTP/HLS playback is required."
-            s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.addonStreamErrors.isNotEmpty() ->
-                "Addon error: ${s.addonStreamErrors.first()}"
-            s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() ->
-                "No streams returned by your installed addons for this title."
-            else -> null
+        val err = if (stillLoading) {
+            null
+        } else {
+            when {
+                s.rankedStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
+                    "Installed addons returned ${s.skippedP2pCount} P2P/torrent source(s) only. Direct HTTP/HLS playback is required."
+                s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.addonStreamErrors.isNotEmpty() ->
+                    "Addon error: ${s.addonStreamErrors.first()}"
+                s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() ->
+                    "No streams returned by your installed addons for this title."
+                else -> null
+            }
         }
         _state.value = _state.value.copy(streamsError = err)
     }
@@ -723,7 +788,7 @@ class DetailsViewModel @Inject constructor(
     ): List<AddonSubtitleDto> = (primary + secondary)
         .filter { sub ->
             val u = sub.url.trim()
-            u.startsWith("https://") || u.startsWith("http://")
+            u.startsWith("https://", ignoreCase = true) || u.startsWith("http://", ignoreCase = true)
         }
         .distinctBy { it.url.trim() }
 
@@ -739,7 +804,7 @@ class DetailsViewModel @Inject constructor(
         // (2) episode-level addon subs (e.g. tt39325975:1:1), (3) series/movie root addon subs.
         val perStreamSubs = stream.subtitles.mapNotNull { sub ->
             val u = sub.url.trim()
-            if (!u.startsWith("https://") && !u.startsWith("http://")) return@mapNotNull null
+            if (!u.startsWith("https://", ignoreCase = true) && !u.startsWith("http://", ignoreCase = true)) return@mapNotNull null
             ExternalSubtitleInput(
                 url = u,
                 language = sub.lang.ifBlank { "und" },
@@ -776,7 +841,7 @@ class DetailsViewModel @Inject constructor(
         fun toFallbackCandidate(cand: StreamCandidate): FallbackStreamCandidate {
             val candSubs = cand.subtitles.mapNotNull { sub ->
                 val u = sub.url.trim()
-                if (!u.startsWith("https://") && !u.startsWith("http://")) return@mapNotNull null
+                if (!u.startsWith("https://", ignoreCase = true) && !u.startsWith("http://", ignoreCase = true)) return@mapNotNull null
                 ExternalSubtitleInput(
                     url = u,
                     language = sub.lang.ifBlank { "und" },
@@ -812,7 +877,7 @@ class DetailsViewModel @Inject constructor(
         val sortedEpisodes = item?.seasons
             ?.asSequence()
             ?.flatMap { it.episodes.asSequence() }
-            ?.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            ?.sortedWith(compareBy({ if (it.seasonNumber == 0) Int.MAX_VALUE else it.seasonNumber }, { it.episodeNumber }))
             ?.toList()
             .orEmpty()
         val matchedIndex = sortedEpisodes.indexOfFirst { ep ->
@@ -898,9 +963,9 @@ class DetailsViewModel @Inject constructor(
         val currentlySaved = _state.value.isSaved
         val cleanProfile = profileId.ifBlank { "default" }
         val savedId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: item.id
-        val savedKind = when (item.kind) {
-            MediaKind.ANIME -> "anime"
-            MediaKind.SERIES -> "series"
+        val savedKind = when {
+            loadedMediaType.equals("anime", true) || item.kind == MediaKind.ANIME -> "anime"
+            item.kind == MediaKind.SERIES || loadedMediaType.equals("series", true) || loadedMediaType.equals("tv", true) -> "series"
             else -> "movie"
         }
         viewModelScope.launch {
@@ -930,9 +995,9 @@ class DetailsViewModel @Inject constructor(
     fun setRating(profileId: String, item: MediaItem, rating: Int) {
         val cleanProfile = profileId.ifBlank { "default" }
         val savedId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: item.id
-        val savedKind = when (item.kind) {
-            MediaKind.ANIME -> "anime"
-            MediaKind.SERIES -> "series"
+        val savedKind = when {
+            loadedMediaType.equals("anime", true) || item.kind == MediaKind.ANIME -> "anime"
+            item.kind == MediaKind.SERIES || loadedMediaType.equals("series", true) || loadedMediaType.equals("tv", true) -> "series"
             else -> "movie"
         }
         viewModelScope.launch {
@@ -955,10 +1020,14 @@ class DetailsViewModel @Inject constructor(
 
     fun toggleWatched(profileId: String, item: MediaItem, mediaType: String, episodeKey: String) {
         val pId = profileId.ifBlank { "default" }
+        val canonicalMediaId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: item.id
         val isWatched = episodeKey in _state.value.watchedEpisodeKeys
         viewModelScope.launch {
             if (isWatched) {
-                watchProgressDao.deleteEntry(pId, item.id, episodeKey)
+                watchProgressDao.deleteEntry(pId, canonicalMediaId, episodeKey)
+                if (item.id != canonicalMediaId) {
+                    watchProgressDao.deleteEntry(pId, item.id, episodeKey)
+                }
                 _state.value = _state.value.copy(
                     watchedEpisodeKeys = _state.value.watchedEpisodeKeys - episodeKey,
                     episodeProgressMap = _state.value.episodeProgressMap - episodeKey,
@@ -968,7 +1037,7 @@ class DetailsViewModel @Inject constructor(
                 watchProgressDao.upsert(
                     WatchProgressEntity(
                         profileId = pId,
-                        mediaId = item.id,
+                        mediaId = canonicalMediaId,
                         episodeKey = episodeKey,
                         positionMs = 1L,
                         durationMs = 1L,
@@ -996,7 +1065,7 @@ class DetailsViewModel @Inject constructor(
 
     companion object {
         private val SAFE_FILE_CHARS = Regex("[^a-zA-Z0-9._-]")
-        private val SE_REGEX = Regex("""(?i)S(\d{1,2})\s*E(\d{1,3})""")
-        private val ALT_SE_REGEX = Regex("""(?i)(\d{1,2})x(\d{1,3})""")
+        private val SE_REGEX = Regex("""(?i)S(\d{1,3})\s*E(\d{1,4})""")
+        private val ALT_SE_REGEX = Regex("""(?i)\b(\d{1,2})x(\d{1,4})\b""")
     }
 }

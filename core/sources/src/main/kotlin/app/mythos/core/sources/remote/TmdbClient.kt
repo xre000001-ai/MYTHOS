@@ -410,7 +410,7 @@ class TmdbClient @Inject constructor(
                 limit = 16,
             )
             (trending + topRated)
-                .filter { !it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank() && it.posterUrl != it.backdropUrl }
+                .filter { !it.posterUrl.isNullOrBlank() && !it.backdropUrl.isNullOrBlank() && !app.mythos.core.model.ArtworkPolicy.isSameImage(it.posterUrl, it.backdropUrl) }
                 .distinctBy { it.id }
                 .take(20)
         }

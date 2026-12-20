@@ -141,6 +141,7 @@ class InstalledAddonRepository @Inject constructor(
         searchCache.clear()
         metaCache.clear()
         subtitleCache.clear()
+        synchronized(itemCacheLock) { itemCache.clear() }
     }
 
     val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
@@ -175,7 +176,7 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun installAddon(inputUrl: String): Result<InstalledAddon> = try {
         val cleanUrl = normalizeManifestUrl(inputUrl)
-        require(cleanUrl.startsWith("https://")) { "Manifest URL must start with https://" }
+        require(cleanUrl.startsWith("https://", ignoreCase = true)) { "Manifest URL must start with https://" }
         val client = AddonManifestClient(httpClient, cleanUrl, json)
         val manifest = client.fetchManifest().getOrThrow()
         val encodedManifest = json.encodeToString(manifest)
@@ -297,7 +298,7 @@ class InstalledAddonRepository @Inject constructor(
                         supportsSearch = cat.supportsSearch(),
                     )
                 }
-        }
+        }.distinctBy { it.key }
         val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = false)
         if (orderedRefs.isEmpty()) {
             return HomeAddonResult(installedCount = addons.size, rails = emptyList(), errors = emptyList())
@@ -528,7 +529,8 @@ class InstalledAddonRepository @Inject constructor(
                 }
         }
         // Only query catalogs that explicitly declare the selected genre (never pollute results with unrelated catalogs!)
-        val matchedPairs = if (explicitMatches.isNotEmpty()) explicitMatches else openMatches
+        val matchedPairs = (if (explicitMatches.isNotEmpty()) explicitMatches else openMatches)
+            .distinctBy { it.first.key }
         val exactGenreByKey = matchedPairs.associate { it.first.key to it.second }
         val orderedRefs = CatalogOrganizer.sortAndFilter(matchedPairs.map { it.first }, catalogConfig, includeHidden = false).take(60)
         val errors = ConcurrentHashMap.newKeySet<String>()
@@ -705,8 +707,15 @@ class InstalledAddonRepository @Inject constructor(
         }
         val targets = (directTargets + seriesFallbackTargets).ifEmpty {
             // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
-            addons.filter { it.id == cached?.sourceId && "meta" in it.manifest.resources }
-                .map { it to type }
+            addons.filter { it.id == cached?.sourceId && it.manifest.supportsResource("meta") }
+                .map { addon ->
+                    val fallbackType = when {
+                        normalizedSeriesType != null && !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", normalizedSeriesType) ->
+                            normalizedSeriesType
+                        else -> type
+                    }
+                    addon to fallbackType
+                }
         }
         if (targets.isEmpty()) {
             return cached
@@ -762,10 +771,18 @@ class InstalledAddonRepository @Inject constructor(
             if (winningMeta == null) winningMeta = preferred
             attempts.forEach { it.cancel() }
         }
-        if (winningMeta != null) {
-            val finalMeta = preserveCachedBackdrop(winningMeta, cached)
+        val resolvedWinner = winningMeta
+        if (resolvedWinner != null) {
+            val normalizedKindMeta = if (type.equals("anime", true) && resolvedWinner.kind == app.mythos.core.model.MediaKind.SERIES) {
+                resolvedWinner.copy(kind = app.mythos.core.model.MediaKind.ANIME)
+            } else {
+                resolvedWinner
+            }
+            val finalMeta = preserveCachedBackdrop(normalizedKindMeta, cached)
             cacheItem(finalMeta)
-            onPartial(finalMeta)
+            if (resolvedWinner !== preferred) {
+                onPartial(finalMeta)
+            }
             val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
             val hasEps = !isSeriesLike || finalMeta.seasons.any { it.episodes.isNotEmpty() }
             val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
@@ -919,12 +936,15 @@ class InstalledAddonRepository @Inject constructor(
         type: String,
         id: String,
         altIds: List<String> = emptyList(),
+        forceRefresh: Boolean = false,
     ): List<AddonSubtitleDto> {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return emptyList()
         val allIds = (listOf(id) + altIds).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val subKey = "${addonSignature(addons)}::$type::${allIds.joinToString(",")}"
-        getValid(subtitleCache, subKey)?.let { return it }
+        if (!forceRefresh) {
+            getValid(subtitleCache, subKey)?.let { return it }
+        }
 
         val targets = resolveAddonTargets(addons, "subtitles", type, allIds)
         if (targets.isEmpty()) return emptyList()

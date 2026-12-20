@@ -301,4 +301,110 @@ class AddonManifestClientTest {
         assertThat(ep.embeddedStreams.single().url).isEqualTo("https://cdn.example.invalid/aot_e1.mp4")
         assertThat(ep.embeddedStreams.single().headers).containsEntry("Referer", "https://cdn.example.invalid/")
     }
+
+    @Test
+    fun parseStreamsJson_survivesMalformedStreamFieldsWithoutDroppingValidStreams() {
+        val raw = """
+            {
+              "streams": [
+                {
+                  "name": "Broken",
+                  "url": "HTTPS://cdn.example.invalid/good.mkv",
+                  "fileIdx": "not-an-int",
+                  "headers": { "X-Num": 42, "X-Null": null },
+                  "behaviorHints": {
+                    "videoSize": "1.5GB",
+                    "notWebReady": "yes",
+                    "proxyHeaders": {
+                      "request": { "Referer": "https://ref.example.invalid/", "Bad": null }
+                    }
+                  },
+                  "subtitles": [
+                    { "url": null, "lang": "eng" },
+                    { "url": "HTTPS://subs.example.invalid/bn.srt", "lang": null, "languageCode": "bn", "name": "Bangla" }
+                  ]
+                },
+                {
+                  "name": "MalformedNoUrl",
+                  "behaviorHints": { "videoSize": {} }
+                },
+                {
+                  "name": "SecondValid",
+                  "description": "1080p 2.4 GB",
+                  "url": "https://cdn.example.invalid/two.mp4",
+                  "behaviorHints": { "videoSize": 2576980377 }
+                }
+              ]
+            }
+        """.trimIndent()
+        val bundle = AddonManifestClient.parseStreamsJson(raw, providerId = "ex", addonName = "Example", json = json)
+        assertThat(bundle.directPlayable).hasSize(2)
+        val first = bundle.directPlayable[0]
+        assertThat(first.url).isEqualTo("HTTPS://cdn.example.invalid/good.mkv")
+        assertThat(first.headers).containsEntry("Referer", "https://ref.example.invalid/")
+        assertThat(first.headers).containsEntry("X-Num", "42")
+        assertThat(first.subtitles).hasSize(1)
+        assertThat(first.subtitles.single().lang).isEqualTo("bn")
+        assertThat(first.subtitles.single().label).isEqualTo("Bangla")
+        assertThat(bundle.directPlayable[1].fileSizeBytes).isEqualTo(2_576_980_377L)
+    }
+
+    @Test
+    fun parseSubtitlesJson_handlesNullsAndLanguageCodeFallbackAndCaseInsensitiveUrls() {
+        val raw = """
+            {
+              "subtitles": [
+                { "url": null, "lang": "eng" },
+                { "url": "ftp://bad.example.invalid/a.srt", "lang": "eng" },
+                { "url": "HTTPS://subs.example.invalid/a.vtt", "lang": null, "locale": "en-US", "name": "English CC" }
+              ]
+            }
+        """.trimIndent()
+        val subs = AddonManifestClient.parseSubtitlesJson(raw, json)
+        assertThat(subs).hasSize(1)
+        assertThat(subs.single().lang).isEqualTo("en-US")
+        assertThat(subs.single().label).isEqualTo("English CC")
+    }
+
+    @Test
+    fun parseManifestJson_survivesNumericAndNullOptionsAndDeduplicatesCatalogs() {
+        val raw = """
+            {
+              "id": "robust.addon",
+              "name": "Robust Addon",
+              "version": "1.2.3",
+              "types": ["movie", null],
+              "idPrefixes": ["tt", null],
+              "resources": ["stream", { "name": "meta", "types": ["movie", null] }],
+              "catalogs": [
+                {
+                  "id": "by:year",
+                  "type": "movie",
+                  "name": "By Year",
+                  "extra": [{ "name": "genre", "isRequired": false, "options": [2025, 2024, null, "Action"] }]
+                },
+                {
+                  "id": "by:year",
+                  "type": "movie",
+                  "name": "Duplicate Catalog"
+                }
+              ]
+            }
+        """.trimIndent()
+        val manifest = AddonManifestClient.parseManifestJson(raw, json)
+        assertThat(manifest.catalogs).hasSize(1)
+        assertThat(manifest.catalogs.single().genreOptions()).containsExactly("2025", "2024", "Action")
+        assertThat(manifest.supportsResource("meta", "movie", "tt1160419")).isTrue()
+        assertThat(manifest.supportsResource("subtitles", "movie", "tt1160419")).isFalse()
+    }
+
+    @Test
+    fun parseMetaEnvelope_supportsTrailerKeyAndDirectUrl() {
+        val withKey = """{ "meta": { "id": "tt1", "type": "movie", "name": "A", "trailers": [{ "key": "dQw4w9WgXcQ" }] } }"""
+        val withUrl = """{ "meta": { "id": "tt2", "type": "movie", "name": "B", "trailers": [{ "url": "https://youtu.be/abc123" }] } }"""
+        assertThat(AddonManifestClient.parseMetaEnvelopeJson(withKey, "s", json = json)?.trailerUrl)
+            .isEqualTo("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        assertThat(AddonManifestClient.parseMetaEnvelopeJson(withUrl, "s", json = json)?.trailerUrl)
+            .isEqualTo("https://youtu.be/abc123")
+    }
 }

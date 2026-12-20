@@ -52,7 +52,8 @@ class MetaMergerTest {
         val item = AddonManifestClient.parseMetaDto(env.meta!!, sourceId = "tmdb", sourceName = "TMDB Addon")
 
         assertThat(item.runtimeMinutes).isEqualTo(148)
-        assertThat(item.backdropUrl).isEqualTo("https://images.example/poster.jpg") // blank "" never wins
+        assertThat(item.posterUrl).isEqualTo("https://images.example/poster.jpg")
+        assertThat(item.backdropUrl).isNull() // blank "" never leaks poster into backdropUrl
         assertThat(item.logoUrl).isEqualTo("https://images.example/logo.png")
         assertThat(item.tagline).isEqualTo("Your mind is the scene of the crime.")
         assertThat(item.ageRating).isEqualTo("PG-13")

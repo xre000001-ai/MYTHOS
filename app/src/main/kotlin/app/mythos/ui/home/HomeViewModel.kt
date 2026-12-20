@@ -98,7 +98,6 @@ class HomeViewModel @Inject constructor(
         val clean = apiKey.trim()
         if (_tmdbApiKey.value != clean) {
             _tmdbApiKey.value = clean
-            refresh()
         }
     }
 
@@ -327,7 +326,12 @@ class HomeViewModel @Inject constructor(
                                 val idx = cur.heroes.indexOfFirst { it.id == hero.id }
                                 if (idx < 0) return@withPermit
                                 val existing = cur.heroes[idx]
-                                val merged = app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(enriched, existing)
+                                val mergedRaw = app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(enriched, existing)
+                                val merged = if (existing.kind == MediaKind.ANIME && mergedRaw.kind == MediaKind.SERIES) {
+                                    mergedRaw.copy(kind = MediaKind.ANIME)
+                                } else {
+                                    mergedRaw
+                                }
                                 val updated = cur.heroes.toMutableList()
                                 updated[idx] = merged
                                 _state.value = cur.copy(heroes = updated)

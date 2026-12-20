@@ -174,13 +174,13 @@ fun DetailsScreen(
         viewModel.load(mediaId, mediaType, prefs)
     }
 
-    LaunchedEffect(ui.item, ui.loading, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
+    LaunchedEffect(ui.item, ui.loading, ui.metaFinalized, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
         val it = ui.item ?: return@LaunchedEffect
         val seasons = it.seasons
         if (seasons.isNotEmpty() && seasons.none { s -> s.number == selectedSeason }) {
             selectedSeason = seasons.first().number
         }
-        if (autoOpenSources && !autoSourcesRequested && !ui.loading) {
+        if (autoOpenSources && !autoSourcesRequested && !ui.loading && ui.metaFinalized) {
             autoSourcesRequested = true
             val isSeriesLike = mediaType.equals("series", true) ||
                 mediaType.equals("anime", true) ||
