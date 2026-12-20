@@ -320,7 +320,7 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setWifiOnlyDownloads(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.WIFI_ONLY_DL] = enabled } }
     suspend fun setSmartDownloads(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SMART_DL] = enabled } }
     suspend fun setDownloadSubfolder(folder: String) {
-        val clean = folder.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "MYTHOS" }
+        val clean = folder.trim().replace(SAFE_SUBFOLDER_REGEX, "_").ifBlank { "MYTHOS" }
         context.mythosDataStore.edit { it[Keys.DL_SUBFOLDER] = clean }
     }
 
@@ -405,5 +405,9 @@ class MythosPreferencesRepository @Inject constructor(
 
     suspend fun resetAll() {
         context.mythosDataStore.edit { it.clear() }
+    }
+
+    private companion object {
+        val SAFE_SUBFOLDER_REGEX = Regex("[^a-zA-Z0-9._-]")
     }
 }

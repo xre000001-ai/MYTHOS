@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,7 @@ fun HomeScreen(
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val cwItems by viewModel.continueWatching.collectAsStateWithLifecycle()
+    val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val heroScope = rememberCoroutineScope()
@@ -533,7 +535,7 @@ fun HomeScreen(
                         ) {
                             items(cwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
                                 val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId)
+                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId, libraryMap)
                                 val displayLabel = when {
                                     rec.episodeKey.isNotBlank() && rec.episodeKey != "main" -> rec.episodeKey
                                     cachedMeta != null -> cachedMeta.title

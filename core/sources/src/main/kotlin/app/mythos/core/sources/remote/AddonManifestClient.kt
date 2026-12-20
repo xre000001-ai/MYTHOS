@@ -17,6 +17,7 @@ import app.mythos.core.model.VideoResolution
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -255,8 +256,9 @@ class AddonManifestClient(
     suspend fun fetchManifest(): Result<AddonManifest> = suspendCatching {
         val clean = normalizeManifestUrl(manifestUrl)
         require(clean.startsWith("https://")) { "Addon manifest URL must start with https://" }
-        val raw = httpClient.get(clean).bodyAsText()
-        parseManifestJson(raw, json)
+        val resp = httpClient.get(clean)
+        check(resp.status.isSuccess()) { "Manifest HTTP ${resp.status.value}" }
+        parseManifestJson(resp.bodyAsText(), json)
     }
 
     suspend fun fetchCatalog(
@@ -282,8 +284,9 @@ class AddonManifestClient(
         val extraPath = if (extras.isNotEmpty()) "/${extras.joinToString("&")}" else ""
         val encodedCatalogId = URLEncoder.encode(catalogId, "UTF-8").replace("%3A", ":")
         val url = buildUrl("catalog/$type/$encodedCatalogId$extraPath.json")
-        val raw = httpClient.get(url).bodyAsText()
-        val resp = json.decodeFromString<AddonCatalogResponse>(raw)
+        val httpResp = httpClient.get(url)
+        check(httpResp.status.isSuccess()) { "Catalog HTTP ${httpResp.status.value}" }
+        val resp = json.decodeFromString<AddonCatalogResponse>(httpResp.bodyAsText())
         resp.metas.map { it.toMediaItem(sourceId, sourceName) }
     }
 
@@ -294,8 +297,9 @@ class AddonManifestClient(
         sourceName: String = "",
     ): Result<MediaItem> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
-        val raw = httpClient.get(buildUrl("meta/$type/$encodedId.json")).bodyAsText()
-        val env = json.decodeFromString<AddonMetaEnvelope>(raw)
+        val httpResp = httpClient.get(buildUrl("meta/$type/$encodedId.json"))
+        check(httpResp.status.isSuccess()) { "Meta HTTP ${httpResp.status.value}" }
+        val env = json.decodeFromString<AddonMetaEnvelope>(httpResp.bodyAsText())
         requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId, sourceName)
     }
 
@@ -306,8 +310,9 @@ class AddonManifestClient(
         providerId: String = rootUrl,
     ): Result<AddonStreamBundle> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
-        val raw = httpClient.get(buildUrl("stream/$type/$encodedId.json")).bodyAsText()
-        val resp = json.decodeFromString<AddonStreamResponse>(raw)
+        val httpResp = httpClient.get(buildUrl("stream/$type/$encodedId.json"))
+        check(httpResp.status.isSuccess()) { "Stream HTTP ${httpResp.status.value}" }
+        val resp = json.decodeFromString<AddonStreamResponse>(httpResp.bodyAsText())
         parseStreamBundle(resp, providerId, addonName)
     }
 
@@ -321,8 +326,9 @@ class AddonManifestClient(
 
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
-        val raw = httpClient.get(buildUrl("subtitles/$type/$encodedId.json")).bodyAsText()
-        json.decodeFromString<AddonSubtitlesResponse>(raw).subtitles.filter {
+        val httpResp = httpClient.get(buildUrl("subtitles/$type/$encodedId.json"))
+        check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
+        json.decodeFromString<AddonSubtitlesResponse>(httpResp.bodyAsText()).subtitles.filter {
             val u = it.url.trim()
             u.startsWith("https://") || u.startsWith("http://")
         }
@@ -421,14 +427,14 @@ class AddonManifestClient(
          */
         fun parseRuntimeMinutes(el: JsonElement?): Int? {
             val raw = el.asTrimmedString() ?: return null
-            val hm = Regex("""(\d+)\s*h(?:ours?|rs?)?(?:\s*(\d+)\s*m)?""", RegexOption.IGNORE_CASE).find(raw)
+            val hm = runtimeHmRegex.find(raw)
             if (hm != null) {
                 val h = hm.groupValues[1].toIntOrNull() ?: 0
                 val m = hm.groupValues[2].toIntOrNull() ?: 0
                 val total = h * 60 + m
                 return if (total > 0) total else null
             }
-            val direct = Regex("""\d+""").find(raw)?.value?.toIntOrNull()
+            val direct = digitsRegex.find(raw)?.value?.toIntOrNull()
             return direct?.takeIf { it in 1..1500 }
         }
 
@@ -520,7 +526,7 @@ class AddonManifestClient(
             val isSeries = dto.type.equals("series", ignoreCase = true)
             val isAnime = dto.type.equals("anime", ignoreCase = true)
             val rawYear = dto.releaseInfo.asTrimmedString() ?: dto.year.asTrimmedString()
-            val parsedYear = rawYear?.let { Regex("""\b(19|20)\d{2}\b""").find(it)?.value?.toIntOrNull() } ?: 0
+            val parsedYear = rawYear?.let { yearRegex.find(it)?.value?.toIntOrNull() } ?: 0
             val parsedRuntime = parseRuntimeMinutes(dto.runtime)
             val parsedRating = dto.imdbRating.asFloatOrNull() ?: 0f
 
@@ -742,6 +748,10 @@ class AddonManifestClient(
             }
             return AddonStreamBundle(playable, external, skipped)
         }
+
+        private val runtimeHmRegex = Regex("""(\d+)\s*h(?:ours?|rs?)?(?:\s*(\d+)\s*m)?""", RegexOption.IGNORE_CASE)
+        private val digitsRegex = Regex("""\d+""")
+        private val yearRegex = Regex("""\b(19|20)\d{2}\b""")
 
         private val res4kRegex = Regex("""\b(2160[pi]?|4k|uhd)\b""", RegexOption.IGNORE_CASE)
         private val res1080Regex = Regex("""\b(1080[pi]?|fhd)\b""", RegexOption.IGNORE_CASE)

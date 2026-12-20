@@ -127,6 +127,7 @@ class LiveTvViewModel @Inject constructor(
     }
 
     fun importM3u(url: String, autoDetectEpg: Boolean) {
+        if (_busy.value) return
         viewModelScope.launch {
             val clean = url.trim()
             if (!clean.startsWith("http")) {
@@ -139,7 +140,9 @@ class LiveTvViewModel @Inject constructor(
                 val resp = httpClient.get(clean)
                 check(resp.status.isSuccess()) { "Playlist HTTP ${resp.status.value}" }
                 val raw = resp.bodyAsText()
-                val parsed = M3uParser.parse(raw, sourceId = clean)
+                val parsed = withContext(Dispatchers.Default) {
+                    M3uParser.parse(raw, sourceId = clean)
+                }
                 require(parsed.channels.isNotEmpty()) { "No channels found in playlist." }
                 parsed.channels.forEach { ch ->
                     val hdr = buildMap {
@@ -149,12 +152,13 @@ class LiveTvViewModel @Inject constructor(
                     if (hdr.isNotEmpty()) channelHeaders[ch.id] = hdr
                 }
                 val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
-                dao.deleteBySource(clean)
-                dao.upsertAll(
+                val entities = withContext(Dispatchers.Default) {
                     parsed.channels.map { ch ->
                         LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, ch.id in favIds)
-                    },
-                )
+                    }
+                }
+                dao.deleteBySource(clean)
+                dao.upsertAll(entities)
                 if (autoDetectEpg && parsed.epgUrls.isNotEmpty()) {
                     loadEpgInternal(parsed.epgUrls.first())
                 }
@@ -173,6 +177,7 @@ class LiveTvViewModel @Inject constructor(
     }
 
     fun importXtream(server: String, user: String, pass: String, autoDetectEpg: Boolean) {
+        if (_busy.value) return
         viewModelScope.launch {
             val cleanServer = server.trim()
             if (!cleanServer.startsWith("http")) {

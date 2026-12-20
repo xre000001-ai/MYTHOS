@@ -793,7 +793,7 @@ fun SettingsScreen(
                                     ) {
                                         val speedEnabledInToolbar = PlayerToolbarLayout
                                             .decode(prefs.player.toolbarLayoutEncoded)
-                                            .let { PlayerToolbarButton.SPEED in it.bar || PlayerToolbarButton.SPEED in it.overflow }
+                                            .let { PlayerToolbarButton.SPEED in it.visibleButtons || PlayerToolbarButton.SPEED in it.overflowButtons }
                                         val isCleanActive = !prefs.player.glassButtons && prefs.player.showSkipButtons && speedEnabledInToolbar && prefs.player.showEndTime
                                         val isGlassActive = prefs.player.glassButtons
                                         Text(

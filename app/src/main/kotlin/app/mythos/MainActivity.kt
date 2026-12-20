@@ -93,7 +93,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (isPlayerActive && autoPipEnabled) enterMythosPip()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && isPlayerActive && autoPipEnabled) {
+            enterMythosPip()
+        }
     }
 
     private fun buildPipParams(): PictureInPictureParams? {

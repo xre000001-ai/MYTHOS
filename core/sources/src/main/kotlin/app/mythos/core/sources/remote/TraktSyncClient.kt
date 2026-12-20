@@ -7,6 +7,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -62,14 +63,14 @@ class TraktSyncClient @Inject constructor(
 
     suspend fun requestDeviceCode(clientId: String): Result<TraktDeviceCodeResponse> = try {
         require(clientId.isNotBlank()) { "Provide your own Trakt Client ID in Settings." }
-        Result.success(
-            httpClient.post("$baseUrl/oauth/device/code") {
-                contentType(ContentType.Application.Json)
-                header("trakt-api-version", "2")
-                header("trakt-api-key", clientId)
-                setBody(TraktDeviceCodeRequest(clientId = clientId))
-            }.body<TraktDeviceCodeResponse>(),
-        )
+        val resp = httpClient.post("$baseUrl/oauth/device/code") {
+            contentType(ContentType.Application.Json)
+            header("trakt-api-version", "2")
+            header("trakt-api-key", clientId)
+            setBody(TraktDeviceCodeRequest(clientId = clientId))
+        }
+        check(resp.status.isSuccess()) { "Trakt HTTP ${resp.status.value}" }
+        Result.success(resp.body<TraktDeviceCodeResponse>())
     } catch (ce: CancellationException) {
         throw ce
     } catch (t: Throwable) {
@@ -83,7 +84,7 @@ class TraktSyncClient @Inject constructor(
         progressPercent: Float,
     ): Result<Unit> = try {
         require(clientId.isNotBlank() && accessToken.isNotBlank())
-        httpClient.post("$baseUrl/scrobble/pause") {
+        val resp = httpClient.post("$baseUrl/scrobble/pause") {
             contentType(ContentType.Application.Json)
             header("trakt-api-version", "2")
             header("trakt-api-key", clientId)
@@ -95,6 +96,7 @@ class TraktSyncClient @Inject constructor(
                 ),
             )
         }
+        check(resp.status.isSuccess()) { "Trakt HTTP ${resp.status.value}" }
         Result.success(Unit)
     } catch (ce: CancellationException) {
         throw ce

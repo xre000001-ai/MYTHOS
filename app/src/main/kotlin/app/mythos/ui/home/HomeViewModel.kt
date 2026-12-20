@@ -56,7 +56,7 @@ class HomeViewModel @Inject constructor(
         .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val libraryByMediaId: StateFlow<Map<String, LibraryItemEntity>> = _activeProfileId
+    val libraryByMediaId: StateFlow<Map<String, LibraryItemEntity>> = _activeProfileId
         .flatMapLatest { pid -> libraryDao.observeLibrary(pid) }
         .map { list -> list.associateBy { it.mediaId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -75,9 +75,12 @@ class HomeViewModel @Inject constructor(
         if (_activeProfileId.value != clean) _activeProfileId.value = clean
     }
 
-    fun resolveCachedItem(mediaId: String): MediaItem? {
+    fun resolveCachedItem(
+        mediaId: String,
+        libraryMap: Map<String, LibraryItemEntity> = libraryByMediaId.value,
+    ): MediaItem? {
         addonRepo.getCachedItem(mediaId)?.let { return it }
-        val lib = libraryByMediaId.value[mediaId] ?: return null
+        val lib = libraryMap[mediaId] ?: return null
         return MediaItem(
             id = lib.mediaId,
             title = lib.title,
@@ -98,6 +101,7 @@ class HomeViewModel @Inject constructor(
     private var refreshJob: Job? = null
 
     fun setFilter(filter: HomeFilter) {
+        if (filter == _state.value.filter) return
         _state.value = _state.value.copy(filter = filter)
         refresh()
     }

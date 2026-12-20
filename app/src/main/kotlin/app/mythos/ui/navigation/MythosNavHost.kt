@@ -71,12 +71,17 @@ import javax.inject.Inject
 class NavSessionViewModel @Inject constructor(
     private val sessionStore: PlaybackSessionStore,
 ) : ViewModel() {
-    fun setDirectSession(title: String, url: String, headers: Map<String, String> = emptyMap()) {
+    fun setDirectSession(
+        title: String,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        mediaType: String = "movie",
+    ) {
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = url,
             headers = headers,
-            mediaType = "live",
+            mediaType = mediaType,
         )
     }
 }
@@ -253,8 +258,8 @@ fun MythosNavHost(
                     LiveTvScreen(
                         prefs = prefs,
                         onPlayChannel = { name, url, headers ->
-                            navSessionViewModel.setDirectSession(name, url, headers)
-                            navController.navigate(MythosRoutes.PLAYER)
+                            navSessionViewModel.setDirectSession(name, url, headers, mediaType = "live")
+                            navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true }
                         },
                     )
                 }
@@ -263,8 +268,8 @@ fun MythosNavHost(
                         prefs = prefs,
                         onOpenDetails = { type, id -> openDetails(type, id, false) },
                         onPlayDirect = { title, url, headers ->
-                            navSessionViewModel.setDirectSession(title, url, headers)
-                            navController.navigate(MythosRoutes.PLAYER)
+                            navSessionViewModel.setDirectSession(title, url, headers, mediaType = "movie")
+                            navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true }
                         },
                     )
                 }
@@ -277,8 +282,8 @@ fun MythosNavHost(
                 composable(MythosRoutes.SETTINGS) {
                     SettingsScreen(
                         prefs = prefs,
-                        onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) },
-                        onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
+                        onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) { launchSingleTop = true } },
+                        onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true } },
                     )
                 }
                 composable(
@@ -298,7 +303,7 @@ fun MythosNavHost(
                         autoOpenSources = autoSources,
                         prefs = prefs,
                         onBack = { navController.popBackStack() },
-                        onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) },
+                        onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true } },
                         onOpenDetails = { nextType, nextId -> openDetails(nextType, nextId, false) },
                     )
                 }

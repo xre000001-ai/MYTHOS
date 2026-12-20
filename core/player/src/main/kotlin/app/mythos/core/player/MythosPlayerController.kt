@@ -1,5 +1,6 @@
 package app.mythos.core.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.TrafficStats
 import android.net.Uri
@@ -174,10 +175,10 @@ class MythosPlayerController @Inject constructor(
     private var lastContainerMime: String? = null
 
     private var currentQualityId: String = "auto"
-    private var lastUrl: String = ""
-    private var lastHeaders: Map<String, String> = emptyMap()
-    private var originalSubtitles: List<ExternalSubtitleInput> = emptyList()
-    private var activeSubtitles: List<ExternalSubtitleInput> = emptyList()
+    @Volatile private var lastUrl: String = ""
+    @Volatile private var lastHeaders: Map<String, String> = emptyMap()
+    @Volatile private var originalSubtitles: List<ExternalSubtitleInput> = emptyList()
+    @Volatile private var activeSubtitles: List<ExternalSubtitleInput> = emptyList()
     private var currentSpeed: Float = 1.0f
     private var seekIncrementMs: Long = 10_000L
     private var lastPreferredAudio: String = "en"
@@ -446,10 +447,18 @@ class MythosPlayerController @Inject constructor(
         trackSelector = newSelector
 
         val mediaSourceFactory = buildMediaSourceFactory(fallbackHttpNow, lastHeaders)
+        val isLowRamDevice = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mem = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mem)
+            mem.totalMem in 1L..(4_600L * 1024L * 1024L)
+        }.getOrDefault(false)
+        val targetBufferBytes = if (isLowRamDevice) 96 * 1024 * 1024 else 192 * 1024 * 1024
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(buf.minBufferMs, buf.maxBufferMs, buf.startPlaybackMs, buf.rebufferMs)
             .setBackBuffer(buf.backBufferMs, true) // Instant zero-network rewinds inside cached window!
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -579,7 +588,7 @@ class MythosPlayerController @Inject constructor(
                             } else {
                                 "Switched to OkHttp H1"
                             }
-                            rebuildAndResume(builtForMode, if (resumePos == C.TIME_UNSET) 0L else resumePos, wasPlaying = wasPlaying, persistMode = false)
+                            rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
                         }
                     }
                     pendingIoRecoveryRunnable = ioRunnable
@@ -783,13 +792,20 @@ class MythosPlayerController @Inject constructor(
         _isBuffering.value = true
         val newPlayer = createPlayerInternal(targetMode)
         if (lastUrl.isNotBlank()) {
-            prepareWithCurrentSource(newPlayer, resumePositionMs.coerceAtLeast(0L), wasPlaying)
+            val safePos = if (resumePositionMs == C.TIME_UNSET) C.TIME_UNSET else resumePositionMs.coerceAtLeast(0L)
+            prepareWithCurrentSource(newPlayer, safePos, wasPlaying)
         }
+    }
+
+    private fun currentResumePosition(player: ExoPlayer?): Long = when {
+        player == null -> C.TIME_UNSET
+        player.isCurrentMediaItemLive -> C.TIME_UNSET
+        else -> player.currentPosition.coerceAtLeast(0L)
     }
 
     fun switchDecoderMode(mode: DecoderMode) {
         if (mode == builtForMode && _decoderMode.value == mode && _errorMessage.value == null) return
-        val curPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val curPos = currentResumePosition(exoPlayer)
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         triedSoftwareFallbackForStream = mode == DecoderMode.SOFTWARE
         ioRecoveryAttempts = 0
@@ -808,7 +824,7 @@ class MythosPlayerController @Inject constructor(
         val changed = profile != builtForBufferProfile || _bufferProfile.value != profile
         _bufferProfile.value = profile
         if (!changed) return
-        val curPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val curPos = currentResumePosition(exoPlayer)
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         _decoderNotice.value = "Buffer: ${profile.label}"
         rebuildAndResume(builtForMode, curPos, wasPlaying, persistMode = false)
@@ -826,7 +842,7 @@ class MythosPlayerController @Inject constructor(
         ioRecoveryAttempts = 0
         _decoderNotice.value = "Transport: ${mode.label}"
         if (needsRebuild && lastUrl.isNotBlank()) {
-            val curPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            val curPos = currentResumePosition(exoPlayer)
             val wasPlaying = exoPlayer?.playWhenReady ?: true
             rebuildAndResume(builtForMode, curPos, wasPlaying, persistMode = false)
         }
@@ -836,7 +852,7 @@ class MythosPlayerController @Inject constructor(
         if (lastUrl.isBlank()) return
         useFallbackHttp = !useFallbackHttp
         ioRecoveryAttempts = 0
-        val curPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val curPos = currentResumePosition(exoPlayer)
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         _decoderNotice.value = "Switched to ${if (useFallbackHttp) "Android HTTP" else "OkHttp H1"}"
         rebuildAndResume(builtForMode, curPos, wasPlaying, persistMode = false)
@@ -978,7 +994,8 @@ class MythosPlayerController @Inject constructor(
             val updated = mutableListOf<ExternalSubtitleInput>()
             var shiftedCount = 0
             for ((idx, sub) in originalSubtitles.withIndex()) {
-                if (!sub.url.startsWith("http")) {
+                val lowerUrl = sub.url.substringBefore('?').lowercase()
+                if (!sub.url.startsWith("http") || lowerUrl.endsWith(".ass") || lowerUrl.endsWith(".ssa")) {
                     updated += sub
                     continue
                 }
@@ -1017,7 +1034,7 @@ class MythosPlayerController @Inject constructor(
         withContext(Dispatchers.Main) {
             val player = exoPlayer ?: return@withContext
             if (gen != streamGeneration || lastUrl != snapshotUrl || lastUrl.isBlank()) return@withContext
-            val pos = player.currentPosition.coerceAtLeast(0L)
+            val pos = currentResumePosition(player)
             val wasPlaying = player.playWhenReady
             prepareWithCurrentSource(player, pos, wasPlaying)
         }
@@ -1044,7 +1061,7 @@ class MythosPlayerController @Inject constructor(
 
     fun retry() {
         if (lastUrl.isBlank()) return
-        val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val pos = if (exoPlayer?.isCurrentMediaItemLive == true) 0L else exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         loadStream(
             url = lastUrl,
             startPositionMs = pos,
