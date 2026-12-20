@@ -9,6 +9,7 @@ import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -330,7 +332,7 @@ class InstalledAddonRepository @Inject constructor(
                                 CatalogRail(
                                     id = railId,
                                     title = displayTitle,
-                                    subtitle = "${addon.manifest.name} · ${ref.type.uppercase()}",
+                                    subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
                                     posterShape = dominantPosterShapeOf(trimmed),
                                     items = trimmed,
                                 )
@@ -421,7 +423,7 @@ class InstalledAddonRepository @Inject constructor(
         }
         return cats
             .flatMap { it.genreOptions() }
-            .distinctBy { it.lowercase() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
     }
 
@@ -594,7 +596,7 @@ class InstalledAddonRepository @Inject constructor(
         if (clean.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
-        val cacheKey = "${addonSignature(addons)}::${clean.lowercase()}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
+        val cacheKey = "${addonSignature(addons)}::${clean.lowercase(Locale.ROOT)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
             getValid(searchCache, cacheKey)?.let { return it }
         }
@@ -748,7 +750,7 @@ class InstalledAddonRepository @Inject constructor(
             var preferred: MediaItem? = null
             for (attempt in attempts) {
                 val item = attempt.await() ?: continue
-                if (!isSeriesLike) {
+                if (!isSeriesLike || item.kind == MediaKind.MOVIE) {
                     winningMeta = item
                     break
                 }
@@ -784,7 +786,7 @@ class InstalledAddonRepository @Inject constructor(
                 onPartial(finalMeta)
             }
             val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
-            val hasEps = !isSeriesLike || finalMeta.seasons.any { it.episodes.isNotEmpty() }
+            val hasEps = !isSeriesLike || finalMeta.kind == MediaKind.MOVIE || finalMeta.seasons.any { it.episodes.isNotEmpty() }
             val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
             putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
             return finalMeta

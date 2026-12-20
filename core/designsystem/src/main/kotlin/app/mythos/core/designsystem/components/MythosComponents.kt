@@ -519,9 +519,7 @@ fun MythosHeroArtwork(
     val context = LocalContext.current
     // Strict landscape-first chain:
     // 1) Addon's real widescreen backdrop (upgraded, then /w1280/ if /original/, then raw e.g. /medium/ 191KB!)
-    // 2) Fast Stremio/Metahub 1280x720 widescreen backdrop for IMDb `tt...` IDs when addon backdrop is missing,
-    //    poster-like, RPDB-403, errored, OR actually returned a portrait image (height > width)!
-    // 3) `posterUrl` STRICTLY as the last resort when NO real widescreen backdrop exists.
+    // 2) `posterUrl` STRICTLY as the last resort when NO real widescreen backdrop exists.
     val candidates = remember(backdropUrl, posterUrl, mediaId) {
         buildList {
             val cleanBg = backdropUrl?.trim()?.takeIf { it.isNotEmpty() }

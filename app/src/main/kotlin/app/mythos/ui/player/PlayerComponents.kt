@@ -466,7 +466,7 @@ internal fun NuvioPauseMetadataOverlay(
                 }
 
                 val subHeader = if (seasonNumber != null && episodeNumber != null) {
-                    "S%02dE%02d".format(seasonNumber, episodeNumber)
+                    String.format(Locale.US, "S%02dE%02d", seasonNumber, episodeNumber)
                 } else {
                     providerName
                 }

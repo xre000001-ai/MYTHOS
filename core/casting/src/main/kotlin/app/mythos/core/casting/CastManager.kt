@@ -2,7 +2,7 @@ package app.mythos.core.casting
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +36,7 @@ class CastManager @Inject constructor(
 
     fun openInExternalPlayer(url: String, title: String, targetPackage: String? = null) {
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(url), "video/*")
+            setDataAndType(url.toUri(), "video/*")
             putExtra("title", title)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (!targetPackage.isNullOrBlank()) setPackage(targetPackage)

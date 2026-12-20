@@ -40,7 +40,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -1073,7 +1073,7 @@ private fun AddonCard(
                     )
                     if (addon.manifest.configurable) {
                         CompactActionChip(
-                            icon = Icons.Rounded.OpenInNew,
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
                             label = "Config",
                             tint = ConfigBlue,
                             background = ConfigBlue.copy(alpha = 0.12f),
@@ -1224,7 +1224,7 @@ private fun AddonManageSheetContent(
                 onClick = onTogglePin,
             )
             if (addon.manifest.configurable) {
-                SheetActionPill(Icons.Rounded.OpenInNew, "Configure", ConfigBlue, onConfigure)
+                SheetActionPill(Icons.AutoMirrored.Rounded.OpenInNew, "Configure", ConfigBlue, onConfigure)
             }
             SheetActionPill(Icons.Rounded.ContentCopy, "Copy URL", Color.White, onCopyUrl)
             SheetActionPill(Icons.Rounded.BugReport, "Diagnostics", accent, onTest)

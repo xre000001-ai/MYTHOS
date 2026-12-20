@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -1037,8 +1038,8 @@ class MythosPlayerController @Inject constructor(
                 val result = runCatching {
                     val reqBuilder = Request.Builder().url(sub.url)
                     val sameHost = runCatching {
-                        val subHost = Uri.parse(sub.url).host?.lowercase().orEmpty()
-                        val vidHost = Uri.parse(snapshotUrl).host?.lowercase().orEmpty()
+                        val subHost = sub.url.toUri().host?.lowercase(Locale.ROOT).orEmpty()
+                        val vidHost = snapshotUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty()
                         subHost.isNotBlank() && subHost == vidHost
                     }.getOrDefault(false)
                     if (sameHost) {
@@ -1088,10 +1089,10 @@ class MythosPlayerController @Inject constructor(
         val subConfigs = subtitles.mapNotNull { sub ->
             val clean = sub.url.trim()
             if (!CatalogOrganizer.isHttpUrl(clean) && !clean.startsWith("file://", ignoreCase = true)) return@mapNotNull null
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(clean))
+            MediaItem.SubtitleConfiguration.Builder(clean.toUri())
                 .setMimeType(StreamPlaybackPolicy.guessSubtitleMimeType(sub.url, sub.label))
                 .setLanguage(sub.language)
-                .setLabel(sub.label.ifBlank { sub.language.uppercase() })
+                .setLabel(sub.label.ifBlank { sub.language.uppercase(Locale.ROOT) })
                 .build()
         }
         return MediaItem.Builder()

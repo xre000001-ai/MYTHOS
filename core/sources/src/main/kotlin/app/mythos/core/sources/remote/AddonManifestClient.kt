@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.util.Locale
 
 @Serializable
 data class StremioManifestBehaviorHintsDto(
@@ -685,7 +686,7 @@ class AddonManifestClient(
                 ?: vObj["vote_average"].asFloatOrNull()
                 ?: 0f
             val epImdbId = (vObj["imdb_id"].asTrimmedString() ?: vObj["imdbId"].asTrimmedString())
-                ?.takeIf { it.startsWith("tt", ignoreCase = true) }
+                ?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
             val epImdbSeason = vObj["imdbSeason"].asIntOrNull() ?: vObj["imdb_season"].asIntOrNull()
             val epImdbEpisode = vObj["imdbEpisode"].asIntOrNull() ?: vObj["imdb_episode"].asIntOrNull()
             val embeddedStreams = parseEmbeddedStreams(vObj["streams"])
@@ -714,7 +715,7 @@ class AddonManifestClient(
 
         private fun JsonElement?.asBooleanOrNull(): Boolean? = when (this) {
             is JsonPrimitive -> {
-                val raw = contentOrNull?.trim()?.lowercase()
+                val raw = contentOrNull?.trim()?.lowercase(Locale.ROOT)
                 when (raw) {
                     "true", "1" -> true
                     "false", "0" -> false
@@ -940,8 +941,8 @@ class AddonManifestClient(
             val origTitle = (obj["originalTitle"].asTrimmedString() ?: obj["originalName"].asTrimmedString())
                 ?.takeIf { !it.equals(name, true) }
             val imdbId = (obj["imdb_id"].asTrimmedString() ?: obj["imdbId"].asTrimmedString())
-                ?.takeIf { it.startsWith("tt", ignoreCase = true) }
-                ?: id.takeIf { it.startsWith("tt", ignoreCase = true) }?.substringBefore(':')
+                ?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
+                ?: id.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }?.substringBefore(':')
             val behaviorHints = obj["behaviorHints"] as? JsonObject
             val defaultVideoId = behaviorHints?.get("defaultVideoId").asTrimmedString()
 
@@ -1249,17 +1250,17 @@ class AddonManifestClient(
                 val c = el as? JsonObject ?: return@mapNotNull null
                 val cId = c["id"].asTrimmedString() ?: return@mapNotNull null
                 val cType = c["type"].asTrimmedString() ?: return@mapNotNull null
-                if (!seenCatalogKeys.add("${cType.lowercase()}::$cId")) return@mapNotNull null
+                if (!seenCatalogKeys.add("${cType.lowercase(Locale.ROOT)}::$cId")) return@mapNotNull null
                 val cName = c["name"].asTrimmedString() ?: cId
                 val extraByName = LinkedHashMap<String, AddonCatalogExtra>()
-                val topLevelGenres = c.strList("genres").distinctBy { it.lowercase() }
+                val topLevelGenres = c.strList("genres").distinctBy { it.lowercase(Locale.ROOT) }
                 val extraRequiredList = c.strList("extraRequired")
                 val extraSupportedList = c.strList("extraSupported")
                 (c["extra"] as? JsonArray)?.forEach { eEl ->
                     val e = eEl as? JsonObject ?: return@forEach
                     val rawName = e["name"].asTrimmedString() ?: return@forEach
-                    val key = rawName.lowercase()
-                    val opts = e.strList("options").distinctBy { it.lowercase() }
+                    val key = rawName.lowercase(Locale.ROOT)
+                    val opts = e.strList("options").distinctBy { it.lowercase(Locale.ROOT) }
                     val mergedOpts = if (key == "genre" && opts.isEmpty()) topLevelGenres else opts
                     val isReq = (e["isRequired"].asBooleanOrNull() == true) ||
                         extraRequiredList.any { it.equals(rawName, true) }
@@ -1270,7 +1271,7 @@ class AddonManifestClient(
                     )
                 }
                 (extraSupportedList + extraRequiredList).forEach { rawName ->
-                    val key = rawName.lowercase()
+                    val key = rawName.lowercase(Locale.ROOT)
                     if (key.isEmpty()) return@forEach
                     val isReq = extraRequiredList.any { it.equals(rawName, true) }
                     val existing = extraByName[key]
@@ -1351,7 +1352,7 @@ class AddonManifestClient(
                             val resolvedLabel = sub.subtitleFileName?.trim()?.takeIf { it.isNotEmpty() }
                                 ?: sub.label?.trim()?.takeIf { it.isNotEmpty() }
                                 ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
-                                ?: resolvedLang.uppercase()
+                                ?: resolvedLang.uppercase(Locale.ROOT)
                             app.mythos.core.model.StreamSubtitle(
                                 url = subUrl,
                                 lang = resolvedLang,
@@ -1493,7 +1494,7 @@ class AddonManifestClient(
         private fun parseFileSizeBytes(text: String): Long? {
             val m = sizeRegex.find(text) ?: return null
             val value = m.groupValues[1].toDoubleOrNull() ?: return null
-            val unit = m.groupValues[2].lowercase()
+            val unit = m.groupValues[2].lowercase(Locale.ROOT)
             return if (unit.startsWith("g")) (value * 1024 * 1024 * 1024).toLong()
             else (value * 1024 * 1024).toLong()
         }

@@ -413,7 +413,7 @@ class DetailsViewModel @Inject constructor(
         val matchedEp = item?.seasons?.asSequence()
             ?.flatMap { it.episodes.asSequence() }
             ?.firstOrNull { it.id == streamId }
-        val imdb = item?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val imdb = item?.imdbId?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
         val parts = streamId.split(":")
         val isRootMoviePrefix = parts.size == 2 && (
             streamId.startsWith("tmdb:", ignoreCase = true) ||
@@ -423,7 +423,7 @@ class DetailsViewModel @Inject constructor(
                 streamId.startsWith("anidb:", ignoreCase = true)
             )
         val isMovieLike = item?.kind == MediaKind.MOVIE || !streamId.contains(":") || isRootMoviePrefix
-        val epMappedImdb = matchedEp?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }?.let { epImdb ->
+        val epMappedImdb = matchedEp?.imdbId?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }?.let { epImdb ->
             if (isMovieLike) {
                 epImdb
             } else {

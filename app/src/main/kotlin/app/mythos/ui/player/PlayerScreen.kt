@@ -65,7 +65,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -1141,7 +1141,7 @@ fun PlayerScreen(
                             }
                         }
                         Button(onClick = { openExternalPlayer() }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White)) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("External")
                         }
@@ -1840,7 +1840,7 @@ fun PlayerScreen(
                             showInfoHud = !showInfoHud
                             interactionTick++
                         }
-                        this[PlayerToolbarButton.EXTERNAL] = Triple("External", Icons.Rounded.OpenInNew) {
+                        this[PlayerToolbarButton.EXTERNAL] = Triple("External", Icons.AutoMirrored.Rounded.OpenInNew) {
                             openExternalPlayer()
                         }
                     }
@@ -1890,7 +1890,7 @@ fun PlayerScreen(
                                 maxLogoWidth = if (isCompactPlayerWidth) 240.dp else 320.dp,
                             )
                             val epLine = if (session?.seasonNumber != null && session.episodeNumber != null) {
-                                val code = "S%02dE%02d".format(session.seasonNumber, session.episodeNumber)
+                                val code = String.format(Locale.US, "S%02dE%02d", session.seasonNumber, session.episodeNumber)
                                 if (session.episodeTitle.isNullOrBlank()) code else "$code • ${session.episodeTitle}"
                             } else {
                                 session?.streamLabel.orEmpty()
