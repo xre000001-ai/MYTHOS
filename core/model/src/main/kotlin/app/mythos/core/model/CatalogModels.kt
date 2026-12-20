@@ -26,9 +26,21 @@ data class CatalogOrganizationConfig(
     val maxItemsPerRail: Int = 0, // 0 = All, otherwise 10 / 15 / 20
 )
 
+@Serializable
+enum class SearchGroupingMode(val label: String) {
+    UNIFIED("Unified"),
+    PER_ADDON("Per Addon"),
+}
+
+@Serializable
+enum class DiscoverLayoutMode(val label: String) {
+    ROWS("Browse Rows"),
+    GRID("Catalog Grid"),
+}
+
 /**
  * Pure, deterministic rules for organizing, reordering, hiding, and renaming
- * addon catalogs across Home and Discover.
+ * addon catalogs across Home and Discover, plus recent search history management.
  */
 object CatalogOrganizer {
 
@@ -75,25 +87,76 @@ object CatalogOrganizer {
         config.customNames[key]?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackName
 
     fun moveUp(allKeys: List<String>, key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
-        val order = materializeOrder(allKeys, config.orderedKeys)
-        val idx = order.indexOf(key)
+        val (active, inactive) = splitMaterializedOrder(allKeys, config.orderedKeys)
+        val idx = active.indexOf(key)
         if (idx <= 0) return config
-        val next = order.toMutableList()
+        val next = active.toMutableList()
         val tmp = next[idx - 1]
         next[idx - 1] = next[idx]
         next[idx] = tmp
-        return config.copy(orderedKeys = next)
+        return config.copy(orderedKeys = next + inactive)
     }
 
     fun moveDown(allKeys: List<String>, key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
-        val order = materializeOrder(allKeys, config.orderedKeys)
-        val idx = order.indexOf(key)
-        if (idx !in 0 until order.lastIndex) return config
-        val next = order.toMutableList()
+        val (active, inactive) = splitMaterializedOrder(allKeys, config.orderedKeys)
+        val idx = active.indexOf(key)
+        if (idx !in 0 until active.lastIndex) return config
+        val next = active.toMutableList()
         val tmp = next[idx + 1]
         next[idx + 1] = next[idx]
         next[idx] = tmp
-        return config.copy(orderedKeys = next)
+        return config.copy(orderedKeys = next + inactive)
+    }
+
+    fun moveToTop(allKeys: List<String>, key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
+        val (active, inactive) = splitMaterializedOrder(allKeys, config.orderedKeys)
+        val idx = active.indexOf(key)
+        if (idx <= 0) return config
+        val next = active.toMutableList()
+        next.removeAt(idx)
+        next.add(0, key)
+        return config.copy(orderedKeys = next + inactive)
+    }
+
+    fun moveToBottom(allKeys: List<String>, key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
+        val (active, inactive) = splitMaterializedOrder(allKeys, config.orderedKeys)
+        val idx = active.indexOf(key)
+        if (idx !in 0 until active.lastIndex) return config
+        val next = active.toMutableList()
+        next.removeAt(idx)
+        next.add(key)
+        return config.copy(orderedKeys = next + inactive)
+    }
+
+    fun showAll(allKeys: List<String>, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
+        config.copy(hiddenKeys = config.hiddenKeys - allKeys.toSet())
+
+    fun hideAll(allKeys: List<String>, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
+        config.copy(hiddenKeys = config.hiddenKeys + allKeys.toSet())
+
+    fun addRecentSearch(existing: List<String>, query: String, maxCount: Int = MAX_RECENT_SEARCHES): List<String> {
+        val clean = query.trim().replace(WHITESPACE_REGEX, " ")
+        if (clean.length < 2) return existing.take(maxCount)
+        val withoutDup = existing.filterNot { it.equals(clean, ignoreCase = true) }
+        return (listOf(clean) + withoutDup).take(maxCount)
+    }
+
+    fun removeRecentSearch(existing: List<String>, query: String): List<String> =
+        existing.filterNot { it.equals(query.trim(), ignoreCase = true) }
+
+    fun encodeRecentSearches(items: List<String>): String =
+        runCatching { codec.encodeToString(items.take(MAX_RECENT_SEARCHES)) }.getOrDefault("")
+
+    fun decodeRecentSearches(raw: String?): List<String> {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return emptyList()
+        return runCatching {
+            codec.decodeFromString<List<String>>(clean)
+                .map { it.trim().replace(WHITESPACE_REGEX, " ") }
+                .filter { it.length >= 2 }
+                .distinctBy { it.lowercase() }
+                .take(MAX_RECENT_SEARCHES)
+        }.getOrDefault(emptyList())
     }
 
     fun toggleVisible(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
@@ -140,11 +203,22 @@ object CatalogOrganizer {
         }.getOrDefault(CatalogOrganizationConfig())
     }
 
-    private fun materializeOrder(allKeys: List<String>, existingOrder: List<String>): List<String> {
+    /**
+     * Preserves keys belonging to temporarily disabled addons so reordering active
+     * catalogs never discards a user's saved position for disabled addons.
+     */
+    private fun splitMaterializedOrder(
+        allKeys: List<String>,
+        existingOrder: List<String>,
+    ): Pair<List<String>, List<String>> {
         val distinctAll = allKeys.distinct()
         val validSet = distinctAll.toSet()
-        val kept = existingOrder.filter { it in validSet }.distinct()
-        val missing = distinctAll.filter { it !in kept }
-        return kept + missing
+        val keptActive = existingOrder.filter { it in validSet }.distinct()
+        val missingActive = distinctAll.filter { it !in keptActive }
+        val preservedInactive = existingOrder.filter { it !in validSet }.distinct()
+        return (keptActive + missingActive) to preservedInactive
     }
+
+    private const val MAX_RECENT_SEARCHES = 12
+    private val WHITESPACE_REGEX = Regex("\\s+")
 }

@@ -14,6 +14,7 @@ import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DecoderMode
+import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
@@ -23,6 +24,7 @@ import app.mythos.core.model.NextEpisodeThresholdMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerControlConfig
+import app.mythos.core.model.SearchGroupingMode
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
@@ -52,6 +54,12 @@ data class MythosAppPreferences(
     val cwShowTitle: Boolean = true,
     val cwShowBadge: Boolean = true,
     val catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+
+    // Search & Discover
+    val searchGroupingMode: SearchGroupingMode = SearchGroupingMode.UNIFIED,
+    val discoverDefaultLayout: DiscoverLayoutMode = DiscoverLayoutMode.ROWS,
+    val recentSearchesEnabled: Boolean = true,
+    val recentSearches: List<String> = emptyList(),
 
     // Details & Streams
     val iconActionRow: Boolean = true,
@@ -118,6 +126,10 @@ class MythosPreferencesRepository @Inject constructor(
         val CW_SHOW_TITLE = booleanPreferencesKey("cw_show_title")
         val CW_SHOW_BADGE = booleanPreferencesKey("cw_show_badge")
         val CATALOG_CONFIG = stringPreferencesKey("catalog_organization_config")
+        val SEARCH_GROUPING = stringPreferencesKey("search_grouping_mode")
+        val DISCOVER_LAYOUT = stringPreferencesKey("discover_default_layout")
+        val RECENT_SEARCHES_ENABLED = booleanPreferencesKey("recent_searches_enabled")
+        val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
 
         val ICON_ACTION_ROW = booleanPreferencesKey("icon_action_row")
         val SHOW_DL_BUTTON = booleanPreferencesKey("show_download_button")
@@ -227,6 +239,10 @@ class MythosPreferencesRepository @Inject constructor(
             cwShowTitle = p[Keys.CW_SHOW_TITLE] ?: true,
             cwShowBadge = p[Keys.CW_SHOW_BADGE] ?: true,
             catalogConfig = CatalogOrganizer.decode(p[Keys.CATALOG_CONFIG]),
+            searchGroupingMode = SearchGroupingMode.entries.firstOrNull { it.name == p[Keys.SEARCH_GROUPING] } ?: SearchGroupingMode.UNIFIED,
+            discoverDefaultLayout = DiscoverLayoutMode.entries.firstOrNull { it.name == p[Keys.DISCOVER_LAYOUT] } ?: DiscoverLayoutMode.ROWS,
+            recentSearchesEnabled = p[Keys.RECENT_SEARCHES_ENABLED] ?: true,
+            recentSearches = CatalogOrganizer.decodeRecentSearches(p[Keys.RECENT_SEARCHES_JSON]),
             iconActionRow = p[Keys.ICON_ACTION_ROW] ?: true,
             showDownloadButton = p[Keys.SHOW_DL_BUTTON] ?: true,
             smartSortingEnabled = p[Keys.SMART_SORT] ?: true,
@@ -324,6 +340,32 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setDynamicBackground(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.DYNAMIC_BG] = enabled } }
     suspend fun setCatalogConfig(config: CatalogOrganizationConfig) {
         context.mythosDataStore.edit { it[Keys.CATALOG_CONFIG] = CatalogOrganizer.encode(config) }
+    }
+    suspend fun setSearchGroupingMode(mode: SearchGroupingMode) {
+        context.mythosDataStore.edit { it[Keys.SEARCH_GROUPING] = mode.name }
+    }
+    suspend fun setDiscoverLayoutMode(mode: DiscoverLayoutMode) {
+        context.mythosDataStore.edit { it[Keys.DISCOVER_LAYOUT] = mode.name }
+    }
+    suspend fun setRecentSearchesEnabled(enabled: Boolean) {
+        context.mythosDataStore.edit { it[Keys.RECENT_SEARCHES_ENABLED] = enabled }
+    }
+    suspend fun recordRecentSearch(query: String) {
+        context.mythosDataStore.edit { prefs ->
+            val current = CatalogOrganizer.decodeRecentSearches(prefs[Keys.RECENT_SEARCHES_JSON])
+            val next = CatalogOrganizer.addRecentSearch(current, query)
+            prefs[Keys.RECENT_SEARCHES_JSON] = CatalogOrganizer.encodeRecentSearches(next)
+        }
+    }
+    suspend fun removeRecentSearch(query: String) {
+        context.mythosDataStore.edit { prefs ->
+            val current = CatalogOrganizer.decodeRecentSearches(prefs[Keys.RECENT_SEARCHES_JSON])
+            val next = CatalogOrganizer.removeRecentSearch(current, query)
+            prefs[Keys.RECENT_SEARCHES_JSON] = CatalogOrganizer.encodeRecentSearches(next)
+        }
+    }
+    suspend fun clearRecentSearches() {
+        context.mythosDataStore.edit { it[Keys.RECENT_SEARCHES_JSON] = "" }
     }
     suspend fun setCatalogAccentUnderline(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.ACCENT_UNDERLINE] = enabled } }
     suspend fun setLandscapeGrid(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.LANDSCAPE_GRID] = enabled } }

@@ -102,4 +102,43 @@ class CatalogOrganizerTest {
         assertThat(CatalogOrganizer.isHttpUrl("   ")).isFalse()
         assertThat(CatalogOrganizer.isHttpUrl(null)).isFalse()
     }
+
+    @Test
+    fun moveToTopBottom_andBulkVisibility_preserveInactiveAddonKeys() {
+        val disabledKey = "disabled::movie::old"
+        val base = CatalogOrganizationConfig(orderedKeys = listOf(c2.key, disabledKey, c1.key))
+        val activeKeys = listOf(c1.key, c2.key, c3.key)
+
+        val toTop = CatalogOrganizer.moveToTop(activeKeys, c3.key, base)
+        assertThat(toTop.orderedKeys).containsExactly(c3.key, c2.key, c1.key, disabledKey).inOrder()
+
+        val toBottom = CatalogOrganizer.moveToBottom(activeKeys, c3.key, toTop)
+        assertThat(toBottom.orderedKeys).containsExactly(c2.key, c1.key, c3.key, disabledKey).inOrder()
+
+        val hidden = CatalogOrganizer.hideAll(listOf(c1.key, c2.key), base)
+        assertThat(hidden.hiddenKeys).containsExactly(c1.key, c2.key)
+
+        val shown = CatalogOrganizer.showAll(listOf(c1.key), hidden)
+        assertThat(shown.hiddenKeys).containsExactly(c2.key)
+    }
+
+    @Test
+    fun recentSearches_dedupesCapsAndRoundTrips() {
+        var list = emptyList<String>()
+        list = CatalogOrganizer.addRecentSearch(list, "  Dune   Part  Two ")
+        list = CatalogOrganizer.addRecentSearch(list, "a") // ignored (< 2 chars)
+        list = CatalogOrganizer.addRecentSearch(list, "Oppenheimer")
+        list = CatalogOrganizer.addRecentSearch(list, "dune part two") // moves to front deduped
+        assertThat(list).containsExactly("dune part two", "Oppenheimer").inOrder()
+
+        list = CatalogOrganizer.removeRecentSearch(list, "oppenheimer")
+        assertThat(list).containsExactly("dune part two")
+
+        val roundTrip = CatalogOrganizer.decodeRecentSearches(
+            CatalogOrganizer.encodeRecentSearches((1..20).map { "Query $it" }),
+        )
+        assertThat(roundTrip).hasSize(12)
+        assertThat(roundTrip.first()).isEqualTo("Query 1")
+        assertThat(CatalogOrganizer.decodeRecentSearches("{bad")).isEmpty()
+    }
 }

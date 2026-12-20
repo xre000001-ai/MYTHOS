@@ -1,5 +1,6 @@
 package app.mythos.ui.discover
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,10 +26,22 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -35,31 +49,44 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.mythos.core.designsystem.components.DiscoverLoadingSkeleton
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.NetflixBadge
+import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
+import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.CatalogOrganizationConfig
+import app.mythos.core.model.CatalogOrganizer
+import app.mythos.core.model.CatalogRef
+import app.mythos.core.model.DiscoverLayoutMode
+import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.SearchGroupingMode
 import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.data.AddonSearchSection
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -72,6 +99,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 import javax.inject.Inject
 
 data class AddonChipOption(
@@ -79,17 +107,41 @@ data class AddonChipOption(
     val name: String,
 )
 
+private enum class ExpandedGroup {
+    NONE,
+    MOVIES,
+    SERIES,
+    SECTION,
+    ALL_GRID,
+}
+
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
+    private val prefsRepo: MythosPreferencesRepository,
 ) : ViewModel() {
     val activeAddons: StateFlow<List<AddonChipOption>> = addonRepo.installedAddons
         .map { list -> list.filter { it.enabled }.map { AddonChipOption(it.id, it.manifest.name) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val activeAddonCount: StateFlow<Int> = activeAddons
-        .map { it.size }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val catalogRefs: StateFlow<List<CatalogRef>> = addonRepo.installedAddons
+        .map { addons ->
+            addons.filter { it.enabled }.flatMap { addon ->
+                addon.manifest.catalogs.map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = cat.requiresExtra(),
+                        supportsSearch = cat.supportsSearch(),
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _sections = MutableStateFlow<List<AddonSearchSection>>(emptyList())
     val sections: StateFlow<List<AddonSearchSection>> = _sections.asStateFlow()
@@ -103,14 +155,13 @@ class DiscoverViewModel @Inject constructor(
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    private val _hasLoadedOnce = MutableStateFlow(false)
+    val hasLoadedOnce: StateFlow<Boolean> = _hasLoadedOnce.asStateFlow()
+
     private var loadJob: Job? = null
 
-    init {
-        viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres() }
-    }
-
-    fun refreshGenres() {
-        viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres() }
+    fun refreshGenres(typeFilter: String? = null) {
+        viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres(typeFilter) }
     }
 
     fun clear() {
@@ -118,6 +169,7 @@ class DiscoverViewModel @Inject constructor(
         _sections.value = emptyList()
         _errors.value = emptyList()
         _loading.value = false
+        _hasLoadedOnce.value = false
     }
 
     fun load(
@@ -125,24 +177,86 @@ class DiscoverViewModel @Inject constructor(
         typeFilter: String?,
         genre: String?,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+        selectedCatalogRef: CatalogRef? = null,
     ) {
-        // Cancel any in-flight search so slow earlier queries never overwrite newer results!
+        // Cancel any in-flight request so slower earlier responses never overwrite newer results.
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _loading.value = true
             _errors.value = emptyList()
-            val grouped = if (query.isBlank()) {
-                addonRepo.fetchBrowseGrouped(typeFilter = typeFilter, genre = genre, catalogConfig = catalogConfig)
-            } else {
-                addonRepo.searchGrouped(query, typeFilter = typeFilter, catalogConfig = catalogConfig)
+            val cleanQuery = query.trim()
+            when {
+                cleanQuery.isNotEmpty() -> {
+                    val grouped = addonRepo.searchGrouped(
+                        query = cleanQuery,
+                        typeFilter = typeFilter,
+                        catalogConfig = catalogConfig,
+                    )
+                    _sections.value = grouped.sections
+                    _errors.value = grouped.errors
+                }
+                selectedCatalogRef != null -> {
+                    addonRepo.fetchSingleCatalog(
+                        ref = selectedCatalogRef,
+                        genre = genre,
+                        catalogConfig = catalogConfig,
+                    ).fold(
+                        onSuccess = { sec ->
+                            _sections.value = listOfNotNull(sec)
+                            _errors.value = emptyList()
+                        },
+                        onFailure = { err ->
+                            _sections.value = emptyList()
+                            _errors.value = listOf("${selectedCatalogRef.addonName} (${selectedCatalogRef.originalName}): ${err.message ?: "failed"}")
+                        },
+                    )
+                }
+                else -> {
+                    val grouped = addonRepo.fetchBrowseGrouped(
+                        typeFilter = typeFilter,
+                        genre = genre,
+                        catalogConfig = catalogConfig,
+                    )
+                    _sections.value = grouped.sections
+                    _errors.value = grouped.errors
+                }
             }
-            _sections.value = grouped.sections
-            _errors.value = grouped.errors
             _loading.value = false
+            _hasLoadedOnce.value = true
         }
+    }
+
+    fun recordRecentSearch(query: String) {
+        if (query.trim().length < 2) return
+        viewModelScope.launch { prefsRepo.recordRecentSearch(query) }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch { prefsRepo.removeRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { prefsRepo.clearRecentSearches() }
+    }
+
+    fun setSearchGroupingMode(mode: SearchGroupingMode) {
+        viewModelScope.launch { prefsRepo.setSearchGroupingMode(mode) }
+    }
+
+    fun setDiscoverLayoutMode(mode: DiscoverLayoutMode) {
+        viewModelScope.launch { prefsRepo.setDiscoverLayoutMode(mode) }
     }
 }
 
+/**
+ * Full NuvioMobile-Enhanced Search & Discover experience:
+ * - Instant keyboard Search submit + 2-character auto-search guard (no wasted addon requests)
+ * - Persistent Recent Searches (saved only when a result is opened, removable individually or all)
+ * - Unified search layout: cinematic Top Result hero banner + merged Movies & Series carousels
+ *   with See All grid expansion, plus optional Per-Addon strict grouping toggle
+ * - Rich Browse mode: Type counts, Catalog Picker pills, Addon chips, toggleable Type-aware
+ *   Genre pills, Rows/Grid toggle, one-tap Clear Filters, and Retry banner on addon errors
+ */
 @Composable
 fun DiscoverScreen(
     prefs: MythosAppPreferences,
@@ -152,48 +266,161 @@ fun DiscoverScreen(
 ) {
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<String?>(null) }
     var selectedGenre by remember { mutableStateOf<String?>(null) }
     var selectedAddonId by remember { mutableStateOf<String?>(null) }
+    var selectedCatalogKey by remember { mutableStateOf<String?>(null) }
+    var expandedGroup by remember { mutableStateOf(ExpandedGroup.NONE) }
+    var expandedSectionId by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableIntStateOf(0) }
+    var forcedShortQuery by remember { mutableStateOf<String?>(null) }
 
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val errors by viewModel.errors.collectAsStateWithLifecycle()
     val genres by viewModel.genres.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
+    val hasLoadedOnce by viewModel.hasLoadedOnce.collectAsStateWithLifecycle()
     val activeAddons by viewModel.activeAddons.collectAsStateWithLifecycle()
+    val allCatalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
 
-    // Reset addon filter cleanly if that addon was disabled or removed
-    LaunchedEffect(activeAddons) {
+    val trimmedQuery = query.trim()
+    val isSearchMode = trimmedQuery.isNotEmpty()
+    val isWaitingForMoreChars = isSearchMode && trimmedQuery.length == 1 && forcedShortQuery != trimmedQuery
+
+    // Ordered catalog pills for Browse mode (respects Settings → Home & Catalogs!)
+    val browseCatalogPills = remember(allCatalogRefs, prefs.catalogConfig, selectedType, selectedAddonId) {
+        val eligible = allCatalogRefs.filter { ref ->
+            !ref.requiresExtra &&
+                (selectedType == null || ref.type.equals(selectedType, true)) &&
+                (selectedAddonId == null || ref.addonId == selectedAddonId)
+        }
+        CatalogOrganizer.sortAndFilter(eligible, prefs.catalogConfig, includeHidden = false)
+    }
+    val selectedCatalogRef = remember(browseCatalogPills, selectedCatalogKey, isSearchMode) {
+        if (isSearchMode || selectedCatalogKey == null) null
+        else browseCatalogPills.firstOrNull { it.key == selectedCatalogKey }
+    }
+
+    // Keep filters valid if addons or type change
+    LaunchedEffect(activeAddons, selectedType) {
         if (selectedAddonId != null && activeAddons.none { it.id == selectedAddonId }) {
             selectedAddonId = null
         }
-        if (activeAddons.isNotEmpty()) viewModel.refreshGenres()
+        if (activeAddons.isNotEmpty()) {
+            viewModel.refreshGenres(selectedType)
+        }
     }
-
-    LaunchedEffect(query, selectedType, selectedGenre, activeAddonCount, prefs.catalogConfig) {
-        if (activeAddonCount > 0) {
-            if (query.isNotBlank()) delay(320)
-            viewModel.load(query, selectedType, selectedGenre, prefs.catalogConfig)
-        } else {
-            viewModel.clear()
+    LaunchedEffect(genres, selectedGenre) {
+        if (selectedGenre != null && genres.isNotEmpty() && selectedGenre !in genres) {
+            selectedGenre = null
+        }
+    }
+    LaunchedEffect(selectedCatalogKey, browseCatalogPills) {
+        if (selectedCatalogKey != null && browseCatalogPills.none { it.key == selectedCatalogKey }) {
+            selectedCatalogKey = null
         }
     }
 
-    val visibleSections = remember(sections, selectedAddonId) {
-        if (selectedAddonId == null) sections else sections.filter { it.addonId == selectedAddonId }
+    // Main fetch effect with 2-char guard + 280ms debounce for typing
+    LaunchedEffect(
+        trimmedQuery,
+        selectedType,
+        selectedGenre,
+        selectedCatalogKey,
+        activeAddonCount,
+        prefs.catalogConfig,
+        retryTick,
+        forcedShortQuery,
+    ) {
+        expandedGroup = ExpandedGroup.NONE
+        expandedSectionId = null
+        if (activeAddonCount <= 0) {
+            viewModel.clear()
+            return@LaunchedEffect
+        }
+        if (trimmedQuery.length == 1 && forcedShortQuery != trimmedQuery) {
+            return@LaunchedEffect
+        }
+        if (trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
+            delay(280L)
+        }
+        viewModel.load(
+            query = trimmedQuery,
+            typeFilter = selectedType,
+            genre = if (trimmedQuery.isEmpty()) selectedGenre else null,
+            catalogConfig = prefs.catalogConfig,
+            selectedCatalogRef = if (trimmedQuery.isEmpty()) selectedCatalogRef else null,
+        )
     }
 
+    val openResult: (MediaItem) -> Unit = { item ->
+        if (isSearchMode && prefs.recentSearchesEnabled) {
+            viewModel.recordRecentSearch(trimmedQuery)
+        }
+        val type = if (item.kind == MediaKind.SERIES) "series" else "movie"
+        onOpenDetails(type, item.id)
+    }
+
+    val visibleSections = remember(sections, selectedAddonId, expandedSectionId) {
+        when {
+            expandedSectionId != null -> sections.filter { it.id == expandedSectionId }
+            selectedAddonId != null -> sections.filter { it.addonId == selectedAddonId }
+            else -> sections
+        }
+    }
+
+    val allUniqueItems = remember(visibleSections) {
+        visibleSections.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }
+    }
+    val allItemsAcrossAddons = remember(sections) {
+        sections.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }
+    }
+    val movieCount = remember(sections, selectedAddonId) {
+        val src = if (selectedAddonId == null) sections else sections.filter { it.addonId == selectedAddonId }
+        src.flatMap { it.items }.filter { it.kind != MediaKind.SERIES }.distinctBy { it.id }.size
+    }
+    val seriesCount = remember(sections, selectedAddonId) {
+        val src = if (selectedAddonId == null) sections else sections.filter { it.addonId == selectedAddonId }
+        src.flatMap { it.items }.filter { it.kind == MediaKind.SERIES }.distinctBy { it.id }.size
+    }
     val countByAddon = remember(sections) {
         sections.groupBy { it.addonId }.mapValues { (_, secs) ->
-            secs.sumOf { it.items.size }
+            secs.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }.size
         }
     }
 
-    val singleAddonGridItems = remember(visibleSections, selectedAddonId) {
-        if (selectedAddonId == null) emptyList()
-        else visibleSections.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }
+    val unifiedMovies = remember(allUniqueItems) {
+        allUniqueItems.filter { it.kind != MediaKind.SERIES }
+    }
+    val unifiedSeries = remember(allUniqueItems) {
+        allUniqueItems.filter { it.kind == MediaKind.SERIES }
+    }
+    val topResult = remember(allUniqueItems, trimmedQuery, isSearchMode) {
+        if (!isSearchMode || allUniqueItems.isEmpty()) null
+        else pickTopSearchResult(allUniqueItems, trimmedQuery)
+    }
+
+    val hasActiveFilters = selectedType != null || selectedGenre != null || selectedAddonId != null || selectedCatalogKey != null
+
+    val clearFilters: () -> Unit = {
+        selectedType = null
+        selectedGenre = null
+        selectedAddonId = null
+        selectedCatalogKey = null
+        expandedGroup = ExpandedGroup.NONE
+        expandedSectionId = null
+    }
+
+    val effectiveGridMode = when {
+        expandedGroup != ExpandedGroup.NONE -> true
+        selectedCatalogRef != null -> true
+        !isSearchMode && prefs.discoverDefaultLayout == DiscoverLayoutMode.GRID -> true
+        !isSearchMode && visibleSections.size == 1 -> true
+        else -> false
     }
 
     Column(
@@ -204,196 +431,606 @@ fun DiscoverScreen(
             .padding(horizontal = layout.edgePadding),
     ) {
         Spacer(Modifier.height(14.dp))
+
+        // === TOP HEADER (Title + Nuvio Mode Toggle + Count Pill) ===
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Search & Discover", style = MaterialTheme.typography.displaySmall)
-            if (visibleSections.isNotEmpty() && !loading) {
-                val totalTitles = visibleSections.sumOf { it.items.size }
-                NetflixBadge(
-                    label = "${visibleSections.size} ${if (visibleSections.size == 1) "addon" else "addons"} · $totalTitles",
-                    backgroundColor = MythosColors.Mist,
-                    borderColor = MythosColors.HairlineSubtle,
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isSearchMode) "Search" else "Discover",
+                    style = MaterialTheme.typography.displaySmall,
                 )
             }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (allUniqueItems.isNotEmpty() && !loading && !isWaitingForMoreChars) {
+                    NetflixBadge(
+                        label = "${allUniqueItems.size} titles",
+                        backgroundColor = MythosColors.Mist,
+                        borderColor = MythosColors.HairlineSubtle,
+                    )
+                }
+                if (activeAddonCount > 0) {
+                    if (isSearchMode) {
+                        val isUnified = prefs.searchGroupingMode == SearchGroupingMode.UNIFIED
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MythosColors.Mist)
+                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            SearchModePill(
+                                label = "Unified",
+                                selected = isUnified,
+                                accent = tokens.accent,
+                                onClick = {
+                                    expandedGroup = ExpandedGroup.NONE
+                                    expandedSectionId = null
+                                    viewModel.setSearchGroupingMode(SearchGroupingMode.UNIFIED)
+                                },
+                            )
+                            SearchModePill(
+                                label = "Addons",
+                                selected = !isUnified,
+                                accent = tokens.accent,
+                                onClick = {
+                                    expandedGroup = ExpandedGroup.NONE
+                                    expandedSectionId = null
+                                    viewModel.setSearchGroupingMode(SearchGroupingMode.PER_ADDON)
+                                },
+                            )
+                        }
+                    } else {
+                        val isGrid = prefs.discoverDefaultLayout == DiscoverLayoutMode.GRID
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (isGrid) tokens.accent.copy(alpha = 0.2f) else MythosColors.Mist)
+                                .border(
+                                    0.75.dp,
+                                    if (isGrid) tokens.accent.copy(alpha = 0.55f) else MythosColors.HairlineSubtle,
+                                    CircleShape,
+                                )
+                                .clickable {
+                                    expandedGroup = ExpandedGroup.NONE
+                                    expandedSectionId = null
+                                    viewModel.setDiscoverLayoutMode(
+                                        if (isGrid) DiscoverLayoutMode.ROWS else DiscoverLayoutMode.GRID,
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isGrid) Icons.Rounded.ViewCarousel else Icons.Rounded.Layers,
+                                contentDescription = if (isGrid) "Switch to Rows" else "Switch to Grid",
+                                tint = if (isGrid) tokens.accent else Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
+
         Spacer(Modifier.height(12.dp))
+
+        // === NUVIO SEARCH BAR (ImeAction.Search + Clear + Accent Glow) ===
+        val searchBoxModifier = (if (layout.isMediumOrWider) Modifier.widthIn(max = 600.dp) else Modifier.fillMaxWidth())
+            .then(
+                if (isSearchMode) {
+                    Modifier.border(1.dp, tokens.accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                } else {
+                    Modifier
+                },
+            )
         MythosInputField(
             value = query,
             onValueChange = { next ->
                 query = next
-                if (next.isNotBlank() && selectedGenre != null) {
-                    selectedGenre = null
+                if (next.trim().isNotEmpty()) {
+                    if (selectedGenre != null) selectedGenre = null
+                    if (selectedCatalogKey != null) selectedCatalogKey = null
                 }
+                if (next.trim() != forcedShortQuery) forcedShortQuery = null
             },
-            placeholder = "Search movies, series (grouped per addon)...",
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(19.dp)) },
+            placeholder = "Search movies, series, anime across your addons…",
+            shape = RoundedCornerShape(14.dp),
+            leadingIcon = {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = if (isSearchMode) tokens.accent else MythosColors.TextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
             trailingIcon = if (query.isNotEmpty()) {
                 {
                     Icon(
                         Icons.Rounded.Close,
-                        contentDescription = "Clear",
-                        tint = MythosColors.TextMuted,
-                        modifier = Modifier.size(18.dp).clickable { query = "" },
+                        contentDescription = "Clear search",
+                        tint = MythosColors.TextSecondary,
+                        modifier = Modifier
+                            .size(19.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                query = ""
+                                forcedShortQuery = null
+                                expandedGroup = ExpandedGroup.NONE
+                                expandedSectionId = null
+                            },
                     )
                 }
             } else null,
-            modifier = if (layout.isMediumOrWider) Modifier.widthIn(max = 560.dp) else Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboardController?.hide()
+                    if (trimmedQuery.isNotEmpty()) {
+                        if (forcedShortQuery == trimmedQuery) {
+                            retryTick++
+                        } else {
+                            forcedShortQuery = trimmedQuery
+                        }
+                    }
+                },
+            ),
+            modifier = searchBoxModifier,
         )
-        Spacer(Modifier.height(12.dp))
 
-        if (activeAddonCount > 0) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "All", "movie" to "Movies", "series" to "Series").forEach { (id, lbl) ->
-                    val sel = selectedType == id
+        Spacer(Modifier.height(10.dp))
+
+        // === RECENT SEARCHES (Nuvio behavior: shown when query blank & history non-empty) ===
+        AnimatedVisibility(
+            visible = !isSearchMode && prefs.recentSearchesEnabled && prefs.recentSearches.isNotEmpty() && activeAddonCount > 0,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(14.dp))
+                        Text(
+                            "RECENT SEARCHES",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+                            color = MythosColors.TextMuted,
+                        )
+                    }
                     Text(
-                        lbl,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
-                        color = if (sel) Color.Black else Color.White,
+                        "Clear",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accent,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (sel) Color.White else MythosColors.Mist)
-                            .border(0.75.dp, if (sel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                            .clickable { selectedType = id }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.clearRecentSearches() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    items(prefs.recentSearches, key = { "recent_$it" }) { recent ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MythosColors.Abyss)
+                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
+                                .clickable {
+                                    query = recent
+                                    selectedGenre = null
+                                    selectedCatalogKey = null
+                                }
+                                .padding(start = 11.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = recent,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Remove $recent",
+                                tint = MythosColors.TextMuted,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.removeRecentSearch(recent) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // === COMPACT FILTER STRIPS ===
+        if (activeAddonCount > 0) {
+            // Row 1: Type pills + live counts + Clear Filters
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val typeOptions = listOf(
+                    Triple(null, "All", if (hasLoadedOnce && !loading && !isWaitingForMoreChars && selectedType == null) movieCount + seriesCount else null),
+                    Triple("movie", "Movies", if (hasLoadedOnce && !loading && !isWaitingForMoreChars && selectedType == null) movieCount else null),
+                    Triple("series", "Series", if (hasLoadedOnce && !loading && !isWaitingForMoreChars && selectedType == null) seriesCount else null),
+                )
+                items(typeOptions, key = { "type_${it.second}" }) { (id, lbl, count) ->
+                    val sel = selectedType == id
+                    val chipText = if (count != null && count > 0) "$lbl · $count" else lbl
+                    FilterPill(
+                        label = chipText,
+                        selected = sel,
+                        selectedBg = Color.White,
+                        selectedFg = Color.Black,
+                        onClick = {
+                            selectedType = id
+                            selectedCatalogKey = null
+                            expandedGroup = ExpandedGroup.NONE
+                            expandedSectionId = null
+                        },
+                    )
+                }
+                if (hasActiveFilters) {
+                    item(key = "clear_filters") {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(tokens.accent.copy(alpha = 0.16f))
+                                .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .clickable(onClick = clearFilters)
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(13.dp))
+                            Text(
+                                "Clear Filters",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.accent,
+                            )
+                        }
+                    }
+                }
             }
 
-            // Per-Addon isolation chips — stops all addons from merging into one confusing list!
+            // Row 2: Addon filter chips (isolates any addon with live count!)
             if (activeAddons.size > 1) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(7.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        val sel = selectedAddonId == null
-                        Text(
-                            "All Addons (Grouped)",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
-                            color = if (sel) Color.Black else Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (sel) tokens.accent else MythosColors.Mist)
-                                .border(0.75.dp, if (sel) tokens.accent else MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                                .clickable { selectedAddonId = null }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                    item(key = "addon_all") {
+                        FilterPill(
+                            label = "All Addons",
+                            selected = selectedAddonId == null,
+                            selectedBg = tokens.accent,
+                            selectedFg = Color.White,
+                            onClick = {
+                                selectedAddonId = null
+                                expandedSectionId = null
+                                selectedCatalogKey = null
+                            },
                         )
                     }
-                    items(activeAddons, key = { it.id }) { addon ->
+                    items(activeAddons, key = { "addon_${it.id}" }) { addon ->
                         val sel = selectedAddonId == addon.id
                         val count = countByAddon[addon.id]
-                        val chipLabel = if (count != null && count > 0) "${addon.name} ($count)" else addon.name
-                        Text(
-                            chipLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
-                            color = if (sel) Color.Black else Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (sel) tokens.accent else MythosColors.Mist)
-                                .border(0.75.dp, if (sel) tokens.accent else MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                                .clickable { selectedAddonId = if (sel) null else addon.id }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                        val lbl = if (count != null && count > 0) "${addon.name} ($count)" else addon.name
+                        FilterPill(
+                            label = lbl,
+                            selected = sel,
+                            selectedBg = tokens.accent,
+                            selectedFg = Color.White,
+                            onClick = {
+                                selectedAddonId = if (sel) null else addon.id
+                                expandedSectionId = null
+                                selectedCatalogKey = null
+                            },
                         )
                     }
                 }
             }
 
-            if (genres.isNotEmpty() && query.isBlank()) {
-                Spacer(Modifier.height(8.dp))
+            // Row 3: Catalog Picker pills (Browse mode — jump straight into any catalog's full grid!)
+            if (!isSearchMode && browseCatalogPills.size > 1) {
+                Spacer(Modifier.height(7.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        val sel = selectedGenre == null
-                        Text(
-                            "All Genres",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
-                            color = if (sel) Color.Black else Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (sel) Color.White else MythosColors.Mist)
-                                .border(0.75.dp, if (sel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                                .clickable { selectedGenre = null }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                    item(key = "cat_all") {
+                        FilterPill(
+                            label = "All Catalogs",
+                            selected = selectedCatalogKey == null,
+                            selectedBg = Color.White.copy(alpha = 0.92f),
+                            selectedFg = Color.Black,
+                            onClick = { selectedCatalogKey = null },
+                        )
+                    }
+                    items(browseCatalogPills, key = { "cat_${it.key}" }) { ref ->
+                        val sel = selectedCatalogKey == ref.key
+                        val title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
+                        FilterPill(
+                            label = title,
+                            selected = sel,
+                            selectedBg = tokens.accent.copy(alpha = 0.88f),
+                            selectedFg = Color.White,
+                            onClick = { selectedCatalogKey = if (sel) null else ref.key },
+                        )
+                    }
+                }
+            }
+
+            // Row 4: Toggleable Genre pills (Browse mode, filtered to active type!)
+            if (!isSearchMode && genres.isNotEmpty()) {
+                Spacer(Modifier.height(7.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item(key = "genre_all") {
+                        FilterPill(
+                            label = "All Genres",
+                            selected = selectedGenre == null,
+                            selectedBg = Color.White,
+                            selectedFg = Color.Black,
+                            onClick = { selectedGenre = null },
                         )
                     }
                     items(genres, key = { "genre_$it" }) { g ->
                         val sel = selectedGenre == g
-                        Text(
-                            g,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
-                            color = if (sel) Color.Black else Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (sel) Color.White else MythosColors.Mist)
-                                .border(0.75.dp, if (sel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                                .clickable { selectedGenre = g }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                        FilterPill(
+                            label = g,
+                            selected = sel,
+                            selectedBg = Color.White,
+                            selectedFg = Color.Black,
+                            onClick = { selectedGenre = if (sel) null else g },
                         )
                     }
                 }
             }
 
+            // Resilient error banner with count + Retry
             if (errors.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = errors.first(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFFF8A8A),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF341215).copy(alpha = 0.85f))
+                        .border(0.75.dp, Color(0xFFFF6B6B).copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color(0xFFFF8A8A), modifier = Modifier.size(16.dp))
+                    val moreSuffix = if (errors.size > 1) " (+${errors.size - 1} more)" else ""
+                    Text(
+                        text = "${errors.first()}$moreSuffix",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFFC2C2),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { retryTick++ }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = Color.White, modifier = Modifier.size(12.dp))
+                        Text("Retry", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+                    }
+                }
             }
-            Spacer(Modifier.height(14.dp))
+
+            Spacer(Modifier.height(12.dp))
         }
 
+        // === CONTENT BODY ===
         when {
             activeAddonCount == 0 -> {
-                Box(Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(MythosColors.Mist)
+                                .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(26.dp))
+                        }
                         Text("No addons installed", style = MaterialTheme.typography.titleMedium)
-                        Text("Install an addon with catalogs or search to discover titles here.", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextMuted)
-                        Button(onClick = onOpenAddons, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            "Install a Stremio addon with catalogs or search to discover movies and series here.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MythosColors.TextMuted,
+                        )
+                        Button(
+                            onClick = onOpenAddons,
+                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
                             Text("Open Addons")
                         }
                     }
                 }
             }
+
+            isWaitingForMoreChars -> {
+                Box(
+                    Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(top = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(28.dp))
+                        Text(
+                            "Type at least 2 characters to auto-search",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MythosColors.TextSecondary,
+                        )
+                        Text(
+                            "Or tap Search on your keyboard to search \"$trimmedQuery\" now.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MythosColors.TextMuted,
+                        )
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                forcedShortQuery = trimmedQuery
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text("Search \"$trimmedQuery\"")
+                        }
+                    }
+                }
+            }
+
             loading -> {
                 DiscoverLoadingSkeleton(modifier = Modifier.fillMaxSize())
             }
+
             visibleSections.isEmpty() -> {
-                Box(Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding), contentAlignment = Alignment.Center) {
-                    Text(
-                        when {
-                            selectedAddonId != null && query.isBlank() -> "No items returned by this addon for the active filter."
-                            query.isBlank() -> "No catalog items match this filter."
-                            else -> "No results found for \"$query\""
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MythosColors.TextMuted,
-                    )
+                Box(
+                    Modifier.fillMaxSize().padding(bottom = layout.bottomContentPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val addonMatchedElsewhere = selectedAddonId != null && allItemsAcrossAddons.isNotEmpty()
+                        Text(
+                            text = when {
+                                addonMatchedElsewhere -> "No matches in selected addon"
+                                isSearchMode -> "No results for \"$trimmedQuery\""
+                                selectedCatalogRef != null -> "No items in ${CatalogOrganizer.resolveTitle(selectedCatalogRef, prefs.catalogConfig)}"
+                                else -> "No catalog items match this filter"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = when {
+                                addonMatchedElsewhere -> "${allItemsAcrossAddons.size} titles matched in other installed addons."
+                                isSearchMode -> "Try a shorter keyword, switch type to All, or check your installed search addons."
+                                else -> "Try clearing the active genre, addon, or type filter."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MythosColors.TextMuted,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (addonMatchedElsewhere) {
+                                Button(
+                                    onClick = { selectedAddonId = null },
+                                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text("Show all ${allItemsAcrossAddons.size} results")
+                                }
+                            } else if (hasActiveFilters) {
+                                Button(
+                                    onClick = clearFilters,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text("Clear Filters")
+                                }
+                            }
+                            if (errors.isNotEmpty()) {
+                                Button(
+                                    onClick = { retryTick++ },
+                                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            selectedAddonId != null || visibleSections.size == 1 -> {
-                val gridItems = if (selectedAddonId != null) {
-                    singleAddonGridItems
-                } else {
-                    visibleSections.first().items
+
+            // === GRID VIEW (Single Catalog / Expanded Section / See All / Grid Layout) ===
+            effectiveGridMode -> {
+                val gridItems = when (expandedGroup) {
+                    ExpandedGroup.MOVIES -> unifiedMovies
+                    ExpandedGroup.SERIES -> unifiedSeries
+                    ExpandedGroup.SECTION -> visibleSections.firstOrNull()?.items.orEmpty()
+                    else -> allUniqueItems
                 }
-                val activeHeader = visibleSections.firstOrNull()
+                val headerLabel = when {
+                    expandedGroup == ExpandedGroup.MOVIES -> "Movies (${gridItems.size})"
+                    expandedGroup == ExpandedGroup.SERIES -> "Series (${gridItems.size})"
+                    expandedGroup == ExpandedGroup.SECTION -> visibleSections.firstOrNull()?.let { "${it.addonName} · ${it.catalogName}" } ?: "Catalog"
+                    selectedCatalogRef != null -> CatalogOrganizer.resolveTitle(selectedCatalogRef, prefs.catalogConfig)
+                    visibleSections.size == 1 -> "${visibleSections.first().addonName} · ${visibleSections.first().catalogName}"
+                    else -> "All Titles (${gridItems.size})"
+                }
+                val canGoBack = expandedGroup != ExpandedGroup.NONE || selectedCatalogRef != null
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (activeHeader != null && selectedAddonId == null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            NetflixBadge(label = activeHeader.addonName, backgroundColor = tokens.accent.copy(alpha = 0.22f), borderColor = tokens.accent.copy(alpha = 0.45f))
-                            Text(activeHeader.catalogName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("(${gridItems.size})", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (canGoBack) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MythosColors.Mist)
+                                    .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
+                                    .clickable {
+                                        expandedGroup = ExpandedGroup.NONE
+                                        expandedSectionId = null
+                                        if (selectedCatalogRef != null) selectedCatalogKey = null
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
                         }
+                        Text(
+                            text = headerLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        NetflixBadge(
+                            label = "${gridItems.size}",
+                            backgroundColor = MythosColors.Mist,
+                            borderColor = MythosColors.HairlineSubtle,
+                        )
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(
@@ -403,28 +1040,76 @@ fun DiscoverScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(gridItems, key = { idx, it -> "${it.sourceId}_${it.kind}_${it.id}_$idx" }) { _, item ->
-                            val type = if (item.kind == MediaKind.SERIES) "series" else "movie"
+                        itemsIndexed(gridItems, key = { idx, it -> "grid_${it.sourceId}_${it.kind}_${it.id}_$idx" }) { _, item ->
                             MythosPosterCard(
                                 title = item.title,
                                 imageUrl = if (prefs.landscapeGrid) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
                                 landscape = prefs.landscapeGrid,
                                 rating = item.rating,
-                                onClick = { onOpenDetails(type, item.id) },
+                                onClick = { openResult(item) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
                 }
             }
-            else -> {
-                // Grouped strictly by Addon + Catalog so results from different addons never mix together!
+
+            // === NUVIO UNIFIED SEARCH VIEW (Top Result Hero + Movies Row + Series Row) ===
+            isSearchMode && prefs.searchGroupingMode == SearchGroupingMode.UNIFIED -> {
                 val cardWidth = if (prefs.landscapeGrid) layout.landscapeCardWidth else layout.posterWidth
                 LazyColumn(
                     contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    itemsIndexed(visibleSections, key = { sIdx, s -> "${s.id}_$sIdx" }) { _, section ->
+                    topResult?.let { hero ->
+                        item(key = "top_result_${hero.id}") {
+                            TopResultHeroCard(
+                                item = hero,
+                                accent = tokens.accent,
+                                onClick = { openResult(hero) },
+                                modifier = if (layout.isMediumOrWider) Modifier.widthIn(max = 680.dp) else Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    if (unifiedMovies.isNotEmpty()) {
+                        item(key = "unified_movies_row") {
+                            UnifiedMediaRow(
+                                title = "Movies",
+                                count = unifiedMovies.size,
+                                items = unifiedMovies,
+                                landscape = prefs.landscapeGrid,
+                                cardWidth = cardWidth,
+                                accent = tokens.accent,
+                                onSeeAll = { expandedGroup = ExpandedGroup.MOVIES },
+                                onOpenItem = openResult,
+                            )
+                        }
+                    }
+                    if (unifiedSeries.isNotEmpty()) {
+                        item(key = "unified_series_row") {
+                            UnifiedMediaRow(
+                                title = "Series",
+                                count = unifiedSeries.size,
+                                items = unifiedSeries,
+                                landscape = prefs.landscapeGrid,
+                                cardWidth = cardWidth,
+                                accent = tokens.accent,
+                                onSeeAll = { expandedGroup = ExpandedGroup.SERIES },
+                                onOpenItem = openResult,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // === PER-ADDON / BROWSE ROWS VIEW (Strictly grouped per Addon + Catalog) ===
+            else -> {
+                val cardWidth = if (prefs.landscapeGrid) layout.landscapeCardWidth else layout.posterWidth
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                ) {
+                    itemsIndexed(visibleSections, key = { sIdx, s -> "sec_${s.id}_$sIdx" }) { _, section ->
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -443,7 +1128,7 @@ fun DiscoverScreen(
                                     )
                                     Text(
                                         text = section.catalogName,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -454,25 +1139,27 @@ fun DiscoverScreen(
                                     )
                                 }
                                 Text(
-                                    text = "View Grid",
+                                    text = "See All",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = tokens.accent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { selectedAddonId = section.addonId }
+                                        .clickable {
+                                            expandedSectionId = section.id
+                                            expandedGroup = ExpandedGroup.SECTION
+                                        }
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 itemsIndexed(section.items, key = { idx, it -> "${section.id}_${it.id}_$idx" }) { _, item ->
-                                    val type = if (item.kind == MediaKind.SERIES) "series" else "movie"
                                     MythosPosterCard(
                                         title = item.title,
                                         imageUrl = if (prefs.landscapeGrid) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
                                         landscape = prefs.landscapeGrid,
                                         rating = item.rating,
-                                        onClick = { onOpenDetails(type, item.id) },
+                                        onClick = { openResult(item) },
                                         modifier = Modifier.width(cardWidth),
                                     )
                                 }
@@ -483,4 +1170,246 @@ fun DiscoverScreen(
             }
         }
     }
+}
+
+private fun pickTopSearchResult(items: List<MediaItem>, query: String): MediaItem {
+    val q = query.trim().lowercase()
+    return items.maxByOrNull { item ->
+        val t = item.title.trim().lowercase()
+        var score = 0f
+        if (t == q) score += 100f
+        else if (t.startsWith(q)) score += 60f
+        else if (t.contains(q)) score += 30f
+        val bg = item.backdropUrl.orEmpty()
+        if (bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()) score += 20f
+        if (!item.posterUrl.isNullOrBlank()) score += 10f
+        if (item.overview.isNotBlank()) score += 5f
+        score += item.rating.coerceIn(0f, 10f) * 2f
+        score
+    } ?: items.first()
+}
+
+@Composable
+private fun TopResultHeroCard(
+    item: MediaItem,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val runtime = item.runtimeMinutes
+    val metaLine = buildList {
+        if (item.year > 1900) add(item.year.toString())
+        add(if (item.kind == MediaKind.SERIES) "Series" else "Movie")
+        if (runtime != null && runtime > 0) add("${runtime}m")
+        if (item.sourceName.isNotBlank()) add(item.sourceName)
+    }.joinToString(" · ")
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "TOP RESULT",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
+            color = accent,
+        )
+        Box(
+            modifier = modifier
+                .aspectRatio(16f / 9f)
+                .netflixPress(onClick = onClick)
+                .clip(shape)
+                .background(MythosColors.Abyss)
+                .border(0.75.dp, MythosColors.HairlineStrong, shape),
+        ) {
+            PortraitSafeLandscapeArtwork(
+                landscapeUrl = item.backdropUrl,
+                fallbackPosterUrl = item.posterUrl,
+                contentDescription = item.title,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.14f),
+                            0.45f to Color.Black.copy(alpha = 0.42f),
+                            1.0f to Color.Black.copy(alpha = 0.94f),
+                        ),
+                    ),
+            )
+            if (item.rating > 0f) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Rounded.Star, contentDescription = null, tint = MythosColors.GoldRating, modifier = Modifier.size(13.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f", item.rating),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MythosColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.overview.isNotBlank()) {
+                    Text(
+                        text = item.overview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.80f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White)
+                        .clickable(onClick = onClick)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                    Text(
+                        text = "Open Details",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.Black,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedMediaRow(
+    title: String,
+    count: Int,
+    items: List<MediaItem>,
+    landscape: Boolean,
+    cardWidth: androidx.compose.ui.unit.Dp,
+    accent: Color,
+    onSeeAll: () -> Unit,
+    onOpenItem: (MediaItem) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
+                NetflixBadge(
+                    label = "$count",
+                    backgroundColor = MythosColors.Mist,
+                    borderColor = MythosColors.HairlineSubtle,
+                )
+            }
+            Text(
+                text = "See All",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onSeeAll)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            itemsIndexed(items, key = { idx, it -> "${title}_${it.id}_$idx" }) { _, item ->
+                MythosPosterCard(
+                    title = item.title,
+                    imageUrl = if (landscape) (item.backdropUrl ?: item.posterUrl) else (item.posterUrl ?: item.backdropUrl),
+                    landscape = landscape,
+                    rating = item.rating,
+                    onClick = { onOpenItem(item) },
+                    modifier = Modifier.width(cardWidth),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchModePill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+        color = if (selected) Color.White else MythosColors.TextSecondary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) accent else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun FilterPill(
+    label: String,
+    selected: Boolean,
+    selectedBg: Color,
+    selectedFg: Color,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+        color = if (selected) selectedFg else Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) selectedBg else MythosColors.Mist)
+            .border(
+                width = 0.75.dp,
+                color = if (selected) selectedBg else MythosColors.HairlineSubtle,
+                shape = RoundedCornerShape(50),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }

@@ -264,15 +264,52 @@ class InstalledAddonRepository @Inject constructor(
         return HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
     }
 
-    suspend fun getAvailableGenres(): List<String> {
+    suspend fun getAvailableGenres(typeFilter: String? = null): List<String> {
         val addons = installedAddons.first().filter { it.enabled }
         return addons.flatMap { addon ->
             addon.manifest.catalogs
+                .filter { typeFilter == null || it.type.equals(typeFilter, true) }
                 .filter { cat -> cat.extra.none { it.isRequired && !it.name.equals("genre", true) } }
                 .flatMap { cat ->
                     cat.extra.filter { it.name.equals("genre", true) }.flatMap { it.options }
                 }
-        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(24)
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(32)
+    }
+
+    suspend fun fetchSingleCatalog(
+        ref: CatalogRef,
+        genre: String? = null,
+        catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ): Result<AddonSearchSection?> = try {
+        val addon = installedAddons.first().firstOrNull { it.enabled && it.id == ref.addonId }
+            ?: return Result.success(null)
+        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+        client.fetchCatalog(
+            type = ref.type,
+            catalogId = ref.catalogId,
+            genre = genre,
+            sourceId = addon.id,
+            sourceName = addon.manifest.name,
+        ).map { rawItems ->
+            val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+            if (unique.isEmpty()) null
+            else {
+                unique.forEach { cacheItem(it) }
+                AddonSearchSection(
+                    id = ref.key,
+                    addonId = addon.id,
+                    addonName = addon.manifest.name,
+                    catalogId = ref.catalogId,
+                    catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                    mediaType = ref.type,
+                    items = unique,
+                )
+            }
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     suspend fun fetchBrowseGrouped(
