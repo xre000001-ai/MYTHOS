@@ -110,11 +110,39 @@ class AddonManifestClientTest {
     fun normalizesManifestUrlsWithStremioSchemeAndQueryParams() {
         assertThat(AddonManifestClient.normalizeManifestUrl("stremio://addon.example/config"))
             .isEqualTo("https://addon.example/config/manifest.json")
+        assertThat(AddonManifestClient.normalizeManifestUrl("nuvio://addon.example/config"))
+            .isEqualTo("https://addon.example/config/manifest.json")
         assertThat(AddonManifestClient.normalizeManifestUrl("https://addon.example/manifest.json?key=abc#frag"))
             .isEqualTo("https://addon.example/manifest.json?key=abc")
         assertThat(AddonManifestClient.normalizeManifestUrl("https://addon.example/base/?token=123"))
             .isEqualTo("https://addon.example/base/manifest.json?token=123")
         assertThat(AddonManifestClient.endpointParts("https://addon.example/base/manifest.json?token=123"))
             .isEqualTo("https://addon.example/base" to "token=123")
+        assertThat(AddonManifestClient.configureUrl("https://addon.example/base/manifest.json?token=123"))
+            .isEqualTo("https://addon.example/base/configure?token=123")
+    }
+
+    @Test
+    fun parsesBehaviorHintsAndBackgroundUrl() {
+        val raw = """
+            {
+              "id": "org.nuvio.sample",
+              "name": "Sample Streamer",
+              "version": "2.4.1",
+              "background": "https://cdn.example.invalid/banner.jpg",
+              "types": ["movie"],
+              "resources": ["stream"],
+              "behaviorHints": {
+                "configurable": true,
+                "configurationRequired": false,
+                "p2p": true
+              }
+            }
+        """.trimIndent()
+        val manifest = AddonManifestClient.parseManifestJson(raw, json)
+        assertThat(manifest.background).isEqualTo("https://cdn.example.invalid/banner.jpg")
+        assertThat(manifest.configurable).isTrue()
+        assertThat(manifest.configurationRequired).isFalse()
+        assertThat(manifest.isP2p).isTrue()
     }
 }

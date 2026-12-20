@@ -76,7 +76,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -92,7 +91,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
-import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
@@ -100,7 +98,6 @@ import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
-import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.surface.StreamGlassSheetContainer
 import app.mythos.core.designsystem.surface.StreamGlassTokens
 import app.mythos.core.designsystem.surface.nuvioStreamGlass
@@ -175,13 +172,15 @@ fun DetailsScreen(
             if (targetEp != null) {
                 activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
                 activeStreamId = targetEp.id
-                activeStreamArtworkUrl = targetEp.stillUrl?.takeIf { u -> u.isNotBlank() && !ImageUrlUpgrader.looksLikePosterUrl(u) }
-                    ?: it.backdropUrl?.takeIf { u -> u.isNotBlank() && u != it.posterUrl && !ImageUrlUpgrader.looksLikePosterUrl(u) }.orEmpty()
+                activeStreamArtworkUrl = targetEp.stillUrl?.takeIf { u -> u.isNotBlank() }
+                    ?: it.backdropUrl?.takeIf { u -> u.isNotBlank() }
+                    ?: it.posterUrl.orEmpty()
                 showSourcesSheet = true
                 viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
             } else {
                 activeStreamId = mediaId
-                activeStreamArtworkUrl = it.backdropUrl?.takeIf { u -> u.isNotBlank() && u != it.posterUrl && !ImageUrlUpgrader.looksLikePosterUrl(u) }.orEmpty()
+                activeStreamArtworkUrl = it.backdropUrl?.takeIf { u -> u.isNotBlank() }
+                    ?: it.posterUrl.orEmpty()
                 showSourcesSheet = true
                 viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
             }
@@ -253,8 +252,9 @@ fun DetailsScreen(
     ) {
         activeStreamId = streamId
         activeStreamLabel = label
-        activeStreamArtworkUrl = artworkUrl?.takeIf { it.isNotBlank() && !ImageUrlUpgrader.looksLikePosterUrl(it) }
-            ?: item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl && !ImageUrlUpgrader.looksLikePosterUrl(it) }.orEmpty()
+        activeStreamArtworkUrl = artworkUrl?.takeIf { it.isNotBlank() }
+            ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+            ?: item.posterUrl.orEmpty()
         forceRestart = restart
         showSourcesSheet = true
         // Uses cached results instantaneously; only the explicit Refresh button re-fetches from addons!
@@ -320,7 +320,7 @@ fun DetailsScreen(
                         contentDescription = item.title,
                         isWideViewport = isWide,
                         alignmentBiasX = if (isWide) 0.12f else 0f,
-                        alignmentBiasY = if (isWide) -0.78f else -0.62f,
+                        alignmentBiasY = -0.35f,
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
@@ -789,12 +789,13 @@ fun DetailsScreen(
             }
         }
 
-        // === SMART STREAMS SHEET (fixed-height, pinned controls, zero GPU blur jank, zero portrait backdrop) ===
+        // === SMART STREAMS SHEET (fixed-height, pinned controls, zero GPU blur jank, poster-safe top strip) ===
         if (showSourcesSheet) {
             val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
             val sheetArtworkUrl = remember(activeStreamArtworkUrl, item.backdropUrl, item.posterUrl) {
-                activeStreamArtworkUrl.takeIf { it.isNotBlank() && !ImageUrlUpgrader.looksLikePosterUrl(it) }
-                    ?: item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl && !ImageUrlUpgrader.looksLikePosterUrl(it) }
+                activeStreamArtworkUrl.takeIf { it.isNotBlank() }
+                    ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+                    ?: item.posterUrl?.takeIf { it.isNotBlank() }
             }
             val nowMs by produceState(initialValue = System.currentTimeMillis(), ui.streamsFetchedAtEpochMs, ui.isStreamsFromCache) {
                 while (ui.isStreamsFromCache && ui.streamsFetchedAtEpochMs != null) {

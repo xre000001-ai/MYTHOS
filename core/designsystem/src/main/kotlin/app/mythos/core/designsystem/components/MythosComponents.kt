@@ -1,6 +1,5 @@
 package app.mythos.core.designsystem.components
 
-import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -52,7 +51,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +58,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -478,12 +475,11 @@ fun MythosTitleLogo(
 }
 
 /**
- * Full-resolution, aspect-ratio-safe hero artwork for Home & Details billboards.
- * - Landscape / wide viewports with a real landscape backdrop: crisp full-bleed widescreen artwork.
- * - Tall portrait Home heroes (`preferPosterInPortrait = true`): fills edge-to-edge with crisp `2:3` poster.
- * - Missing backdrop or portrait poster in a backdrop slot (Details portrait/wide, Home wide):
- *   renders an atmospheric blurred ambient backdrop + a cleanly framed floating `2:3` poster card
- *   instead of awkwardly cropping/stretching a portrait image across the header.
+ * Full-resolution, full-bleed hero artwork for Home & Details billboards.
+ * Uses `backdropUrl` when available and falls back seamlessly to `posterUrl`
+ * cropped full-bleed with upper bias (both on missing backdrop and on load error),
+ * matching classic Mythos behavior — no blank voids, no letterbox shrinking,
+ * no blurred duplicate backdrop, and no floating poster card.
  */
 @Composable
 fun MythosHeroArtwork(
@@ -493,28 +489,29 @@ fun MythosHeroArtwork(
     isWideViewport: Boolean,
     preferPosterInPortrait: Boolean = false,
     alignmentBiasX: Float = if (isWideViewport) 0.10f else 0f,
-    alignmentBiasY: Float = if (isWideViewport) -0.78f else if (preferPosterInPortrait) -0.35f else -0.62f,
+    alignmentBiasY: Float = if (isWideViewport) -0.35f else if (preferPosterInPortrait) -0.30f else -0.35f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val hasDistinctBackdrop = remember(backdropUrl, posterUrl) {
-        !backdropUrl.isNullOrBlank() &&
-            backdropUrl != posterUrl &&
-            !ImageUrlUpgrader.looksLikePosterUrl(backdropUrl)
-    }
-    var backdropFailed by remember(backdropUrl) { mutableStateOf(false) }
-    val isBackdropSlot = isWideViewport || !preferPosterInPortrait
-    val resolvedUrl = remember(backdropUrl, posterUrl, isWideViewport, preferPosterInPortrait, hasDistinctBackdrop, backdropFailed) {
-        val raw = when {
-            isBackdropSlot -> if (hasDistinctBackdrop && !backdropFailed) backdropUrl else null
-            else -> posterUrl?.takeIf { it.isNotBlank() }
-                ?: backdropUrl?.takeIf { it.isNotBlank() && !backdropFailed }
+    var primaryFailed by remember(backdropUrl, posterUrl, isWideViewport, preferPosterInPortrait) { mutableStateOf(false) }
+    val primaryUrl = remember(backdropUrl, posterUrl, isWideViewport, preferPosterInPortrait) {
+        when {
+            isWideViewport -> backdropUrl?.takeIf { it.isNotBlank() } ?: posterUrl
+            preferPosterInPortrait -> posterUrl?.takeIf { it.isNotBlank() } ?: backdropUrl
+            else -> backdropUrl?.takeIf { it.isNotBlank() } ?: posterUrl
         }
-        ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = isBackdropSlot && hasDistinctBackdrop)
     }
-    var imgSize by remember(resolvedUrl) { mutableStateOf(IntSize.Zero) }
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val fallbackUrl = remember(backdropUrl, posterUrl, primaryUrl) {
+        when (primaryUrl) {
+            backdropUrl -> posterUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
+            else -> backdropUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
+        }
+    }
+    val usingPosterForPortrait = !isWideViewport && preferPosterInPortrait && !posterUrl.isNullOrBlank()
+    val rawUrl = if (primaryFailed) fallbackUrl else primaryUrl
+    val resolvedUrl = remember(rawUrl, usingPosterForPortrait) {
+        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = !usingPosterForPortrait)
+    }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
@@ -525,86 +522,30 @@ fun MythosHeroArtwork(
         }
     }
 
-    val loadedIsPortrait = imgSize.width > 0 && imgSize.height > 0 && imgSize.height > imgSize.width * 1.04f
-    val hidePortraitInBackdrop = isBackdropSlot && (resolvedUrl.isNullOrBlank() || loadedIsPortrait)
-
-    val landscapeMismatch = remember(imgSize, boxSize, resolvedUrl, isWideViewport) {
-        if (imgSize.width > 0 && imgSize.height > 0 && boxSize.width > 0 && boxSize.height > 0) {
-            ImageUrlUpgrader.shouldFitInsteadOfCrop(
-                imageWidth = imgSize.width,
-                imageHeight = imgSize.height,
-                containerWidth = boxSize.width,
-                containerHeight = boxSize.height,
-                maxCropRatio = 1.95f,
-            )
-        } else {
-            false
-        }
-    }
-    val useFitLandscapeMismatch = !hidePortraitInBackdrop && landscapeMismatch
-
     Box(
-        modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF151822),
-                        Color(0xFF0E1017),
-                        MythosColors.Void,
-                    ),
-                ),
-            )
-            .onSizeChanged { boxSize = it },
+        modifier = modifier.background(MythosColors.Void),
     ) {
-        if (request != null && !hidePortraitInBackdrop) {
-            when {
-                useFitLandscapeMismatch -> {
-                    AsyncImage(
-                        model = request,
-                        contentDescription = contentDescription,
-                        contentScale = ContentScale.Fit,
-                        alignment = if (isWideViewport) Alignment.CenterEnd else Alignment.TopCenter,
-                        onSuccess = { state ->
-                            val im = state.result.image
-                            imgSize = IntSize(im.width, im.height)
-                        },
-                        onError = {
-                            if (isBackdropSlot) backdropFailed = true
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                end = if (isWideViewport) 36.dp else 0.dp,
-                                top = if (isWideViewport) 16.dp else 0.dp,
-                                bottom = if (isWideViewport) 16.dp else 0.dp,
-                            ),
-                    )
-                }
-                else -> {
-                    AsyncImage(
-                        model = request,
-                        contentDescription = contentDescription,
-                        contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(alignmentBiasX, alignmentBiasY),
-                        onSuccess = { state ->
-                            val im = state.result.image
-                            imgSize = IntSize(im.width, im.height)
-                        },
-                        onError = {
-                            if (isBackdropSlot) backdropFailed = true
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(alignmentBiasX, alignmentBiasY),
+                onError = {
+                    if (!primaryFailed && fallbackUrl != null) {
+                        primaryFailed = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
 
 /**
- * Aspect-ratio-safe `16:9` artwork tile for Continue Watching & Episode stills.
- * Never places a blurred portrait poster in the background: real landscape stills crop cleanly,
- * while portrait/missing artwork renders cleanly centered on a solid matte obsidian surface.
+ * Full-bleed `16:9` artwork tile for Continue Watching & Episode stills.
+ * Uses the landscape still when available and falls back seamlessly to the poster
+ * cropped full-bleed with upper bias so titles without stills never look blank.
  */
 @Composable
 fun PortraitSafeLandscapeArtwork(
@@ -614,26 +555,16 @@ fun PortraitSafeLandscapeArtwork(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val hasDistinctLandscape = !landscapeUrl.isNullOrBlank() &&
-        landscapeUrl != fallbackPosterUrl &&
-        !ImageUrlUpgrader.looksLikePosterUrl(landscapeUrl)
-    var landscapeFailed by remember(landscapeUrl) { mutableStateOf(false) }
-    val effectiveLandscape = if (landscapeFailed) null else landscapeUrl
-    val effectiveHasDistinct = hasDistinctLandscape && !landscapeFailed
-    val resolvedUrl = remember(effectiveLandscape, fallbackPosterUrl, effectiveHasDistinct) {
-        val raw = effectiveLandscape?.takeIf { it.isNotBlank() } ?: fallbackPosterUrl
-        ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = effectiveHasDistinct)
+    var primaryFailed by remember(landscapeUrl) { mutableStateOf(false) }
+    val rawUrl = landscapeUrl?.takeIf { it.isNotBlank() && !primaryFailed } ?: fallbackPosterUrl
+    val resolvedUrl = remember(rawUrl) {
+        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
     }
-    var imgSize by remember(resolvedUrl) { mutableStateOf(IntSize.Zero) }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context).data(it).size(960, 540).build()
         }
     }
-    val loadedIsPortrait = imgSize.width > 0 && imgSize.height > 0 && imgSize.height > imgSize.width * 1.04f
-    val showFit = !effectiveHasDistinct ||
-        loadedIsPortrait ||
-        (imgSize == IntSize.Zero && ImageUrlUpgrader.looksLikePosterUrl(resolvedUrl))
 
     Box(
         modifier = modifier.background(
@@ -643,36 +574,18 @@ fun PortraitSafeLandscapeArtwork(
         ),
     ) {
         if (request != null) {
-            if (showFit) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.Center,
-                    onSuccess = { state ->
-                        val im = state.result.image
-                        imgSize = IntSize(im.width, im.height)
-                    },
-                    modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
-                )
-            } else {
-                AsyncImage(
-                    model = request,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, -0.55f),
-                    onSuccess = { state ->
-                        val im = state.result.image
-                        imgSize = IntSize(im.width, im.height)
-                    },
-                    onError = {
-                        if (effectiveHasDistinct && !fallbackPosterUrl.isNullOrBlank()) {
-                            landscapeFailed = true
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, -0.35f),
+                onError = {
+                    if (!primaryFailed && !fallbackPosterUrl.isNullOrBlank() && rawUrl != fallbackPosterUrl) {
+                        primaryFailed = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -697,7 +610,6 @@ fun MythosPosterCard(
         ImageUrlUpgrader.upgrade(imageUrl, preferHighResBackdrop = landscape)
     }
     var imageFailed by remember(upgradedUrl) { mutableStateOf(false) }
-    var naturalSize by remember(upgradedUrl) { mutableStateOf(IntSize.Zero) }
     val shape = RoundedCornerShape(if (landscape) 10.dp else 8.dp)
     val showImage = !upgradedUrl.isNullOrBlank() && !imageFailed
     val imageRequest = remember(upgradedUrl, landscape) {
@@ -709,20 +621,6 @@ fun MythosPosterCard(
                 }
                 .build()
         }
-    }
-    val fitInLandscape = remember(landscape, naturalSize, upgradedUrl) {
-        landscape && (
-            if (naturalSize.width > 0 && naturalSize.height > 0) {
-                ImageUrlUpgrader.shouldFitInsteadOfCrop(
-                    imageWidth = naturalSize.width,
-                    imageHeight = naturalSize.height,
-                    containerWidth = 16,
-                    containerHeight = 9,
-                )
-            } else {
-                ImageUrlUpgrader.looksLikePosterUrl(upgradedUrl)
-            }
-        )
     }
 
     Box(
@@ -744,33 +642,14 @@ fun MythosPosterCard(
             ),
     ) {
         if (showImage && imageRequest != null) {
-            if (fitInLandscape) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.Center,
-                    onError = { imageFailed = true },
-                    onSuccess = { state ->
-                        val im = state.result.image
-                        naturalSize = IntSize(im.width, im.height)
-                    },
-                    modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
-                )
-            } else {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, if (landscape) -0.58f else -0.35f),
-                    onError = { imageFailed = true },
-                    onSuccess = { state ->
-                        val im = state.result.image
-                        naturalSize = IntSize(im.width, im.height)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, if (landscape) -0.35f else -0.30f),
+                onError = { imageFailed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
         } else {
             Box(
                 modifier = Modifier

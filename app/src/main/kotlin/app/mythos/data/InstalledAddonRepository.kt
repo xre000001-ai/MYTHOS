@@ -29,6 +29,7 @@ data class InstalledAddon(
     val id: String,
     val manifestUrl: String,
     val enabled: Boolean,
+    val isPinned: Boolean = false,
     val manifest: AddonManifest,
 )
 
@@ -87,6 +88,7 @@ class InstalledAddonRepository @Inject constructor(
                         id = row.id,
                         manifestUrl = row.baseUrl,
                         enabled = row.enabled,
+                        isPinned = row.isPinned,
                         manifest = manifest,
                     )
                 }.getOrNull()
@@ -102,7 +104,7 @@ class InstalledAddonRepository @Inject constructor(
 
     fun getCachedItem(id: String): MediaItem? = synchronized(itemCacheLock) { itemCache[id] }
 
-    suspend fun installAddon(inputUrl: String): Result<InstalledAddon> = runCatching {
+    suspend fun installAddon(inputUrl: String): Result<InstalledAddon> = try {
         val cleanUrl = normalizeManifestUrl(inputUrl)
         require(cleanUrl.startsWith("https://")) { "Manifest URL must start with https://" }
         val client = AddonManifestClient(httpClient, cleanUrl, json)
@@ -122,11 +124,27 @@ class InstalledAddonRepository @Inject constructor(
             enabled = existingRow?.enabled ?: true,
         )
         sourceDao.upsert(entity)
-        InstalledAddon(id = manifest.id, manifestUrl = cleanUrl, enabled = entity.enabled, manifest = manifest)
+        Result.success(
+            InstalledAddon(
+                id = manifest.id,
+                manifestUrl = cleanUrl,
+                enabled = entity.enabled,
+                isPinned = entity.isPinned,
+                manifest = manifest,
+            ),
+        )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     suspend fun refreshAddon(addon: InstalledAddon): Result<InstalledAddon> =
         installAddon(addon.manifestUrl)
+
+    suspend fun setPinned(addon: InstalledAddon, pinned: Boolean) {
+        sourceDao.setPinned(addon.id, pinned)
+    }
 
     suspend fun setEnabled(addon: InstalledAddon, enabled: Boolean) {
         val encodedManifest = json.encodeToString(addon.manifest)

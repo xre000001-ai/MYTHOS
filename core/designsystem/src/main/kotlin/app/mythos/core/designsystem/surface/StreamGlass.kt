@@ -109,7 +109,7 @@ fun StreamGlassSheetContainer(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val candidateUrl = remember(artworkUrl) {
-        val raw = artworkUrl?.trim()?.takeIf { it.isNotEmpty() && !ImageUrlUpgrader.looksLikePosterUrl(it) }
+        val raw = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
         ImageUrlUpgrader.upgrade(raw, preferHighResBackdrop = true)
     }
     var hideArtwork by remember(candidateUrl) { mutableStateOf(false) }
@@ -120,7 +120,7 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Optional subtle widescreen backdrop strip at top only (hidden immediately if portrait or error)
+        // Subtle full-bleed artwork header band fading smoothly into obsidian (zero dynamic GPU blur)
         if (!candidateUrl.isNullOrBlank() && !hideArtwork) {
             Box(
                 modifier = Modifier
@@ -132,16 +132,11 @@ fun StreamGlassSheetContainer(
                     model = candidateUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    onSuccess = { state ->
-                        val im = state.result.image
-                        if (im.width <= 0 || im.height <= 0 || im.height > im.width) {
-                            hideArtwork = true
-                        }
-                    },
+                    alignment = androidx.compose.ui.BiasAlignment(0f, -0.35f),
                     onError = { hideArtwork = true },
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.26f),
+                        .alpha(0.28f),
                 )
                 Box(
                     modifier = Modifier

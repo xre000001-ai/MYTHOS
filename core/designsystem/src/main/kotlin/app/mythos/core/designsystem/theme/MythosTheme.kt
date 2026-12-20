@@ -114,8 +114,8 @@ data class MythosLayoutSpec(
         get() = when {
             isShortLandscape -> (heightDp * 0.88f).coerceIn(300f, 430f).dp
             isWideBillboard -> (heightDp * 0.72f).coerceIn(440f, 600f).dp
-            isMediumOrWider -> (heightDp * 0.58f).coerceIn(430f, 580f).dp
-            else -> (heightDp * 0.62f).coerceIn(430f, 560f).dp
+            isMediumOrWider -> (heightDp * 0.54f).coerceIn(400f, 520f).dp
+            else -> (heightDp * 0.56f).coerceIn(400f, 510f).dp
         }
 
     val detailsHeroHeight: Dp

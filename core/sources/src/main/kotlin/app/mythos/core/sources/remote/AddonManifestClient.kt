@@ -28,16 +28,25 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
 
 @Serializable
+data class StremioManifestBehaviorHintsDto(
+    val configurable: Boolean = false,
+    val configurationRequired: Boolean = false,
+    val p2p: Boolean = false,
+)
+
+@Serializable
 data class StremioManifestDto(
     val id: String,
     val name: String,
     val version: String = "1.0.0",
     val description: String = "",
     val logo: String? = null,
+    val background: String? = null,
     val types: List<String> = emptyList(),
     val idPrefixes: List<String> = emptyList(),
     val resources: List<JsonElement> = emptyList(),
     val catalogs: List<StremioCatalogDto> = emptyList(),
+    val behaviorHints: StremioManifestBehaviorHintsDto? = null,
 )
 
 @Serializable
@@ -235,11 +244,15 @@ class AddonManifestClient(
         return if (manifestQuery.isNotBlank()) "$base?$manifestQuery" else base
     }
 
-    suspend fun fetchManifest(): Result<AddonManifest> = runCatching {
+    suspend fun fetchManifest(): Result<AddonManifest> = try {
         val clean = normalizeManifestUrl(manifestUrl)
         require(clean.startsWith("https://")) { "Addon manifest URL must start with https://" }
         val raw = httpClient.get(clean).bodyAsText()
-        parseManifestJson(raw, json)
+        Result.success(parseManifestJson(raw, json))
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     suspend fun fetchCatalog(
@@ -350,10 +363,11 @@ class AddonManifestClient(
     companion object {
         fun normalizeManifestUrl(input: String): String {
             val withoutFrag = input.trim().substringBefore('#')
-            val upgraded = if (withoutFrag.startsWith("stremio://", ignoreCase = true)) {
-                "https://" + withoutFrag.substringAfter("://")
-            } else {
-                withoutFrag
+            val upgraded = when {
+                withoutFrag.startsWith("stremio://", ignoreCase = true) ||
+                    withoutFrag.startsWith("nuvio://", ignoreCase = true) ->
+                    "https://" + withoutFrag.substringAfter("://")
+                else -> withoutFrag
             }
             val pathPart = upgraded.substringBefore('?').trimEnd('/')
             val queryPart = if ('?' in upgraded) upgraded.substringAfter('?') else ""
@@ -363,6 +377,12 @@ class AddonManifestClient(
                 "$pathPart/manifest.json"
             }
             return if (queryPart.isNotBlank()) "$manifestPath?$queryPart" else manifestPath
+        }
+
+        fun configureUrl(manifestUrl: String): String {
+            val (rootPath, queryPart) = endpointParts(manifestUrl)
+            val base = "$rootPath/configure"
+            return if (queryPart.isNotBlank()) "$base?$queryPart" else base
         }
 
         fun endpointParts(manifestUrl: String): Pair<String, String> {
@@ -640,6 +660,10 @@ class AddonManifestClient(
                 version = dto.version,
                 description = dto.description,
                 logo = dto.logo,
+                background = dto.background,
+                configurable = dto.behaviorHints?.configurable ?: false,
+                configurationRequired = dto.behaviorHints?.configurationRequired ?: false,
+                isP2p = dto.behaviorHints?.p2p ?: false,
                 resources = specs.map { it.name }.distinct(),
                 resourceSpecs = specs,
                 types = dto.types,

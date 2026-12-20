@@ -48,12 +48,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,7 +62,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.HomeLoadingSkeleton
-import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosMonogram
 import app.mythos.core.designsystem.components.MythosPosterCard
@@ -83,7 +80,6 @@ import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.RailStyle
 import app.mythos.core.preferences.MythosAppPreferences
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -193,8 +189,8 @@ fun HomeScreen(
                     val roundedHero = !isWide && prefs.heroStyle == HeroStyle.ROUNDED_CARD
                     val heroHeight = if (roundedHero) layout.heroHeight * 0.90f else layout.heroHeight
                     val (biasX, biasY) = SmartHeroFraming.computeAlignmentBias(
-                        aspectWidth = if (isWide) 16 else 2,
-                        aspectHeight = if (isWide) 9 else 3,
+                        aspectWidth = 16,
+                        aspectHeight = 9,
                         isWideViewport = isWide,
                     )
 
@@ -241,7 +237,7 @@ fun HomeScreen(
                                 posterUrl = item.posterUrl,
                                 contentDescription = item.title,
                                 isWideViewport = isWide,
-                                preferPosterInPortrait = true,
+                                preferPosterInPortrait = false,
                                 alignmentBiasX = biasX,
                                 alignmentBiasY = if (isWide) biasY else -0.35f,
                                 modifier = Modifier.fillMaxSize(),
