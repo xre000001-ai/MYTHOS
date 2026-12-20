@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -53,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -169,6 +174,16 @@ class DiscoverViewModel @Inject constructor(
     val hasLoadedOnce: StateFlow<Boolean> = _hasLoadedOnce.asStateFlow()
 
     private var loadJob: Job? = null
+    private var loadGeneration: Int = 0
+    private var activeQueryForPaging: String? = null
+    private var activeGenreForPaging: String? = null
+    private val rawSectionOffsets = mutableMapOf<String, Int>()
+
+    private val _loadingMoreSectionIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadingMoreSectionIds: StateFlow<Set<String>> = _loadingMoreSectionIds.asStateFlow()
+
+    private val _exhaustedSectionIds = MutableStateFlow<Set<String>>(emptySet())
+    val exhaustedSectionIds: StateFlow<Set<String>> = _exhaustedSectionIds.asStateFlow()
 
     fun refreshGenres(typeFilter: String? = null, selectedCatalogRef: CatalogRef? = null) {
         viewModelScope.launch {
@@ -178,10 +193,66 @@ class DiscoverViewModel @Inject constructor(
 
     fun clear() {
         loadJob?.cancel()
+        loadGeneration++
+        rawSectionOffsets.clear()
+        _loadingMoreSectionIds.value = emptySet()
+        _exhaustedSectionIds.value = emptySet()
         _sections.value = emptyList()
         _errors.value = emptyList()
         _loading.value = false
         _hasLoadedOnce.value = false
+    }
+
+    fun loadMoreSection(section: AddonSearchSection) {
+        val id = section.id
+        if (id in _loadingMoreSectionIds.value || id in _exhaustedSectionIds.value) return
+        val curOffset = rawSectionOffsets[id] ?: section.items.size
+        if (curOffset <= 0 || curOffset >= 5_000) {
+            _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+            return
+        }
+        val gen = loadGeneration
+        val querySnap = activeQueryForPaging
+        val genreSnap = activeGenreForPaging
+        _loadingMoreSectionIds.value = _loadingMoreSectionIds.value + id
+        viewModelScope.launch {
+            val res = addonRepo.fetchCatalogPage(
+                addonId = section.addonId,
+                type = section.mediaType,
+                catalogId = section.catalogId,
+                skip = curOffset,
+                genre = if (querySnap.isNullOrBlank()) genreSnap else null,
+                searchQuery = querySnap,
+            )
+            if (gen != loadGeneration) return@launch
+            res.fold(
+                onSuccess = { page ->
+                    if (page.isEmpty()) {
+                        _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                    } else {
+                        val currentList = _sections.value
+                        val idx = currentList.indexOfFirst { it.id == id }
+                        if (idx >= 0) {
+                            val existing = currentList[idx]
+                            val merged = (existing.items + page).distinctBy { "${it.kind}_${it.id}" }
+                            if (merged.size <= existing.items.size) {
+                                _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                            } else {
+                                rawSectionOffsets[id] = curOffset + page.size
+                                val updated = currentList.toMutableList()
+                                updated[idx] = existing.copy(items = merged)
+                                _sections.value = updated
+                            }
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                },
+            )
+            _loadingMoreSectionIds.value = _loadingMoreSectionIds.value - id
+        }
     }
 
     fun load(
@@ -194,10 +265,16 @@ class DiscoverViewModel @Inject constructor(
     ) {
         // Cancel any in-flight request so slower earlier responses never overwrite newer results.
         loadJob?.cancel()
+        val gen = ++loadGeneration
+        rawSectionOffsets.clear()
+        _loadingMoreSectionIds.value = emptySet()
+        _exhaustedSectionIds.value = emptySet()
+        val cleanQuery = query.trim()
+        activeQueryForPaging = cleanQuery.takeIf { it.isNotEmpty() }
+        activeGenreForPaging = genre?.trim()?.takeIf { it.isNotEmpty() }
         loadJob = viewModelScope.launch {
             _loading.value = true
             _errors.value = emptyList()
-            val cleanQuery = query.trim()
             when {
                 cleanQuery.isNotEmpty() -> {
                     val grouped = addonRepo.searchGrouped(
@@ -206,6 +283,8 @@ class DiscoverViewModel @Inject constructor(
                         catalogConfig = catalogConfig,
                         forceRefresh = forceRefresh,
                     )
+                    if (gen != loadGeneration) return@launch
+                    grouped.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
                     _sections.value = grouped.sections
                     _errors.value = grouped.errors
                 }
@@ -217,10 +296,13 @@ class DiscoverViewModel @Inject constructor(
                         forceRefresh = forceRefresh,
                     ).fold(
                         onSuccess = { sec ->
+                            if (gen != loadGeneration) return@fold
+                            sec?.let { rawSectionOffsets[it.id] = it.items.size }
                             _sections.value = listOfNotNull(sec)
                             _errors.value = emptyList()
                         },
                         onFailure = { err ->
+                            if (gen != loadGeneration) return@fold
                             _sections.value = emptyList()
                             _errors.value = listOf("${selectedCatalogRef.addonName} (${selectedCatalogRef.originalName}): ${err.message ?: "failed"}")
                         },
@@ -233,12 +315,16 @@ class DiscoverViewModel @Inject constructor(
                         catalogConfig = catalogConfig,
                         forceRefresh = forceRefresh,
                     )
+                    if (gen != loadGeneration) return@launch
+                    grouped.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
                     _sections.value = grouped.sections
                     _errors.value = grouped.errors
                 }
             }
-            _loading.value = false
-            _hasLoadedOnce.value = true
+            if (gen == loadGeneration) {
+                _loading.value = false
+                _hasLoadedOnce.value = true
+            }
         }
     }
 
@@ -310,6 +396,8 @@ fun DiscoverScreen(
     val genres by viewModel.genres.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val hasLoadedOnce by viewModel.hasLoadedOnce.collectAsStateWithLifecycle()
+    val loadingMoreSectionIds by viewModel.loadingMoreSectionIds.collectAsStateWithLifecycle()
+    val exhaustedSectionIds by viewModel.exhaustedSectionIds.collectAsStateWithLifecycle()
     val activeAddons by viewModel.activeAddons.collectAsStateWithLifecycle()
     val allCatalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
@@ -1208,7 +1296,34 @@ fun DiscoverScreen(
                     val gridIsSquare = !gridIsLandscape &&
                         ((visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.SQUARE) ||
                             (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.SQUARE } >= (gridItems.size * 0.55f)))
+                    val gridState = rememberLazyGridState()
+                    val singlePagingSection = remember(expandedGroup, visibleSections) {
+                        when {
+                            expandedGroup == ExpandedGroup.SECTION || visibleSections.size == 1 -> visibleSections.firstOrNull()
+                            else -> null
+                        }
+                    }
+                    val gridIsLoadingMore = singlePagingSection != null && singlePagingSection.id in loadingMoreSectionIds
+                    val gridCanLoadMore = singlePagingSection != null &&
+                        singlePagingSection.id !in exhaustedSectionIds &&
+                        singlePagingSection.items.size >= 10
+
+                    LaunchedEffect(gridState, singlePagingSection?.id, gridCanLoadMore, gridItems.size) {
+                        val sec = singlePagingSection ?: return@LaunchedEffect
+                        if (!gridCanLoadMore) return@LaunchedEffect
+                        snapshotFlow {
+                            val info = gridState.layoutInfo
+                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            lastVisible to info.totalItemsCount
+                        }.collect { (lastVisible, total) ->
+                            if (total > 0 && lastVisible >= total - 8) {
+                                viewModel.loadMoreSection(sec)
+                            }
+                        }
+                    }
+
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Adaptive(
                             minSize = when {
                                 gridIsLandscape -> layout.landscapeGridMinSize
@@ -1232,6 +1347,30 @@ fun DiscoverScreen(
                                 onClick = { openResult(item) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                        }
+                        if (gridIsLoadingMore) {
+                            item(
+                                key = "grid_loading_more",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = tokens.accent,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        "Loading more titles...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextSecondary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1335,7 +1474,25 @@ fun DiscoverScreen(
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val rowState = rememberLazyListState()
+                            val rowLoadingMore = section.id in loadingMoreSectionIds
+                            val rowCanLoadMore = section.id !in exhaustedSectionIds && section.items.size >= 10
+                            LaunchedEffect(rowState, section.id, rowCanLoadMore, section.items.size) {
+                                if (!rowCanLoadMore) return@LaunchedEffect
+                                snapshotFlow {
+                                    val info = rowState.layoutInfo
+                                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                    lastVisible to info.totalItemsCount
+                                }.collect { (lastVisible, total) ->
+                                    if (total > 0 && lastVisible >= total - 5) {
+                                        viewModel.loadMoreSection(section)
+                                    }
+                                }
+                            }
+                            LazyRow(
+                                state = rowState,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 itemsIndexed(section.items, key = { idx, it -> "${section.id}_${it.id}_$idx" }) { _, item ->
                                     val secLandscape = prefs.landscapeGrid || section.posterShape == PosterShape.LANDSCAPE ||
                                         item.posterShape == PosterShape.LANDSCAPE ||
@@ -1355,6 +1512,22 @@ fun DiscoverScreen(
                                         onClick = { openResult(item) },
                                         modifier = Modifier.width(itemWidth),
                                     )
+                                }
+                                if (rowLoadingMore) {
+                                    item(key = "${section.id}_loading_more") {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(64.dp)
+                                                .height(layout.posterWidth * 1.5f),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = tokens.accent,
+                                                strokeWidth = 2.5.dp,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

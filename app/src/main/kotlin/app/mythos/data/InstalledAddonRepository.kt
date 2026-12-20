@@ -43,6 +43,7 @@ data class HomeAddonResult(
     val installedCount: Int,
     val rails: List<CatalogRail>,
     val errors: List<String>,
+    val railSources: Map<String, CatalogRef> = emptyMap(),
 )
 
 data class AddonSearchSection(
@@ -292,6 +293,7 @@ class InstalledAddonRepository @Inject constructor(
         }
         val maxItems = CatalogOrganizer.clampMaxItems(catalogConfig.maxItemsPerRail)
         val errors = ConcurrentHashMap.newKeySet<String>()
+        val railSources = ConcurrentHashMap<String, CatalogRef>()
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
         val rails = coroutineScope {
             orderedRefs.map { ref ->
@@ -311,8 +313,10 @@ class InstalledAddonRepository @Inject constructor(
                             else {
                                 trimmed.forEach { cacheItem(it) }
                                 val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
+                                val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
+                                railSources[railId] = ref
                                 CatalogRail(
-                                    id = "${addon.id}_${ref.type}_${ref.catalogId}",
+                                    id = railId,
                                     title = displayTitle,
                                     subtitle = "${addon.manifest.name} · ${ref.type.uppercase()}",
                                     posterShape = dominantPosterShapeOf(trimmed),
@@ -329,11 +333,61 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }.awaitAll().filterNotNull()
         }
-        val result = HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
+        val result = HomeAddonResult(
+            installedCount = addons.size,
+            rails = rails,
+            errors = errors.toList(),
+            railSources = railSources.toMap(),
+        )
         if (result.rails.isNotEmpty() || result.errors.isEmpty()) {
             putTimed(homeCache, cacheKey, result, CATALOG_TTL_NS, maxEntries = 12)
         }
         return result
+    }
+
+    /**
+     * Fetches the next page of any Stremio catalog using `skip=N` pagination.
+     * Caches every item so tapping paginated cards opens Details instantly.
+     */
+    suspend fun fetchCatalogPage(
+        addonId: String,
+        type: String,
+        catalogId: String,
+        skip: Int,
+        genre: String? = null,
+        searchQuery: String? = null,
+    ): Result<List<MediaItem>> = try {
+        val addons = installedAddons.first().filter { it.enabled }
+        val addon = addons.firstOrNull { it.id == addonId }
+            ?: return Result.success(emptyList())
+        val spec = addon.manifest.catalogs.firstOrNull {
+            it.id == catalogId && it.type.equals(type, true)
+        }
+        val opts = spec?.genreOptions().orEmpty()
+        val effectiveGenre = when {
+            !searchQuery.isNullOrBlank() -> null
+            spec == null || !spec.supportsGenre() -> null
+            !genre.isNullOrBlank() -> opts.firstOrNull { it.equals(genre.trim(), ignoreCase = true) }
+                ?: if (opts.isEmpty()) genre.trim() else null
+            spec.requiresGenreOnly() -> opts.firstOrNull()
+            else -> null
+        }
+        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+        client.fetchCatalog(
+            type = type,
+            catalogId = catalogId,
+            searchQuery = searchQuery?.trim()?.takeIf { it.isNotEmpty() },
+            genre = effectiveGenre,
+            skip = skip.coerceAtLeast(0),
+            sourceId = addon.id,
+            sourceName = addon.manifest.name,
+        ).onSuccess { list ->
+            list.forEach { cacheItem(it) }
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     suspend fun getAvailableGenres(

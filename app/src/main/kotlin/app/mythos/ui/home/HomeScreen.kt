@@ -38,11 +38,13 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -104,6 +106,8 @@ fun HomeScreen(
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val cwItems by viewModel.continueWatching.collectAsStateWithLifecycle()
     val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
+    val loadingMoreRails by viewModel.loadingMoreRails.collectAsStateWithLifecycle()
+    val exhaustedRails by viewModel.exhaustedRails.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val heroScope = rememberCoroutineScope()
@@ -643,6 +647,12 @@ fun HomeScreen(
                     rail = rail,
                     showAccentUnderline = prefs.catalogAccentUnderline,
                     landscape = prefs.landscapeGrid,
+                    isLoadingMore = rail.id in loadingMoreRails,
+                    canLoadMore = prefs.catalogConfig.maxItemsPerRail == 0 &&
+                        rail.style != RailStyle.TOP_RANKED &&
+                        rail.id !in exhaustedRails &&
+                        rail.items.size >= 10,
+                    onLoadMore = { viewModel.loadMoreForRail(rail.id) },
                     onItemClick = { item ->
                         val t = if (item.kind == MediaKind.SERIES) "series" else "movie"
                         onOpenDetails(t, item.id, false)
@@ -715,10 +725,26 @@ private fun AddonCatalogRail(
     rail: CatalogRail,
     showAccentUnderline: Boolean,
     landscape: Boolean,
+    isLoadingMore: Boolean = false,
+    canLoadMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onItemClick: (MediaItem) -> Unit,
 ) {
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
+    val rowState = rememberLazyListState()
+    LaunchedEffect(rowState, canLoadMore, rail.items.size) {
+        if (!canLoadMore) return@LaunchedEffect
+        snapshotFlow {
+            val info = rowState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (total > 0 && lastVisible >= total - 5) {
+                onLoadMore()
+            }
+        }
+    }
     val isTopRanked = rail.style == RailStyle.TOP_RANKED
     val isNativeLandscape = rail.posterShape == PosterShape.LANDSCAPE
     val isNativeSquare = rail.posterShape == PosterShape.SQUARE
@@ -767,6 +793,7 @@ private fun AddonCatalogRail(
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(
+            state = rowState,
             contentPadding = PaddingValues(horizontal = layout.edgePadding),
             horizontalArrangement = Arrangement.spacedBy(if (isTopRanked) 18.dp else 10.dp),
         ) {
@@ -820,6 +847,22 @@ private fun AddonCatalogRail(
                         onClick = { onItemClick(item) },
                         modifier = Modifier.width(if (itemIsLandscape) layout.landscapeCardWidth else cardWidth),
                     )
+                }
+            }
+            if (isLoadingMore) {
+                item(key = "${rail.id}_loading_more") {
+                    Box(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .height(if (effectiveLandscape) (layout.landscapeCardWidth * 9f / 16f) else (cardWidth * 1.5f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = tokens.accent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }

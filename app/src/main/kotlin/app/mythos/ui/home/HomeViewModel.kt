@@ -9,6 +9,7 @@ import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
+import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
@@ -122,6 +123,15 @@ class HomeViewModel @Inject constructor(
     }
 
     private var refreshJob: Job? = null
+    private var refreshGeneration: Int = 0
+    private var railSources: Map<String, CatalogRef> = emptyMap()
+    private val rawOffsets = mutableMapOf<String, Int>()
+
+    private val _loadingMoreRails = MutableStateFlow<Set<String>>(emptySet())
+    val loadingMoreRails: StateFlow<Set<String>> = _loadingMoreRails.asStateFlow()
+
+    private val _exhaustedRails = MutableStateFlow<Set<String>>(emptySet())
+    val exhaustedRails: StateFlow<Set<String>> = _exhaustedRails.asStateFlow()
 
     fun setFilter(filter: HomeFilter) {
         if (filter == _state.value.filter) return
@@ -129,8 +139,62 @@ class HomeViewModel @Inject constructor(
         refresh(forceRefresh = false)
     }
 
+    fun loadMoreForRail(railId: String) {
+        if (railId == CatalogOrganizer.MYTHOS_TOP_KEY) return
+        if (_catalogConfig.value.maxItemsPerRail > 0) return
+        val ref = railSources[railId] ?: return
+        if (railId in _loadingMoreRails.value || railId in _exhaustedRails.value) return
+        val curOffset = rawOffsets[railId] ?: return
+        if (curOffset <= 0 || curOffset >= 5_000) {
+            _exhaustedRails.value = _exhaustedRails.value + railId
+            return
+        }
+        val gen = refreshGeneration
+        _loadingMoreRails.value = _loadingMoreRails.value + railId
+        viewModelScope.launch {
+            val res = addonRepo.fetchCatalogPage(
+                addonId = ref.addonId,
+                type = ref.type,
+                catalogId = ref.catalogId,
+                skip = curOffset,
+            )
+            if (gen != refreshGeneration) return@launch
+            res.fold(
+                onSuccess = { page ->
+                    if (page.isEmpty()) {
+                        _exhaustedRails.value = _exhaustedRails.value + railId
+                    } else {
+                        val rails = _state.value.rails
+                        val idx = rails.indexOfFirst { it.id == railId }
+                        if (idx >= 0) {
+                            val existing = rails[idx]
+                            val merged = (existing.items + page).distinctBy { "${it.kind}_${it.id}" }
+                            if (merged.size <= existing.items.size) {
+                                _exhaustedRails.value = _exhaustedRails.value + railId
+                            } else {
+                                rawOffsets[railId] = curOffset + page.size
+                                val updated = rails.toMutableList()
+                                updated[idx] = existing.copy(items = merged)
+                                _state.value = _state.value.copy(rails = updated)
+                            }
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    _exhaustedRails.value = _exhaustedRails.value + railId
+                },
+            )
+            _loadingMoreRails.value = _loadingMoreRails.value - railId
+        }
+    }
+
     fun refresh(forceRefresh: Boolean = false) {
         refreshJob?.cancel()
+        val gen = ++refreshGeneration
+        _loadingMoreRails.value = emptySet()
+        _exhaustedRails.value = emptySet()
+        rawOffsets.clear()
         refreshJob = viewModelScope.launch {
             val f = _state.value.filter
             val cfg = _catalogConfig.value
@@ -141,6 +205,12 @@ class HomeViewModel @Inject constructor(
                 catalogConfig = cfg,
                 forceRefresh = forceRefresh,
             )
+            if (gen != refreshGeneration) return@launch
+            railSources = result.railSources
+            result.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
+            if (cfg.maxItemsPerRail > 0) {
+                _exhaustedRails.value = result.rails.map { it.id }.toSet()
+            }
             // Build MYTHOS curated "Top" catalog (default ON; user can hide/reorder from Catalog Settings!)
             val topEnabled = cfg.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in cfg.hiddenKeys
             val topItems: List<MediaItem> = if (topEnabled) {
