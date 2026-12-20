@@ -99,7 +99,7 @@ data class DetailsUiState(
 
 @HiltViewModel
 class DetailsViewModel @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+    @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val addonRepo: InstalledAddonRepository,
     private val tmdbClient: TmdbClient,
     private val ranker: SmartStreamRanker,
