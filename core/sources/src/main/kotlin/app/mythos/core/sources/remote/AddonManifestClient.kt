@@ -208,6 +208,8 @@ data class AddonSubtitleDto(
     val url: String = "",
     val lang: String = "und",
     val language: String? = null,
+    val languageCode: String? = null,
+    val locale: String? = null,
     val label: String? = null,
     val subtitleFileName: String? = null,
 )
@@ -271,7 +273,7 @@ class AddonManifestClient(
         withTimeout(MANIFEST_TIMEOUT_MS) {
             val resp = httpClient.get(clean)
             check(resp.status.isSuccess()) { "Manifest HTTP ${resp.status.value}" }
-            parseManifestJson(resp.bodyAsText(), json)
+            parseManifestJson(resp.bodyAsText(), json, manifestUrl = clean)
         }
     }
 
@@ -343,10 +345,24 @@ class AddonManifestClient(
     ): Result<List<StreamCandidate>> =
         fetchStreamBundle(type, id, addonName, providerId).map { it.directPlayable }
 
-    suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = suspendCatching {
+    suspend fun fetchSubtitles(
+        type: String,
+        id: String,
+        filename: String? = null,
+        videoSize: Long? = null,
+    ): Result<List<AddonSubtitleDto>> = suspendCatching {
         val encodedId = encodeAddonPathSegment(id)
+        val extras = buildList {
+            videoSize?.takeIf { it > 0L }?.let { add("videoSize=$it") }
+            filename?.trim()?.takeIf { it.isNotEmpty() }?.let { add("filename=${encodeAddonPathSegment(it)}") }
+        }
+        val path = if (extras.isEmpty()) {
+            "subtitles/$type/$encodedId.json"
+        } else {
+            "subtitles/$type/$encodedId/${extras.joinToString("&")}.json"
+        }
         withTimeout(SUBTITLES_TIMEOUT_MS) {
-            val httpResp = httpClient.get(buildUrl("subtitles/$type/$encodedId.json"))
+            val httpResp = httpClient.get(buildUrl(path))
             check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
             json.decodeFromString<AddonSubtitlesResponse>(httpResp.bodyAsText()).subtitles.filter {
                 val u = it.url.trim()
@@ -667,6 +683,11 @@ class AddonManifestClient(
                 ?: vObj["imdbRating"].asFloatOrNull()
                 ?: vObj["vote_average"].asFloatOrNull()
                 ?: 0f
+            val epImdbId = (vObj["imdb_id"].asTrimmedString() ?: vObj["imdbId"].asTrimmedString())
+                ?.takeIf { it.startsWith("tt", ignoreCase = true) }
+            val epImdbSeason = vObj["imdbSeason"].asIntOrNull() ?: vObj["imdb_season"].asIntOrNull()
+            val epImdbEpisode = vObj["imdbEpisode"].asIntOrNull() ?: vObj["imdb_episode"].asIntOrNull()
+            val embeddedStreams = parseEmbeddedStreams(vObj["streams"])
             return Episode(
                 id = rawId.ifBlank { "$seriesId:$season:$epNum" },
                 seriesId = seriesId,
@@ -678,7 +699,45 @@ class AddonManifestClient(
                 airDate = airDate,
                 rating = rating,
                 stillUrl = still,
+                imdbId = epImdbId,
+                imdbSeason = epImdbSeason?.takeIf { it >= 0 },
+                imdbEpisode = epImdbEpisode?.takeIf { it > 0 },
+                embeddedStreams = embeddedStreams,
             )
+        }
+
+        private fun parseEmbeddedStreams(el: JsonElement?): List<StreamCandidate> {
+            val arr = el as? JsonArray ?: return emptyList()
+            val dtos = arr.mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val url = obj["url"].asTrimmedString() ?: return@mapNotNull null
+                val hintsObj = obj["behaviorHints"] as? JsonObject
+                val reqHeaders = ((hintsObj?.get("proxyHeaders") as? JsonObject)?.get("request") as? JsonObject)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> v.asTrimmedString()?.let { k to it } }
+                    ?.toMap()
+                    .orEmpty()
+                val rawName = obj["name"].asTrimmedString()
+                val rawDesc = obj["description"].asTrimmedString() ?: obj["title"].asTrimmedString()
+                AddonStreamDto(
+                    id = obj["id"].asTrimmedString(),
+                    url = url,
+                    name = rawName,
+                    description = rawDesc,
+                    resolution = obj["resolution"].asTrimmedString(),
+                    headers = reqHeaders,
+                    behaviorHints = hintsObj?.let { h ->
+                        AddonStreamBehaviorHintsDto(
+                            notWebReady = h["notWebReady"]?.let { it is JsonPrimitive && it.contentOrNull.equals("true", true) },
+                            bingeGroup = h["bingeGroup"].asTrimmedString(),
+                            filename = h["filename"].asTrimmedString(),
+                            videoSize = h["videoSize"].asTrimmedString()?.toLongOrNull(),
+                        )
+                    },
+                )
+            }
+            if (dtos.isEmpty()) return emptyList()
+            return parseStreamBundle(AddonStreamResponse(dtos), providerId = "embedded", addonName = "Embedded").directPlayable
         }
 
         private fun groupAndDedupeSeasons(episodes: List<Episode>): List<Season> {
@@ -1031,7 +1090,33 @@ class AddonManifestClient(
             )
         }
 
-        fun parseManifestJson(rawJson: String, json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }): AddonManifest {
+        private fun resolveAgainstManifest(raw: String?, manifestUrl: String): String? {
+            val clean = raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) } ?: return null
+            if (clean.startsWith("https://", true) || clean.startsWith("http://", true) || clean.startsWith("data:", true)) {
+                return clean
+            }
+            if (clean.startsWith("//")) return "https:$clean"
+            if (manifestUrl.isBlank()) return clean
+            val manifestBase = manifestUrl.substringBefore("?").substringBeforeLast('/', "")
+            return if (clean.startsWith('/')) {
+                val schemeAndHost = if (manifestBase.contains("://")) {
+                    val scheme = manifestBase.substringBefore("://")
+                    val host = manifestBase.substringAfter("://").substringBefore("/")
+                    "$scheme://$host"
+                } else {
+                    manifestBase
+                }
+                "$schemeAndHost$clean"
+            } else {
+                "$manifestBase/$clean"
+            }
+        }
+
+        fun parseManifestJson(
+            rawJson: String,
+            json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
+            manifestUrl: String = "",
+        ): AddonManifest {
             val dto = json.decodeFromString<StremioManifestDto>(rawJson)
             val specs = dto.resources.mapNotNull { el ->
                 when (el) {
@@ -1096,8 +1181,8 @@ class AddonManifestClient(
                 name = dto.name,
                 version = dto.version,
                 description = dto.description,
-                logo = dto.logo,
-                background = dto.background,
+                logo = resolveAgainstManifest(dto.logo, manifestUrl),
+                background = resolveAgainstManifest(dto.background, manifestUrl),
                 configurable = dto.behaviorHints?.configurable ?: false,
                 configurationRequired = dto.behaviorHints?.configurationRequired ?: false,
                 isP2p = dto.behaviorHints?.p2p ?: false,

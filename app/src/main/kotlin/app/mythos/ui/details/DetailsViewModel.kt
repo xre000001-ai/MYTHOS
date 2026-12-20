@@ -384,21 +384,28 @@ class DetailsViewModel @Inject constructor(
     }
 
     private fun buildAlternateStreamIds(streamId: String, item: MediaItem?): List<String> {
+        val matchedEp = item?.seasons?.asSequence()
+            ?.flatMap { it.episodes.asSequence() }
+            ?.firstOrNull { it.id == streamId }
+        val epMappedImdb = matchedEp?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }?.let { epImdb ->
+            val s = matchedEp.imdbSeason ?: matchedEp.seasonNumber
+            val e = matchedEp.imdbEpisode ?: matchedEp.episodeNumber
+            if (e > 0) "$epImdb:$s:$e" else null
+        }
         val imdb = item?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }
         val parts = streamId.split(":")
         // Series episode formatted as `tmdb:<id>:<season>:<episode>` -> also match `tt<id>:<season>:<episode>`
         if (streamId.startsWith("tmdb:", ignoreCase = true) && parts.size >= 4) {
             val s = parts[parts.size - 2].toIntOrNull()
             val e = parts[parts.size - 1].toIntOrNull()
-            return if (s != null && e != null && imdb != null) {
-                listOf("$imdb:$s:$e")
-            } else {
-                emptyList()
-            }
+            val tmdbToImdb = if (s != null && e != null && imdb != null) "$imdb:$s:$e" else null
+            return listOfNotNull(epMappedImdb, tmdbToImdb).filter { it != streamId }.distinct()
         }
-        // Episode IDs (e.g. `tt123:1:1` or `kitsu:7442:1`) must NOT be replaced with root movie/series IDs
+        // Episode IDs (e.g. `tt123:1:1` or `kitsu:7442:1`): ONLY add an addon-supplied `imdb_id` mapping (never invent one!)
         val isMovieLike = !streamId.contains(":") || (streamId.startsWith("tmdb:", ignoreCase = true) && parts.size == 2)
-        if (!isMovieLike) return emptyList()
+        if (!isMovieLike) {
+            return listOfNotNull(epMappedImdb).filter { it != streamId }.distinct()
+        }
         return listOfNotNull(
             item?.defaultVideoId,
             imdb,
@@ -416,7 +423,13 @@ class DetailsViewModel @Inject constructor(
         forceRefresh: Boolean = false,
     ) {
         val cacheKey = "$mediaType::$streamId"
-        val altIds = buildAlternateStreamIds(streamId, _state.value.item)
+        val currentItem = _state.value.item
+        val altIds = buildAlternateStreamIds(streamId, currentItem)
+        val embeddedStreams = currentItem?.seasons?.asSequence()
+            ?.flatMap { it.episodes.asSequence() }
+            ?.firstOrNull { it.id == streamId }
+            ?.embeddedStreams
+            .orEmpty()
 
         // 1. Instant cache hit (NEVER auto-refetch when sheet is reopened after results arrived!)
         if (!forceRefresh) {
@@ -463,8 +476,9 @@ class DetailsViewModel @Inject constructor(
                 }
                 val res = addonRepo.fetchStreamsProgressive(mediaType, streamId, altIds) { partial ->
                     if (inFlightStreamKey == cacheKey) {
+                        val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.url }
                         val partialBundle = CachedStreamBundle(
-                            directPlayable = partial.bundle.directPlayable,
+                            directPlayable = combined,
                             externalLinks = partial.bundle.externalLinks,
                             skippedP2pCount = partial.bundle.skippedP2pHashes.size,
                             addonErrors = partial.errors,
@@ -484,7 +498,7 @@ class DetailsViewModel @Inject constructor(
                     episodeSubtitleCache[streamId] = fetchedEpSubs
                 }
                 val cachedBundle = CachedStreamBundle(
-                    directPlayable = res.bundle.directPlayable,
+                    directPlayable = (embeddedStreams + res.bundle.directPlayable).distinctBy { it.url },
                     externalLinks = res.bundle.externalLinks,
                     skippedP2pCount = res.bundle.skippedP2pHashes.size,
                     addonErrors = res.errors,
@@ -740,6 +754,8 @@ class DetailsViewModel @Inject constructor(
             val resolvedLang = sub.lang.trim()
                 .takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
                 ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sub.languageCode?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sub.locale?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "und"
             val resolvedLabel = sub.subtitleFileName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: sub.label?.trim()?.takeIf { it.isNotEmpty() }
@@ -846,12 +862,13 @@ class DetailsViewModel @Inject constructor(
                 }
             }
         }.distinctBy { it.url }
+        val canonicalMediaId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: mediaId
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = stream.url,
             headers = stream.headers,
             subtitles = extSubs,
-            mediaId = mediaId,
+            mediaId = canonicalMediaId,
             mediaType = mediaType,
             episodeKey = episodeKey,
             startPositionMs = resumeMs,

@@ -235,4 +235,70 @@ class AddonManifestClientTest {
         val bundle = AddonManifestClient.parseStreamBundle(resp, "ex", "Example")
         assertThat(bundle.directPlayable.single().fileSizeBytes).isEqualTo(2_147_483_648L)
     }
+
+    @Test
+    fun parseManifestJson_resolvesRelativeLogoAndBackgroundAgainstManifestUrl() {
+        val raw = """
+            {
+              "id": "rel.addon",
+              "name": "Rel",
+              "version": "1.0.0",
+              "logo": "/assets/logo.png",
+              "background": "img/bg.jpg",
+              "resources": ["meta"],
+              "types": ["movie"]
+            }
+        """.trimIndent()
+        val manifest = AddonManifestClient.parseManifestJson(
+            rawJson = raw,
+            json = json,
+            manifestUrl = "https://addon.example/sub/manifest.json?k=1",
+        )
+        assertThat(manifest.logo).isEqualTo("https://addon.example/assets/logo.png")
+        assertThat(manifest.background).isEqualTo("https://addon.example/sub/img/bg.jpg")
+    }
+
+    @Test
+    fun parseMetaEnvelope_parsesEmbeddedEpisodeStreamsAndImdbMapping() {
+        val raw = """
+            {
+              "meta": {
+                "id": "kitsu:7442",
+                "type": "series",
+                "name": "Attack on Titan",
+                "videos": [
+                  {
+                    "id": "kitsu:7442:1",
+                    "season": 1,
+                    "episode": 1,
+                    "title": "To You, in 2000 Years",
+                    "imdb_id": "tt2560140",
+                    "imdbSeason": 1,
+                    "imdbEpisode": 1,
+                    "streams": [
+                      {
+                        "name": "Direct",
+                        "description": "1080p MP4",
+                        "url": "https://cdn.example.invalid/aot_e1.mp4",
+                        "behaviorHints": {
+                          "proxyHeaders": {
+                            "request": { "Referer": "https://cdn.example.invalid/" }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, sourceId = "kitsu", json = json)!!
+        val ep = item.seasons.single().episodes.single()
+        assertThat(ep.imdbId).isEqualTo("tt2560140")
+        assertThat(ep.imdbSeason).isEqualTo(1)
+        assertThat(ep.imdbEpisode).isEqualTo(1)
+        assertThat(ep.embeddedStreams).hasSize(1)
+        assertThat(ep.embeddedStreams.single().url).isEqualTo("https://cdn.example.invalid/aot_e1.mp4")
+        assertThat(ep.embeddedStreams.single().headers).containsEntry("Referer", "https://cdn.example.invalid/")
+    }
 }

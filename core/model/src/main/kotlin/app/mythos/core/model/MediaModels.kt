@@ -100,6 +100,10 @@ data class Episode(
     val introEndSec: Int? = null,
     val recapEndSec: Int? = null,
     val outroStartSec: Int? = null,
+    val imdbId: String? = null,
+    val imdbSeason: Int? = null,
+    val imdbEpisode: Int? = null,
+    val embeddedStreams: List<StreamCandidate> = emptyList(),
 )
 
 @Serializable

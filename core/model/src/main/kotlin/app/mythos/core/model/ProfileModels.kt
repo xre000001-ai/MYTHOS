@@ -100,14 +100,18 @@ data class AddonManifest(
     val catalogs: List<AddonCatalogSpec> = emptyList(),
 ) {
     fun supportsResource(resourceName: String, type: String? = null, mediaId: String? = null): Boolean {
+        val matchesName: (String) -> Boolean = { candidate ->
+            candidate.equals(resourceName, true) ||
+                (resourceName.equals("subtitles", true) && candidate.equals("subtitle", true))
+        }
         if (resourceSpecs.isEmpty()) {
-            if (resourceName !in resources) return false
+            if (resources.none(matchesName)) return false
             val typeOk = type == null || types.isEmpty() || types.any { it.equals(type, true) }
             val idOk = mediaId == null || idPrefixes.isEmpty() || idPrefixes.any { mediaId.startsWith(it, ignoreCase = true) }
             return typeOk && idOk
         }
         return resourceSpecs.any { spec ->
-            if (spec.name != resourceName) return@any false
+            if (!matchesName(spec.name)) return@any false
             val typeOk = type == null || spec.types.isEmpty() || spec.types.any { it.equals(type, true) }
             val prefixes = if (spec.idPrefixes.isNotEmpty()) spec.idPrefixes else idPrefixes
             val idOk = mediaId == null || prefixes.isEmpty() || prefixes.any { mediaId.startsWith(it, ignoreCase = true) }
