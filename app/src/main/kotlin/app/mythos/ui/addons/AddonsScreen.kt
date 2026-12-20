@@ -59,7 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -270,9 +270,9 @@ fun AddonsScreen(
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val clipboard = LocalClipboardManager.current
-    val installed by viewModel.installed.collectAsState()
-    val status by viewModel.status.collectAsState()
-    val diagnostics by viewModel.diagnostics.collectAsState()
+    val installed by viewModel.installed.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
 
     var urlInput by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }

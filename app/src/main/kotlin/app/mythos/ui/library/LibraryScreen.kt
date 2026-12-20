@@ -43,7 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -206,12 +206,12 @@ fun LibraryScreen(
     val context = LocalContext.current
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
-    val items by viewModel.items.collectAsState()
-    val cw by viewModel.continueWatching.collectAsState()
-    val history by viewModel.history.collectAsState()
-    val cloudStreams by viewModel.cloudStreams.collectAsState()
-    val cloudLoading by viewModel.cloudLoading.collectAsState()
-    val cloudMsg by viewModel.cloudMessage.collectAsState()
+    val items by viewModel.items.collectAsStateWithLifecycle()
+    val cw by viewModel.continueWatching.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val cloudStreams by viewModel.cloudStreams.collectAsStateWithLifecycle()
+    val cloudLoading by viewModel.cloudLoading.collectAsStateWithLifecycle()
+    val cloudMsg by viewModel.cloudMessage.collectAsStateWithLifecycle()
 
     var activeTab by remember { mutableStateOf(LibraryTab.LIST) }
     var downloads by remember { mutableStateOf<List<DownloadEntry>>(emptyList()) }

@@ -35,7 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,11 +151,11 @@ fun DiscoverScreen(
     var selectedGenre by remember { mutableStateOf<String?>(null) }
     var selectedAddonId by remember { mutableStateOf<String?>(null) }
 
-    val sections by viewModel.sections.collectAsState()
-    val errors by viewModel.errors.collectAsState()
-    val genres by viewModel.genres.collectAsState()
-    val loading by viewModel.loading.collectAsState()
-    val activeAddons by viewModel.activeAddons.collectAsState()
+    val sections by viewModel.sections.collectAsStateWithLifecycle()
+    val errors by viewModel.errors.collectAsStateWithLifecycle()
+    val genres by viewModel.genres.collectAsStateWithLifecycle()
+    val loading by viewModel.loading.collectAsStateWithLifecycle()
+    val activeAddons by viewModel.activeAddons.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
 
     // Reset addon filter cleanly if that addon was disabled or removed
@@ -307,7 +307,7 @@ fun DiscoverScreen(
                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                         )
                     }
-                    items(genres) { g ->
+                    items(genres, key = { "genre_$it" }) { g ->
                         val sel = selectedGenre == g
                         Text(
                             g,

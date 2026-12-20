@@ -59,7 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -336,11 +336,11 @@ fun SettingsScreen(
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
 
-    val profiles by viewModel.profiles.collectAsState()
-    val savedCount by viewModel.savedCount.collectAsState()
-    val watchedCount by viewModel.watchedCount.collectAsState()
-    val minutesWatched by viewModel.minutesWatched.collectAsState()
-    val avgRating by viewModel.avgRating.collectAsState()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val savedCount by viewModel.savedCount.collectAsStateWithLifecycle()
+    val watchedCount by viewModel.watchedCount.collectAsStateWithLifecycle()
+    val minutesWatched by viewModel.minutesWatched.collectAsStateWithLifecycle()
+    val avgRating by viewModel.avgRating.collectAsStateWithLifecycle()
 
     LaunchedEffect(prefs.activeProfileId) {
         viewModel.syncProfile(prefs.activeProfileId)
@@ -429,7 +429,7 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth().clickable { viewModel.setExternalPlayerPkg(null); showExtPlayerPicker = false }.padding(vertical = 8.dp),
                         )
                     }
-                    items(players) { (label, pkg) ->
+                    items(players, key = { it.second }) { (label, pkg) ->
                         Text(
                             "$label ($pkg)",
                             style = MaterialTheme.typography.bodyMedium,
@@ -662,7 +662,7 @@ fun SettingsScreen(
                             }
                         }
                     } else if (layout.isMediumOrWider) {
-                        items(filteredCategories.chunked(2)) { pair ->
+                        items(filteredCategories.chunked(2), key = { pair -> "cat_row_${pair.joinToString("_") { it.name }}" }) { pair ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -680,7 +680,7 @@ fun SettingsScreen(
                             }
                         }
                     } else {
-                        items(filteredCategories) { cat ->
+                        items(filteredCategories, key = { it.name }) { cat ->
                             SettingsCategoryCard(
                                 category = cat,
                                 summary = categorySummary(cat),

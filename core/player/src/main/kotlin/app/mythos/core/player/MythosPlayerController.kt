@@ -1151,12 +1151,19 @@ class MythosPlayerController @Inject constructor(
     fun refreshPlaybackInfo() {
         val player = exoPlayer ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
-        val nowRx = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
-        val dtSec = ((nowElapsed - lastSampleElapsedMs) / 1000f).coerceAtLeast(0.1f)
-        if (nowRx >= lastRxBytes && dtSec >= 0.4f) {
-            val instantMbps = ((nowRx - lastRxBytes) * 8f) / (dtSec * 1_000_000f)
-            smoothedSpeedMbps = smoothedSpeedMbps * 0.6f + instantMbps * 0.4f
-            lastRxBytes = nowRx
+        if (player.isPlaying || player.isLoading) {
+            val dtSec = ((nowElapsed - lastSampleElapsedMs) / 1000f).coerceAtLeast(0.1f)
+            if (dtSec >= 0.4f) {
+                val nowRx = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+                if (nowRx >= lastRxBytes) {
+                    val instantMbps = ((nowRx - lastRxBytes) * 8f) / (dtSec * 1_000_000f)
+                    smoothedSpeedMbps = smoothedSpeedMbps * 0.6f + instantMbps * 0.4f
+                }
+                lastRxBytes = nowRx
+                lastSampleElapsedMs = nowElapsed
+            }
+        } else {
+            smoothedSpeedMbps = 0f
             lastSampleElapsedMs = nowElapsed
         }
 
@@ -1172,7 +1179,7 @@ class MythosPlayerController @Inject constructor(
             isPqTransfer = transfer == C.COLOR_TRANSFER_ST2084,
             isHlgTransfer = transfer == C.COLOR_TRANSFER_HLG,
         )
-        _playbackInfo.value = PlaybackInfoSnapshot(
+        val snapshot = PlaybackInfoSnapshot(
             videoCodec = vFormat?.sampleMimeType ?: "—",
             audioCodec = aFormat?.sampleMimeType ?: "—",
             resolution = if (vFormat != null && vFormat.width > 0) "${vFormat.width}×${vFormat.height}" else "—",
@@ -1198,6 +1205,9 @@ class MythosPlayerController @Inject constructor(
             audioLanguage = aFormat?.language.orEmpty(),
             dynamicRange = dynRange,
         )
+        if (snapshot != _playbackInfo.value) {
+            _playbackInfo.value = snapshot
+        }
     }
 
     private fun refreshTracks(tracks: Tracks) {

@@ -36,7 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -172,11 +172,11 @@ fun ProfilesScreen(
 ) {
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
-    val profiles by viewModel.profiles.collectAsState()
-    val savedCount by viewModel.savedCount.collectAsState()
-    val watchedCount by viewModel.watchedCount.collectAsState()
-    val minutesWatched by viewModel.minutesWatched.collectAsState()
-    val avgRating by viewModel.avgRating.collectAsState()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val savedCount by viewModel.savedCount.collectAsStateWithLifecycle()
+    val watchedCount by viewModel.watchedCount.collectAsStateWithLifecycle()
+    val minutesWatched by viewModel.minutesWatched.collectAsStateWithLifecycle()
+    val avgRating by viewModel.avgRating.collectAsStateWithLifecycle()
     var newName by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<ProfileEntity?>(null) }
     var editName by remember { mutableStateOf("") }

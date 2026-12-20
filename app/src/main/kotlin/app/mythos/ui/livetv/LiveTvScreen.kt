@@ -35,7 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -255,10 +255,10 @@ fun LiveTvScreen(
 ) {
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
-    val allChannels by viewModel.channels.collectAsState()
-    val epgMap by viewModel.epgByChannel.collectAsState()
-    val busy by viewModel.busy.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val allChannels by viewModel.channels.collectAsStateWithLifecycle()
+    val epgMap by viewModel.epgByChannel.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
     val twoCol = layout.isMediumOrWider
 
     var mode by remember { mutableStateOf("m3u") }
@@ -356,7 +356,7 @@ fun LiveTvScreen(
         if (sources.isNotEmpty()) {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(sources) { src ->
+                    items(sources, key = { "src_$it" }) { src ->
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -387,7 +387,7 @@ fun LiveTvScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item { GroupChip("All", selectedGroup == null, tokens.accent) { selectedGroup = null } }
                     item { GroupChip("★ Favorites", selectedGroup == "★ Favorites", tokens.accent) { selectedGroup = "★ Favorites" } }
-                    items(groups) { g -> GroupChip(g, selectedGroup == g, tokens.accent) { selectedGroup = g } }
+                    items(groups, key = { "grp_$it" }) { g -> GroupChip(g, selectedGroup == g, tokens.accent) { selectedGroup = g } }
                 }
             }
         }

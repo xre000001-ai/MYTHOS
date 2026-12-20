@@ -16,6 +16,8 @@ object ImageUrlUpgrader {
         RegexOption.IGNORE_CASE,
     )
 
+    private val tmdbWidthRegex = Regex("""/w(\d+)/""")
+
     /**
      * Upgrades known movie/TV CDN URLs (Metahub/Cinemeta & TMDB) to crisp high-resolution variants.
      * Leaves signed URLs, query parameters, and unknown CDNs completely untouched.
@@ -33,7 +35,7 @@ object ImageUrlUpgrader {
         if (tmdbMatch != null) {
             val lower = trimmed.lowercase()
             if ("/original/" in lower) return trimmed
-            val currentWidth = Regex("""/w(\d+)/""").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val currentWidth = tmdbWidthRegex.find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             val targetSize = if (preferHighResBackdrop) "w1280" else "w780"
             val minDesired = if (preferHighResBackdrop) 1280 else 780
             if (currentWidth in 1 until minDesired) {

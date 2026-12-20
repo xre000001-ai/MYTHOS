@@ -67,7 +67,6 @@ import app.mythos.core.designsystem.theme.MythosColors
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
-import coil3.size.Size
 
 /**
  * Tactile spring scale-down press modifier for Netflix-grade poster & CTA responsiveness.
@@ -441,7 +440,8 @@ fun MythosTitleLogo(
     val logoRequest = remember(logoUrl) {
         ImageRequest.Builder(context)
             .data(logoUrl)
-            .size(Size.ORIGINAL)
+            .size(1024, 384)
+            .precision(Precision.INEXACT)
             .build()
     }
 
@@ -515,8 +515,8 @@ fun MythosHeroArtwork(
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(Size.ORIGINAL)
-                .precision(Precision.EXACT)
+                .size(1920, 1080)
+                .precision(Precision.INEXACT)
                 .build()
         }
     }
@@ -576,7 +576,11 @@ fun PortraitSafeLandscapeArtwork(
     }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
-            ImageRequest.Builder(context).data(it).size(960, 540).build()
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(720, 405)
+                .precision(Precision.INEXACT)
+                .build()
         }
     }
 
@@ -639,9 +643,8 @@ fun MythosPosterCard(
         upgradedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .apply {
-                    if (landscape) size(960, 540)
-                }
+                .size(if (landscape) 720 else 480, if (landscape) 405 else 720)
+                .precision(Precision.INEXACT)
                 .build()
         }
     }

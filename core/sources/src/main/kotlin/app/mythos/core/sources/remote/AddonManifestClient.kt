@@ -743,42 +743,78 @@ class AddonManifestClient(
             return AddonStreamBundle(playable, external, skipped)
         }
 
+        private val res4kRegex = Regex("""\b(2160[pi]?|4k|uhd)\b""", RegexOption.IGNORE_CASE)
+        private val res1080Regex = Regex("""\b(1080[pi]?|fhd)\b""", RegexOption.IGNORE_CASE)
+        private val res720Regex = Regex("""\b720[pi]?\b""", RegexOption.IGNORE_CASE)
+        private val res480Regex = Regex("""\b(480[pi]?|360[pi]?)\b""", RegexOption.IGNORE_CASE)
+
+        private val hdrDvRegex = Regex("""dolby\s*vision|\bdv\b|\bdovi\b""", RegexOption.IGNORE_CASE)
+        private val hdrRegex = Regex("""\bhdr\b""", RegexOption.IGNORE_CASE)
+        private val hdrHlgRegex = Regex("""\bhlg\b""", RegexOption.IGNORE_CASE)
+
+        private val codecAv1Regex = Regex("""\bav1\b""", RegexOption.IGNORE_CASE)
+        private val codecHevcRegex = Regex("""\bhevc\b|\bx265\b|\bh\.?265\b""", RegexOption.IGNORE_CASE)
+        private val codecVp9Regex = Regex("""\bvp9\b""", RegexOption.IGNORE_CASE)
+        private val codecH264Regex = Regex("""\bavc\b|\bx264\b|\bh\.?264\b""", RegexOption.IGNORE_CASE)
+
+        private val mediaExtRegex = Regex("""\.(ts|m2ts|mkv|mp4|avi|webm|m3u8|mpd)\b""", RegexOption.IGNORE_CASE)
+        private val relRemuxRegex = Regex("""\bremux\b""", RegexOption.IGNORE_CASE)
+        private val relBlurayRegex = Regex("""\bblu-?ray\b|\bbdrip\b|\bbrrip\b""", RegexOption.IGNORE_CASE)
+        private val relWebDlRegex = Regex("""\bweb-?dl\b|\bwebdl\b""", RegexOption.IGNORE_CASE)
+        private val relWebRipRegex = Regex("""\bweb-?rip\b|\bwebrip\b|\bhdtv\b""", RegexOption.IGNORE_CASE)
+        private val relCamRegex = Regex("""\b(hdcam|camrip|cam\.rip|\[cam\])\b""", RegexOption.IGNORE_CASE)
+        private val relTsRegex = Regex("""\b(telesync|hdts|ts\.rip|\[ts\])\b""", RegexOption.IGNORE_CASE)
+
+        private val multiAudioRegex = Regex("""\b(multi|dual[\s.-]?audio)\b""", RegexOption.IGNORE_CASE)
+        private val audioLangChecks = listOf(
+            "en" to Regex("""\b(eng|english)\b""", RegexOption.IGNORE_CASE),
+            "bn" to Regex("""\b(ben|bangla|bengali)\b""", RegexOption.IGNORE_CASE),
+            "hi" to Regex("""\b(hin|hindi)\b""", RegexOption.IGNORE_CASE),
+            "ja" to Regex("""\b(jpn|jap|japanese)\b""", RegexOption.IGNORE_CASE),
+            "ko" to Regex("""\b(kor|korean)\b""", RegexOption.IGNORE_CASE),
+            "es" to Regex("""\b(esp|spa|spanish|latino)\b""", RegexOption.IGNORE_CASE),
+            "fr" to Regex("""\b(fre|fra|french)\b""", RegexOption.IGNORE_CASE),
+            "de" to Regex("""\b(ger|deu|german)\b""", RegexOption.IGNORE_CASE),
+            "it" to Regex("""\b(ita|italian)\b""", RegexOption.IGNORE_CASE),
+            "ar" to Regex("""\b(ara|arabic)\b""", RegexOption.IGNORE_CASE),
+        )
+
         private fun parseResolution(text: String): VideoResolution = when {
-            Regex("""\b(2160[pi]?|4k|uhd)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.UHD_4K
-            Regex("""\b(1080[pi]?|fhd)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.FHD_1080
-            Regex("""\b720[pi]?\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.HD_720
-            Regex("""\b(480[pi]?|360[pi]?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoResolution.SD_480
+            res4kRegex.containsMatchIn(text) -> VideoResolution.UHD_4K
+            res1080Regex.containsMatchIn(text) -> VideoResolution.FHD_1080
+            res720Regex.containsMatchIn(text) -> VideoResolution.HD_720
+            res480Regex.containsMatchIn(text) -> VideoResolution.SD_480
             else -> VideoResolution.UNKNOWN
         }
 
         private fun parseHdr(text: String): HdrFormat = when {
-            Regex("""dolby\s*vision|\bdv\b|\bdovi\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> HdrFormat.DOLBY_VISION
+            hdrDvRegex.containsMatchIn(text) -> HdrFormat.DOLBY_VISION
             text.contains("hdr10+", true) || text.contains("hdr10plus", true) -> HdrFormat.HDR10_PLUS
-            text.contains("hdr10", true) || Regex("""\bhdr\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> HdrFormat.HDR10
-            Regex("""\bhlg\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> HdrFormat.HLG
+            text.contains("hdr10", true) || hdrRegex.containsMatchIn(text) -> HdrFormat.HDR10
+            hdrHlgRegex.containsMatchIn(text) -> HdrFormat.HLG
             else -> HdrFormat.SDR
         }
 
         private fun parseCodec(text: String): VideoCodec = when {
-            Regex("""\bav1\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.AV1
-            Regex("""\bhevc\b|\bx265\b|\bh\.?265\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.HEVC
-            Regex("""\bvp9\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.VP9
-            Regex("""\bavc\b|\bx264\b|\bh\.?264\b""", RegexOption.IGNORE_CASE).containsMatchIn(text) -> VideoCodec.H264
+            codecAv1Regex.containsMatchIn(text) -> VideoCodec.AV1
+            codecHevcRegex.containsMatchIn(text) -> VideoCodec.HEVC
+            codecVp9Regex.containsMatchIn(text) -> VideoCodec.VP9
+            codecH264Regex.containsMatchIn(text) -> VideoCodec.H264
             else -> VideoCodec.UNKNOWN
         }
 
         private fun parseReleaseType(text: String, url: String): SourceReleaseType {
             // Strip MPEG-TS / media extensions so ".ts" streams are never misclassified as Telesync CAM!
-            val sanitized = text.replace(Regex("""\.(ts|m2ts|mkv|mp4|avi|webm|m3u8|mpd)\b""", RegexOption.IGNORE_CASE), "")
+            val sanitized = text.replace(mediaExtRegex, "")
             val cleanUrl = url.substringBefore('?')
             return when {
                 cleanUrl.endsWith(".m3u8", true) || cleanUrl.endsWith(".mpd", true) -> SourceReleaseType.HLS_ADAPTIVE
-                Regex("""\bremux\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.REMUX
-                Regex("""\bblu-?ray\b|\bbdrip\b|\bbrrip\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.BLURAY
-                Regex("""\bweb-?dl\b|\bwebdl\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.WEB_DL
-                Regex("""\bweb-?rip\b|\bwebrip\b|\bhdtv\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.WEB_RIP
-                Regex("""\b(hdcam|camrip|cam\.rip|\[cam\])\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.CAM
-                Regex("""\b(telesync|hdts|ts\.rip|\[ts\])\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) -> SourceReleaseType.TS
+                relRemuxRegex.containsMatchIn(sanitized) -> SourceReleaseType.REMUX
+                relBlurayRegex.containsMatchIn(sanitized) -> SourceReleaseType.BLURAY
+                relWebDlRegex.containsMatchIn(sanitized) -> SourceReleaseType.WEB_DL
+                relWebRipRegex.containsMatchIn(sanitized) -> SourceReleaseType.WEB_RIP
+                relCamRegex.containsMatchIn(sanitized) -> SourceReleaseType.CAM
+                relTsRegex.containsMatchIn(sanitized) -> SourceReleaseType.TS
                 else -> SourceReleaseType.WEB_DL
             }
         }
@@ -793,20 +829,8 @@ class AddonManifestClient(
 
         private fun parseAudioLanguages(text: String): List<String> {
             val found = mutableListOf<String>()
-            val checks = listOf(
-                "en" to Regex("""\b(eng|english)\b""", RegexOption.IGNORE_CASE),
-                "bn" to Regex("""\b(ben|bangla|bengali)\b""", RegexOption.IGNORE_CASE),
-                "hi" to Regex("""\b(hin|hindi)\b""", RegexOption.IGNORE_CASE),
-                "ja" to Regex("""\b(jpn|jap|japanese)\b""", RegexOption.IGNORE_CASE),
-                "ko" to Regex("""\b(kor|korean)\b""", RegexOption.IGNORE_CASE),
-                "es" to Regex("""\b(esp|spa|spanish|latino)\b""", RegexOption.IGNORE_CASE),
-                "fr" to Regex("""\b(fre|fra|french)\b""", RegexOption.IGNORE_CASE),
-                "de" to Regex("""\b(ger|deu|german)\b""", RegexOption.IGNORE_CASE),
-                "it" to Regex("""\b(ita|italian)\b""", RegexOption.IGNORE_CASE),
-                "ar" to Regex("""\b(ara|arabic)\b""", RegexOption.IGNORE_CASE),
-            )
-            checks.forEach { (code, rx) -> if (rx.containsMatchIn(text)) found += code }
-            if (Regex("""\b(multi|dual[\s.-]?audio)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            audioLangChecks.forEach { (code, rx) -> if (rx.containsMatchIn(text)) found += code }
+            if (multiAudioRegex.containsMatchIn(text)) {
                 if ("en" !in found) found += "en"
                 if (found.size == 1) found += "multi"
             }

@@ -44,7 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -99,8 +99,8 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
-    val ui by viewModel.state.collectAsState()
-    val cwItems by viewModel.continueWatching.collectAsState()
+    val ui by viewModel.state.collectAsStateWithLifecycle()
+    val cwItems by viewModel.continueWatching.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val heroScope = rememberCoroutineScope()
@@ -200,8 +200,12 @@ fun HomeScreen(
                         }
                     }
 
-                    LaunchedEffect(prefs.heroAutoAdvance, ui.heroes.size) {
-                        if (prefs.heroAutoAdvance && ui.heroes.size > 1) {
+                    val heroVisible by remember(listState) {
+                        androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex == 0 }
+                    }
+
+                    LaunchedEffect(prefs.heroAutoAdvance, ui.heroes.size, heroVisible, pagerState.isScrollInProgress) {
+                        if (prefs.heroAutoAdvance && ui.heroes.size > 1 && heroVisible && !pagerState.isScrollInProgress) {
                             while (true) {
                                 delay(7_500)
                                 val next = (pagerState.currentPage + 1) % ui.heroes.size

@@ -91,7 +91,7 @@ import app.mythos.core.designsystem.components.MythosInputField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -180,22 +180,22 @@ fun PlayerScreen(
     var autoFallbackAttempts by remember { mutableIntStateOf(0) }
     var fallbackRevision by remember { mutableIntStateOf(0) }
 
-    val info by viewModel.playbackInfo.collectAsState()
-    val qualities by viewModel.availableQualities.collectAsState()
-    val audioTracks by viewModel.audioTracks.collectAsState()
-    val subtitleTracks by viewModel.subtitleTracks.collectAsState()
-    val isBuffering by viewModel.isBuffering.collectAsState()
-    val firstFrameRendered by viewModel.firstFrameRendered.collectAsState()
-    val errorMsg by viewModel.errorMessage.collectAsState()
-    val endedNaturally by viewModel.endedNaturally.collectAsState()
-    val selectedSpeed by viewModel.selectedSpeed.collectAsState()
-    val decoderMode by viewModel.decoderMode.collectAsState()
-    val seekPrecision by viewModel.seekPrecision.collectAsState()
-    val bufferProfile by viewModel.bufferProfile.collectAsState()
-    val transportMode by viewModel.transportMode.collectAsState()
-    val skipSilence by viewModel.skipSilence.collectAsState()
-    val decoderNotice by viewModel.decoderNotice.collectAsState()
-    val activePlayer by viewModel.playerFlow.collectAsState()
+    val info by viewModel.playbackInfo.collectAsStateWithLifecycle()
+    val qualities by viewModel.availableQualities.collectAsStateWithLifecycle()
+    val audioTracks by viewModel.audioTracks.collectAsStateWithLifecycle()
+    val subtitleTracks by viewModel.subtitleTracks.collectAsStateWithLifecycle()
+    val isBuffering by viewModel.isBuffering.collectAsStateWithLifecycle()
+    val firstFrameRendered by viewModel.firstFrameRendered.collectAsStateWithLifecycle()
+    val errorMsg by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val endedNaturally by viewModel.endedNaturally.collectAsStateWithLifecycle()
+    val selectedSpeed by viewModel.selectedSpeed.collectAsStateWithLifecycle()
+    val decoderMode by viewModel.decoderMode.collectAsStateWithLifecycle()
+    val seekPrecision by viewModel.seekPrecision.collectAsStateWithLifecycle()
+    val bufferProfile by viewModel.bufferProfile.collectAsStateWithLifecycle()
+    val transportMode by viewModel.transportMode.collectAsStateWithLifecycle()
+    val skipSilence by viewModel.skipSilence.collectAsStateWithLifecycle()
+    val decoderNotice by viewModel.decoderNotice.collectAsStateWithLifecycle()
+    val activePlayer by viewModel.playerFlow.collectAsStateWithLifecycle()
 
     val exoPlayer = remember(activePlayer) { activePlayer ?: viewModel.controller.getOrCreatePlayer() }
 
@@ -274,6 +274,11 @@ fun PlayerScreen(
             controller?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             showInfoHud = false
+        }
+    }
+    LaunchedEffect(showInfoHud) {
+        if (showInfoHud) {
+            viewModel.refreshInfo()
         }
     }
     LaunchedEffect(isPlaying) {
@@ -503,7 +508,9 @@ fun PlayerScreen(
             isSeekable = !live && exoPlayer.isCurrentMediaItemSeekable && rawDur > 0L
             bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             isPlaying = exoPlayer.isPlaying
-            viewModel.refreshInfo()
+            if (showInfoHud || !initialLoadCompleted) {
+                viewModel.refreshInfo()
+            }
 
             val a = latestAbStartMs
             val b = latestAbEndMs
@@ -628,13 +635,24 @@ fun PlayerScreen(
         SubtitleEdgeStyle.NONE -> CaptionStyleCompat.EDGE_TYPE_NONE
     }
 
-    val endsAtText = remember(positionMs, durationMs, selectedSpeed, prefs.player.showEndTime, isLiveStream, pausedClockTick) {
-        if (isLiveStream || !prefs.player.showEndTime || durationMs <= 10_000L) ""
-        else {
-            val remainingMs = ((durationMs - positionMs).coerceAtLeast(0L) / selectedSpeed.coerceAtLeast(0.25f)).toLong()
-            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-            "Ends at ${fmt.format(Date(System.currentTimeMillis() + remainingMs))}"
-        }
+    val endsAtFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val remainingMinutesBucket = if (isLiveStream || !prefs.player.showEndTime || durationMs <= 10_000L) {
+        -1L
+    } else {
+        (((durationMs - positionMs).coerceAtLeast(0L) / selectedSpeed.coerceAtLeast(0.25f)).toLong()) / 60_000L
+    }
+    val endsAtText = remember(remainingMinutesBucket, pausedClockTick) {
+        if (remainingMinutesBucket < 0L) ""
+        else "Ends at ${endsAtFormatter.format(Date(System.currentTimeMillis() + remainingMinutesBucket * 60_000L))}"
+    }
+    val customSubPath = prefs.subtitles.customFontPath?.trim().orEmpty()
+    val cachedCustomSubTypeface = remember(customSubPath) {
+        if (customSubPath.isNotBlank()) {
+            runCatching {
+                val f = java.io.File(customSubPath)
+                if (f.isFile) Typeface.createFromFile(f) else null
+            }.getOrNull()
+        } else null
     }
 
     if (streamUrl.isBlank()) {
@@ -915,9 +933,7 @@ fun PlayerScreen(
                             AndroidColor.green(rawFg),
                             AndroidColor.blue(rawFg),
                         )
-                        val customTypeface = if (customPath.isNotBlank()) {
-                            runCatching { Typeface.createFromFile(customPath) }.getOrNull()
-                        } else null
+                        val customTypeface = cachedCustomSubTypeface
                         val typeface = customTypeface ?: when (subFontFamily) {
                             SubtitleFontFamily.SANS_SERIF -> Typeface.SANS_SERIF
                             SubtitleFontFamily.SERIF -> Typeface.SERIF

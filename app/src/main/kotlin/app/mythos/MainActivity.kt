@@ -12,10 +12,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mythos.core.designsystem.theme.MythosTheme
 import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.preferences.MythosAppPreferences
@@ -23,6 +23,7 @@ import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.ui.navigation.MythosNavHost
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.onEach
 import javax.inject.Inject
 
 sealed interface PlayerKeyCommand {
@@ -40,18 +41,21 @@ class MainActivity : ComponentActivity() {
     @Volatile var isPlayerActive: Boolean = false
     @Volatile var autoPipEnabled: Boolean = true
     @Volatile var seekStepMs: Long = 10_000L
+    @Volatile private var prefsLoaded: Boolean = false
     private val inPipModeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !prefsLoaded }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
 
+        val prefsFlow = preferencesRepository.preferences.onEach { prefsLoaded = true }
         setContent {
-            val prefs by preferencesRepository.preferences.collectAsState(initial = MythosAppPreferences())
+            val prefs by prefsFlow.collectAsStateWithLifecycle(initialValue = MythosAppPreferences())
             val inPipMode by inPipModeState
             LaunchedEffect(prefs.dohProvider) {
                 DynamicDohResolver.setProvider(prefs.dohProvider)

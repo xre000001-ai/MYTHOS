@@ -66,7 +66,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -136,7 +136,7 @@ fun DetailsScreen(
     val context = LocalContext.current
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
-    val ui by viewModel.state.collectAsState()
+    val ui by viewModel.state.collectAsStateWithLifecycle()
     val isWide = layout.isWideBillboard
 
     var showSourcesSheet by remember { mutableStateOf(false) }
@@ -548,7 +548,7 @@ fun DetailsScreen(
                         Text("Cast", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(item.cast.take(16)) { member ->
+                            itemsIndexed(item.cast.take(16), key = { idx, m -> "cast_${idx}_${m.name}" }) { _, member ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.width(74.dp),
@@ -950,17 +950,17 @@ fun DetailsScreen(
 
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 item { FilterChipPill("All", ui.selectedResolution == null, tokens.accent, glassPill = true) { viewModel.setResolutionFilter(null, prefs) } }
-                                items(listOf(VideoResolution.UHD_4K, VideoResolution.FHD_1080, VideoResolution.HD_720, VideoResolution.SD_480)) { r ->
+                                items(listOf(VideoResolution.UHD_4K, VideoResolution.FHD_1080, VideoResolution.HD_720, VideoResolution.SD_480), key = { "res_${it.name}" }) { r ->
                                     FilterChipPill(r.label, ui.selectedResolution == r, tokens.accent, glassPill = true) { viewModel.setResolutionFilter(r, prefs) }
                                 }
-                                item { FilterChipPill("Instant Only", ui.instantOnly, tokens.accent, glassPill = true) { viewModel.toggleInstantOnly(prefs) } }
-                                item { FilterChipPill(if (ui.hideLowQuality) "CAM/TS Hidden" else "CAM/TS Shown", ui.hideLowQuality, tokens.accent, glassPill = true) { viewModel.toggleHideLowQuality(prefs) } }
-                                items(listOf(HdrFormat.DOLBY_VISION, HdrFormat.HDR10)) { hdr ->
+                                item(key = "instant_only") { FilterChipPill("Instant Only", ui.instantOnly, tokens.accent, glassPill = true) { viewModel.toggleInstantOnly(prefs) } }
+                                item(key = "hide_low_q") { FilterChipPill(if (ui.hideLowQuality) "CAM/TS Hidden" else "CAM/TS Shown", ui.hideLowQuality, tokens.accent, glassPill = true) { viewModel.toggleHideLowQuality(prefs) } }
+                                items(listOf(HdrFormat.DOLBY_VISION, HdrFormat.HDR10), key = { "hdr_${it.name}" }) { hdr ->
                                     FilterChipPill(hdr.label, ui.selectedHdr == hdr, tokens.accent, glassPill = true) {
                                         viewModel.setHdrFilter(if (ui.selectedHdr == hdr) null else hdr, prefs)
                                     }
                                 }
-                                items(listOf(VideoCodec.HEVC, VideoCodec.AV1, VideoCodec.H264)) { codec ->
+                                items(listOf(VideoCodec.HEVC, VideoCodec.AV1, VideoCodec.H264), key = { "codec_${it.name}" }) { codec ->
                                     FilterChipPill(codec.label, ui.selectedCodec == codec, tokens.accent, glassPill = true) {
                                         viewModel.setCodecFilter(if (ui.selectedCodec == codec) null else codec, prefs)
                                     }
@@ -969,12 +969,12 @@ fun DetailsScreen(
 
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (distinctProviders.size > 1) {
-                                    item { FilterChipPill("All Addons", ui.selectedProviderId == null, tokens.accent, glassPill = true) { viewModel.setProviderFilter(null, prefs) } }
-                                    items(distinctProviders) { (pId, pName) ->
+                                    item(key = "all_addons") { FilterChipPill("All Addons", ui.selectedProviderId == null, tokens.accent, glassPill = true) { viewModel.setProviderFilter(null, prefs) } }
+                                    items(distinctProviders, key = { "prov_${it.first}" }) { (pId, pName) ->
                                         FilterChipPill(pName, ui.selectedProviderId == pId, tokens.accent, glassPill = true) { viewModel.setProviderFilter(pId, prefs) }
                                     }
                                 }
-                                items(StreamSortMode.entries) { mode ->
+                                items(StreamSortMode.entries, key = { "sort_${it.name}" }) { mode ->
                                     FilterChipPill(mode.name.replace("_", " "), ui.sortMode == mode, Color.White, glassPill = true) { viewModel.setSortMode(mode, prefs) }
                                 }
                             }

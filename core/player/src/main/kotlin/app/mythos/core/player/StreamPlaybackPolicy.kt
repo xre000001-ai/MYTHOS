@@ -13,7 +13,7 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.6.1 (Android; Media3; FFmpeg)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.6.2 (Android; Media3; FFmpeg)"
 
     val RETRY_BACKOFF_MS: LongArray = longArrayOf(400L, 800L, 1_200L, 1_800L, 2_500L, 3_500L)
     val TRANSIENT_HTTP_CODES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)

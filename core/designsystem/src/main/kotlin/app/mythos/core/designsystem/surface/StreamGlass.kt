@@ -220,7 +220,7 @@ fun StreamGlassSheetContainer(
         candidateUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(512, 512)
+                .size(256, 256)
                 .build()
         }
     }
@@ -248,7 +248,7 @@ fun StreamGlassSheetContainer(
                             scaleY = 1.24f
                             compositingStrategy = CompositingStrategy.Offscreen
                             renderEffect = RenderEffect
-                                .createBlurEffect(68f, 68f, Shader.TileMode.CLAMP)
+                                .createBlurEffect(36f, 36f, Shader.TileMode.CLAMP)
                                 .asComposeRenderEffect()
                         }
                     }
