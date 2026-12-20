@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,6 +80,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -811,11 +812,13 @@ fun DetailsScreen(
                     ?: item.posterUrl?.takeIf { it.isNotBlank() }
                     ?: item.backdropUrl?.takeIf { it.isNotBlank() }
             }
-            val nowMs by produceState(initialValue = System.currentTimeMillis(), ui.streamsFetchedAtEpochMs, ui.isStreamsFromCache) {
-                while (ui.isStreamsFromCache && ui.streamsFetchedAtEpochMs != null) {
-                    delay(15_000L)
-                    value = System.currentTimeMillis()
-                }
+            val streamsListState = rememberLazyListState()
+            val glassTextShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.50f),
+                    offset = Offset(0f, 1f),
+                    blurRadius = 0f,
+                )
             }
             val keyedStreams = remember(ui.rankedStreams) {
                 val seen = mutableMapOf<String, Int>()
@@ -875,26 +878,14 @@ fun DetailsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                val fetchedAt = ui.streamsFetchedAtEpochMs
-                                val statusLine = when {
-                                    ui.streamsLoading -> "Fetching streams from addons..."
-                                    ui.isStreamsFromCache && fetchedAt != null -> {
-                                        val ageSec = ((nowMs - fetchedAt) / 1000L).coerceAtLeast(0L)
-                                        val ageText = if (ageSec < 60L) "${ageSec}s ago" else "${ageSec / 60L}m ago"
-                                        "Cached ($ageText) · ${ui.rankedStreams.size} of ${ui.allRawStreams.size} ready"
-                                    }
-                                    ui.allRawStreams.isNotEmpty() -> "${ui.rankedStreams.size} of ${ui.allRawStreams.size} stream(s) ready"
-                                    else -> ""
-                                }
-                                if (statusLine.isNotBlank()) {
-                                    Text(
-                                        statusLine,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (ui.isStreamsFromCache) tokens.accent else MythosColors.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                StreamSheetStatusSubtitle(
+                                    streamsLoading = ui.streamsLoading,
+                                    isFromCache = ui.isStreamsFromCache,
+                                    fetchedAtEpochMs = ui.streamsFetchedAtEpochMs,
+                                    rankedCount = ui.rankedStreams.size,
+                                    rawCount = ui.allRawStreams.size,
+                                    accent = tokens.accent,
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -998,6 +989,7 @@ fun DetailsScreen(
 
                     // Smooth independent scrolling area — fixed parent height stops resize flicker & drag conflict!
                     LazyColumn(
+                        state = streamsListState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -1106,21 +1098,19 @@ fun DetailsScreen(
                                 }
                             }
 
-                            items(keyedStreams, key = { it.first }) { (_, ranked) ->
+                            items(
+                                items = keyedStreams,
+                                key = { it.first },
+                                contentType = { "stream_card" },
+                            ) { (_, ranked) ->
                                 val s = ranked.candidate
                                 val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
                                 val isSelectedGlass = isBest || ranked.isPinned || s.isLastUsed
                                 val rawHeader = s.addonDisplayName.ifBlank { s.providerName }
                                 val rawBody = s.rawDescription.ifBlank { s.title }
-                                val glassTextShadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    offset = Offset(0f, 1.2f),
-                                    blurRadius = 5f,
-                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
                                         .nuvioStreamGlass(
                                             shape = StreamGlassTokens.CardShape,
                                             isHighlighted = isSelectedGlass,
@@ -1135,14 +1125,29 @@ fun DetailsScreen(
                                             },
                                             onLongClick = { showDeviceCapsDialog = true },
                                         )
-                                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                                        .padding(horizontal = 14.dp, vertical = 13.dp)
+                                        .drawWithCache {
+                                            val dividerX = 102.dp.toPx() + 6.dp.toPx()
+                                            val padV = 2.dp.toPx()
+                                            val strokePx = 0.75.dp.toPx()
+                                            val dividerColor = Color.White.copy(alpha = 0.24f)
+                                            onDrawBehind {
+                                                if (size.height > padV * 2f) {
+                                                    drawLine(
+                                                        color = dividerColor,
+                                                        start = Offset(dividerX, padV),
+                                                        end = Offset(dividerX, size.height - padV),
+                                                        strokeWidth = strokePx,
+                                                    )
+                                                }
+                                            }
+                                        },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    // Left column: Exact addon `name` vertically & horizontally centered!
-                                    // Short titles like "Fly" sit perfectly balanced instead of stuck at the top.
+                                    // Left column: Exact addon `name` vertically & horizontally centered (single measure pass)!
                                     Column(
-                                        modifier = Modifier.widthIn(min = 82.dp, max = 112.dp),
+                                        modifier = Modifier.width(102.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                                     ) {
@@ -1173,15 +1178,6 @@ fun DetailsScreen(
                                             )
                                         }
                                     }
-
-                                    // Crisp subtle vertical glass hairline separator
-                                    Box(
-                                        modifier = Modifier
-                                            .width(0.75.dp)
-                                            .fillMaxHeight()
-                                            .padding(vertical = 2.dp)
-                                            .background(Color.White.copy(alpha = 0.24f)),
-                                    )
 
                                     // Right column: Exact addon `description` / `title` preserved verbatim with all line breaks!
                                     Column(
@@ -1514,6 +1510,42 @@ private fun FilterChipPill(
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
+}
+
+@Composable
+private fun StreamSheetStatusSubtitle(
+    streamsLoading: Boolean,
+    isFromCache: Boolean,
+    fetchedAtEpochMs: Long?,
+    rankedCount: Int,
+    rawCount: Int,
+    accent: Color,
+) {
+    val nowMs by produceState(initialValue = System.currentTimeMillis(), fetchedAtEpochMs, isFromCache) {
+        while (isFromCache && fetchedAtEpochMs != null) {
+            delay(15_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    val statusLine = when {
+        streamsLoading -> "Fetching streams from addons..."
+        isFromCache && fetchedAtEpochMs != null -> {
+            val ageSec = ((nowMs - fetchedAtEpochMs) / 1000L).coerceAtLeast(0L)
+            val ageText = if (ageSec < 60L) "${ageSec}s ago" else "${ageSec / 60L}m ago"
+            "Cached ($ageText) · $rankedCount of $rawCount ready"
+        }
+        rawCount > 0 -> "$rankedCount of $rawCount stream(s) ready"
+        else -> ""
+    }
+    if (statusLine.isNotBlank()) {
+        Text(
+            statusLine,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isFromCache) accent else MythosColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

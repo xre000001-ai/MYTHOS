@@ -1,7 +1,6 @@
 package app.mythos.core.designsystem.surface
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,12 +33,14 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -58,8 +59,8 @@ object StreamGlassTokens {
     val CardShape: Shape = RoundedCornerShape(20.dp)
     val PillShape: Shape = RoundedCornerShape(50)
 
-    private val CardGlassTint: Color = Color(0xFF0E1420).copy(alpha = 0.32f)
-    private val PillGlassTint: Color = Color(0xFF0E1420).copy(alpha = 0.28f)
+    private val CardGlassTint: Color = Color(0xFF0E1420).copy(alpha = 0.36f)
+    private val PillGlassTint: Color = Color(0xFF0E1420).copy(alpha = 0.30f)
 
     private val NeutralRim = Brush.verticalGradient(
         colors = listOf(
@@ -93,7 +94,8 @@ object StreamGlassTokens {
 
 /**
  * Soft polished clear glass modifier (zero blur, silky optical sheen, subtle refined rim):
- * keeps cover artwork crisp behind cards while ensuring effortless typography legibility.
+ * Uses `drawWithCache` to cache the outline, stroke, and ALL gradient brushes once per size
+ * so scrolling through 100+ stream cards allocates ZERO Brush/Outline objects per frame.
  */
 fun Modifier.nuvioStreamGlass(
     shape: Shape = StreamGlassTokens.CardShape,
@@ -102,65 +104,71 @@ fun Modifier.nuvioStreamGlass(
     isPill: Boolean = false,
 ): Modifier = this
     .clip(shape)
-    .background(
-        color = if (isPill) StreamGlassTokens.pillDarkBase() else StreamGlassTokens.cardDarkBase(),
-        shape = shape,
-    )
-    .background(
-        brush = if (isHighlighted) {
-            Brush.verticalGradient(
+    .drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val strokeWidthPx = (if (isHighlighted) 1.0.dp else 0.85.dp).toPx()
+        val specWidthPx = 0.85.dp.toPx()
+        val specY = 0.75.dp.toPx()
+        val specStart = Offset(size.width * 0.12f, specY)
+        val specEnd = Offset(size.width * 0.88f, specY)
+        val tintBase = if (isPill) StreamGlassTokens.pillDarkBase() else StreamGlassTokens.cardDarkBase()
+        val fillBrush = when {
+            isHighlighted -> Brush.verticalGradient(
                 colors = listOf(
                     accent.copy(alpha = 0.22f),
                     Color.White.copy(alpha = 0.09f),
                     accent.copy(alpha = 0.08f),
                 ),
+                endY = size.height,
             )
-        } else if (isPill) {
-            StreamGlassTokens.neutralPillFill()
-        } else {
-            StreamGlassTokens.neutralFill()
-        },
-        shape = shape,
-    )
-    .drawWithContent {
-        drawContent()
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (isHighlighted) 0.13f else 0.09f),
-                0.28f to Color.Transparent,
-                0.85f to Color.Transparent,
-                1f to Color.White.copy(alpha = if (isHighlighted) 0.09f else 0.05f),
-            ),
+            isPill -> StreamGlassTokens.neutralPillFill()
+            else -> StreamGlassTokens.neutralFill()
+        }
+        val sheenBrush = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (isHighlighted) 0.13f else 0.09f),
+            0.28f to Color.Transparent,
+            0.85f to Color.Transparent,
+            1f to Color.White.copy(alpha = if (isHighlighted) 0.09f else 0.05f),
+            endY = size.height,
         )
-        drawLine(
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color.White.copy(alpha = if (isHighlighted) 0.60f else 0.44f),
-                    Color.White.copy(alpha = if (isHighlighted) 0.28f else 0.18f),
-                    Color.Transparent,
-                ),
+        val specularBrush = Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = if (isHighlighted) 0.60f else 0.44f),
+                Color.White.copy(alpha = if (isHighlighted) 0.28f else 0.18f),
+                Color.Transparent,
             ),
-            start = Offset(size.width * 0.12f, 0.75.dp.toPx()),
-            end = Offset(size.width * 0.88f, 0.75.dp.toPx()),
-            strokeWidth = 0.85.dp.toPx(),
+            startX = specStart.x,
+            endX = specEnd.x,
         )
-    }
-    .border(
-        width = if (isHighlighted) 1.0.dp else 0.85.dp,
-        brush = if (isHighlighted) {
+        val rimBrush = if (isHighlighted) {
             Brush.verticalGradient(
                 colors = listOf(
                     Color.White.copy(alpha = 0.62f),
                     accent.copy(alpha = 0.42f),
                     accent.copy(alpha = 0.50f),
                 ),
+                endY = size.height,
             )
         } else {
             StreamGlassTokens.neutralRim()
-        },
-        shape = shape,
-    )
+        }
+        val rimStroke = Stroke(width = strokeWidthPx)
+
+        onDrawWithContent {
+            drawOutline(outline = outline, color = tintBase)
+            drawOutline(outline = outline, brush = fillBrush)
+            drawContent()
+            drawOutline(outline = outline, brush = sheenBrush)
+            drawLine(
+                brush = specularBrush,
+                start = specStart,
+                end = specEnd,
+                strokeWidth = specWidthPx,
+            )
+            drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
+        }
+    }
 
 /**
  * Matching soft polished clear glass search field for the Smart Streams sheet.
@@ -290,49 +298,45 @@ fun StreamGlassSheetContainer(
             )
         }
 
-        // Layer 2: Soft translucent polished glass wash (zero blur, keeps cover crisp and text easy to read)
+        // Layers 2–4 merged into a single cached draw pass (zero extra Box nodes, zero per-frame Brush allocations)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
+                .drawWithCache {
+                    val washBrush = Brush.verticalGradient(
                         0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.18f),
                         0.28f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.34f),
                         0.68f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.50f),
                         1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.68f),
-                    ),
-                ),
-        )
-
-        // Layer 3: Subtle ambient top-corner sheen
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
+                        endY = size.height,
+                    )
+                    val sheenBrush = Brush.radialGradient(
                         colors = listOf(accent.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(180f, 40f),
-                        radius = 760f,
-                    ),
-                ),
-        )
-
-        // Layer 4: Delicate polished top edge highlight
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
+                        center = Offset(size.width * 0.2f, 40f),
+                        radius = maxOf(size.width * 0.72f, 420f),
+                    )
+                    val topEdgeBrush = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
                             Color.White.copy(alpha = 0.48f),
                             Color.White.copy(alpha = 0.22f),
                             Color.Transparent,
                         ),
-                    ),
-                )
-                .align(Alignment.TopCenter),
+                        endX = size.width,
+                    )
+                    val topStrokePx = 1.dp.toPx()
+                    val topY = topStrokePx * 0.5f
+                    onDrawBehind {
+                        drawRect(brush = washBrush)
+                        drawRect(brush = sheenBrush)
+                        drawLine(
+                            brush = topEdgeBrush,
+                            start = Offset(0f, topY),
+                            end = Offset(size.width, topY),
+                            strokeWidth = topStrokePx,
+                        )
+                    }
+                },
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
