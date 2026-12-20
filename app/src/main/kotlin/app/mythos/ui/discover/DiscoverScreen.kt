@@ -504,11 +504,6 @@ fun DiscoverScreen(
     val allItemsAcrossAddons = remember(sections) {
         sections.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }
     }
-    val countByAddon = remember(sections) {
-        sections.groupBy { it.addonId }.mapValues { (_, secs) ->
-            secs.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }.size
-        }
-    }
 
     val unifiedMovies = remember(allUniqueItems) {
         allUniqueItems.filter { it.kind != MediaKind.SERIES }
@@ -549,7 +544,7 @@ fun DiscoverScreen(
     ) {
         Spacer(Modifier.height(14.dp))
 
-        // === TOP HEADER (Title + Nuvio Mode Toggle + Count Pill) ===
+        // === TOP HEADER (Title + Nuvio Mode Toggle) ===
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -565,13 +560,6 @@ fun DiscoverScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (allUniqueItems.isNotEmpty() && !loading && !isWaitingForMoreChars) {
-                    NetflixBadge(
-                        label = "${allUniqueItems.size} titles",
-                        backgroundColor = MythosColors.Mist,
-                        borderColor = MythosColors.HairlineSubtle,
-                    )
-                }
                 if (activeAddonCount > 0) {
                     if (isSearchMode) {
                         val isUnified = prefs.searchGroupingMode == SearchGroupingMode.UNIFIED
@@ -1006,12 +994,10 @@ fun DiscoverScreen(
                                 )
                                 activeAddons.forEach { addon ->
                                     val sel = selectedAddonId == addon.id
-                                    val count = countByAddon[addon.id]
-                                    val lbl = if (count != null && count > 0) "${addon.name} ($count)" else addon.name
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                lbl,
+                                                addon.name,
                                                 color = if (sel) tokens.accent else Color.White,
                                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                                                 maxLines = 1,
@@ -1245,12 +1231,12 @@ fun DiscoverScreen(
                     else -> allUniqueItems
                 }
                 val headerLabel = when {
-                    expandedGroup == ExpandedGroup.MOVIES -> "Movies (${gridItems.size})"
-                    expandedGroup == ExpandedGroup.SERIES -> "Series (${gridItems.size})"
+                    expandedGroup == ExpandedGroup.MOVIES -> "Movies"
+                    expandedGroup == ExpandedGroup.SERIES -> "Series"
                     expandedGroup == ExpandedGroup.SECTION -> visibleSections.firstOrNull()?.let { "${it.addonName} · ${it.catalogName}" } ?: "Catalog"
                     selectedCatalogRef != null -> CatalogOrganizer.resolveTitle(selectedCatalogRef, prefs.catalogConfig)
                     visibleSections.size == 1 -> "${visibleSections.first().addonName} · ${visibleSections.first().catalogName}"
-                    else -> "All Titles (${gridItems.size})"
+                    else -> "All Titles"
                 }
                 val canGoBack = expandedGroup != ExpandedGroup.NONE || selectedCatalogRef != null
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -1283,11 +1269,6 @@ fun DiscoverScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
-                        )
-                        NetflixBadge(
-                            label = "${gridItems.size}",
-                            backgroundColor = MythosColors.Mist,
-                            borderColor = MythosColors.HairlineSubtle,
                         )
                     }
                     val gridIsLandscape = prefs.landscapeGrid ||
@@ -1397,7 +1378,6 @@ fun DiscoverScreen(
                         item(key = "unified_movies_row") {
                             UnifiedMediaRow(
                                 title = "Movies",
-                                count = unifiedMovies.size,
                                 items = unifiedMovies,
                                 landscape = prefs.landscapeGrid,
                                 cardWidth = cardWidth,
@@ -1411,7 +1391,6 @@ fun DiscoverScreen(
                         item(key = "unified_series_row") {
                             UnifiedMediaRow(
                                 title = "Series",
-                                count = unifiedSeries.size,
                                 items = unifiedSeries,
                                 landscape = prefs.landscapeGrid,
                                 cardWidth = cardWidth,
@@ -1455,7 +1434,7 @@ fun DiscoverScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "${section.mediaType.uppercase()} · ${section.items.size}",
+                                        text = section.mediaType.uppercase(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
                                     )
@@ -1515,10 +1494,17 @@ fun DiscoverScreen(
                                 }
                                 if (rowLoadingMore) {
                                     item(key = "${section.id}_loading_more") {
+                                        val rowIsLandscape = prefs.landscapeGrid || section.posterShape == PosterShape.LANDSCAPE
+                                        val rowIsSquare = !rowIsLandscape && section.posterShape == PosterShape.SQUARE
+                                        val spinnerHeight = when {
+                                            rowIsLandscape -> layout.landscapeCardWidth * (9f / 16f)
+                                            rowIsSquare -> layout.posterWidth * 1.12f
+                                            else -> layout.posterWidth * 1.5f
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .width(64.dp)
-                                                .height(layout.posterWidth * 1.5f),
+                                                .height(spinnerHeight),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             CircularProgressIndicator(
@@ -1679,7 +1665,6 @@ private fun TopResultHeroCard(
 @Composable
 private fun UnifiedMediaRow(
     title: String,
-    count: Int,
     items: List<MediaItem>,
     landscape: Boolean,
     cardWidth: androidx.compose.ui.unit.Dp,
@@ -1693,21 +1678,11 @@ private fun UnifiedMediaRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                )
-                NetflixBadge(
-                    label = "$count",
-                    backgroundColor = MythosColors.Mist,
-                    borderColor = MythosColors.HairlineSubtle,
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+            )
             Text(
                 text = "See All",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),

@@ -30,7 +30,6 @@ import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonSubtitleDto
-import app.mythos.core.sources.remote.MetaMerger
 import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.FallbackStreamCandidate
@@ -178,14 +177,6 @@ class DetailsViewModel @Inject constructor(
                 return@launch
             }
 
-            // Instant cache-first render so tapping any Home/Discover card shows artwork immediately while refreshing
-            if (cached != null && (!cached.posterUrl.isNullOrBlank() || cached.overview.isNotBlank())) {
-                _state.value = _state.value.copy(
-                    loading = false,
-                    item = cached,
-                )
-            }
-
             val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
             val lastUrl = suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) }
             val pinned = suspendOrNull {
@@ -212,50 +203,27 @@ class DetailsViewModel @Inject constructor(
                 episodeProgressMap = progressMap,
             )
 
-            // Early parallel TMDB enrichment when we already know the ID or cached title/year
-            // so crisp high-res official poster + backdrop + logo appear FAST without waiting on slow addons!
+            // STRICT ADDON-FIRST METADATA:
+            // Wait for full /meta/ metadata from the user's installed addons (never rush to render
+            // low-res catalog stubs or race TMDB metadata over the user's installed addons).
+            // Previously opened items hit `metaCache` in 0ms with full installed-addon metadata.
             val tmdbKey = prefs.tmdbApiKey.trim()
-            var earlyTmdbLaunched = false
-            if (tmdbKey.isNotBlank() && (mediaId.startsWith("tt", ignoreCase = true) || cached != null) && !mediaId.startsWith("tmdb:", ignoreCase = true)) {
-                earlyTmdbLaunched = true
-                launch {
-                    val enriched = tmdbClient.fetchEnrichment(
-                        rawId = mediaId,
-                        mediaType = mediaType,
-                        title = cached?.title.orEmpty(),
-                        year = cached?.year ?: 0,
-                        apiKey = tmdbKey,
-                    ) ?: return@launch
-                    if (loadedMediaKey != mediaKey) return@launch
-                    val cur = _state.value.item
-                    val merged = if (cur == null) enriched.meta else MetaMerger.merge(cur, enriched.meta)
+            var addonMetaReceived = false
+            var meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
+                if (loadedMediaKey == mediaKey) {
+                    addonMetaReceived = true
                     _state.value = _state.value.copy(
                         loading = false,
-                        item = merged,
-                        recommendations = enriched.recommendations,
-                        collectionTitle = enriched.collectionTitle,
-                        collectionItems = enriched.collectionItems,
+                        item = partial,
                     )
                 }
             }
 
-            // Progressive metadata: render immediately as the FIRST fast addon replies, then merge slower addons!
-            var meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
-                if (loadedMediaKey == mediaKey) {
-                    val cur = _state.value.item
-                    val mergedPartial = if (cur == null || cur.id != partial.id) partial else MetaMerger.merge(cur, partial)
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        item = mergedPartial,
-                    )
-                }
-            } ?: cached ?: if (isSameMedia) prev.item else null
-
-            // If user tapped a TMDB recommendation/collection card ("tmdb:123") and addons didn't recognize it,
-            // resolve its IMDb ID through TMDB first so all Stremio addons supply full episodes & streams!
+            // If user tapped a TMDB recommendation/collection card ("tmdb:123") and no installed addon
+            // supplied /meta/ for that ID, resolve its IMDb ID first so installed addons provide full meta & streams.
             var preloadedTmdb: app.mythos.core.sources.remote.TmdbEnrichment? = null
             var resolvedImdbForSubs: String? = null
-            if (meta == null && mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
+            if (!addonMetaReceived && mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
                 preloadedTmdb = tmdbClient.fetchEnrichment(
                     rawId = mediaId,
                     mediaType = mediaType,
@@ -267,14 +235,19 @@ class DetailsViewModel @Inject constructor(
                 if (!imdbId.isNullOrBlank()) {
                     resolvedImdbForSubs = imdbId
                     val addonMeta = addonRepo.fetchMeta(mediaType, imdbId)
-                    meta = if (addonMeta != null) {
-                        MetaMerger.merge(addonMeta, preloadedTmdb.meta)
+                    if (addonMeta != null) {
+                        addonMetaReceived = true
+                        meta = addonMeta
                     } else {
-                        preloadedTmdb.meta
+                        meta = preloadedTmdb.meta
                     }
                 } else {
                     meta = preloadedTmdb?.meta
                 }
+            }
+
+            if (meta == null) {
+                meta = cached ?: if (isSameMedia) prev.item else null
             }
 
             val resolvedMeta = meta ?: MediaItem(
@@ -325,8 +298,9 @@ class DetailsViewModel @Inject constructor(
                 }
             }
 
-            // Non-blocking TMDB enrichment fallback when not launched early (e.g. title only known after addon meta)
-            if (!earlyTmdbLaunched && preloadedTmdb == null && tmdbKey.isNotBlank()) {
+            // Optional background TMDB call strictly for Recommendations & Collections when configured.
+            // NEVER overwrite or merge TMDB metadata into `state.item` when installed addons provided meta.
+            if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
                 launch {
                     val enriched = tmdbClient.fetchEnrichment(
                         rawId = resolvedMeta.id,
@@ -336,10 +310,8 @@ class DetailsViewModel @Inject constructor(
                         apiKey = tmdbKey,
                     ) ?: return@launch
                     if (loadedMediaKey != mediaKey) return@launch
-                    val currentItem = _state.value.item ?: resolvedMeta
-                    val merged = MetaMerger.merge(currentItem, enriched.meta)
                     _state.value = _state.value.copy(
-                        item = merged,
+                        item = if (addonMetaReceived) _state.value.item else (_state.value.item ?: enriched.meta),
                         recommendations = enriched.recommendations,
                         collectionTitle = enriched.collectionTitle,
                         collectionItems = enriched.collectionItems,

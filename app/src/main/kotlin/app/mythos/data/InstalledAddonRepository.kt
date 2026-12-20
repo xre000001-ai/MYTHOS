@@ -157,7 +157,11 @@ class InstalledAddonRepository @Inject constructor(
     fun cacheItem(item: MediaItem) {
         synchronized(itemCacheLock) {
             val existing = itemCache[item.id]
-            itemCache[item.id] = if (existing == null) item else MetaMerger.merge(existing, item)
+            itemCache[item.id] = when {
+                existing == null -> item
+                MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> MetaMerger.merge(item, existing)
+                else -> MetaMerger.merge(existing, item)
+            }
         }
     }
 
@@ -686,7 +690,9 @@ class InstalledAddonRepository @Inject constructor(
             return cached
         }
         val resultsChannel = Channel<MediaItem?>(capacity = matching.size)
-        var mergedSoFar: MediaItem? = cached
+        // Never seed from a catalog summary stub (`cached`) — always build strictly from installed addon /meta/ responses
+        // and keep the richest addon /meta/ response as primary so sparse/fast addons never degrade rich metadata.
+        var mergedSoFar: MediaItem? = null
         var receivedAny = false
         coroutineScope {
             matching.forEach { addon ->
@@ -710,7 +716,12 @@ class InstalledAddonRepository @Inject constructor(
             repeat(matching.size) {
                 val item = resultsChannel.receive() ?: return@repeat
                 receivedAny = true
-                mergedSoFar = if (mergedSoFar == null) item else MetaMerger.merge(mergedSoFar!!, item)
+                mergedSoFar = when {
+                    mergedSoFar == null -> item
+                    MetaMerger.scoreRichness(item) > MetaMerger.scoreRichness(mergedSoFar!!) ->
+                        MetaMerger.merge(item, mergedSoFar!!)
+                    else -> MetaMerger.merge(mergedSoFar!!, item)
+                }
                 mergedSoFar?.let { partial ->
                     cacheItem(partial)
                     onPartial(partial)
@@ -718,11 +729,11 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         resultsChannel.close()
-        val finalItem = mergedSoFar ?: return null
-        if (receivedAny) {
-            putTimed(metaCache, metaKey, finalItem, META_TTL_NS, maxEntries = 64)
+        if (receivedAny && mergedSoFar != null) {
+            putTimed(metaCache, metaKey, mergedSoFar!!, META_TTL_NS, maxEntries = 64)
+            return mergedSoFar
         }
-        return finalItem
+        return cached
     }
 
     suspend fun fetchStreamsWithErrors(type: String, id: String): AddonStreamsFetchResult {
