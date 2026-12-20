@@ -36,8 +36,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
-            // RGB_565 cuts RAM ~50% on opaque posters/backdrops; transparent title logos stay ARGB_8888 automatically.
-            .allowRgb565(true)
+            // Full 32-bit ARGB_8888 prevents 16-bit RGB_565 banding on dark cinematic posters, backdrops, and OLED displays.
+            .allowRgb565(false)
             // Disable global crossfade so rapid flinging across 60/90/120Hz LazyRows/Grids recycles frames cleanly.
             .crossfade(false)
             .build()

@@ -67,7 +67,7 @@ enum class PlayerToolbarButton(val storageId: String, val label: String) {
     AUDIO("audio", "Audio"),
     QUALITY("quality", "Quality"),
     SOURCES("sources", "Sources"),
-    DECODER("decoder", "Decoder"),
+    DECODER("decoder", "Engine"),
     SPEED("speed", "Speed"),
     RESIZE("resize", "Aspect Ratio"),
     LOOP("loop", "A-B Loop"),

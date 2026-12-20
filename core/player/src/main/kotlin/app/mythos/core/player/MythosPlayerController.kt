@@ -2,6 +2,8 @@ package app.mythos.core.player
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.Uri
 import android.os.Handler
@@ -29,7 +31,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -332,6 +336,8 @@ class MythosPlayerController @Inject constructor(
         val paramsBuilder = selector.buildUponParameters()
             .clearOverrides()
             .clearVideoSizeConstraints()
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, lastPreferredSub.isBlank())
         val preferredAudioList = listOf(lastPreferredAudio, lastSecondaryAudio)
             .map { it.trim() }
@@ -441,8 +447,30 @@ class MythosPlayerController @Inject constructor(
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
 
-        // Fresh TrackSelector per ExoPlayer: release() destroys API 32+ SpatializerWrapperV32.
-        val newSelector = DefaultTrackSelector(context)
+        // Fresh TrackSelector + cinema-grade ABR per ExoPlayer:
+        // - Starts at 24 Mbps estimate on Wi-Fi/Ethernet (8 Mbps cellular) so streams never start blurry
+        // - Climbs to highest resolution in 2.5s and resists premature downshifts during brief TCP blips
+        // - Fresh instance per rebuild preserves API 32+ SpatializerWrapperV32.
+        val isUnmeteredFastNet = runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                )
+        }.getOrDefault(true)
+        val initialEstimateBps = if (isUnmeteredFastNet) 24_000_000L else 8_000_000L
+        val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+            .setInitialBitrateEstimate(initialEstimateBps)
+            .build()
+        val adaptiveFactory = AdaptiveTrackSelection.Factory(
+            /* minDurationForQualityIncreaseMs = */ 2_500,
+            /* maxDurationForQualityDecreaseMs = */ 20_000,
+            /* minDurationToRetainAfterDiscardMs = */ 20_000,
+            /* bandwidthFraction = */ 0.85f,
+        )
+        val newSelector = DefaultTrackSelector(context, adaptiveFactory)
         applyLanguagePreferences(newSelector)
         trackSelector = newSelector
 
@@ -453,12 +481,13 @@ class MythosPlayerController @Inject constructor(
             am?.getMemoryInfo(mem)
             mem.totalMem in 1L..(4_600L * 1024L * 1024L)
         }.getOrDefault(false)
-        val targetBufferBytes = if (isLowRamDevice) 96 * 1024 * 1024 else 192 * 1024 * 1024
+        // Prioritize time over byte cap so retained back-buffer never starves 4K/HDR remux forward buffering.
+        val targetBufferBytes = if (isLowRamDevice) 128 * 1024 * 1024 else 256 * 1024 * 1024
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(buf.minBufferMs, buf.maxBufferMs, buf.startPlaybackMs, buf.rebufferMs)
             .setBackBuffer(buf.backBufferMs, true) // Instant zero-network rewinds inside cached window!
             .setTargetBufferBytes(targetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -469,6 +498,7 @@ class MythosPlayerController @Inject constructor(
             ExoPlayer.Builder(context, buildRenderersFactory(mode))
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)
+                .setBandwidthMeter(bandwidthMeter)
                 .setLoadControl(loadControl)
                 .setSeekBackIncrementMs(seekIncrementMs)
                 .setSeekForwardIncrementMs(seekIncrementMs)
@@ -481,6 +511,7 @@ class MythosPlayerController @Inject constructor(
             ExoPlayer.Builder(context, buildRenderersFactory(DecoderMode.HARDWARE))
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)
+                .setBandwidthMeter(bandwidthMeter)
                 .setLoadControl(loadControl)
                 .setSeekBackIncrementMs(seekIncrementMs)
                 .setSeekForwardIncrementMs(seekIncrementMs)

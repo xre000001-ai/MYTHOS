@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NextEpisodeInfo
 import app.mythos.core.model.PlayerBarAlignment
@@ -188,13 +189,17 @@ internal fun NuvioOpeningOverlay(
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
         val context = LocalContext.current
         val backdropReq = remember(artworkUrl) {
-            artworkUrl?.takeIf { it.isNotBlank() }?.let {
-                ImageRequest.Builder(context).data(it).size(1280, 720).precision(Precision.INEXACT).build()
+            ImageUrlUpgrader.upgrade(
+                artworkUrl?.takeIf { it.isNotBlank() },
+                preferHighResBackdrop = true,
+                preferOriginalBackdrop = true,
+            )?.let {
+                ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
             }
         }
         val logoReq = remember(cleanLogo) {
-            cleanLogo?.let {
-                ImageRequest.Builder(context).data(it).size(640, 256).precision(Precision.INEXACT).build()
+            ImageUrlUpgrader.upgrade(cleanLogo)?.let {
+                ImageRequest.Builder(context).data(it).size(1024, 384).precision(Precision.INEXACT).build()
             }
         }
 
@@ -1266,6 +1271,53 @@ internal fun NuvioCapsuleSeekbar(
     )
 }
 
+@Composable
+internal fun NuvioPanelTabBar(
+    tabs: List<String>,
+    selectedIndex: Int,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        tabs.forEachIndexed { idx, label ->
+            val active = idx == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) accent.copy(alpha = 0.28f) else Color.Transparent)
+                    .border(
+                        width = if (active) 0.75.dp else 0.dp,
+                        color = if (active) accent.copy(alpha = 0.65f) else Color.Transparent,
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    .clickable { onSelect(idx) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 /**
  * NuvioMobile-Enhanced NextEpisodeCard:
  * Displays upcoming episode artwork, SxxExx label, title, optional auto-play countdown bar,
@@ -1294,8 +1346,11 @@ internal fun NuvioNextEpisodeCard(
     val dismissThreshold = with(LocalDensity.current) { 64.dp.toPx() }
     val context = LocalContext.current
     val thumbReq = remember(nextEpisode.stillUrl) {
-        nextEpisode.stillUrl?.takeIf { it.isNotBlank() }?.let {
-            ImageRequest.Builder(context).data(it).size(320, 180).precision(Precision.INEXACT).build()
+        ImageUrlUpgrader.upgrade(
+            nextEpisode.stillUrl?.takeIf { it.isNotBlank() },
+            preferHighResBackdrop = true,
+        )?.let {
+            ImageRequest.Builder(context).data(it).size(640, 360).precision(Precision.INEXACT).build()
         }
     }
 

@@ -438,11 +438,13 @@ fun MythosTitleLogo(
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     val showLogo = !logoUrl.isNullOrBlank() && !logoFailed
     val logoRequest = remember(logoUrl) {
-        ImageRequest.Builder(context)
-            .data(logoUrl)
-            .size(1024, 384)
-            .precision(Precision.INEXACT)
-            .build()
+        ImageUrlUpgrader.upgrade(logoUrl)?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(1280, 512)
+                .precision(Precision.INEXACT)
+                .build()
+        }
     }
 
     Box(modifier = modifier, contentAlignment = alignment) {
@@ -509,13 +511,17 @@ fun MythosHeroArtwork(
     }
     var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
     val resolvedUrl = remember(rawUrl) {
-        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
+        ImageUrlUpgrader.upgrade(
+            rawUrl,
+            preferHighResBackdrop = true,
+            preferOriginalBackdrop = true,
+        )
     }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(1920, 1080)
+                .size(2560, 1440)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -578,7 +584,7 @@ fun PortraitSafeLandscapeArtwork(
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(720, 405)
+                .size(960, 540)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -643,7 +649,7 @@ fun MythosPosterCard(
         upgradedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(if (landscape) 720 else 480, if (landscape) 405 else 720)
+                .size(if (landscape) 960 else 600, if (landscape) 540 else 900)
                 .precision(Precision.INEXACT)
                 .build()
         }

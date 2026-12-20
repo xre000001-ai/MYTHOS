@@ -37,7 +37,7 @@ data class TmdbEnrichment(
  * Pure JSON parsing & normalization helpers for TMDB API v3/v4 responses.
  */
 object TmdbParser {
-    private const val IMAGE_W500 = "https://image.tmdb.org/t/p/w500"
+    private const val IMAGE_W780 = "https://image.tmdb.org/t/p/w780"
     private const val IMAGE_W185 = "https://image.tmdb.org/t/p/w185"
     private const val IMAGE_W1280 = "https://image.tmdb.org/t/p/w1280"
     private const val IMAGE_ORIGINAL = "https://image.tmdb.org/t/p/original"
@@ -76,7 +76,7 @@ object TmdbParser {
     fun parseYear(dateStr: String?): Int =
         dateStr?.trim()?.take(4)?.toIntOrNull() ?: 0
 
-    fun imageUrl(path: String?, size: String = IMAGE_W500): String? {
+    fun imageUrl(path: String?, size: String = IMAGE_W780): String? {
         val clean = path?.trim().orEmpty()
         if (clean.isEmpty() || clean.equals("null", true)) return null
         return if (clean.startsWith("http")) clean else "$size$clean"
@@ -196,7 +196,7 @@ object TmdbParser {
             genres = genres,
             language = obj.str("original_language").orEmpty().ifBlank { "en" },
             backdropUrl = imageUrl(obj.str("backdrop_path"), IMAGE_W1280),
-            posterUrl = imageUrl(obj.str("poster_path"), IMAGE_W500),
+            posterUrl = imageUrl(obj.str("poster_path"), IMAGE_W780),
             logoUrl = logoUrl,
             trailerUrl = trailerUrl,
             cast = cast,
@@ -240,7 +240,7 @@ object TmdbParser {
                 ?: o.str("title")
                 ?: o.str("name")
                 ?: return@mapNotNull null
-            val poster = imageUrl(o.str("poster_path"), IMAGE_W500) ?: return@mapNotNull null
+            val poster = imageUrl(o.str("poster_path"), IMAGE_W780) ?: return@mapNotNull null
             val genreMap = if (isSeries) tvGenres else movieGenres
             val genres = (o["genre_ids"] as? JsonArray)?.mapNotNull { g ->
                 (g as? JsonPrimitive)?.intOrNull?.let { genreMap[it] }
@@ -272,7 +272,7 @@ object TmdbParser {
             val dateStr = o.str("release_date")
             if (!isReleased(dateStr, todayIso)) return@mapNotNull null
             val title = o.str("title") ?: return@mapNotNull null
-            val poster = imageUrl(o.str("poster_path"), IMAGE_W500) ?: return@mapNotNull null
+            val poster = imageUrl(o.str("poster_path"), IMAGE_W780) ?: return@mapNotNull null
             MediaItem(
                 id = "tmdb:$id",
                 title = title,

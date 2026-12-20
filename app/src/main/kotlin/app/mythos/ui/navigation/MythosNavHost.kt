@@ -45,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.MythosColors
@@ -198,8 +199,12 @@ fun MythosNavHost(
     ) {
         val context = LocalContext.current
         val bgRequest = remember(prefs.appBackgroundUrl) {
-            prefs.appBackgroundUrl.takeIf { it.isNotBlank() }?.let {
-                ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
+            ImageUrlUpgrader.upgrade(
+                prefs.appBackgroundUrl.takeIf { it.isNotBlank() },
+                preferHighResBackdrop = true,
+                preferOriginalBackdrop = true,
+            )?.let {
+                ImageRequest.Builder(context).data(it).size(2560, 1440).precision(Precision.INEXACT).build()
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {

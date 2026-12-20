@@ -28,6 +28,25 @@ class ImageUrlUpgraderTest {
     }
 
     @Test
+    fun upgrade_upgradesMetahubLogosAndAmazonAndOriginalBackdrops() {
+        assertThat(ImageUrlUpgrader.upgrade("https://images.metahub.space/logo/medium/tt1234567/img"))
+            .isEqualTo("https://images.metahub.space/logo/large/tt1234567/img")
+        assertThat(
+            ImageUrlUpgrader.upgrade(
+                "https://image.tmdb.org/t/p/w1280/hero.jpg",
+                preferHighResBackdrop = true,
+                preferOriginalBackdrop = true,
+            ),
+        ).isEqualTo("https://image.tmdb.org/t/p/original/hero.jpg")
+        assertThat(
+            ImageUrlUpgrader.upgrade("https://m.media-amazon.com/images/M/MV5Babc._V1_SX300.jpg"),
+        ).isEqualTo("https://m.media-amazon.com/images/M/MV5Babc._V1_SX960_.jpg")
+        assertThat(
+            ImageUrlUpgrader.upgrade("https://m.media-amazon.com/images/M/MV5Babc._V1_SX1500.jpg"),
+        ).isEqualTo("https://m.media-amazon.com/images/M/MV5Babc._V1_SX1500.jpg")
+    }
+
+    @Test
     fun upgrade_leavesUnknownCdnsAndNullsUntouched() {
         assertThat(ImageUrlUpgrader.upgrade(null)).isNull()
         assertThat(ImageUrlUpgrader.upgrade("   ")).isNull()
