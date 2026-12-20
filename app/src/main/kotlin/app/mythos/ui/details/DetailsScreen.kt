@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.MythosHeroArtwork
@@ -146,7 +147,6 @@ fun DetailsScreen(
     var showDeviceCapsDialog by remember { mutableStateOf(false) }
     var activeStreamLabel by rememberSaveable { mutableStateOf("") }
     var activeStreamId by rememberSaveable { mutableStateOf("") }
-    var activeStreamArtworkUrl by rememberSaveable { mutableStateOf("") }
     var forceRestart by rememberSaveable { mutableStateOf(false) }
     var selectedSeason by rememberSaveable { mutableIntStateOf(-1) }
     // rememberSaveable prevents returning from PlayerScreen from re-opening Sources & re-fetching addons!
@@ -178,15 +178,10 @@ fun DetailsScreen(
                 selectedSeason = targetEp.seasonNumber
                 activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
                 activeStreamId = targetEp.id
-                activeStreamArtworkUrl = targetEp.stillUrl?.takeIf { u -> u.isNotBlank() }
-                    ?: it.backdropUrl?.takeIf { u -> u.isNotBlank() }
-                    ?: it.posterUrl.orEmpty()
                 showSourcesSheet = true
                 viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
             } else {
                 activeStreamId = mediaId
-                activeStreamArtworkUrl = it.backdropUrl?.takeIf { u -> u.isNotBlank() }
-                    ?: it.posterUrl.orEmpty()
                 showSourcesSheet = true
                 viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
             }
@@ -254,13 +249,9 @@ fun DetailsScreen(
         label: String,
         restart: Boolean = false,
         forceRefresh: Boolean = false,
-        artworkUrl: String? = null,
     ) {
         activeStreamId = streamId
         activeStreamLabel = label
-        activeStreamArtworkUrl = artworkUrl?.takeIf { it.isNotBlank() }
-            ?: item.backdropUrl?.takeIf { it.isNotBlank() }
-            ?: item.posterUrl.orEmpty()
         forceRestart = restart
         showSourcesSheet = true
         // Uses cached results instantaneously; only the explicit Refresh button re-fetches from addons!
@@ -571,8 +562,8 @@ fun DetailsScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         val castAvatarReq = remember(member.avatarUrl) {
-                                            member.avatarUrl?.takeIf { it.isNotBlank() }?.let {
-                                                ImageRequest.Builder(context).data(it).size(256, 256).precision(Precision.INEXACT).build()
+                                            ImageUrlUpgrader.upgrade(member.avatarUrl)?.let {
+                                                ImageRequest.Builder(context).data(it).size(320, 320).precision(Precision.INEXACT).build()
                                             }
                                         }
                                         if (castAvatarReq != null) {
@@ -750,7 +741,7 @@ fun DetailsScreen(
                                     progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                                     accent = tokens.accent,
                                     compactWide = true,
-                                    onClick = { openSourcesFor(ep.id, epKey, artworkUrl = ep.stillUrl) },
+                                    onClick = { openSourcesFor(ep.id, epKey) },
                                     onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -768,7 +759,7 @@ fun DetailsScreen(
                             progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                             accent = tokens.accent,
                             compactWide = false,
-                            onClick = { openSourcesFor(ep.id, epKey, artworkUrl = ep.stillUrl) },
+                            onClick = { openSourcesFor(ep.id, epKey) },
                             onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                             modifier = Modifier.padding(horizontal = layout.edgePadding, vertical = 6.dp),
                         )
@@ -808,10 +799,12 @@ fun DetailsScreen(
         // === SMART STREAMS SHEET (fixed-height, pinned controls, zero GPU blur jank, poster-safe top strip) ===
         if (showSourcesSheet) {
             val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
-            val sheetArtworkUrl = remember(activeStreamArtworkUrl, item.backdropUrl, item.posterUrl) {
-                activeStreamArtworkUrl.takeIf { it.isNotBlank() }
-                    ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+            // Always keep the main title's high-resolution backdrop behind the Stream Glass sheet
+            // (never swap to a low-res episode still thumbnail when selecting an episode).
+            val sheetArtworkUrl = remember(item.backdropUrl, item.posterUrl) {
+                item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl && "/poster/" !in it.lowercase() }
                     ?: item.posterUrl?.takeIf { it.isNotBlank() }
+                    ?: item.backdropUrl?.takeIf { it.isNotBlank() }
             }
             val nowMs by produceState(initialValue = System.currentTimeMillis(), ui.streamsFetchedAtEpochMs, ui.isStreamsFromCache) {
                 while (ui.isStreamsFromCache && ui.streamsFetchedAtEpochMs != null) {
@@ -1130,7 +1123,7 @@ fun DetailsScreen(
                                             },
                                             onLongClick = { showDeviceCapsDialog = true },
                                         )
-                                        .padding(14.dp),
+                                        .padding(16.dp),
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

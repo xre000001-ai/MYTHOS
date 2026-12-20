@@ -483,7 +483,7 @@ class AddonManifestClient(
                             ?: obj["image"].asTrimmedString()
                             ?: obj["avatar"].asTrimmedString()
                             ?: obj["profile_path"].asTrimmedString()?.let { p ->
-                                if (p.startsWith("/")) "https://image.tmdb.org/t/p/w185$p" else p
+                                if (p.startsWith("/")) "https://image.tmdb.org/t/p/w342$p" else p
                             },
                     )
                 }

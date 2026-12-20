@@ -31,6 +31,8 @@ class ImageUrlUpgraderTest {
     fun upgrade_upgradesMetahubLogosAndAmazonAndOriginalBackdrops() {
         assertThat(ImageUrlUpgrader.upgrade("https://images.metahub.space/logo/medium/tt1234567/img"))
             .isEqualTo("https://images.metahub.space/logo/large/tt1234567/img")
+        assertThat(ImageUrlUpgrader.upgrade("https://live.metahub.space/poster/small/tt1234567/img"))
+            .isEqualTo("https://live.metahub.space/poster/large/tt1234567/img")
         assertThat(
             ImageUrlUpgrader.upgrade(
                 "https://image.tmdb.org/t/p/w1280/hero.jpg",
@@ -44,6 +46,18 @@ class ImageUrlUpgraderTest {
         assertThat(
             ImageUrlUpgrader.upgrade("https://m.media-amazon.com/images/M/MV5Babc._V1_SX1500.jpg"),
         ).isEqualTo("https://m.media-amazon.com/images/M/MV5Babc._V1_SX1500.jpg")
+    }
+
+    @Test
+    fun upgrade_upgradesKitsuMalAndTvdbArtwork() {
+        assertThat(ImageUrlUpgrader.upgrade("https://media.kitsu.io/anime/poster_images/123/small.jpg"))
+            .isEqualTo("https://media.kitsu.io/anime/poster_images/123/large.jpg")
+        assertThat(ImageUrlUpgrader.upgrade("https://media.kitsu.app/anime/cover_images/456/medium.webp"))
+            .isEqualTo("https://media.kitsu.app/anime/cover_images/456/large.webp")
+        assertThat(ImageUrlUpgrader.upgrade("https://cdn.myanimelist.net/images/anime/10/47347t.jpg"))
+            .isEqualTo("https://cdn.myanimelist.net/images/anime/10/47347l.jpg")
+        assertThat(ImageUrlUpgrader.upgrade("https://artworks.thetvdb.com/banners/posters/12345_t.jpg"))
+            .isEqualTo("https://artworks.thetvdb.com/banners/posters/12345.jpg")
     }
 
     @Test

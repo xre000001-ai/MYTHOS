@@ -436,9 +436,13 @@ fun MythosTitleLogo(
 ) {
     val context = LocalContext.current
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-    val showLogo = !logoUrl.isNullOrBlank() && !logoFailed
-    val logoRequest = remember(logoUrl) {
-        ImageUrlUpgrader.upgrade(logoUrl)?.let {
+    var useRawFallback by remember(logoUrl) { mutableStateOf(false) }
+    val rawLogo = remember(logoUrl) { logoUrl?.trim()?.takeIf { it.isNotEmpty() } }
+    val upgradedLogo = remember(rawLogo) { ImageUrlUpgrader.upgrade(rawLogo) }
+    val effectiveLogo = if (useRawFallback) rawLogo else upgradedLogo
+    val showLogo = !effectiveLogo.isNullOrBlank() && !logoFailed
+    val logoRequest = remember(effectiveLogo) {
+        effectiveLogo?.let {
             ImageRequest.Builder(context)
                 .data(it)
                 .size(1280, 512)
@@ -454,7 +458,13 @@ fun MythosTitleLogo(
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 alignment = alignment,
-                onError = { logoFailed = true },
+                onError = {
+                    if (!useRawFallback && rawLogo != null && rawLogo != upgradedLogo) {
+                        useRawFallback = true
+                    } else {
+                        logoFailed = true
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(maxLogoHeight),
@@ -496,11 +506,13 @@ fun MythosHeroArtwork(
 ) {
     val context = LocalContext.current
     var primaryFailed by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
+    var useRawPrimaryFallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
+    var useRawSecondaryFallback by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
     val primaryUrl = remember(backdropUrl, posterUrl) {
-        backdropUrl?.takeIf { it.isNotBlank() } ?: posterUrl?.takeIf { it.isNotBlank() }
+        backdropUrl?.trim()?.takeIf { it.isNotEmpty() } ?: posterUrl?.trim()?.takeIf { it.isNotEmpty() }
     }
     val fallbackUrl = remember(backdropUrl, posterUrl, primaryUrl) {
-        posterUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
+        posterUrl?.trim()?.takeIf { it.isNotEmpty() && it != primaryUrl }
     }
     val rawUrl = if (primaryFailed) fallbackUrl else primaryUrl
     val isKnownPosterFallback = remember(backdropUrl, posterUrl, primaryFailed) {
@@ -510,13 +522,15 @@ fun MythosHeroArtwork(
             backdropUrl.contains("/poster/", ignoreCase = true)
     }
     var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
-    val resolvedUrl = remember(rawUrl) {
+    val upgradedUrl = remember(rawUrl) {
         ImageUrlUpgrader.upgrade(
             rawUrl,
             preferHighResBackdrop = true,
             preferOriginalBackdrop = true,
         )
     }
+    val useRawNow = if (primaryFailed) useRawSecondaryFallback else useRawPrimaryFallback
+    val resolvedUrl = if (useRawNow) rawUrl else upgradedUrl
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
@@ -545,7 +559,9 @@ fun MythosHeroArtwork(
                     }
                 },
                 onError = {
-                    if (!primaryFailed && fallbackUrl != null) {
+                    if (!useRawNow && rawUrl != null && rawUrl != upgradedUrl) {
+                        if (primaryFailed) useRawSecondaryFallback = true else useRawPrimaryFallback = true
+                    } else if (!primaryFailed && fallbackUrl != null) {
                         primaryFailed = true
                     }
                 },
@@ -569,7 +585,8 @@ fun PortraitSafeLandscapeArtwork(
 ) {
     val context = LocalContext.current
     var primaryFailed by remember(landscapeUrl) { mutableStateOf(false) }
-    val rawUrl = landscapeUrl?.takeIf { it.isNotBlank() && !primaryFailed } ?: fallbackPosterUrl
+    var useRawFallback by remember(landscapeUrl, fallbackPosterUrl) { mutableStateOf(false) }
+    val rawUrl = landscapeUrl?.trim()?.takeIf { it.isNotEmpty() && !primaryFailed } ?: fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
     val isKnownPosterFallback = remember(landscapeUrl, fallbackPosterUrl, primaryFailed) {
         primaryFailed ||
             landscapeUrl.isNullOrBlank() ||
@@ -577,14 +594,15 @@ fun PortraitSafeLandscapeArtwork(
             landscapeUrl.contains("/poster/", ignoreCase = true)
     }
     var loadedIsPortrait by remember(rawUrl, isKnownPosterFallback) { mutableStateOf(isKnownPosterFallback) }
-    val resolvedUrl = remember(rawUrl) {
+    val upgradedUrl = remember(rawUrl) {
         ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
     }
+    val resolvedUrl = if (useRawFallback) rawUrl else upgradedUrl
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(960, 540)
+                .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -610,7 +628,10 @@ fun PortraitSafeLandscapeArtwork(
                     }
                 },
                 onError = {
-                    if (!primaryFailed && !fallbackPosterUrl.isNullOrBlank() && rawUrl != fallbackPosterUrl) {
+                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
+                        useRawFallback = true
+                    } else if (!primaryFailed && !fallbackPosterUrl.isNullOrBlank() && rawUrl != fallbackPosterUrl) {
+                        useRawFallback = false
                         primaryFailed = true
                     }
                 },
@@ -636,20 +657,23 @@ fun MythosPosterCard(
     topEndOverlay: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val upgradedUrl = remember(imageUrl, landscape) {
-        ImageUrlUpgrader.upgrade(imageUrl, preferHighResBackdrop = landscape)
+    val rawUrl = remember(imageUrl) { imageUrl?.trim()?.takeIf { it.isNotEmpty() } }
+    val upgradedUrl = remember(rawUrl, landscape) {
+        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = landscape)
     }
-    var imageFailed by remember(upgradedUrl) { mutableStateOf(false) }
-    var loadedIsPortrait by remember(upgradedUrl, landscape) {
-        mutableStateOf(landscape && (upgradedUrl?.contains("/poster/", ignoreCase = true) == true))
+    var useRawFallback by remember(rawUrl, landscape) { mutableStateOf(false) }
+    var imageFailed by remember(rawUrl, landscape) { mutableStateOf(false) }
+    val activeUrl = if (useRawFallback) rawUrl else upgradedUrl
+    var loadedIsPortrait by remember(activeUrl, landscape) {
+        mutableStateOf(landscape && (activeUrl?.contains("/poster/", ignoreCase = true) == true))
     }
     val shape = RoundedCornerShape(if (landscape) 10.dp else 8.dp)
-    val showImage = !upgradedUrl.isNullOrBlank() && !imageFailed
-    val imageRequest = remember(upgradedUrl, landscape) {
-        upgradedUrl?.let {
+    val showImage = !activeUrl.isNullOrBlank() && !imageFailed
+    val imageRequest = remember(activeUrl, landscape) {
+        activeUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(if (landscape) 960 else 600, if (landscape) 540 else 900)
+                .size(if (landscape) 1280 else 720, if (landscape) 720 else 1080)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -694,7 +718,13 @@ fun MythosPosterCard(
                         }
                     }
                 },
-                onError = { imageFailed = true },
+                onError = {
+                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
+                        useRawFallback = true
+                    } else {
+                        imageFailed = true
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
