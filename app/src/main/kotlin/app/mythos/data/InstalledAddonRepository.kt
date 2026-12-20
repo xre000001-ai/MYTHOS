@@ -377,9 +377,7 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         val merged = MetaMerger.mergeAll(fetched + listOfNotNull(cached)) ?: return null
-        synchronized(itemCacheLock) {
-            itemCache[id] = merged
-        }
+        cacheItem(merged)
         return merged
     }
 

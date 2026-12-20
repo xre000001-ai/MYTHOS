@@ -1851,6 +1851,10 @@ fun PlayerScreen(
                                 scrubPreviewMs = null
                                 interactionTick++
                             },
+                            onScrubCancel = {
+                                scrubPreviewMs = null
+                                interactionTick++
+                            },
                         )
 
                         Spacer(Modifier.height(6.dp))
@@ -2520,7 +2524,7 @@ fun PlayerScreen(
                 interactionTick++
             },
         ) {
-            val sources = session?.allSources.orEmpty()
+            val sources = remember(session?.allSources) { session?.allSources.orEmpty().distinctBy { it.url } }
             NuvioPanelHeader(
                 title = "Sources (${sources.size})",
                 subtitle = "Switch server or mirror without losing your playback position.",
@@ -2638,5 +2642,15 @@ private fun formatTime(ms: Long): String {
     val h = totalSec / 3600
     val m = (totalSec % 3600) / 60
     val s = totalSec % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    return buildString(8) {
+        if (h > 0) {
+            append(h)
+            append(':')
+        }
+        if (m < 10) append('0')
+        append(m)
+        append(':')
+        if (s < 10) append('0')
+        append(s)
+    }
 }

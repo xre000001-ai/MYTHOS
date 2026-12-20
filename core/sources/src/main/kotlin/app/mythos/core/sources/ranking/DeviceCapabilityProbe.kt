@@ -20,12 +20,15 @@ import javax.inject.Singleton
 class DeviceCapabilityProbe @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    fun probe(
-        preferredLanguages: List<String> = listOf(Locale.getDefault().language),
-        maxResolutionCap: VideoResolution = VideoResolution.UHD_4K,
-        saveDataOnCellular: Boolean = true,
-    ): DeviceCapabilities {
-        val metrics = context.resources.displayMetrics
+    private data class StaticDeviceSpecs(
+        val totalRamMb: Int,
+        val supportsHevcMain10: Boolean,
+        val supportsAv1Hardware: Boolean,
+        val supportedHdrFormats: Set<HdrFormat>,
+    )
+
+    // Cache Binder-heavy MediaCodecList / MemoryInfo / HDR queries once per process instead of per search keystroke.
+    private val staticSpecs: StaticDeviceSpecs by lazy {
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
         val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
@@ -37,14 +40,29 @@ class DeviceCapabilityProbe @Inject constructor(
         val hwAv1 = codecs.any { info ->
             isHardwareAccelerated(info.name) && info.supportedTypes.any { it.equals("video/av01", ignoreCase = true) }
         }
-
-        return DeviceCapabilities(
-            screenWidthPx = metrics.widthPixels,
-            screenHeightPx = metrics.heightPixels,
+        StaticDeviceSpecs(
             totalRamMb = totalRamMb,
             supportsHevcMain10 = hwHevc,
             supportsAv1Hardware = hwAv1,
             supportedHdrFormats = detectHdrFormats(),
+        )
+    }
+
+    fun probe(
+        preferredLanguages: List<String> = listOf(Locale.getDefault().language),
+        maxResolutionCap: VideoResolution = VideoResolution.UHD_4K,
+        saveDataOnCellular: Boolean = true,
+    ): DeviceCapabilities {
+        val metrics = context.resources.displayMetrics
+        val specs = staticSpecs
+
+        return DeviceCapabilities(
+            screenWidthPx = metrics.widthPixels,
+            screenHeightPx = metrics.heightPixels,
+            totalRamMb = specs.totalRamMb,
+            supportsHevcMain10 = specs.supportsHevcMain10,
+            supportsAv1Hardware = specs.supportsAv1Hardware,
+            supportedHdrFormats = specs.supportedHdrFormats,
             networkType = detectNetworkType(),
             preferredAudioLanguages = preferredLanguages.filter { it.isNotBlank() }.ifEmpty { listOf("en") },
             maxResolutionCap = maxResolutionCap,

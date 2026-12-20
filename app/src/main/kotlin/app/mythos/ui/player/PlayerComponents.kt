@@ -117,6 +117,9 @@ import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.PlayerToolbarPlacement
 import coil3.BitmapImage
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import androidx.compose.ui.platform.LocalContext
 import kotlin.math.abs
 
 // Exact NuvioMobile-Enhanced PlayerLiquidGlass tokens
@@ -181,6 +184,17 @@ internal fun NuvioOpeningOverlay(
         var logoError by remember(logoUrl) { mutableStateOf(false) }
         var lightenLogo by remember(logoUrl) { mutableStateOf(false) }
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
+        val context = LocalContext.current
+        val backdropReq = remember(artworkUrl) {
+            artworkUrl?.takeIf { it.isNotBlank() }?.let {
+                ImageRequest.Builder(context).data(it).size(1280, 720).precision(Precision.INEXACT).build()
+            }
+        }
+        val logoReq = remember(cleanLogo) {
+            cleanLogo?.let {
+                ImageRequest.Builder(context).data(it).size(640, 256).precision(Precision.INEXACT).build()
+            }
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -191,9 +205,9 @@ internal fun NuvioOpeningOverlay(
             val logoHeight = minOf(150.dp, maxHeight * 0.36f)
             val titleFontSize = if (maxWidth < 600.dp) 28.sp else 38.sp
 
-            if (!artworkUrl.isNullOrBlank()) {
+            if (backdropReq != null) {
                 AsyncImage(
-                    model = artworkUrl,
+                    model = backdropReq,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -245,9 +259,9 @@ internal fun NuvioOpeningOverlay(
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (cleanLogo != null && !logoError) {
+                    if (logoReq != null && !logoError) {
                         AsyncImage(
-                            model = cleanLogo,
+                            model = logoReq,
                             contentDescription = title,
                             contentScale = ContentScale.Fit,
                             colorFilter = if (lightenLogo) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
@@ -322,6 +336,12 @@ internal fun NuvioPauseMetadataOverlay(
         var logoError by remember(logoUrl) { mutableStateOf(false) }
         var lightenLogo by remember(logoUrl) { mutableStateOf(false) }
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
+        val context = LocalContext.current
+        val pauseLogoReq = remember(cleanLogo) {
+            cleanLogo?.let {
+                ImageRequest.Builder(context).data(it).size(640, 256).precision(Precision.INEXACT).build()
+            }
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -364,9 +384,9 @@ internal fun NuvioPauseMetadataOverlay(
                     color = Color(0xFFB8B8B8),
                 )
                 Spacer(Modifier.height(if (compactHeight) 8.dp else 12.dp))
-                if (cleanLogo != null && !logoError) {
+                if (pauseLogoReq != null && !logoError) {
                     AsyncImage(
-                        model = cleanLogo,
+                        model = pauseLogoReq,
                         contentDescription = title,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomStart,
@@ -452,8 +472,14 @@ internal fun NuvioTitleLogo(
     var loaded by remember(cleanUrl) { mutableStateOf(false) }
     var failed by remember(cleanUrl) { mutableStateOf(false) }
     var lighten by remember(cleanUrl) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val titleLogoReq = remember(cleanUrl) {
+        cleanUrl?.let {
+            ImageRequest.Builder(context).data(it).size(512, 192).precision(Precision.INEXACT).build()
+        }
+    }
 
-    if (showLogo && cleanUrl != null && !failed) {
+    if (showLogo && titleLogoReq != null && !failed) {
         Box(
             modifier = modifier.animateContentSize(tween(200)),
             contentAlignment = Alignment.CenterStart,
@@ -468,7 +494,7 @@ internal fun NuvioTitleLogo(
                 )
             }
             AsyncImage(
-                model = cleanUrl,
+                model = titleLogoReq,
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.CenterStart,
@@ -891,8 +917,8 @@ internal fun NuvioSkipIntroButton(
     }
 
     val show = visible && (!autoHidden || controlsVisible)
-    var dragOffsetX by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
+    var dragOffsetX by remember(skipKey) { mutableFloatStateOf(0f) }
+    var dragging by remember(skipKey) { mutableStateOf(false) }
     val animOffsetX by animateFloatAsState(
         targetValue = dragOffsetX,
         animationSpec = if (dragging) snap() else tween(160),
@@ -1151,6 +1177,7 @@ internal fun NuvioCapsuleSeekbar(
     onTouchChange: (Boolean) -> Unit,
     onScrubChange: (Long) -> Unit,
     onScrubFinished: (Long) -> Unit,
+    onScrubCancel: () -> Unit = {},
 ) {
     val safeDur = durationMs.coerceAtLeast(1L)
     var dragging by remember { mutableStateOf(false) }
@@ -1158,6 +1185,7 @@ internal fun NuvioCapsuleSeekbar(
     val latestOnTouch by rememberUpdatedState(onTouchChange)
     val latestOnChange by rememberUpdatedState(onScrubChange)
     val latestOnFinish by rememberUpdatedState(onScrubFinished)
+    val latestOnCancel by rememberUpdatedState(onScrubCancel)
 
     val playedFrac = if (isLive) 1f else if (durationMs > 0L) (positionMs.toFloat() / safeDur).coerceIn(0f, 1f) else 0f
     val bufferedFrac = if (isLive || !isSeekable) 0f else if (durationMs > 0L) (bufferedMs.toFloat() / safeDur).coerceIn(0f, 1f) else 0f
@@ -1202,7 +1230,7 @@ internal fun NuvioCapsuleSeekbar(
                     },
                     onDragCancel = {
                         dragging = false
-                        latestOnFinish(dragTargetMs)
+                        latestOnCancel()
                     },
                 )
             }

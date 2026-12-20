@@ -135,7 +135,8 @@ class DetailsViewModel @Inject constructor(
         viewModelScope.launch {
             val cached = addonRepo.getCachedItem(mediaId)
             val prev = _state.value
-            _state.value = if (isSameMedia && prev.item != null && !prev.loading) {
+            val fastReturnFromPlayer = isSameMedia && prev.item != null && !prev.loading
+            _state.value = if (fastReturnFromPlayer) {
                 // Preserve complete loaded metadata, fetched streams, filters, and cache state when returning from PlayerScreen!
                 prev.copy(
                     hideLowQuality = prefs.hideLowQualityStreams,
@@ -149,6 +150,30 @@ class DetailsViewModel @Inject constructor(
                     hideLowQuality = prefs.hideLowQualityStreams,
                     sortMode = prefs.defaultStreamSortMode,
                 )
+            }
+
+            // Fast return: refresh local Room progress/saved status only — zero redundant addon network traffic!
+            if (fastReturnFromPlayer) {
+                val savedRow = runCatching { libraryDao.getItem(profileId, mediaId) }.getOrNull()
+                val lastUrl = runCatching { watchProgressDao.getLastStreamUrl(profileId, mediaId) }.getOrNull()
+                val history = runCatching {
+                    watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
+                }.getOrDefault(emptyList())
+                val latest = history.maxByOrNull { it.updatedAtEpochMs }
+                val progressMap = history.associate { rec ->
+                    val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    rec.episodeKey to pct
+                }
+                _state.value = _state.value.copy(
+                    isSaved = savedRow != null,
+                    userRating = savedRow?.userRating ?: 0,
+                    lastStreamUrl = lastUrl,
+                    lastEpisodeKey = latest?.episodeKey,
+                    resumePositionMs = latest?.positionMs ?: 0L,
+                    watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                    episodeProgressMap = progressMap,
+                )
+                return@launch
             }
 
             val metaJob = async { addonRepo.fetchMeta(mediaType, mediaId) }
@@ -490,8 +515,8 @@ class DetailsViewModel @Inject constructor(
             else -> "mp4"
         }
         runCatching {
-            val safeFolder = subfolder.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "MYTHOS" }
-            val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).ifBlank { "video" }
+            val safeFolder = subfolder.trim().replace(SAFE_FILE_CHARS, "_").ifBlank { "MYTHOS" }
+            val safeName = title.replace(SAFE_FILE_CHARS, "_").take(80).ifBlank { "video" }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val req = DownloadManager.Request(Uri.parse(cleanUrl))
                 .setTitle(title)
@@ -631,8 +656,8 @@ class DetailsViewModel @Inject constructor(
                     episodeKey.equals("s%02de%02d".format(ep.seasonNumber, ep.episodeNumber), ignoreCase = true) ||
                     episodeKey.endsWith(":${ep.seasonNumber}:${ep.episodeNumber}")
             }
-        val parsedSeMatch = Regex("""(?i)S(\d{1,2})\s*E(\d{1,3})""").find(episodeKey)
-            ?: Regex("""(?i)(\d{1,2})x(\d{1,3})""").find(episodeKey)
+        val parsedSeMatch = SE_REGEX.find(episodeKey)
+            ?: ALT_SE_REGEX.find(episodeKey)
         val seasonNum = matchedEpisode?.seasonNumber ?: parsedSeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
         val episodeNum = matchedEpisode?.episodeNumber ?: parsedSeMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
         val releaseLine = buildList {
@@ -756,5 +781,11 @@ class DetailsViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    companion object {
+        private val SAFE_FILE_CHARS = Regex("[^a-zA-Z0-9._-]")
+        private val SE_REGEX = Regex("""(?i)S(\d{1,2})\s*E(\d{1,3})""")
+        private val ALT_SE_REGEX = Regex("""(?i)(\d{1,2})x(\d{1,3})""")
     }
 }

@@ -1097,8 +1097,9 @@ fun SettingsScreen(
                                                 val subDir = File(context.cacheDir, "mythos_subs")
                                                 runCatching {
                                                     subDir.deleteRecursively()
-                                                    SingletonImageLoader.get(context).memoryCache?.clear()
-                                                    context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() }
+                                                    val loader = SingletonImageLoader.get(context)
+                                                    loader.memoryCache?.clear()
+                                                    loader.diskCache?.clear()
                                                 }
                                                 val after = computeCacheSizeBytes(context)
                                                 val freed = ((before - after).coerceAtLeast(0L) / (1024.0 * 1024.0))

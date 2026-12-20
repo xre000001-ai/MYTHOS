@@ -100,22 +100,34 @@ object XmltvParser {
         }
     }
 
+    private val tzOffsetRegex = Regex("""^\d{14}[+-]\d{4}$""")
+    private val shortTsRegex = Regex("""^\d{12}(\s[+-]\d{4})?$""")
+    private val utcTimeZone: TimeZone = TimeZone.getTimeZone("UTC")
+    private val tzDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US).apply {
+            timeZone = utcTimeZone
+        }
+    }
+    private val plainDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
+            timeZone = utcTimeZone
+        }
+    }
+
     internal fun parseXmltvTimestamp(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
         val cleaned = raw.trim()
         // Normalize "20261219180000+0600" -> "20261219180000 +0600" and "yyyyMMddHHmm" -> add "00" secs
         val normalized = when {
-            Regex("""^\d{14}[+-]\d{4}$""").matches(cleaned) ->
+            tzOffsetRegex.matches(cleaned) ->
                 cleaned.substring(0, 14) + " " + cleaned.substring(14)
-            Regex("""^\d{12}(\s[+-]\d{4})?$""").matches(cleaned) ->
+            shortTsRegex.matches(cleaned) ->
                 cleaned.substring(0, 12) + "00" + cleaned.substring(12)
             else -> cleaned
         }
-        val pattern = if (normalized.contains(' ')) "yyyyMMddHHmmss Z" else "yyyyMMddHHmmss"
+        val fmt = if (normalized.contains(' ')) tzDateFormat.get() else plainDateFormat.get()
         return runCatching {
-            SimpleDateFormat(pattern, Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }.parse(normalized)?.time ?: 0L
+            fmt?.parse(normalized)?.time ?: 0L
         }.getOrDefault(0L)
     }
 }

@@ -116,6 +116,8 @@ import app.mythos.core.model.VideoResolution
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 
 @kotlin.OptIn(
     ExperimentalMaterial3Api::class,
@@ -565,9 +567,14 @@ fun DetailsScreen(
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (!member.avatarUrl.isNullOrBlank()) {
+                                        val castAvatarReq = remember(member.avatarUrl) {
+                                            member.avatarUrl?.takeIf { it.isNotBlank() }?.let {
+                                                ImageRequest.Builder(context).data(it).size(256, 256).precision(Precision.INEXACT).build()
+                                            }
+                                        }
+                                        if (castAvatarReq != null) {
                                             AsyncImage(
-                                                model = member.avatarUrl,
+                                                model = castAvatarReq,
                                                 contentDescription = member.name,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize().clip(CircleShape),

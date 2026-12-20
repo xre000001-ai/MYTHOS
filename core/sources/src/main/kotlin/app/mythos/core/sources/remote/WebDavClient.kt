@@ -137,9 +137,15 @@ class WebDavClient(
     }
 
     private fun inferResolution(name: String): VideoResolution = when {
-        Regex("""\b(2160[pi]?|4k)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> VideoResolution.UHD_4K
-        Regex("""\b1080[pi]?\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> VideoResolution.FHD_1080
-        Regex("""\b720[pi]?\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> VideoResolution.HD_720
+        RES_4K_REGEX.containsMatchIn(name) -> VideoResolution.UHD_4K
+        RES_1080_REGEX.containsMatchIn(name) -> VideoResolution.FHD_1080
+        RES_720_REGEX.containsMatchIn(name) -> VideoResolution.HD_720
         else -> VideoResolution.UNKNOWN
+    }
+
+    companion object {
+        private val RES_4K_REGEX = Regex("""\b(2160[pi]?|4k)\b""", RegexOption.IGNORE_CASE)
+        private val RES_1080_REGEX = Regex("""\b1080[pi]?\b""", RegexOption.IGNORE_CASE)
+        private val RES_720_REGEX = Regex("""\b720[pi]?\b""", RegexOption.IGNORE_CASE)
     }
 }

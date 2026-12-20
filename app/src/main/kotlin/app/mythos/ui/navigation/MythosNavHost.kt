@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -61,6 +62,8 @@ import app.mythos.ui.player.PlayerScreen
 import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -187,9 +190,15 @@ fun MythosNavHost(
             .fillMaxSize()
             .background(MythosColors.Void),
     ) {
-        if (prefs.appBackgroundUrl.isNotBlank() && route != MythosRoutes.PLAYER) {
+        val context = LocalContext.current
+        val bgRequest = remember(prefs.appBackgroundUrl) {
+            prefs.appBackgroundUrl.takeIf { it.isNotBlank() }?.let {
+                ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
+            }
+        }
+        if (bgRequest != null && route != MythosRoutes.PLAYER) {
             AsyncImage(
-                model = prefs.appBackgroundUrl,
+                model = bgRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

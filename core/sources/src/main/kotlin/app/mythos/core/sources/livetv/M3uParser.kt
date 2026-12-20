@@ -17,13 +17,9 @@ object M3uParser {
     private val headerEpgRegex = Regex("""(?:url-tvg|x-tvg-url)="([^"]+)"""", RegexOption.IGNORE_CASE)
 
     fun parse(content: String, sourceId: String): ParsedPlaylist {
-        val lines = content.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
-
         val epgUrls = mutableSetOf<String>()
         val channels = mutableListOf<LiveChannel>()
+        val digest = MessageDigest.getInstance("SHA-256")
 
         var pendingName: String? = null
         var pendingAttrs: Map<String, String> = emptyMap()
@@ -31,7 +27,9 @@ object M3uParser {
         var pendingReferrer: String? = null
         var channelNumber = 1
 
-        for (line in lines) {
+        for (rawLine in content.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
             when {
                 line.startsWith("#EXTM3U", ignoreCase = true) -> {
                     headerEpgRegex.findAll(line).forEach { match ->
@@ -66,7 +64,7 @@ object M3uParser {
                         ?: pendingAttrs["tvg-name"]?.takeIf { it.isNotBlank() }
                         ?: line.substringAfterLast('/').substringBefore('?').ifBlank { "Channel $channelNumber" }
                     val group = pendingAttrs["group-title"].orEmpty().ifBlank { "General" }
-                    val id = stableId(sourceId, pendingAttrs["tvg-id"], displayName, line)
+                    val id = stableId(digest, sourceId, pendingAttrs["tvg-id"], displayName, line)
 
                     channels += LiveChannel(
                         id = id,
@@ -112,9 +110,18 @@ object M3uParser {
             value.startsWith("https://", ignoreCase = true) ||
             value.startsWith("rtsp://", ignoreCase = true)
 
-    private fun stableId(sourceId: String, tvgId: String?, name: String, url: String): String {
+    private val hexChars = "0123456789abcdef".toCharArray()
+
+    private fun stableId(digest: MessageDigest, sourceId: String, tvgId: String?, name: String, url: String): String {
         val raw = "$sourceId|${tvgId.orEmpty()}|$name|$url"
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-        return digest.take(8).joinToString("") { "%02x".format(it) }
+        digest.reset()
+        val bytes = digest.digest(raw.toByteArray())
+        val out = CharArray(16)
+        for (i in 0 until 8) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = hexChars[v ushr 4]
+            out[i * 2 + 1] = hexChars[v and 0x0F]
+        }
+        return String(out)
     }
 }

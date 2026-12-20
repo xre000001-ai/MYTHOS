@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import app.mythos.core.sources.remote.WebDavClient
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -84,6 +86,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
@@ -213,6 +216,7 @@ fun LibraryScreen(
     val cloudLoading by viewModel.cloudLoading.collectAsStateWithLifecycle()
     val cloudMsg by viewModel.cloudMessage.collectAsStateWithLifecycle()
 
+    val ioScope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(LibraryTab.LIST) }
     var downloads by remember { mutableStateOf<List<DownloadEntry>>(emptyList()) }
     var confirmClearHistory by remember { mutableStateOf(false) }
@@ -222,7 +226,9 @@ fun LibraryScreen(
     }
 
     fun refreshDownloads() {
-        downloads = querySystemDownloads(context)
+        ioScope.launch {
+            downloads = withContext(Dispatchers.IO) { querySystemDownloads(context) }
+        }
     }
 
     LaunchedEffect(activeTab) {

@@ -92,8 +92,13 @@ import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.data.InstalledAddon
 import app.mythos.data.InstalledAddonRepository
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -210,14 +215,21 @@ class AddonsViewModel @Inject constructor(
         if (snapshot.isEmpty() || _status.value.busy) return
         viewModelScope.launch {
             _status.value = AddonsUiStatus(busy = true, message = "Refreshing ${snapshot.size} addon(s)…")
-            var ok = 0
-            var fail = 0
-            snapshot.forEach { addon ->
-                repo.refreshAddon(addon).fold(
-                    onSuccess = { ok++ },
-                    onFailure = { fail++ },
-                )
+            val results = coroutineScope {
+                snapshot.map { addon ->
+                    async {
+                        repo.refreshAddon(addon).fold(
+                            onSuccess = { true },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                false
+                            },
+                        )
+                    }
+                }.awaitAll()
             }
+            val ok = results.count { it }
+            val fail = results.size - ok
             _status.value = AddonsUiStatus(
                 busy = false,
                 message = if (fail == 0) "Updated $ok addon(s)" else "$ok updated · $fail failed",
@@ -928,8 +940,14 @@ private fun AddonCard(
                     .height(86.dp)
                     .align(Alignment.TopCenter),
             ) {
+                val bannerContext = LocalContext.current
+                val bannerReq = remember(addon.manifest.background) {
+                    addon.manifest.background?.takeIf { it.isNotBlank() }?.let {
+                        ImageRequest.Builder(bannerContext).data(it).size(1080, 540).precision(Precision.INEXACT).build()
+                    }
+                }
                 AsyncImage(
-                    model = addon.manifest.background,
+                    model = bannerReq,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onError = { bgFailed = true },
@@ -1291,8 +1309,12 @@ private fun AddonLogoAvatar(
     onError: () -> Unit,
 ) {
     if (!logoUrl.isNullOrBlank() && !failed) {
+        val ctx = LocalContext.current
+        val logoReq = remember(logoUrl) {
+            ImageRequest.Builder(ctx).data(logoUrl).size(192, 192).precision(Precision.INEXACT).build()
+        }
         AsyncImage(
-            model = logoUrl,
+            model = logoReq,
             contentDescription = name,
             contentScale = ContentScale.Crop,
             onError = { onError() },

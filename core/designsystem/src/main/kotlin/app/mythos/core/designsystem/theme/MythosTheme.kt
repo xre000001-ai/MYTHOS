@@ -140,7 +140,9 @@ fun rememberMythosLayoutSpec(): MythosLayoutSpec {
         w >= 600 -> MythosWidthClass.MEDIUM
         else -> MythosWidthClass.COMPACT
     }
-    return MythosLayoutSpec(widthDp = w, heightDp = h, widthClass = cls)
+    return androidx.compose.runtime.remember(w, h, cls) {
+        MythosLayoutSpec(widthDp = w, heightDp = h, widthClass = cls)
+    }
 }
 
 @Immutable

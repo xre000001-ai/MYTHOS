@@ -31,7 +31,7 @@ class SmartStreamRanker @Inject constructor() {
     ): List<RankedStream> {
         val tokens = filter.query
             .lowercase()
-            .split(Regex("\\s+"))
+            .split(WS_REGEX)
             .filter { it.isNotBlank() }
 
         val filtered = candidates.filter { s ->
@@ -217,6 +217,7 @@ class SmartStreamRanker @Inject constructor() {
     }
 
     companion object {
+        private val WS_REGEX = Regex("\\s+")
         private const val BYTES_PER_GB = 1024f * 1024f * 1024f
     }
 }
