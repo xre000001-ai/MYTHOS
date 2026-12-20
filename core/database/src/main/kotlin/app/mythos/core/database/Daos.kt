@@ -24,7 +24,7 @@ interface WatchProgressDao {
     fun observeHistory(profileId: String): Flow<List<WatchProgressEntity>>
 
     @Query(
-        "SELECT * FROM watch_progress WHERE profileId = :profileId AND isWatched = 0 " +
+        "SELECT * FROM watch_progress WHERE profileId = :profileId AND isWatched = 0 AND positionMs >= 15000 " +
             "ORDER BY updatedAtEpochMs DESC LIMIT :limit",
     )
     fun observeContinueWatching(profileId: String, limit: Int = 20): Flow<List<WatchProgressEntity>>

@@ -105,4 +105,16 @@ class AddonManifestClientTest {
         assertThat(bundle.externalLinks).hasSize(1)
         assertThat(bundle.skippedP2pHashes).hasSize(1)
     }
+
+    @Test
+    fun normalizesManifestUrlsWithStremioSchemeAndQueryParams() {
+        assertThat(AddonManifestClient.normalizeManifestUrl("stremio://addon.example/config"))
+            .isEqualTo("https://addon.example/config/manifest.json")
+        assertThat(AddonManifestClient.normalizeManifestUrl("https://addon.example/manifest.json?key=abc#frag"))
+            .isEqualTo("https://addon.example/manifest.json?key=abc")
+        assertThat(AddonManifestClient.normalizeManifestUrl("https://addon.example/base/?token=123"))
+            .isEqualTo("https://addon.example/base/manifest.json?token=123")
+        assertThat(AddonManifestClient.endpointParts("https://addon.example/base/manifest.json?token=123"))
+            .isEqualTo("https://addon.example/base" to "token=123")
+    }
 }

@@ -188,6 +188,9 @@ class MythosPlayerController @Inject constructor(
     private var smoothedSpeedMbps: Float = 0f
     private var activeVideoDecoderName: String = ""
     private var activeAudioDecoderName: String = ""
+    private var pendingAudioRestore: Triple<String?, String?, Int>? = null
+    private var pendingSubRestore: Triple<Boolean, String?, String?>? = null
+    private var hasPendingTrackRestore: Boolean = false
 
     private val _playerFlow = MutableStateFlow<ExoPlayer?>(null)
     val playerFlow: StateFlow<ExoPlayer?> = _playerFlow.asStateFlow()
@@ -493,6 +496,9 @@ class MythosPlayerController @Inject constructor(
 
             override fun onTracksChanged(tracks: Tracks) {
                 if (exoPlayer !== player) return
+                if (hasPendingTrackRestore) {
+                    applyPendingTrackRestore(tracks)
+                }
                 refreshTracks(tracks)
                 refreshPlaybackInfo()
             }
@@ -639,7 +645,10 @@ class MythosPlayerController @Inject constructor(
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
-                if (exoPlayer === player) activeVideoDecoderName = decoderName
+                if (exoPlayer === player) {
+                    activeVideoDecoderName = decoderName
+                    refreshPlaybackInfo()
+                }
             }
 
             override fun onAudioDecoderInitialized(
@@ -648,7 +657,10 @@ class MythosPlayerController @Inject constructor(
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
-                if (exoPlayer === player) activeAudioDecoderName = decoderName
+                if (exoPlayer === player) {
+                    activeAudioDecoderName = decoderName
+                    refreshPlaybackInfo()
+                }
             }
         })
 
@@ -656,10 +668,86 @@ class MythosPlayerController @Inject constructor(
         exoPlayer = player
         _playerFlow.value = player
         if (oldPlayer != null) {
+            runCatching { oldPlayer.volume = 0f }
             oldPlayer.playWhenReady = false
             mainHandler.post { runCatching { oldPlayer.release() } }
         }
         return player
+    }
+
+    private fun captureSelectedTracksForRebuild() {
+        val player = exoPlayer ?: return
+        val tracks = runCatching { player.currentTracks }.getOrNull() ?: return
+        val audioGroup = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+        val audioFmt = audioGroup?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+        pendingAudioRestore = audioFmt?.let { Triple(it.language, it.label, it.channelCount) }
+
+        val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val anyTextSelected = textGroups.any { it.isSelected }
+        pendingSubRestore = if (textGroups.isEmpty()) {
+            null
+        } else if (!anyTextSelected) {
+            Triple(true, null, null)
+        } else {
+            val g = textGroups.first { it.isSelected }
+            val fmt = (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
+            Triple(false, fmt?.language, fmt?.label)
+        }
+        hasPendingTrackRestore = pendingAudioRestore != null || pendingSubRestore != null
+    }
+
+    private fun applyPendingTrackRestore(tracks: Tracks) {
+        val builder = trackSelector.buildUponParameters()
+        var applied = false
+
+        pendingAudioRestore?.let { (lang, label, channels) ->
+            val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            var matched = false
+            outer@ for (g in audioGroups) {
+                for (i in 0 until g.length) {
+                    val f = g.getTrackFormat(i)
+                    val sameLabel = !label.isNullOrBlank() && f.label == label
+                    val sameLang = !lang.isNullOrBlank() && f.language.equals(lang, ignoreCase = true) && (channels <= 0 || f.channelCount == channels)
+                    if (sameLabel || sameLang) {
+                        builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        builder.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                        matched = true
+                        applied = true
+                        break@outer
+                    }
+                }
+            }
+            if (matched || audioGroups.isNotEmpty()) pendingAudioRestore = null
+        }
+
+        pendingSubRestore?.let { (disabled, lang, label) ->
+            val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            if (disabled) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                pendingSubRestore = null
+                applied = true
+            } else if (textGroups.isNotEmpty()) {
+                outer@ for (g in textGroups) {
+                    for (i in 0 until g.length) {
+                        val f = g.getTrackFormat(i)
+                        val sameLabel = !label.isNullOrBlank() && f.label == label
+                        val sameLang = !lang.isNullOrBlank() && f.language.equals(lang, ignoreCase = true)
+                        if (sameLabel || sameLang) {
+                            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            builder.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                            applied = true
+                            break@outer
+                        }
+                    }
+                }
+                pendingSubRestore = null
+            }
+        }
+
+        if (applied) trackSelector.setParameters(builder)
+        hasPendingTrackRestore = pendingAudioRestore != null || pendingSubRestore != null
     }
 
     private fun rebuildAndResume(
@@ -668,6 +756,7 @@ class MythosPlayerController @Inject constructor(
         wasPlaying: Boolean,
         persistMode: Boolean = true,
     ) {
+        captureSelectedTracksForRebuild()
         if (persistMode) _decoderMode.value = targetMode
         _errorMessage.value = null
         _isBuffering.value = true
@@ -707,7 +796,7 @@ class MythosPlayerController @Inject constructor(
     fun setTransportMode(mode: TransportMode) {
         _transportMode.value = mode
         val targetFallback = when (mode) {
-            TransportMode.AUTO -> useFallbackHttp
+            TransportMode.AUTO -> if (_errorMessage.value != null) false else useFallbackHttp
             TransportMode.OKHTTP_H1 -> false
             TransportMode.ANDROID_HTTP -> true
         }
@@ -795,6 +884,11 @@ class MythosPlayerController @Inject constructor(
         smoothedSpeedMbps = 0f
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
+        if (urlChanged) {
+            pendingAudioRestore = null
+            pendingSubRestore = null
+            hasPendingTrackRestore = false
+        }
 
         val needsRebuild = exoPlayer == null ||
             builtForMode != decoderMode ||

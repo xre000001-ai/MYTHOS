@@ -427,6 +427,19 @@ class DetailsViewModel @Inject constructor(
         reRank(prefs)
     }
 
+    fun clearStreamFilters(prefs: MythosAppPreferences) {
+        _state.value = _state.value.copy(
+            streamQuery = "",
+            selectedResolution = null,
+            selectedHdr = null,
+            selectedCodec = null,
+            instantOnly = false,
+            hideLowQuality = false,
+            selectedProviderId = null,
+        )
+        reRank(prefs)
+    }
+
     fun setSortMode(mode: StreamSortMode, prefs: MythosAppPreferences) {
         _state.value = _state.value.copy(sortMode = mode)
         reRank(prefs)

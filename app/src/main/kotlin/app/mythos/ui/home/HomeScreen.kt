@@ -34,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -102,7 +101,6 @@ fun HomeScreen(
     onOpenDetails: (type: String, id: String, autoOpenSources: Boolean) -> Unit,
     onOpenAddons: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenProfiles: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.state.collectAsState()

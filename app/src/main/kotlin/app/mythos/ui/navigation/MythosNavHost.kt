@@ -228,7 +228,6 @@ fun MythosNavHost(
                         onOpenDetails = { type, id, auto -> openDetails(type, id, auto) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                         onOpenSearch = { navigateTab(MythosRoutes.SEARCH) },
-                        onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) },
                     )
                 }
                 composable(MythosRoutes.SEARCH) {

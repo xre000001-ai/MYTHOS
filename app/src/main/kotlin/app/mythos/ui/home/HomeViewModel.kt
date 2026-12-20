@@ -12,6 +12,7 @@ import app.mythos.core.model.MediaKind
 import app.mythos.core.model.RailStyle
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -94,13 +95,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private var refreshJob: Job? = null
+
     fun setFilter(filter: HomeFilter) {
         _state.value = _state.value.copy(filter = filter)
         refresh()
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             val f = _state.value.filter
             _state.value = _state.value.copy(loading = true, errorMessage = null)
             val result = addonRepo.fetchHomeRails(typeFilter = f.typeArg)
@@ -111,7 +115,8 @@ class HomeViewModel @Inject constructor(
             val heroes = distinctItems
                 .sortedByDescending { item ->
                     var score = 0
-                    if (!item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl) score += 3
+                    val bg = item.backdropUrl.orEmpty()
+                    if (bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()) score += 4
                     if (!item.logoUrl.isNullOrBlank()) score += 2
                     if (item.overview.isNotBlank()) score += 1
                     if (item.tagline.isNotBlank()) score += 1

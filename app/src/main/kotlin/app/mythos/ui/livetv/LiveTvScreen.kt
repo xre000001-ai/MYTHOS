@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,7 +71,9 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -160,7 +163,10 @@ class LiveTvViewModel @Inject constructor(
                 onSuccess = { (count, epgCount) ->
                     _message.value = "Imported $count channels" + if (epgCount > 0 && autoDetectEpg) " + EPG auto-loaded." else "."
                 },
-                onFailure = { _message.value = it.message ?: "Playlist import failed." },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    _message.value = err.message ?: "Playlist import failed."
+                },
             )
             _busy.value = false
         }
@@ -213,7 +219,10 @@ class LiveTvViewModel @Inject constructor(
             if (persist) prefsRepo.setCustomEpgUrl(clean)
             runCatching { loadEpgInternal(clean) }.fold(
                 onSuccess = { n -> _message.value = "Loaded $n EPG programmes." },
-                onFailure = { _message.value = it.message ?: "EPG import failed." },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    _message.value = err.message ?: "EPG import failed."
+                },
             )
             _busy.value = false
         }
@@ -274,7 +283,12 @@ fun LiveTvScreen(
             groupOk && qOk
         }
     }
-    val nowMs = System.currentTimeMillis()
+    val nowMs by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            delay(30_000L)
+            value = System.currentTimeMillis()
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),

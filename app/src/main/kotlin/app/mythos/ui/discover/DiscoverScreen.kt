@@ -113,6 +113,13 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch { _genres.value = addonRepo.getAvailableGenres() }
     }
 
+    fun clear() {
+        loadJob?.cancel()
+        _sections.value = emptyList()
+        _errors.value = emptyList()
+        _loading.value = false
+    }
+
     fun load(query: String, typeFilter: String?, genre: String?) {
         // Cancel any in-flight search so slow earlier queries never overwrite newer results!
         loadJob?.cancel()
@@ -164,6 +171,8 @@ fun DiscoverScreen(
         if (activeAddonCount > 0) {
             if (query.isNotBlank()) delay(320)
             viewModel.load(query, selectedType, selectedGenre)
+        } else {
+            viewModel.clear()
         }
     }
 

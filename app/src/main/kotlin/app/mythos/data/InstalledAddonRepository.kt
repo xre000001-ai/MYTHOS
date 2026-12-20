@@ -71,7 +71,11 @@ class InstalledAddonRepository @Inject constructor(
     private val httpClient: HttpClient,
     private val json: Json,
 ) {
-    private val itemCache = ConcurrentHashMap<String, MediaItem>()
+    private val itemCacheLock = Any()
+    private val itemCache = object : LinkedHashMap<String, MediaItem>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaItem>?): Boolean =
+            size > MAX_CACHE_ITEMS
+    }
 
     val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
         rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
@@ -90,12 +94,13 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     fun cacheItem(item: MediaItem) {
-        itemCache.compute(item.id) { _, existing ->
-            if (existing == null) item else MetaMerger.merge(existing, item)
+        synchronized(itemCacheLock) {
+            val existing = itemCache[item.id]
+            itemCache[item.id] = if (existing == null) item else MetaMerger.merge(existing, item)
         }
     }
 
-    fun getCachedItem(id: String): MediaItem? = itemCache[id]
+    fun getCachedItem(id: String): MediaItem? = synchronized(itemCacheLock) { itemCache[id] }
 
     suspend fun installAddon(inputUrl: String): Result<InstalledAddon> = runCatching {
         val cleanUrl = normalizeManifestUrl(inputUrl)
@@ -354,7 +359,9 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         val merged = MetaMerger.mergeAll(fetched + listOfNotNull(cached)) ?: return null
-        itemCache[id] = merged
+        synchronized(itemCacheLock) {
+            itemCache[id] = merged
+        }
         return merged
     }
 
@@ -408,18 +415,22 @@ class InstalledAddonRepository @Inject constructor(
                 .map { addon ->
                     async {
                         val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                        client.fetchSubtitles(type, id).getOrDefault(emptyList())
+                        client.fetchSubtitles(type, id).fold(
+                            onSuccess = { it },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                emptyList()
+                            },
+                        )
                     }
                 }.awaitAll().flatten()
         }
     }
 
-    private fun normalizeManifestUrl(input: String): String {
-        val trimmed = input.trim()
-        return when {
-            trimmed.startsWith("stremio://") -> "https://" + trimmed.removePrefix("stremio://")
-            trimmed.endsWith("/manifest.json") -> trimmed
-            else -> trimmed.trimEnd('/') + "/manifest.json"
-        }
+    private fun normalizeManifestUrl(input: String): String =
+        AddonManifestClient.normalizeManifestUrl(input)
+
+    companion object {
+        private const val MAX_CACHE_ITEMS = 400
     }
 }

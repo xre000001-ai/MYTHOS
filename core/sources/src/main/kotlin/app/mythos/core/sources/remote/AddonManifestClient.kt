@@ -225,10 +225,18 @@ class AddonManifestClient(
     },
 ) {
     private val rootUrl: String
-        get() = manifestUrl.trim().removeSuffix("/manifest.json").trimEnd('/')
+        get() = endpointParts(manifestUrl).first
+
+    private val manifestQuery: String
+        get() = endpointParts(manifestUrl).second
+
+    private fun buildUrl(resourcePath: String): String {
+        val base = "$rootUrl/${resourcePath.trimStart('/')}"
+        return if (manifestQuery.isNotBlank()) "$base?$manifestQuery" else base
+    }
 
     suspend fun fetchManifest(): Result<AddonManifest> = runCatching {
-        val clean = manifestUrl.trim()
+        val clean = normalizeManifestUrl(manifestUrl)
         require(clean.startsWith("https://")) { "Addon manifest URL must start with https://" }
         val raw = httpClient.get(clean).bodyAsText()
         parseManifestJson(raw, json)
@@ -256,7 +264,7 @@ class AddonManifestClient(
         }
         val extraPath = if (extras.isNotEmpty()) "/${extras.joinToString("&")}" else ""
         val encodedCatalogId = URLEncoder.encode(catalogId, "UTF-8").replace("%3A", ":")
-        val url = "$rootUrl/catalog/$type/$encodedCatalogId$extraPath.json"
+        val url = buildUrl("catalog/$type/$encodedCatalogId$extraPath.json")
         val raw = httpClient.get(url).bodyAsText()
         val resp = json.decodeFromString<AddonCatalogResponse>(raw)
         resp.metas.map { it.toMediaItem(sourceId, sourceName) }
@@ -269,7 +277,7 @@ class AddonManifestClient(
         sourceName: String = "",
     ): Result<MediaItem> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
-        val raw = httpClient.get("$rootUrl/meta/$type/$encodedId.json").bodyAsText()
+        val raw = httpClient.get(buildUrl("meta/$type/$encodedId.json")).bodyAsText()
         val env = json.decodeFromString<AddonMetaEnvelope>(raw)
         requireNotNull(env.meta) { "No metadata returned for $id" }.toMediaItem(sourceId, sourceName)
     }
@@ -281,7 +289,7 @@ class AddonManifestClient(
         providerId: String = rootUrl,
     ): Result<AddonStreamBundle> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
-        val raw = httpClient.get("$rootUrl/stream/$type/$encodedId.json").bodyAsText()
+        val raw = httpClient.get(buildUrl("stream/$type/$encodedId.json")).bodyAsText()
         val resp = json.decodeFromString<AddonStreamResponse>(raw)
         parseStreamBundle(resp, providerId, addonName)
     }
@@ -296,7 +304,7 @@ class AddonManifestClient(
 
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = runCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
-        val raw = httpClient.get("$rootUrl/subtitles/$type/$encodedId.json").bodyAsText()
+        val raw = httpClient.get(buildUrl("subtitles/$type/$encodedId.json")).bodyAsText()
         json.decodeFromString<AddonSubtitlesResponse>(raw).subtitles.filter {
             val u = it.url.trim()
             u.startsWith("https://") || u.startsWith("http://")
@@ -340,6 +348,35 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
+        fun normalizeManifestUrl(input: String): String {
+            val withoutFrag = input.trim().substringBefore('#')
+            val upgraded = if (withoutFrag.startsWith("stremio://", ignoreCase = true)) {
+                "https://" + withoutFrag.substringAfter("://")
+            } else {
+                withoutFrag
+            }
+            val pathPart = upgraded.substringBefore('?').trimEnd('/')
+            val queryPart = if ('?' in upgraded) upgraded.substringAfter('?') else ""
+            val manifestPath = if (pathPart.endsWith("/manifest.json", ignoreCase = true)) {
+                pathPart
+            } else {
+                "$pathPart/manifest.json"
+            }
+            return if (queryPart.isNotBlank()) "$manifestPath?$queryPart" else manifestPath
+        }
+
+        fun endpointParts(manifestUrl: String): Pair<String, String> {
+            val normalized = normalizeManifestUrl(manifestUrl)
+            val pathPart = normalized.substringBefore('?')
+            val queryPart = if ('?' in normalized) normalized.substringAfter('?') else ""
+            val rootPath = if (pathPart.endsWith("/manifest.json", ignoreCase = true)) {
+                pathPart.dropLast("/manifest.json".length)
+            } else {
+                pathPart
+            }.trimEnd('/')
+            return rootPath to queryPart
+        }
+
         private fun String?.cleanHttpUrl(): String? =
             this?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
 
