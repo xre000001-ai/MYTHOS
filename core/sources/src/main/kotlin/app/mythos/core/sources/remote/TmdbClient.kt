@@ -1,5 +1,6 @@
 package app.mythos.core.sources.remote
 
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CastMember
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
@@ -79,7 +80,7 @@ object TmdbParser {
     fun imageUrl(path: String?, size: String = IMAGE_W780): String? {
         val clean = path?.trim().orEmpty()
         if (clean.isEmpty() || clean.equals("null", true)) return null
-        return if (clean.startsWith("http")) clean else "$size$clean"
+        return if (CatalogOrganizer.isHttpUrl(clean)) clean else "$size$clean"
     }
 
     fun extractTmdbIdFromFindResponse(obj: JsonObject, isSeries: Boolean): Long? {

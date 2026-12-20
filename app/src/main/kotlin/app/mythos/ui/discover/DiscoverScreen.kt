@@ -57,6 +57,7 @@ import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.MediaKind
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.data.AddonSearchSection
@@ -119,16 +120,21 @@ class DiscoverViewModel @Inject constructor(
         _loading.value = false
     }
 
-    fun load(query: String, typeFilter: String?, genre: String?) {
+    fun load(
+        query: String,
+        typeFilter: String?,
+        genre: String?,
+        catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ) {
         // Cancel any in-flight search so slow earlier queries never overwrite newer results!
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _loading.value = true
             _errors.value = emptyList()
             val grouped = if (query.isBlank()) {
-                addonRepo.fetchBrowseGrouped(typeFilter = typeFilter, genre = genre)
+                addonRepo.fetchBrowseGrouped(typeFilter = typeFilter, genre = genre, catalogConfig = catalogConfig)
             } else {
-                addonRepo.searchGrouped(query, typeFilter = typeFilter)
+                addonRepo.searchGrouped(query, typeFilter = typeFilter, catalogConfig = catalogConfig)
             }
             _sections.value = grouped.sections
             _errors.value = grouped.errors
@@ -166,10 +172,10 @@ fun DiscoverScreen(
         if (activeAddons.isNotEmpty()) viewModel.refreshGenres()
     }
 
-    LaunchedEffect(query, selectedType, selectedGenre, activeAddonCount) {
+    LaunchedEffect(query, selectedType, selectedGenre, activeAddonCount, prefs.catalogConfig) {
         if (activeAddonCount > 0) {
             if (query.isNotBlank()) delay(320)
-            viewModel.load(query, selectedType, selectedGenre)
+            viewModel.load(query, selectedType, selectedGenre, prefs.catalogConfig)
         } else {
             viewModel.clear()
         }
@@ -216,7 +222,12 @@ fun DiscoverScreen(
         Spacer(Modifier.height(12.dp))
         MythosInputField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = { next ->
+                query = next
+                if (next.isNotBlank() && selectedGenre != null) {
+                    selectedGenre = null
+                }
+            },
             placeholder = "Search movies, series (grouped per addon)...",
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(19.dp)) },
             trailingIcon = if (query.isNotEmpty()) {

@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.mythos.core.model.AccentTheme
 import app.mythos.core.model.BufferProfile
+import app.mythos.core.model.CatalogOrganizationConfig
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
@@ -49,6 +51,7 @@ data class MythosAppPreferences(
     val showLiveTvInDock: Boolean = false,
     val cwShowTitle: Boolean = true,
     val cwShowBadge: Boolean = true,
+    val catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
 
     // Details & Streams
     val iconActionRow: Boolean = true,
@@ -114,6 +117,7 @@ class MythosPreferencesRepository @Inject constructor(
         val SHOW_LIVETV_DOCK = booleanPreferencesKey("show_livetv_dock")
         val CW_SHOW_TITLE = booleanPreferencesKey("cw_show_title")
         val CW_SHOW_BADGE = booleanPreferencesKey("cw_show_badge")
+        val CATALOG_CONFIG = stringPreferencesKey("catalog_organization_config")
 
         val ICON_ACTION_ROW = booleanPreferencesKey("icon_action_row")
         val SHOW_DL_BUTTON = booleanPreferencesKey("show_download_button")
@@ -222,6 +226,7 @@ class MythosPreferencesRepository @Inject constructor(
             showLiveTvInDock = p[Keys.SHOW_LIVETV_DOCK] ?: false,
             cwShowTitle = p[Keys.CW_SHOW_TITLE] ?: true,
             cwShowBadge = p[Keys.CW_SHOW_BADGE] ?: true,
+            catalogConfig = CatalogOrganizer.decode(p[Keys.CATALOG_CONFIG]),
             iconActionRow = p[Keys.ICON_ACTION_ROW] ?: true,
             showDownloadButton = p[Keys.SHOW_DL_BUTTON] ?: true,
             smartSortingEnabled = p[Keys.SMART_SORT] ?: true,
@@ -317,6 +322,9 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setHeroStyle(style: HeroStyle) { context.mythosDataStore.edit { it[Keys.HERO_STYLE] = style.name } }
     suspend fun setHeroAutoAdvance(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.HERO_AUTO_ADVANCE] = enabled } }
     suspend fun setDynamicBackground(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.DYNAMIC_BG] = enabled } }
+    suspend fun setCatalogConfig(config: CatalogOrganizationConfig) {
+        context.mythosDataStore.edit { it[Keys.CATALOG_CONFIG] = CatalogOrganizer.encode(config) }
+    }
     suspend fun setCatalogAccentUnderline(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.ACCENT_UNDERLINE] = enabled } }
     suspend fun setLandscapeGrid(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.LANDSCAPE_GRID] = enabled } }
     suspend fun setAppBackgroundUrl(url: String) { context.mythosDataStore.edit { it[Keys.APP_BG_URL] = url.trim() } }

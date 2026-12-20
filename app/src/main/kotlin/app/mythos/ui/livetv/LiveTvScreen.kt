@@ -103,9 +103,11 @@ class LiveTvViewModel @Inject constructor(
     fun headersForChannel(id: String): Map<String, String> = channelHeaders[id].orEmpty()
 
     fun autoLoadEpgOnce(url: String) {
-        if (autoEpgAttempted || !url.startsWith("http") || _epgByChannel.value.isNotEmpty()) return
+        val clean = url.trim()
+        val isHttp = clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)
+        if (autoEpgAttempted || !isHttp || _epgByChannel.value.isNotEmpty()) return
         autoEpgAttempted = true
-        importEpg(url, persist = false)
+        importEpg(clean, persist = false)
     }
 
     private val _busy = MutableStateFlow(false)

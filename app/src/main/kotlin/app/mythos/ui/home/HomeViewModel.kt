@@ -6,6 +6,7 @@ import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
@@ -51,6 +52,7 @@ class HomeViewModel @Inject constructor(
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     private val _activeProfileId = MutableStateFlow("default")
+    private val _catalogConfig = MutableStateFlow(CatalogOrganizationConfig())
 
     val continueWatching: StateFlow<List<WatchProgressEntity>> = _activeProfileId
         .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
@@ -73,6 +75,13 @@ class HomeViewModel @Inject constructor(
     fun setProfile(profileId: String) {
         val clean = profileId.ifBlank { "default" }
         if (_activeProfileId.value != clean) _activeProfileId.value = clean
+    }
+
+    fun setCatalogConfig(config: CatalogOrganizationConfig) {
+        if (_catalogConfig.value != config) {
+            _catalogConfig.value = config
+            refresh()
+        }
     }
 
     fun resolveCachedItem(
@@ -110,13 +119,19 @@ class HomeViewModel @Inject constructor(
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             val f = _state.value.filter
+            val cfg = _catalogConfig.value
             _state.value = _state.value.copy(loading = true, errorMessage = null)
-            val result = addonRepo.fetchHomeRails(typeFilter = f.typeArg)
+            val result = addonRepo.fetchHomeRails(typeFilter = f.typeArg, catalogConfig = cfg)
             val distinctItems = result.rails.flatMap { it.items }
                 .distinctBy { it.id }
                 .distinctBy { (it.backdropUrl ?: it.posterUrl)?.takeIf { u -> u.isNotBlank() } ?: it.id }
+            val backdropItems = distinctItems.filter { item ->
+                val bg = item.backdropUrl.orEmpty()
+                bg.isNotBlank() && bg != item.posterUrl && "/poster/" !in bg.lowercase()
+            }
+            val heroPool = if (cfg.heroBackdropsOnly && backdropItems.isNotEmpty()) backdropItems else distinctItems
             // Prefer real widescreen backdrops & title logos for crisp billboards on tablet + phone
-            val heroes = distinctItems
+            val heroes = heroPool
                 .sortedByDescending { item ->
                     var score = 0
                     val bg = item.backdropUrl.orEmpty()
@@ -129,8 +144,8 @@ class HomeViewModel @Inject constructor(
                 }
                 .take(6)
 
-            // Promote first rich catalog (>= 5 items) to Netflix Top 10 overlapping rank styling
-            var topAssigned = false
+            // Promote first rich catalog (>= 5 items) to Netflix Top 10 overlapping rank styling when enabled
+            var topAssigned = !cfg.showTopTenRail
             val styledRails = result.rails.map { rail ->
                 if (!topAssigned && rail.items.size >= 5) {
                     topAssigned = true

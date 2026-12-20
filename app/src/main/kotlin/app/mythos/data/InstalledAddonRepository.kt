@@ -3,7 +3,10 @@ package app.mythos.data
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.SourceProviderEntity
 import app.mythos.core.model.AddonManifest
+import app.mythos.core.model.CatalogOrganizationConfig
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
+import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
@@ -174,47 +177,88 @@ class InstalledAddonRepository @Inject constructor(
         return client.runDiagnostics()
     }
 
-    suspend fun fetchHomeRails(typeFilter: String? = null): HomeAddonResult {
+    suspend fun getAllCatalogRefs(): List<CatalogRef> =
+        installedAddons.first().filter { it.enabled }.flatMap { addon ->
+            addon.manifest.catalogs.map { cat ->
+                CatalogRef(
+                    key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                    addonId = addon.id,
+                    addonName = addon.manifest.name,
+                    catalogId = cat.id,
+                    type = cat.type,
+                    originalName = cat.name,
+                    requiresExtra = cat.requiresExtra(),
+                    supportsSearch = cat.supportsSearch(),
+                )
+            }
+        }
+
+    suspend fun fetchHomeRails(
+        typeFilter: String? = null,
+        catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ): HomeAddonResult {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
             return HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
         }
+        val addonsById = addons.associateBy { it.id }
+        val rawRefs = addons.flatMap { addon ->
+            addon.manifest.catalogs
+                .filter { !it.requiresExtra() }
+                .filter { typeFilter == null || it.type.equals(typeFilter, true) }
+                .map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = false,
+                        supportsSearch = cat.supportsSearch(),
+                    )
+                }
+        }
+        val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = false)
+        if (orderedRefs.isEmpty()) {
+            return HomeAddonResult(installedCount = addons.size, rails = emptyList(), errors = emptyList())
+        }
+        val maxItems = CatalogOrganizer.clampMaxItems(catalogConfig.maxItemsPerRail)
         val errors = ConcurrentHashMap.newKeySet<String>()
+        val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
         val rails = coroutineScope {
-            addons.flatMap { addon ->
-                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                addon.manifest.catalogs
-                    .filter { !it.requiresExtra() }
-                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
-                    .map { catalog ->
-                        async {
-                            val res = client.fetchCatalog(
-                                type = catalog.type,
-                                catalogId = catalog.id,
-                                sourceId = addon.id,
-                                sourceName = addon.manifest.name,
-                            )
-                            res.fold(
-                                onSuccess = { items ->
-                                    if (items.isEmpty()) null
-                                    else {
-                                        items.forEach { cacheItem(it) }
-                                        CatalogRail(
-                                            id = "${addon.id}_${catalog.type}_${catalog.id}",
-                                            title = catalog.name,
-                                            subtitle = "${addon.manifest.name} · ${catalog.type.uppercase()}",
-                                            items = items,
-                                        )
-                                    }
-                                },
-                                onFailure = { err ->
-                                    if (err is CancellationException) throw err
-                                    errors.add("${addon.manifest.name} (${catalog.name}): ${err.message ?: "failed"}")
-                                    null
-                                },
-                            )
-                        }
-                    }
+            orderedRefs.map { ref ->
+                async {
+                    val addon = addonsById[ref.addonId] ?: return@async null
+                    val client = clientsByAddon[ref.addonId] ?: return@async null
+                    val res = client.fetchCatalog(
+                        type = ref.type,
+                        catalogId = ref.catalogId,
+                        sourceId = addon.id,
+                        sourceName = addon.manifest.name,
+                    )
+                    res.fold(
+                        onSuccess = { items ->
+                            val trimmed = if (maxItems > 0) items.take(maxItems) else items
+                            if (trimmed.isEmpty()) null
+                            else {
+                                trimmed.forEach { cacheItem(it) }
+                                val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
+                                CatalogRail(
+                                    id = "${addon.id}_${ref.type}_${ref.catalogId}",
+                                    title = displayTitle,
+                                    subtitle = "${addon.manifest.name} · ${ref.type.uppercase()}",
+                                    items = trimmed,
+                                )
+                            }
+                        },
+                        onFailure = { err ->
+                            if (err is CancellationException) throw err
+                            errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                            null
+                        },
+                    )
+                }
             }.awaitAll().filterNotNull()
         }
         return HomeAddonResult(installedCount = addons.size, rails = rails, errors = errors.toList())
@@ -231,54 +275,74 @@ class InstalledAddonRepository @Inject constructor(
         }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().take(24)
     }
 
-    suspend fun fetchBrowseGrouped(typeFilter: String? = null, genre: String? = null): AddonGroupedResult {
+    suspend fun fetchBrowseGrouped(
+        typeFilter: String? = null,
+        genre: String? = null,
+        catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ): AddonGroupedResult {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val addonsById = addons.associateBy { it.id }
+        val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
+        val rawRefs = addons.flatMap { addon ->
+            addon.manifest.catalogs
+                .filter { typeFilter == null || it.type.equals(typeFilter, true) }
+                .filter { cat ->
+                    if (genre.isNullOrBlank()) !cat.requiresExtra()
+                    else cat.extra.none { it.isRequired && !it.name.equals("genre", true) } &&
+                        cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
+                }
+                .map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = cat.requiresExtra(),
+                        supportsSearch = cat.supportsSearch(),
+                    )
+                }
+        }
+        // Apply user ordering & visibility BEFORE capping so favorites are never dropped!
+        val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = false).take(24)
         val errors = ConcurrentHashMap.newKeySet<String>()
         val sections = coroutineScope {
-            addons.flatMap { addon ->
-                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                addon.manifest.catalogs
-                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
-                    .filter { cat ->
-                        if (genre.isNullOrBlank()) !cat.requiresExtra()
-                        else cat.extra.none { it.isRequired && !it.name.equals("genre", true) } &&
-                            cat.extra.any { it.name.equals("genre", true) && (it.options.isEmpty() || genre in it.options) }
-                    }
-                    .take(12)
-                    .map { cat ->
-                        async {
-                            client.fetchCatalog(
-                                type = cat.type,
-                                catalogId = cat.id,
-                                genre = genre,
-                                sourceId = addon.id,
-                                sourceName = addon.manifest.name,
-                            ).fold(
-                                onSuccess = { rawItems ->
-                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
-                                    if (unique.isEmpty()) null
-                                    else {
-                                        unique.forEach { cacheItem(it) }
-                                        AddonSearchSection(
-                                            id = "${addon.id}::${cat.type}::${cat.id}",
-                                            addonId = addon.id,
-                                            addonName = addon.manifest.name,
-                                            catalogId = cat.id,
-                                            catalogName = cat.name,
-                                            mediaType = cat.type,
-                                            items = unique,
-                                        )
-                                    }
-                                },
-                                onFailure = { err ->
-                                    if (err is CancellationException) throw err
-                                    errors.add("${addon.manifest.name} (${cat.name}): ${err.message ?: "failed"}")
-                                    null
-                                },
-                            )
-                        }
-                    }
+            orderedRefs.map { ref ->
+                async {
+                    val addon = addonsById[ref.addonId] ?: return@async null
+                    val client = clientsByAddon[ref.addonId] ?: return@async null
+                    client.fetchCatalog(
+                        type = ref.type,
+                        catalogId = ref.catalogId,
+                        genre = genre,
+                        sourceId = addon.id,
+                        sourceName = addon.manifest.name,
+                    ).fold(
+                        onSuccess = { rawItems ->
+                            val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                            if (unique.isEmpty()) null
+                            else {
+                                unique.forEach { cacheItem(it) }
+                                AddonSearchSection(
+                                    id = ref.key,
+                                    addonId = addon.id,
+                                    addonName = addon.manifest.name,
+                                    catalogId = ref.catalogId,
+                                    catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                    mediaType = ref.type,
+                                    items = unique,
+                                )
+                            }
+                        },
+                        onFailure = { err ->
+                            if (err is CancellationException) throw err
+                            errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                            null
+                        },
+                    )
+                }
             }.awaitAll().filterNotNull()
         }
         return AddonGroupedResult(sections = sections, errors = errors.toList())
@@ -289,52 +353,73 @@ class InstalledAddonRepository @Inject constructor(
             .flatMap { it.items }
             .distinctBy { "${it.kind}_${it.id}" }
 
-    suspend fun searchGrouped(query: String, typeFilter: String? = null): AddonGroupedResult {
+    suspend fun searchGrouped(
+        query: String,
+        typeFilter: String? = null,
+        catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ): AddonGroupedResult {
         val clean = query.trim()
         if (clean.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        val addonsById = addons.associateBy { it.id }
+        val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
+        val rawRefs = addons.flatMap { addon ->
+            addon.manifest.catalogs
+                .filter { it.supportsSearch() }
+                .filter { typeFilter == null || it.type.equals(typeFilter, true) }
+                .map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = cat.requiresExtra(),
+                        supportsSearch = true,
+                    )
+                }
+        }
+        // Sort & rename search catalogs, but never silently drop search results for catalogs hidden on Home.
+        val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = true)
         val errors = ConcurrentHashMap.newKeySet<String>()
 
         val sections = coroutineScope {
-            addons.flatMap { addon ->
-                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                addon.manifest.catalogs
-                    .filter { it.supportsSearch() }
-                    .filter { typeFilter == null || it.type.equals(typeFilter, true) }
-                    .map { catalog ->
-                        async {
-                            client.fetchCatalog(
-                                type = catalog.type,
-                                catalogId = catalog.id,
-                                searchQuery = clean,
-                                sourceId = addon.id,
-                                sourceName = addon.manifest.name,
-                            ).fold(
-                                onSuccess = { rawItems ->
-                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
-                                    if (unique.isEmpty()) null
-                                    else {
-                                        unique.forEach { cacheItem(it) }
-                                        AddonSearchSection(
-                                            id = "${addon.id}::${catalog.type}::${catalog.id}",
-                                            addonId = addon.id,
-                                            addonName = addon.manifest.name,
-                                            catalogId = catalog.id,
-                                            catalogName = catalog.name,
-                                            mediaType = catalog.type,
-                                            items = unique,
-                                        )
-                                    }
-                                },
-                                onFailure = { err ->
-                                    if (err is CancellationException) throw err
-                                    errors.add("${addon.manifest.name} (${catalog.name}): ${err.message ?: "search failed"}")
-                                    null
-                                },
-                            )
-                        }
-                    }
+            orderedRefs.map { ref ->
+                async {
+                    val addon = addonsById[ref.addonId] ?: return@async null
+                    val client = clientsByAddon[ref.addonId] ?: return@async null
+                    client.fetchCatalog(
+                        type = ref.type,
+                        catalogId = ref.catalogId,
+                        searchQuery = clean,
+                        sourceId = addon.id,
+                        sourceName = addon.manifest.name,
+                    ).fold(
+                        onSuccess = { rawItems ->
+                            val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                            if (unique.isEmpty()) null
+                            else {
+                                unique.forEach { cacheItem(it) }
+                                AddonSearchSection(
+                                    id = ref.key,
+                                    addonId = addon.id,
+                                    addonName = addon.manifest.name,
+                                    catalogId = ref.catalogId,
+                                    catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                    mediaType = ref.type,
+                                    items = unique,
+                                )
+                            }
+                        },
+                        onFailure = { err ->
+                            if (err is CancellationException) throw err
+                            errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}")
+                            null
+                        },
+                    )
+                }
             }.awaitAll().filterNotNull()
         }
         return AddonGroupedResult(sections = sections, errors = errors.toList())

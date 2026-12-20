@@ -1,5 +1,6 @@
 package app.mythos.core.sources.livetv
 
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.LiveChannel
 import app.mythos.core.model.ParsedPlaylist
 import java.security.MessageDigest
@@ -70,7 +71,7 @@ object M3uParser {
                         id = id,
                         name = displayName,
                         streamUrl = line,
-                        logoUrl = pendingAttrs["tvg-logo"]?.takeIf { it.startsWith("http") },
+                        logoUrl = pendingAttrs["tvg-logo"]?.takeIf { CatalogOrganizer.isHttpUrl(it) },
                         groupTitle = group,
                         tvgId = pendingAttrs["tvg-id"]?.takeIf { it.isNotBlank() },
                         tvgName = pendingAttrs["tvg-name"]?.takeIf { it.isNotBlank() },

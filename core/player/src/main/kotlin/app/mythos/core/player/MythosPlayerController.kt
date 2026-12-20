@@ -39,6 +39,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import app.mythos.core.model.BufferProfile
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
@@ -997,11 +998,12 @@ class MythosPlayerController @Inject constructor(
         val player = exoPlayer ?: return
         if (lastUrl.isBlank()) return
         val cleanUrl = sub.url.trim()
-        if (!cleanUrl.startsWith("http") && !cleanUrl.startsWith("file://")) return
+        if (!CatalogOrganizer.isHttpUrl(cleanUrl) && !cleanUrl.startsWith("file://", ignoreCase = true)) return
+        val normalized = sub.copy(url = cleanUrl)
         val pos = player.currentPosition.coerceAtLeast(0L)
         val wasPlaying = player.playWhenReady
-        originalSubtitles = (originalSubtitles + sub).distinctBy { it.url }
-        activeSubtitles = (activeSubtitles + sub).distinctBy { it.url }
+        originalSubtitles = (originalSubtitles + normalized).distinctBy { it.url }
+        activeSubtitles = (activeSubtitles + normalized).distinctBy { it.url }
         prepareWithCurrentSource(player, pos, wasPlaying)
     }
 
@@ -1026,7 +1028,7 @@ class MythosPlayerController @Inject constructor(
             var shiftedCount = 0
             for ((idx, sub) in originalSubtitles.withIndex()) {
                 val lowerUrl = sub.url.substringBefore('?').lowercase()
-                if (!sub.url.startsWith("http") || lowerUrl.endsWith(".ass") || lowerUrl.endsWith(".ssa")) {
+                if (!CatalogOrganizer.isHttpUrl(sub.url) || lowerUrl.endsWith(".ass") || lowerUrl.endsWith(".ssa")) {
                     updated += sub
                     continue
                 }
@@ -1076,8 +1078,9 @@ class MythosPlayerController @Inject constructor(
         val mime = mimeOverride ?: StreamPlaybackPolicy.guessContainerMimeType(url)
         lastContainerMime = mime
         val subConfigs = subtitles.mapNotNull { sub ->
-            if (!sub.url.startsWith("http") && !sub.url.startsWith("file://")) return@mapNotNull null
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+            val clean = sub.url.trim()
+            if (!CatalogOrganizer.isHttpUrl(clean) && !clean.startsWith("file://", ignoreCase = true)) return@mapNotNull null
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(clean))
                 .setMimeType(StreamPlaybackPolicy.guessSubtitleMimeType(sub.url))
                 .setLanguage(sub.language)
                 .setLabel(sub.label.ifBlank { sub.language.uppercase() })

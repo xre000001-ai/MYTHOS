@@ -69,6 +69,7 @@ import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
@@ -143,9 +144,12 @@ class LibraryViewModel @Inject constructor(
         if (_profileId.value != clean) _profileId.value = clean
     }
 
-    fun resolveCachedTitle(mediaId: String): String =
+    fun resolveCachedTitle(
+        mediaId: String,
+        libraryItems: List<LibraryItemEntity> = items.value,
+    ): String =
         addonRepo.getCachedItem(mediaId)?.title
-            ?: items.value.firstOrNull { it.mediaId == mediaId }?.title
+            ?: libraryItems.firstOrNull { it.mediaId == mediaId }?.title
             ?: mediaId
 
     fun removeFromList(mediaId: String) {
@@ -171,14 +175,14 @@ class LibraryViewModel @Inject constructor(
             _cloudLoading.value = true
             _cloudMessage.value = null
 
-            if (prefs.webDavUrl.startsWith("http")) {
+            if (CatalogOrganizer.isHttpUrl(prefs.webDavUrl)) {
                 val dav = WebDavClient(okHttpClient, "webdav", prefs.webDavUrl, prefs.webDavUsername, prefs.webDavPassword)
                 dav.listVideoFiles().fold(
                     onSuccess = { found += it },
                     onFailure = { notes += "WebDAV: ${it.message}" },
                 )
             }
-            if (prefs.jellyfinUrl.startsWith("http") && prefs.jellyfinUserId.isNotBlank() && prefs.jellyfinAccessToken.isNotBlank()) {
+            if (CatalogOrganizer.isHttpUrl(prefs.jellyfinUrl) && prefs.jellyfinUserId.isNotBlank() && prefs.jellyfinAccessToken.isNotBlank()) {
                 val jf = JellyfinClient(httpClient, "jellyfin", prefs.jellyfinUrl, prefs.jellyfinUserId, prefs.jellyfinAccessToken)
                 jf.fetchLibrary().fold(
                     onSuccess = { list -> found += list.map { jf.directStreamCandidate(it.id, it.title) } },
@@ -188,7 +192,7 @@ class LibraryViewModel @Inject constructor(
 
             _cloudStreams.value = found
             _cloudMessage.value = notes.joinToString(" | ").ifBlank {
-                if (found.isEmpty() && !prefs.webDavUrl.startsWith("http") && !prefs.jellyfinUrl.startsWith("http")) {
+                if (found.isEmpty() && !CatalogOrganizer.isHttpUrl(prefs.webDavUrl) && !CatalogOrganizer.isHttpUrl(prefs.jellyfinUrl)) {
                     "Configure WebDAV or Jellyfin in Settings → Self-Hosted Cloud."
                 } else if (found.isEmpty()) {
                     "No playable media files found."
@@ -339,11 +343,25 @@ fun LibraryScreen(
             }
             LibraryTab.CONTINUE -> {
                 if (cw.isEmpty()) EmptyBlock("Nothing to resume", "Titles you start watching appear here automatically.")
-                else ProgressGrid(cw, layout.isMediumOrWider, layout.bottomContentPadding, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
+                else ProgressGrid(
+                    records = cw,
+                    twoCol = layout.isMediumOrWider,
+                    bottomPad = layout.bottomContentPadding,
+                    resolveTitle = { mediaId -> viewModel.resolveCachedTitle(mediaId, items) },
+                    onOpenDetails = onOpenDetails,
+                    onRemove = viewModel::removeProgress,
+                )
             }
             LibraryTab.HISTORY -> {
                 if (history.isEmpty()) EmptyBlock("No watch history", "Private Viewing mode keeps playback out of history.")
-                else ProgressGrid(history, layout.isMediumOrWider, layout.bottomContentPadding, viewModel::resolveCachedTitle, onOpenDetails, viewModel::removeProgress)
+                else ProgressGrid(
+                    records = history,
+                    twoCol = layout.isMediumOrWider,
+                    bottomPad = layout.bottomContentPadding,
+                    resolveTitle = { mediaId -> viewModel.resolveCachedTitle(mediaId, items) },
+                    onOpenDetails = onOpenDetails,
+                    onRemove = viewModel::removeProgress,
+                )
             }
             LibraryTab.CLOUD -> {
                 when {
@@ -462,7 +480,14 @@ private fun ProgressGrid(
     ) {
         items(records, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
             val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-            val label = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") rec.episodeKey else resolveTitle(rec.mediaId)
+            val baseTitle = resolveTitle(rec.mediaId)
+            val epSuffix = rec.episodeKey.takeIf { it.isNotBlank() && it != "main" }?.let { raw ->
+                val parts = raw.split(":")
+                if (parts.size >= 3 && parts[parts.lastIndex].toIntOrNull() != null && parts[parts.lastIndex - 1].toIntOrNull() != null) {
+                    "S${parts[parts.lastIndex - 1]}E${parts[parts.lastIndex]}"
+                } else raw
+            }
+            val label = if (epSuffix != null && baseTitle != rec.mediaId) "$baseTitle · $epSuffix" else epSuffix ?: baseTitle
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

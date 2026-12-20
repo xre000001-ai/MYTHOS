@@ -33,18 +33,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,6 +104,9 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
 import app.mythos.core.model.BufferProfile
+import app.mythos.core.model.CatalogOrganizationConfig
+import app.mythos.core.model.CatalogOrganizer
+import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
@@ -118,6 +128,7 @@ import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
+import app.mythos.data.InstalledAddonRepository
 import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -144,6 +155,11 @@ private enum class SettingsCategory(
         title = "Appearance & Layout",
         icon = Icons.Rounded.Palette,
         searchKeywords = "accent theme glass hero style auto advance dynamic background underline landscape grid navigation bar dock live tv continue watching title badge wallpaper",
+    ),
+    CATALOGS(
+        title = "Home & Catalogs",
+        icon = Icons.Rounded.ViewCarousel,
+        searchKeywords = "catalog organize reorder move up down hide show rename rail row home discover top 10 backdrop hero limit max items addon",
     ),
     PLAYER(
         title = "Player & Controls",
@@ -191,11 +207,31 @@ private enum class SettingsCategory(
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val repo: MythosPreferencesRepository,
+    addonRepo: InstalledAddonRepository,
     profileDao: ProfileDao,
     libraryDao: LibraryDao,
     watchProgressDao: WatchProgressDao,
 ) : ViewModel() {
     private val _activeProfileId = MutableStateFlow("default")
+
+    val catalogRefs: StateFlow<List<CatalogRef>> = addonRepo.installedAddons
+        .map { addons ->
+            addons.filter { it.enabled }.flatMap { addon ->
+                addon.manifest.catalogs.map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = cat.requiresExtra(),
+                        supportsSearch = cat.supportsSearch(),
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val profiles: StateFlow<List<ProfileEntity>> = profileDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -241,6 +277,7 @@ class SettingsViewModel @Inject constructor(
     fun toggleLiveTvInDock(v: Boolean) = viewModelScope.launch { repo.setShowLiveTvInDock(v) }
     fun toggleCwShowTitle(v: Boolean) = viewModelScope.launch { repo.setCwShowTitle(v) }
     fun toggleCwShowBadge(v: Boolean) = viewModelScope.launch { repo.setCwShowBadge(v) }
+    fun saveCatalogConfig(cfg: CatalogOrganizationConfig) = viewModelScope.launch { repo.setCatalogConfig(cfg) }
 
     // Details & Smart Streams
     fun toggleIconActionRow(v: Boolean) = viewModelScope.launch { repo.setIconActionRow(v) }
@@ -341,12 +378,14 @@ fun SettingsScreen(
     prefs: MythosAppPreferences,
     onOpenLiveTv: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onOpenAddons: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
 
+    val catalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val savedCount by viewModel.savedCount.collectAsStateWithLifecycle()
     val watchedCount by viewModel.watchedCount.collectAsStateWithLifecycle()
@@ -361,6 +400,8 @@ fun SettingsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showExtPlayerPicker by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var renamingCatalog by remember { mutableStateOf<CatalogRef?>(null) }
+    var renameCatalogDraft by remember { mutableStateOf("") }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     var cacheSizeLabel by remember { mutableStateOf("Calculating...") }
     val ioScope = rememberCoroutineScope()
@@ -400,15 +441,27 @@ fun SettingsScreen(
         selectedCategory = null
     }
 
-    val activeProfile = profiles.firstOrNull { it.id == prefs.activeProfileId } ?: profiles.firstOrNull()
+    val activeProfile = profiles.firstOrNull { it.id == prefs.activeProfileId }
     val profileName = activeProfile?.name ?: prefs.activeProfileId.replaceFirstChar { it.uppercase() }
     val profileColor = activeProfile?.avatarColorHex?.let { Color(it) } ?: tokens.accent
     val watchTimeText = remember(minutesWatched) {
         if (minutesWatched >= 60) "${minutesWatched / 60}h ${minutesWatched % 60}m" else "${minutesWatched}m"
     }
+    val orderedCatalogs = remember(catalogRefs, prefs.catalogConfig) {
+        CatalogOrganizer.sortAndFilter(catalogRefs, prefs.catalogConfig, includeHidden = true)
+    }
+    val allCatalogKeys = remember(orderedCatalogs) { orderedCatalogs.map { it.key } }
 
     fun categorySummary(cat: SettingsCategory): String = when (cat) {
         SettingsCategory.APPEARANCE -> "${prefs.accentTheme.label} · ${prefs.glassIntensity.label} · ${prefs.heroStyle.label}"
+        SettingsCategory.CATALOGS -> {
+            if (orderedCatalogs.isEmpty()) "Reorder, hide & rename addon catalogs"
+            else {
+                val hidden = orderedCatalogs.count { it.key in prefs.catalogConfig.hiddenKeys }
+                val shown = orderedCatalogs.size - hidden
+                "$shown shown · $hidden hidden${if (prefs.catalogConfig.showTopTenRail) " · Top 10" else ""}"
+            }
+        }
         SettingsCategory.PLAYER -> "${prefs.player.decoderMode.shortLabel} · ${prefs.player.doubleTapSeekSec}s tap · ${prefs.player.controlsAutoHideSec}s hide · ${prefs.player.toolbarAlignment.label}"
         SettingsCategory.AUDIO -> "Night: ${prefs.player.nightMode.label} · Boost ${prefs.player.volumeBoostPercent}% · ${prefs.preferredAudioLanguage.uppercase()}"
         SettingsCategory.SUBTITLES -> "${prefs.subtitles.fontFamily.label} · ${prefs.subtitles.fontSizeSp.roundToInt()}sp · ${(prefs.subtitles.textOpacity * 100).roundToInt()}% · ${prefs.subtitles.preferredLanguage.ifBlank { "Off" }.uppercase()}"
@@ -420,6 +473,56 @@ fun SettingsScreen(
             if (connected == 0) "WebDAV, Jellyfin, TMDB, Trakt, AniList & more" else "$connected service(s) configured"
         }
         SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · Cache $cacheSizeLabel · Media3 + FFmpeg"
+    }
+
+    renamingCatalog?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renamingCatalog = null },
+            containerColor = MythosColors.Abyss,
+            title = { Text("Rename Catalog") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${target.addonName} · Original: ${target.originalName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MythosColors.TextMuted,
+                    )
+                    MythosInputField(
+                        value = renameCatalogDraft,
+                        onValueChange = { renameCatalogDraft = it },
+                        placeholder = target.originalName,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveCatalogConfig(
+                            CatalogOrganizer.rename(target.key, renameCatalogDraft, prefs.catalogConfig),
+                        )
+                        renamingCatalog = null
+                        cacheNotice = if (renameCatalogDraft.isBlank()) "Restored original catalog name." else "Catalog renamed."
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (prefs.catalogConfig.customNames.containsKey(target.key)) {
+                        TextButton(
+                            onClick = {
+                                viewModel.saveCatalogConfig(
+                                    CatalogOrganizer.rename(target.key, "", prefs.catalogConfig),
+                                )
+                                renamingCatalog = null
+                                cacheNotice = "Restored original catalog name."
+                            },
+                        ) { Text("Reset", color = MythosColors.TextSecondary) }
+                    }
+                    TextButton(onClick = { renamingCatalog = null }) { Text("Cancel") }
+                }
+            },
+        )
     }
 
     if (showExtPlayerPicker) {
@@ -777,9 +880,213 @@ fun SettingsScreen(
                                     ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) }
                                     ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) }
                                     ByoKeyField("App Background Image URL", appBgDraft, "https://.../bg.jpg (optional)", { appBgDraft = it }, showDivider = false) { cleaned ->
-                                        viewModel.saveAppBgUrl(cleaned)
-                                        cacheNotice = if (cleaned.isBlank()) "App background cleared." else "App background URL saved."
+                                        val trimmed = cleaned.trim()
+                                        if (trimmed.isNotEmpty() && !CatalogOrganizer.isHttpUrl(trimmed)) {
+                                            cacheNotice = "Invalid URL: must start with http:// or https://"
+                                        } else {
+                                            viewModel.saveAppBgUrl(trimmed)
+                                            cacheNotice = if (trimmed.isBlank()) "App background cleared." else "App background URL saved."
+                                        }
                                     }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.CATALOGS -> {
+                            item {
+                                SettingSectionLabel("Home & Hero Behavior")
+                                ObsidianSectionCard {
+                                    ToggleRow("Show Top 10 Ranked Rail", prefs.catalogConfig.showTopTenRail) { enabled ->
+                                        viewModel.saveCatalogConfig(prefs.catalogConfig.copy(showTopTenRail = enabled))
+                                    }
+                                    ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly) { enabled ->
+                                        viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroBackdropsOnly = enabled))
+                                    }
+                                    SegmentedSettingBlock(
+                                        title = "Max Items Per Home Rail",
+                                        options = listOf(0, 10, 15, 20),
+                                        selected = prefs.catalogConfig.maxItemsPerRail,
+                                        labelOf = { if (it == 0) "All" else "$it" },
+                                        showDivider = false,
+                                    ) { limit ->
+                                        viewModel.saveCatalogConfig(prefs.catalogConfig.copy(maxItemsPerRail = limit))
+                                    }
+                                }
+                            }
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SettingSectionLabel("Addon Catalog Order (${orderedCatalogs.size})")
+                                    if (
+                                        prefs.catalogConfig.orderedKeys.isNotEmpty() ||
+                                        prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
+                                        prefs.catalogConfig.customNames.isNotEmpty()
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
+                                                cacheNotice = "Catalog order, visibility & names reset."
+                                            },
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.size(4.dp))
+                                            Text("Reset", color = tokens.accent)
+                                        }
+                                    }
+                                }
+                                if (orderedCatalogs.isEmpty()) {
+                                    ObsidianSectionCard {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.ViewCarousel, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(32.dp))
+                                            Text("No catalogs found", style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                "Install or enable Stremio addons to reorder, rename, or hide their catalogs across Home and Discover.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MythosColors.TextMuted,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Button(
+                                                onClick = onOpenAddons,
+                                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                                                shape = RoundedCornerShape(8.dp),
+                                            ) {
+                                                Text("Open Addons")
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    ObsidianSectionCard {
+                                        orderedCatalogs.forEachIndexed { idx, ref ->
+                                            val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
+                                            val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
+                                            val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
+                                            val badges = buildList {
+                                                add(ref.addonName)
+                                                add(ref.type.uppercase())
+                                                if (ref.supportsSearch) add("Search")
+                                                if (ref.requiresExtra) add("Filter")
+                                            }.joinToString(" · ")
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = displayTitle,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = if (isVisible) Color.White else MythosColors.TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = if (hasCustomName) "$badges · renamed" else badges,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MythosColors.TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(MythosColors.Mist)
+                                                        .clickable {
+                                                            renameCatalogDraft = prefs.catalogConfig.customNames[ref.key] ?: ref.originalName
+                                                            renamingCatalog = ref
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = Color.White, modifier = Modifier.size(16.dp))
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(if (idx > 0) MythosColors.Mist else Color.Transparent)
+                                                        .clickable(enabled = idx > 0) {
+                                                            viewModel.saveCatalogConfig(
+                                                                CatalogOrganizer.moveUp(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowUpward,
+                                                        contentDescription = "Move Up",
+                                                        tint = if (idx > 0) Color.White else MythosColors.TextMuted.copy(alpha = 0.35f),
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(if (idx < orderedCatalogs.lastIndex) MythosColors.Mist else Color.Transparent)
+                                                        .clickable(enabled = idx < orderedCatalogs.lastIndex) {
+                                                            viewModel.saveCatalogConfig(
+                                                                CatalogOrganizer.moveDown(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowDownward,
+                                                        contentDescription = "Move Down",
+                                                        tint = if (idx < orderedCatalogs.lastIndex) Color.White else MythosColors.TextMuted.copy(alpha = 0.35f),
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(if (isVisible) tokens.accent.copy(alpha = 0.18f) else MythosColors.Mist)
+                                                        .border(
+                                                            0.75.dp,
+                                                            if (isVisible) tokens.accent.copy(alpha = 0.45f) else MythosColors.HairlineSubtle,
+                                                            RoundedCornerShape(8.dp),
+                                                        )
+                                                        .clickable {
+                                                            viewModel.saveCatalogConfig(
+                                                                CatalogOrganizer.toggleVisible(ref.key, prefs.catalogConfig),
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        if (isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                                        contentDescription = if (isVisible) "Hide catalog" else "Show catalog",
+                                                        tint = if (isVisible) tokens.accent else MythosColors.TextMuted,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            if (idx < orderedCatalogs.lastIndex) {
+                                                HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Changes sync immediately to Home and Discover. Catalogs hidden here remain searchable when typing in Search.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextMuted,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    )
                                 }
                             }
                         }
@@ -953,6 +1260,7 @@ fun SettingsScreen(
                                     bgOpacity = subOpacityDraft,
                                     perLine = prefs.subtitles.backgroundPerLine,
                                     edgeStyle = prefs.subtitles.edgeStyle,
+                                    shadowStrength = subShadowDraft,
                                 )
                             }
                             item {
@@ -1019,8 +1327,13 @@ fun SettingsScreen(
                                     SegmentedSettingBlock("DNS over HTTPS (DoH)", DohProvider.entries, prefs.dohProvider, { it.label }) { viewModel.setDoh(it) }
                                     ToggleRow("EPG Auto-Detect (M3U / Xtream)", prefs.epgAutoDetect) { viewModel.toggleEpgAutoDetect(it) }
                                     ByoKeyField("Custom XMLTV EPG URL", epgDraft, "https://.../epg.xml.gz", { epgDraft = it }) { cleaned ->
-                                        viewModel.saveCustomEpgUrl(cleaned)
-                                        cacheNotice = if (cleaned.isBlank()) "Custom EPG URL cleared." else "Custom EPG URL saved."
+                                        val trimmed = cleaned.trim()
+                                        if (trimmed.isNotEmpty() && !CatalogOrganizer.isHttpUrl(trimmed)) {
+                                            cacheNotice = "Invalid EPG URL: must start with http:// or https://"
+                                        } else {
+                                            viewModel.saveCustomEpgUrl(trimmed)
+                                            cacheNotice = if (trimmed.isBlank()) "Custom EPG URL cleared." else "Custom EPG URL saved."
+                                        }
                                     }
                                     SettingRow("Manage Live TV Playlists & Providers", "Open", showDivider = false) { onOpenLiveTv() }
                                 }
@@ -1038,8 +1351,13 @@ fun SettingsScreen(
                                         MythosInputField(value = webDavPass, onValueChange = { webDavPass = it }, placeholder = "Password", visualTransformation = PasswordVisualTransformation())
                                         Button(
                                             onClick = {
-                                                viewModel.saveWebDav(webDavUrl, webDavUser, webDavPass)
-                                                cacheNotice = if (webDavUrl.isBlank()) "WebDAV cleared." else "WebDAV settings saved."
+                                                val trimmed = webDavUrl.trim()
+                                                if (trimmed.isNotEmpty() && !CatalogOrganizer.isHttpUrl(trimmed)) {
+                                                    cacheNotice = "Invalid WebDAV URL: must start with http:// or https://"
+                                                } else {
+                                                    viewModel.saveWebDav(trimmed, webDavUser, webDavPass)
+                                                    cacheNotice = if (trimmed.isBlank()) "WebDAV cleared." else "WebDAV settings saved."
+                                                }
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
                                             shape = RoundedCornerShape(8.dp),
@@ -1053,8 +1371,13 @@ fun SettingsScreen(
                                         MythosInputField(value = jfToken, onValueChange = { jfToken = it }, placeholder = "Access Token", visualTransformation = PasswordVisualTransformation())
                                         Button(
                                             onClick = {
-                                                viewModel.saveJellyfin(jfUrl, jfUserId, jfToken)
-                                                cacheNotice = if (jfUrl.isBlank()) "Jellyfin cleared." else "Jellyfin settings saved."
+                                                val trimmed = jfUrl.trim()
+                                                if (trimmed.isNotEmpty() && !CatalogOrganizer.isHttpUrl(trimmed)) {
+                                                    cacheNotice = "Invalid Jellyfin URL: must start with http:// or https://"
+                                                } else {
+                                                    viewModel.saveJellyfin(trimmed, jfUserId, jfToken)
+                                                    cacheNotice = if (trimmed.isBlank()) "Jellyfin cleared." else "Jellyfin settings saved."
+                                                }
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
                                             shape = RoundedCornerShape(8.dp),
@@ -1224,6 +1547,7 @@ private fun SubtitleLivePreview(
     bgOpacity: Float,
     perLine: Boolean,
     edgeStyle: SubtitleEdgeStyle,
+    shadowStrength: Float = 0.65f,
 ) {
     val fam = when (fontFamily) {
         SubtitleFontFamily.SANS_SERIF -> FontFamily.SansSerif
@@ -1231,8 +1555,13 @@ private fun SubtitleLivePreview(
         SubtitleFontFamily.MONOSPACE -> FontFamily.Monospace
         SubtitleFontFamily.DEFAULT -> FontFamily.Default
     }
+    val clampedShadow = shadowStrength.coerceIn(0f, 1f)
     val shadow = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW || edgeStyle == SubtitleEdgeStyle.OUTLINE) {
-        Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(1.5f, 1.5f), blurRadius = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW) 6f else 2f)
+        Shadow(
+            color = Color.Black.copy(alpha = clampedShadow),
+            offset = Offset(1.5f, 1.5f),
+            blurRadius = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + clampedShadow * 8f) else (1f + clampedShadow * 2f),
+        )
     } else null
     val previewSp = fontSizeSp.coerceIn(13f, 28f).sp
     val previewBg = Color.Black.copy(alpha = bgOpacity.coerceIn(0f, 1f))
@@ -1380,7 +1709,7 @@ private fun ByoKeyField(
         MythosInputField(value = value, onValueChange = onValueChange, placeholder = placeholder)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
-                onClick = { onSave(value) },
+                onClick = { onSave(value.trim()) },
                 colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
                 shape = RoundedCornerShape(8.dp),
             ) {

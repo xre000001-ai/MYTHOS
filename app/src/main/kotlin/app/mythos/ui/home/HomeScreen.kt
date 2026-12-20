@@ -112,6 +112,10 @@ fun HomeScreen(
         viewModel.setProfile(prefs.activeProfileId)
     }
 
+    LaunchedEffect(prefs.catalogConfig) {
+        viewModel.setCatalogConfig(prefs.catalogConfig)
+    }
+
     LaunchedEffect(homeReselectTick) {
         if (homeReselectTick > 0 && listState.layoutInfo.totalItemsCount > 0) {
             listState.animateScrollToItem(0)

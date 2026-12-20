@@ -1,5 +1,6 @@
 package app.mythos.core.sources.livetv
 
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.LiveChannel
 import app.mythos.core.model.LiveSourceConfig
 import io.ktor.client.HttpClient
@@ -88,7 +89,7 @@ class XtreamClient @Inject constructor(
                     id = "${config.id}_$sid",
                     name = dto.name.ifBlank { "Stream $sid" },
                     streamUrl = "$base/live/$encUser/$encPass/$sid.m3u8",
-                    logoUrl = dto.streamIcon?.takeIf { it.startsWith("http") },
+                    logoUrl = dto.streamIcon?.takeIf { CatalogOrganizer.isHttpUrl(it) },
                     groupTitle = catId?.let { categories[it] } ?: "Live",
                     tvgId = dto.epgChannelId?.takeIf { it.isNotBlank() },
                     sourceId = config.id,

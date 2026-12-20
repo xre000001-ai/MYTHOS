@@ -103,14 +103,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -137,6 +140,7 @@ import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.SkipIntervalRules
 import app.mythos.core.model.SubtitleEdgeStyle
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.SubtitleFontFamily
 import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
@@ -2353,7 +2357,7 @@ fun PlayerScreen(
                                         extSubUrl = ""
                                         gestureHud = "External subtitle loaded"
                                     },
-                                    enabled = extSubUrl.trim().lowercase().startsWith("http"),
+                                    enabled = CatalogOrganizer.isHttpUrl(extSubUrl),
                                     colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = "Add")
@@ -2371,7 +2375,21 @@ fun PlayerScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Compact live preview card
+                        // Compact live preview card (reflects font, color, opacity, background, edge & shadow!)
+                        val previewFam = when (subFontFamily) {
+                            SubtitleFontFamily.SANS_SERIF -> FontFamily.SansSerif
+                            SubtitleFontFamily.SERIF -> FontFamily.Serif
+                            SubtitleFontFamily.MONOSPACE -> FontFamily.Monospace
+                            SubtitleFontFamily.DEFAULT -> FontFamily.Default
+                        }
+                        val previewShadow = if (subEdgeStyle == SubtitleEdgeStyle.DROP_SHADOW || subEdgeStyle == SubtitleEdgeStyle.OUTLINE) {
+                            val sAlpha = prefs.subtitles.shadowStrength.coerceIn(0f, 1f)
+                            Shadow(
+                                color = Color.Black.copy(alpha = sAlpha),
+                                offset = Offset(1.5f, 1.5f),
+                                blurRadius = if (subEdgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + sAlpha * 6f) else 2f,
+                            )
+                        } else null
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2383,7 +2401,11 @@ fun PlayerScreen(
                         ) {
                             Text(
                                 text = "Sample subtitle preview",
-                                fontSize = subFontSp.coerceIn(12f, 26f).sp,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = previewFam,
+                                    fontSize = subFontSp.coerceIn(12f, 26f).sp,
+                                    shadow = previewShadow,
+                                ),
                                 color = Color(subTextColorArgb).copy(alpha = subTextOpacity),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))

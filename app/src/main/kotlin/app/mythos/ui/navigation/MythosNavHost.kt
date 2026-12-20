@@ -290,6 +290,7 @@ fun MythosNavHost(
                         prefs = prefs,
                         onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) { launchSingleTop = true } },
                         onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true } },
+                        onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                     )
                 }
                 composable(

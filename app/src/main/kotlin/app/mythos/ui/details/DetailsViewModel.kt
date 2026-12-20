@@ -11,6 +11,7 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.HdrFormat
@@ -499,7 +500,7 @@ class DetailsViewModel @Inject constructor(
 
     fun enqueueDownload(title: String, stream: StreamCandidate, wifiOnly: Boolean, subfolder: String) {
         val cleanUrl = stream.url.trim()
-        if (!cleanUrl.startsWith("http", ignoreCase = true)) {
+        if (!CatalogOrganizer.isHttpUrl(cleanUrl)) {
             _state.value = _state.value.copy(downloadNotice = "Download requires a direct http(s) URL.")
             return
         }
