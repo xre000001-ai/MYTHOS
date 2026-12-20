@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     val keyCommands = MutableSharedFlow<PlayerKeyCommand>(extraBufferCapacity = 8)
     @Volatile var isPlayerActive: Boolean = false
     @Volatile var autoPipEnabled: Boolean = true
+    @Volatile var seekStepMs: Long = 10_000L
     private val inPipModeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +59,9 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(prefs.player.autoPipOnMinimize) {
                 autoPipEnabled = prefs.player.autoPipOnMinimize
                 syncPipParams()
+            }
+            LaunchedEffect(prefs.player.doubleTapSeekSec) {
+                seekStepMs = prefs.player.doubleTapSeekSec.coerceIn(5, 60) * 1_000L
             }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
@@ -116,8 +120,8 @@ class MainActivity : ComponentActivity() {
         if (isPlayerActive) {
             val command = when (keyCode) {
                 KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> PlayerKeyCommand.TogglePlayPause
-                KeyEvent.KEYCODE_DPAD_RIGHT -> PlayerKeyCommand.SeekDelta(10_000L)
-                KeyEvent.KEYCODE_DPAD_LEFT -> PlayerKeyCommand.SeekDelta(-10_000L)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> PlayerKeyCommand.SeekDelta(seekStepMs)
+                KeyEvent.KEYCODE_DPAD_LEFT -> PlayerKeyCommand.SeekDelta(-seekStepMs)
                 KeyEvent.KEYCODE_DPAD_UP -> PlayerKeyCommand.VolumeStep(10)
                 KeyEvent.KEYCODE_DPAD_DOWN -> PlayerKeyCommand.VolumeStep(-10)
                 KeyEvent.KEYCODE_ESCAPE -> PlayerKeyCommand.ExitPlayer

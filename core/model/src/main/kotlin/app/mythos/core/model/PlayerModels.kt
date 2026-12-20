@@ -47,6 +47,21 @@ enum class SubtitleEdgeStyle(val label: String) {
 }
 
 @Serializable
+enum class SubtitleFontFamily(val label: String) {
+    DEFAULT("Default"),
+    SANS_SERIF("Sans Serif"),
+    SERIF("Serif"),
+    MONOSPACE("Monospace"),
+}
+
+@Serializable
+enum class PlayerBarAlignment(val label: String) {
+    LEFT("Left"),
+    CENTER("Center"),
+    RIGHT("Right"),
+}
+
+@Serializable
 enum class SubtitleTextColor(val label: String, val argb: Long) {
     WHITE("White", 0xFFFFFFFF),
     YELLOW("Cinema Yellow", 0xFFFFE066),
@@ -68,6 +83,8 @@ enum class MaxResolutionCap(val label: String, val resolution: VideoResolution) 
 data class SubtitleStyleConfig(
     val fontSizeSp: Float = 20f,
     val textColorArgb: Long = 0xFFFFFFFF,
+    val textOpacity: Float = 1.0f,
+    val fontFamily: SubtitleFontFamily = SubtitleFontFamily.DEFAULT,
     val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.DROP_SHADOW,
     val backgroundOpacity: Float = 0.45f,
     val backgroundPerLine: Boolean = true,
@@ -136,6 +153,16 @@ data class PlayerControlConfig(
     val bufferProfile: BufferProfile = BufferProfile.BALANCED,
     val transportMode: TransportMode = TransportMode.AUTO,
     val skipSilence: Boolean = false,
+    val defaultLandscapeLock: Boolean = true,
+    val doubleTapSeekEnabled: Boolean = true,
+    val doubleTapSeekSec: Int = 10,
+    val holdToSpeedEnabled: Boolean = true,
+    val sideGesturesEnabled: Boolean = true,
+    val showSpeedRail: Boolean = true,
+    val showQualityChipsOnPause: Boolean = true,
+    val showBufferedRange: Boolean = true,
+    val controlsAutoHideSec: Int = 4,
+    val toolbarAlignment: PlayerBarAlignment = PlayerBarAlignment.LEFT,
 )
 
 @Serializable

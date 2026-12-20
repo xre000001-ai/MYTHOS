@@ -4,6 +4,14 @@ import app.mythos.core.player.ExternalSubtitleInput
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class FallbackStreamCandidate(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val providerName: String = "",
+    val streamLabel: String = "",
+    val subtitles: List<ExternalSubtitleInput> = emptyList(),
+)
+
 data class ActivePlaybackSession(
     val title: String,
     val streamUrl: String,
@@ -15,12 +23,14 @@ data class ActivePlaybackSession(
     val startPositionMs: Long = 0L,
     val providerName: String = "",
     val streamLabel: String = "",
+    val logoUrl: String? = null,
+    val fallbackStreams: List<FallbackStreamCandidate> = emptyList(),
 )
 
 /**
  * In-memory handoff store for the active playback session.
  * Prevents Navigation route truncation/encoding failures on long signed CDN URLs,
- * multi-header proxy maps, and external subtitle lists.
+ * multi-header proxy maps, external subtitle lists, and fallback source queues.
  */
 @Singleton
 class PlaybackSessionStore @Inject constructor() {

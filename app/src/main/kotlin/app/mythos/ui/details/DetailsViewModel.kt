@@ -595,6 +595,31 @@ class DetailsViewModel @Inject constructor(
         } else {
             0L
         }
+        val fallbackQueue = _state.value.rankedStreams
+            .asSequence()
+            .map { it.candidate }
+            .filter { it.url.isNotBlank() && it.url != stream.url }
+            .distinctBy { it.url }
+            .take(5)
+            .map { cand ->
+                val candSubs = cand.subtitles.mapNotNull { sub ->
+                    val u = sub.url.trim()
+                    if (!u.startsWith("https://") && !u.startsWith("http://")) return@mapNotNull null
+                    ExternalSubtitleInput(
+                        url = u,
+                        language = sub.lang.ifBlank { "und" },
+                        label = sub.label.ifBlank { sub.lang.uppercase() },
+                    )
+                }
+                FallbackStreamCandidate(
+                    url = cand.url,
+                    headers = cand.headers,
+                    providerName = cand.providerName,
+                    streamLabel = cand.title,
+                    subtitles = (candSubs + addonSubs).distinctBy { it.url },
+                )
+            }
+            .toList()
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = stream.url,
@@ -606,6 +631,8 @@ class DetailsViewModel @Inject constructor(
             startPositionMs = resumeMs,
             providerName = stream.providerName,
             streamLabel = stream.title,
+            logoUrl = _state.value.item?.logoUrl,
+            fallbackStreams = fallbackQueue,
         )
     }
 

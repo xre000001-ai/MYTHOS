@@ -9,6 +9,7 @@ import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.model.SeekPrecision
+import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.TransportMode
 import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.player.MythosPlayerController
@@ -16,6 +17,7 @@ import app.mythos.core.player.QualityOption
 import app.mythos.core.player.TrackOption
 import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.data.ActivePlaybackSession
+import app.mythos.data.FallbackStreamCandidate
 import app.mythos.data.PlaybackSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -115,7 +117,48 @@ class PlayerViewModel @Inject constructor(
     fun retry() = controller.retry()
     fun refreshInfo() = controller.refreshPlaybackInfo()
     fun setVolumeBoost(percent: Int) = controller.setVolumeBoost(percent)
-    fun setNightMode(level: NightModeLevel) = controller.setNightMode(level)
+    fun setNightMode(level: NightModeLevel, persist: Boolean = false) {
+        controller.setNightMode(level)
+        if (persist) viewModelScope.launch { prefsRepo.setNightMode(level) }
+    }
+    fun saveSubtitleStyle(config: SubtitleStyleConfig) {
+        viewModelScope.launch { prefsRepo.updateSubtitleStyle(config) }
+    }
+    fun hasNextFallbackSource(): Boolean = sessionStore.current?.fallbackStreams?.isNotEmpty() == true
+    fun switchToNextFallbackSource(
+        resumePositionMs: Long,
+        preferredAudioLanguage: String,
+        preferredSubtitleLanguage: String,
+    ): FallbackStreamCandidate? {
+        val cur = sessionStore.current ?: return null
+        val next = cur.fallbackStreams.firstOrNull() ?: return null
+        val remaining = cur.fallbackStreams.drop(1)
+        val updated = cur.copy(
+            streamUrl = next.url,
+            headers = next.headers,
+            subtitles = next.subtitles.ifEmpty { cur.subtitles },
+            providerName = next.providerName,
+            streamLabel = next.streamLabel,
+            startPositionMs = resumePositionMs.coerceAtLeast(0L),
+            fallbackStreams = remaining,
+        )
+        sessionStore.current = updated
+        controller.loadStream(
+            url = updated.streamUrl,
+            startPositionMs = updated.startPositionMs,
+            headers = updated.headers,
+            subtitles = updated.subtitles,
+            initialSpeed = controller.selectedSpeed.value,
+            preferredAudioLanguage = preferredAudioLanguage,
+            preferredSubtitleLanguage = preferredSubtitleLanguage,
+            decoderMode = controller.decoderMode.value,
+            seekPrecision = controller.seekPrecision.value,
+            bufferProfile = controller.bufferProfile.value,
+            transportMode = controller.transportMode.value,
+            skipSilence = controller.skipSilence.value,
+        )
+        return next
+    }
     fun selectQuality(option: QualityOption) = controller.selectQuality(option)
     fun selectAudio(option: TrackOption) = controller.selectAudioTrack(option)
     fun selectSubtitle(option: TrackOption) = controller.selectSubtitleTrack(option)

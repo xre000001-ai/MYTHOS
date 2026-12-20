@@ -18,10 +18,12 @@ import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NightModeLevel
+import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerControlConfig
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
+import app.mythos.core.model.SubtitleFontFamily
 import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.TransportMode
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -169,10 +171,22 @@ class MythosPreferencesRepository @Inject constructor(
         val BUFFER_PROFILE = stringPreferencesKey("player_buffer_profile")
         val TRANSPORT_MODE = stringPreferencesKey("player_transport_mode")
         val SKIP_SILENCE = booleanPreferencesKey("player_skip_silence")
+        val DEFAULT_LANDSCAPE_LOCK = booleanPreferencesKey("player_default_landscape_lock")
+        val DOUBLE_TAP_ENABLED = booleanPreferencesKey("player_double_tap_enabled")
+        val DOUBLE_TAP_SEC = intPreferencesKey("player_double_tap_sec")
+        val HOLD_SPEED_ENABLED = booleanPreferencesKey("player_hold_speed_enabled")
+        val SIDE_GESTURES_ENABLED = booleanPreferencesKey("player_side_gestures_enabled")
+        val SHOW_SPEED_RAIL = booleanPreferencesKey("player_show_speed_rail")
+        val SHOW_QUALITY_CHIPS = booleanPreferencesKey("player_show_quality_chips")
+        val SHOW_BUFFERED_RANGE = booleanPreferencesKey("player_show_buffered_range")
+        val AUTO_HIDE_SEC = intPreferencesKey("player_controls_auto_hide_sec")
+        val TOOLBAR_ALIGNMENT = stringPreferencesKey("player_toolbar_alignment")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
         val SUB_TEXT_COLOR = stringPreferencesKey("sub_text_color")
+        val SUB_TEXT_OPACITY = floatPreferencesKey("sub_text_opacity")
+        val SUB_FONT_FAMILY = stringPreferencesKey("sub_font_family")
         val SUB_EDGE_STYLE = stringPreferencesKey("sub_edge_style")
         val SUB_BG_ALPHA = floatPreferencesKey("sub_bg_alpha")
         val SUB_PER_LINE = booleanPreferencesKey("sub_per_line")
@@ -248,10 +262,22 @@ class MythosPreferencesRepository @Inject constructor(
                 bufferProfile = BufferProfile.entries.firstOrNull { it.name == p[Keys.BUFFER_PROFILE] } ?: BufferProfile.BALANCED,
                 transportMode = TransportMode.entries.firstOrNull { it.name == p[Keys.TRANSPORT_MODE] } ?: TransportMode.AUTO,
                 skipSilence = p[Keys.SKIP_SILENCE] ?: false,
+                defaultLandscapeLock = p[Keys.DEFAULT_LANDSCAPE_LOCK] ?: true,
+                doubleTapSeekEnabled = p[Keys.DOUBLE_TAP_ENABLED] ?: true,
+                doubleTapSeekSec = (p[Keys.DOUBLE_TAP_SEC] ?: 10).coerceIn(5, 60),
+                holdToSpeedEnabled = p[Keys.HOLD_SPEED_ENABLED] ?: true,
+                sideGesturesEnabled = p[Keys.SIDE_GESTURES_ENABLED] ?: true,
+                showSpeedRail = p[Keys.SHOW_SPEED_RAIL] ?: true,
+                showQualityChipsOnPause = p[Keys.SHOW_QUALITY_CHIPS] ?: true,
+                showBufferedRange = p[Keys.SHOW_BUFFERED_RANGE] ?: true,
+                controlsAutoHideSec = (p[Keys.AUTO_HIDE_SEC] ?: 4).coerceIn(2, 12),
+                toolbarAlignment = PlayerBarAlignment.entries.firstOrNull { it.name == p[Keys.TOOLBAR_ALIGNMENT] } ?: PlayerBarAlignment.LEFT,
             ),
             subtitles = SubtitleStyleConfig(
-                fontSizeSp = (p[Keys.SUB_FONT_SP] ?: 20f).coerceIn(12f, 38f),
+                fontSizeSp = (p[Keys.SUB_FONT_SP] ?: 20f).coerceIn(12f, 60f),
                 textColorArgb = p[Keys.SUB_TEXT_COLOR]?.toLongOrNull() ?: 0xFFFFFFFFL,
+                textOpacity = (p[Keys.SUB_TEXT_OPACITY] ?: 1.0f).coerceIn(0.2f, 1.0f),
+                fontFamily = SubtitleFontFamily.entries.firstOrNull { it.name == p[Keys.SUB_FONT_FAMILY] } ?: SubtitleFontFamily.DEFAULT,
                 edgeStyle = SubtitleEdgeStyle.entries.firstOrNull { it.name == p[Keys.SUB_EDGE_STYLE] } ?: SubtitleEdgeStyle.DROP_SHADOW,
                 backgroundOpacity = (p[Keys.SUB_BG_ALPHA] ?: 0.45f).coerceIn(0f, 1f),
                 backgroundPerLine = p[Keys.SUB_PER_LINE] ?: true,
@@ -321,6 +347,16 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setBufferProfile(profile: BufferProfile) { context.mythosDataStore.edit { it[Keys.BUFFER_PROFILE] = profile.name } }
     suspend fun setTransportMode(mode: TransportMode) { context.mythosDataStore.edit { it[Keys.TRANSPORT_MODE] = mode.name } }
     suspend fun setSkipSilence(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SKIP_SILENCE] = enabled } }
+    suspend fun setDefaultLandscapeLock(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.DEFAULT_LANDSCAPE_LOCK] = enabled } }
+    suspend fun setDoubleTapSeekEnabled(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.DOUBLE_TAP_ENABLED] = enabled } }
+    suspend fun setDoubleTapSeekSec(sec: Int) { context.mythosDataStore.edit { it[Keys.DOUBLE_TAP_SEC] = sec.coerceIn(5, 60) } }
+    suspend fun setHoldToSpeedEnabled(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.HOLD_SPEED_ENABLED] = enabled } }
+    suspend fun setSideGesturesEnabled(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SIDE_GESTURES_ENABLED] = enabled } }
+    suspend fun setShowSpeedRail(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_SPEED_RAIL] = enabled } }
+    suspend fun setShowQualityChipsOnPause(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_QUALITY_CHIPS] = enabled } }
+    suspend fun setShowBufferedRange(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_BUFFERED_RANGE] = enabled } }
+    suspend fun setControlsAutoHideSec(sec: Int) { context.mythosDataStore.edit { it[Keys.AUTO_HIDE_SEC] = sec.coerceIn(2, 12) } }
+    suspend fun setToolbarAlignment(alignment: PlayerBarAlignment) { context.mythosDataStore.edit { it[Keys.TOOLBAR_ALIGNMENT] = alignment.name } }
 
     suspend fun setTmdbApiKey(key: String) { context.mythosDataStore.edit { it[Keys.TMDB_KEY] = key.trim() } }
     suspend fun setTraktClientId(id: String) { context.mythosDataStore.edit { it[Keys.TRAKT_CLIENT_ID] = id.trim() } }
@@ -350,8 +386,10 @@ class MythosPreferencesRepository @Inject constructor(
 
     suspend fun updateSubtitleStyle(config: SubtitleStyleConfig) {
         context.mythosDataStore.edit {
-            it[Keys.SUB_FONT_SP] = config.fontSizeSp.coerceIn(12f, 38f)
+            it[Keys.SUB_FONT_SP] = config.fontSizeSp.coerceIn(12f, 60f)
             it[Keys.SUB_TEXT_COLOR] = config.textColorArgb.toString()
+            it[Keys.SUB_TEXT_OPACITY] = config.textOpacity.coerceIn(0.2f, 1.0f)
+            it[Keys.SUB_FONT_FAMILY] = config.fontFamily.name
             it[Keys.SUB_EDGE_STYLE] = config.edgeStyle.name
             it[Keys.SUB_BG_ALPHA] = config.backgroundOpacity.coerceIn(0f, 1f)
             it[Keys.SUB_PER_LINE] = config.backgroundPerLine

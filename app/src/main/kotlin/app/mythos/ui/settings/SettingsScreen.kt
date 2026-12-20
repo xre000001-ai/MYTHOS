@@ -3,8 +3,15 @@ package app.mythos.ui.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,37 +23,73 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mythos.BuildConfig
+import app.mythos.core.database.LibraryDao
+import app.mythos.core.database.ProfileDao
+import app.mythos.core.database.ProfileEntity
+import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.ObsidianSectionCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
@@ -61,9 +104,11 @@ import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NightModeLevel
+import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
+import app.mythos.core.model.SubtitleFontFamily
 import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
@@ -71,85 +116,191 @@ import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
 import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
+private enum class SettingsCategory(
+    val title: String,
+    val icon: ImageVector,
+    val searchKeywords: String,
+) {
+    APPEARANCE(
+        title = "Appearance & Layout",
+        icon = Icons.Rounded.Palette,
+        searchKeywords = "accent theme glass hero style auto advance dynamic background underline landscape grid navigation bar dock live tv continue watching title badge wallpaper",
+    ),
+    PLAYER(
+        title = "Player & Controls",
+        icon = Icons.Rounded.PlayCircle,
+        searchKeywords = "decoder engine ffmpeg hardware software seek precision buffer cache http transport speed aspect resize landscape lock glass controls nuvio clean frosted preset skip buttons double tap hold 2x speed rail side gestures brightness volume swipe ends at title logo notch auto hide bar alignment skip intro pip watched threshold private viewing external player",
+    ),
+    AUDIO(
+        title = "Audio & DSP",
+        icon = Icons.Rounded.GraphicEq,
+        searchKeywords = "night mode dialogue lift volume boost loudness preferred audio language secondary skip silence dsp",
+    ),
+    SUBTITLES(
+        title = "Subtitles & Styling",
+        icon = Icons.Rounded.Subtitles,
+        searchKeywords = "font family sans serif monospace color opacity edge shadow outline size background per line bottom offset preferred language preview",
+    ),
+    STREAMS(
+        title = "Details & Smart Streams",
+        icon = Icons.Rounded.AutoAwesome,
+        searchKeywords = "icon action row download button smart sorting ranking search bar cam ts low quality default sort resolution cap cellular mobile data auto play fallback next source",
+    ),
+    DOWNLOADS(
+        title = "Downloads",
+        icon = Icons.Rounded.Download,
+        searchKeywords = "wifi only download subfolder folder storage movies",
+    ),
+    LIVETV_NETWORK(
+        title = "Live TV & Network",
+        icon = Icons.Rounded.LiveTv,
+        searchKeywords = "dns https doh cloudflare quad9 adguard epg xmltv auto detect playlist xtream stalker",
+    ),
+    INTEGRATIONS(
+        title = "Cloud & Integrations",
+        icon = Icons.Rounded.Cloud,
+        searchKeywords = "webdav jellyfin emby tmdb trakt anilist wetrakr publicmetadb api key token cloud",
+    ),
+    ABOUT(
+        title = "Storage & About",
+        icon = Icons.Rounded.Info,
+        searchKeywords = "cache clear reset preferences version media3 nextlib ffmpeg license source",
+    ),
+}
+
+@kotlin.OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val repo: MythosPreferencesRepository,
+    profileDao: ProfileDao,
+    libraryDao: LibraryDao,
+    watchProgressDao: WatchProgressDao,
 ) : ViewModel() {
-    fun cycleAccent(c: AccentTheme) = viewModelScope.launch { repo.setAccentTheme(AccentTheme.entries[(c.ordinal + 1) % AccentTheme.entries.size]) }
-    fun cycleGlass(c: GlassUiIntensity) = viewModelScope.launch { repo.setGlassIntensity(GlassUiIntensity.entries[(c.ordinal + 1) % GlassUiIntensity.entries.size]) }
-    fun toggleHeroStyle(c: HeroStyle) = viewModelScope.launch { repo.setHeroStyle(if (c == HeroStyle.FULL_BLEED) HeroStyle.ROUNDED_CARD else HeroStyle.FULL_BLEED) }
+    private val _activeProfileId = MutableStateFlow("default")
+
+    val profiles: StateFlow<List<ProfileEntity>> = profileDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val savedCount: StateFlow<Int> = _activeProfileId
+        .flatMapLatest { libraryDao.observeLibrary(it) }
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val avgRating: StateFlow<Float> = _activeProfileId
+        .flatMapLatest { libraryDao.observeLibrary(it) }
+        .map { list ->
+            val rated = list.mapNotNull { it.userRating }
+            if (rated.isEmpty()) 0f else rated.average().toFloat()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0f)
+
+    val watchedCount: StateFlow<Int> = _activeProfileId
+        .flatMapLatest { watchProgressDao.observeHistory(it) }
+        .map { list -> list.count { it.isWatched } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val minutesWatched: StateFlow<Int> = _activeProfileId
+        .flatMapLatest { watchProgressDao.observeHistory(it) }
+        .map { list -> (list.sumOf { it.positionMs.coerceAtLeast(0L) } / 60_000L).toInt() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun syncProfile(id: String) {
+        val clean = id.ifBlank { "default" }
+        if (_activeProfileId.value != clean) _activeProfileId.value = clean
+    }
+
+    // Appearance & Navigation
+    fun setAccent(t: AccentTheme) = viewModelScope.launch { repo.setAccentTheme(t) }
+    fun setGlass(g: GlassUiIntensity) = viewModelScope.launch { repo.setGlassIntensity(g) }
+    fun setHeroStyle(s: HeroStyle) = viewModelScope.launch { repo.setHeroStyle(s) }
     fun toggleHeroAutoAdvance(v: Boolean) = viewModelScope.launch { repo.setHeroAutoAdvance(v) }
     fun toggleDynamicBg(v: Boolean) = viewModelScope.launch { repo.setDynamicBackground(v) }
     fun toggleAccentUnderline(v: Boolean) = viewModelScope.launch { repo.setCatalogAccentUnderline(v) }
     fun toggleLandscapeGrid(v: Boolean) = viewModelScope.launch { repo.setLandscapeGrid(v) }
     fun saveAppBgUrl(url: String) = viewModelScope.launch { repo.setAppBackgroundUrl(url) }
-    fun toggleNavPosition(c: NavBarPosition) = viewModelScope.launch { repo.setNavBarPosition(if (c == NavBarPosition.BOTTOM) NavBarPosition.TOP else NavBarPosition.BOTTOM) }
+    fun setNavPosition(p: NavBarPosition) = viewModelScope.launch { repo.setNavBarPosition(p) }
     fun toggleLiveTvInDock(v: Boolean) = viewModelScope.launch { repo.setShowLiveTvInDock(v) }
     fun toggleCwShowTitle(v: Boolean) = viewModelScope.launch { repo.setCwShowTitle(v) }
     fun toggleCwShowBadge(v: Boolean) = viewModelScope.launch { repo.setCwShowBadge(v) }
 
+    // Details & Smart Streams
     fun toggleIconActionRow(v: Boolean) = viewModelScope.launch { repo.setIconActionRow(v) }
     fun toggleShowDownloadButton(v: Boolean) = viewModelScope.launch { repo.setShowDownloadButton(v) }
     fun toggleSmartSort(v: Boolean) = viewModelScope.launch { repo.setSmartSorting(v) }
     fun toggleShowStreamSearchBar(v: Boolean) = viewModelScope.launch { repo.setShowStreamSearchBar(v) }
     fun toggleHideLowQuality(v: Boolean) = viewModelScope.launch { repo.setHideLowQualityStreams(v) }
-    fun cycleMaxResCap(c: MaxResolutionCap) = viewModelScope.launch { repo.setMaxResolutionCap(MaxResolutionCap.entries[(c.ordinal + 1) % MaxResolutionCap.entries.size]) }
+    fun setMaxResCap(c: MaxResolutionCap) = viewModelScope.launch { repo.setMaxResolutionCap(c) }
     fun toggleSaveDataCellular(v: Boolean) = viewModelScope.launch { repo.setSaveDataOnCellular(v) }
-    fun cycleDefaultStreamSort(c: StreamSortMode) = viewModelScope.launch { repo.setDefaultStreamSortMode(StreamSortMode.entries[(c.ordinal + 1) % StreamSortMode.entries.size]) }
+    fun setDefaultStreamSort(m: StreamSortMode) = viewModelScope.launch { repo.setDefaultStreamSortMode(m) }
     fun toggleSmartAutoPlay(v: Boolean) = viewModelScope.launch { repo.setSmartAutoPlay(v) }
     fun toggleFallbackNext(v: Boolean) = viewModelScope.launch { repo.setFallbackToNextSource(v) }
-    fun cyclePreferredAudio(cur: String) = viewModelScope.launch {
-        val langs = listOf("en", "bn", "hi", "ja", "ko", "es", "fr", "de", "ar")
-        repo.setPreferredAudioLanguage(langs[(langs.indexOf(cur).coerceAtLeast(-1) + 1) % langs.size])
-    }
-    fun cycleSecondaryAudio(cur: String) = viewModelScope.launch {
-        val langs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
-        repo.setSecondaryAudioLanguage(langs[(langs.indexOf(cur).coerceAtLeast(-1) + 1) % langs.size])
-    }
 
+    // Audio & DSP
+    fun setPreferredAudio(lang: String) = viewModelScope.launch { repo.setPreferredAudioLanguage(lang) }
+    fun setSecondaryAudio(lang: String) = viewModelScope.launch { repo.setSecondaryAudioLanguage(lang) }
+    fun setNightMode(n: NightModeLevel) = viewModelScope.launch { repo.setNightMode(n) }
+    fun setVolumeBoost(pct: Int) = viewModelScope.launch { repo.setVolumeBoost(pct) }
+    fun toggleSkipSilence(v: Boolean) = viewModelScope.launch { repo.setSkipSilence(v) }
+
+    // Downloads
     fun toggleWifiOnlyDownloads(v: Boolean) = viewModelScope.launch { repo.setWifiOnlyDownloads(v) }
     fun toggleSmartDownloads(v: Boolean) = viewModelScope.launch { repo.setSmartDownloads(v) }
     fun saveDownloadSubfolder(s: String) = viewModelScope.launch { repo.setDownloadSubfolder(s) }
 
-    fun cycleDoh(c: DohProvider) = viewModelScope.launch { repo.setDohProvider(DohProvider.entries[(c.ordinal + 1) % DohProvider.entries.size]) }
+    // Network & Live TV
+    fun setDoh(p: DohProvider) = viewModelScope.launch { repo.setDohProvider(p) }
     fun toggleEpgAutoDetect(v: Boolean) = viewModelScope.launch { repo.setEpgAutoDetect(v) }
+    fun saveCustomEpgUrl(url: String) = viewModelScope.launch { repo.setCustomEpgUrl(url) }
 
+    // Player & Controls
+    fun setDecoderMode(m: DecoderMode) = viewModelScope.launch { repo.setDecoderMode(m) }
+    fun setSeekPrecision(p: SeekPrecision) = viewModelScope.launch { repo.setSeekPrecision(p) }
+    fun setBufferProfile(p: BufferProfile) = viewModelScope.launch { repo.setBufferProfile(p) }
+    fun setTransportMode(m: TransportMode) = viewModelScope.launch { repo.setTransportMode(m) }
+    fun setDefaultSpeed(s: Float) = viewModelScope.launch { repo.setDefaultSpeed(s) }
+    fun setResizeMode(m: Int) = viewModelScope.launch { repo.setDefaultResizeMode(m) }
+    fun toggleDefaultLandscapeLock(v: Boolean) = viewModelScope.launch { repo.setDefaultLandscapeLock(v) }
     fun toggleGlassControls(v: Boolean) = viewModelScope.launch { repo.setGlassControls(v) }
     fun toggleShowSkip(v: Boolean) = viewModelScope.launch { repo.setShowSkipButtons(v) }
+    fun toggleDoubleTapSeek(v: Boolean) = viewModelScope.launch { repo.setDoubleTapSeekEnabled(v) }
+    fun setDoubleTapSeekSec(sec: Int) = viewModelScope.launch { repo.setDoubleTapSeekSec(sec) }
+    fun toggleHoldToSpeed(v: Boolean) = viewModelScope.launch { repo.setHoldToSpeedEnabled(v) }
+    fun toggleSideGestures(v: Boolean) = viewModelScope.launch { repo.setSideGesturesEnabled(v) }
+    fun toggleShowSpeedRail(v: Boolean) = viewModelScope.launch { repo.setShowSpeedRail(v) }
+    fun toggleQualityChipsOnPause(v: Boolean) = viewModelScope.launch { repo.setShowQualityChipsOnPause(v) }
+    fun toggleBufferedRange(v: Boolean) = viewModelScope.launch { repo.setShowBufferedRange(v) }
     fun toggleShowEndTime(v: Boolean) = viewModelScope.launch { repo.setShowEndTime(v) }
     fun toggleShowTitleLogo(v: Boolean) = viewModelScope.launch { repo.setShowTitleLogo(v) }
     fun toggleAvoidNotch(v: Boolean) = viewModelScope.launch { repo.setAvoidNotch(v) }
+    fun setControlsAutoHideSec(sec: Int) = viewModelScope.launch { repo.setControlsAutoHideSec(sec) }
+    fun setToolbarAlignment(a: PlayerBarAlignment) = viewModelScope.launch { repo.setToolbarAlignment(a) }
+    fun setSkipIntroOffset(sec: Int) = viewModelScope.launch { repo.setSkipIntroOffset(sec) }
     fun toggleSwipeToSeek(v: Boolean) = viewModelScope.launch { repo.setSwipeToSeek(v) }
     fun toggleAutoPip(v: Boolean) = viewModelScope.launch { repo.setAutoPip(v) }
     fun toggleMovieRecs(v: Boolean) = viewModelScope.launch { repo.setMovieRecommendations(v) }
+    fun setWatchedThreshold(pct: Int) = viewModelScope.launch { repo.setWatchedThreshold(pct) }
     fun togglePrivateViewing(v: Boolean) = viewModelScope.launch { repo.setPrivateViewing(v) }
     fun setExternalPlayerPkg(pkg: String?) = viewModelScope.launch { repo.setExternalPlayerPackage(pkg) }
-    fun cycleSkipOffset(c: Int) = viewModelScope.launch {
-        repo.setSkipIntroOffset(when (c) { 15 -> 30; 30 -> 60; 60 -> 85; 85 -> 120; else -> 15 })
-    }
-    fun cycleDefaultSpeed(c: Float) = viewModelScope.launch {
-        val steps = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-        repo.setDefaultSpeed(steps[(steps.indexOfFirst { it == c }.let { if (it < 0) 2 else it } + 1) % steps.size])
-    }
-    fun cycleResizeMode(c: Int) = viewModelScope.launch { repo.setDefaultResizeMode((c + 1) % 3) }
-    fun cycleDecoderMode(c: DecoderMode) = viewModelScope.launch { repo.setDecoderMode(DecoderMode.entries[(c.ordinal + 1) % DecoderMode.entries.size]) }
-    fun cycleSeekPrecision(c: SeekPrecision) = viewModelScope.launch { repo.setSeekPrecision(SeekPrecision.entries[(c.ordinal + 1) % SeekPrecision.entries.size]) }
-    fun cycleBufferProfile(c: BufferProfile) = viewModelScope.launch { repo.setBufferProfile(BufferProfile.entries[(c.ordinal + 1) % BufferProfile.entries.size]) }
-    fun cycleTransportMode(c: TransportMode) = viewModelScope.launch { repo.setTransportMode(TransportMode.entries[(c.ordinal + 1) % TransportMode.entries.size]) }
-    fun toggleSkipSilence(v: Boolean) = viewModelScope.launch { repo.setSkipSilence(v) }
-    fun cycleWatchedThreshold(c: Int) = viewModelScope.launch {
-        repo.setWatchedThreshold(when (c) { 80 -> 85; 85 -> 90; 90 -> 95; 95 -> 98; else -> 80 })
-    }
-    fun cycleNightMode(c: NightModeLevel) = viewModelScope.launch { repo.setNightMode(NightModeLevel.entries[(c.ordinal + 1) % NightModeLevel.entries.size]) }
-    fun setVolumeBoost(pct: Int) = viewModelScope.launch { repo.setVolumeBoost(pct) }
 
+    // Subtitles
     fun updateSubtitles(cfg: SubtitleStyleConfig) = viewModelScope.launch { repo.updateSubtitleStyle(cfg) }
 
+    // Integrations & Cloud
     fun saveTmdbKey(k: String) = viewModelScope.launch { repo.setTmdbApiKey(k) }
     fun saveTraktClientId(k: String) = viewModelScope.launch { repo.setTraktClientId(k) }
     fun saveAnilistToken(k: String) = viewModelScope.launch { repo.setAnilistToken(k) }
@@ -160,6 +311,11 @@ class SettingsViewModel @Inject constructor(
     fun resetAll() = viewModelScope.launch { repo.resetAll() }
 }
 
+/**
+ * Organized NuvioMobile-Enhanced Profile + Settings Hub:
+ * unified Profile Insights card at top, instant search filter, responsive 2-column
+ * category grid on wide screens, and clean segmented sub-pages for every control.
+ */
 @Composable
 fun SettingsScreen(
     prefs: MythosAppPreferences,
@@ -171,8 +327,36 @@ fun SettingsScreen(
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
 
+    val profiles by viewModel.profiles.collectAsState()
+    val savedCount by viewModel.savedCount.collectAsState()
+    val watchedCount by viewModel.watchedCount.collectAsState()
+    val minutesWatched by viewModel.minutesWatched.collectAsState()
+    val avgRating by viewModel.avgRating.collectAsState()
+
+    LaunchedEffect(prefs.activeProfileId) {
+        viewModel.syncProfile(prefs.activeProfileId)
+    }
+
+    var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showExtPlayerPicker by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var cacheNotice by remember { mutableStateOf<String?>(null) }
+    var cacheSizeLabel by remember { mutableStateOf("Calculating...") }
+    val ioScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        cacheSizeLabel = withContext(Dispatchers.IO) { computeCacheSizeLabel(context) }
+    }
+    LaunchedEffect(cacheNotice) {
+        if (cacheNotice != null) {
+            delay(2_600L)
+            cacheNotice = null
+        }
+    }
+
     var appBgDraft by remember(prefs.appBackgroundUrl) { mutableStateOf(prefs.appBackgroundUrl) }
     var subfolderDraft by remember(prefs.downloadSubfolder) { mutableStateOf(prefs.downloadSubfolder) }
+    var epgDraft by remember(prefs.customEpgUrl) { mutableStateOf(prefs.customEpgUrl) }
     var tmdbDraft by remember(prefs.tmdbApiKey) { mutableStateOf(prefs.tmdbApiKey) }
     var traktDraft by remember(prefs.traktClientId) { mutableStateOf(prefs.traktClientId) }
     var anilistDraft by remember(prefs.anilistToken) { mutableStateOf(prefs.anilistToken) }
@@ -185,17 +369,37 @@ fun SettingsScreen(
     var jfUserId by remember(prefs.jellyfinUserId) { mutableStateOf(prefs.jellyfinUserId) }
     var jfToken by remember(prefs.jellyfinAccessToken) { mutableStateOf(prefs.jellyfinAccessToken) }
 
-    var showExtPlayerPicker by remember { mutableStateOf(false) }
-    var showResetConfirm by remember { mutableStateOf(false) }
-    var cacheNotice by remember { mutableStateOf<String?>(null) }
-
     var volBoostDraft by remember(prefs.player.volumeBoostPercent) { mutableFloatStateOf(prefs.player.volumeBoostPercent.toFloat()) }
     var subFontDraft by remember(prefs.subtitles.fontSizeSp) { mutableFloatStateOf(prefs.subtitles.fontSizeSp) }
+    var subTextOpacityDraft by remember(prefs.subtitles.textOpacity) { mutableFloatStateOf(prefs.subtitles.textOpacity) }
     var subOpacityDraft by remember(prefs.subtitles.backgroundOpacity) { mutableFloatStateOf(prefs.subtitles.backgroundOpacity) }
     var subOffsetDraft by remember(prefs.subtitles.bottomPaddingFraction) { mutableFloatStateOf(prefs.subtitles.bottomPaddingFraction) }
 
-    val resizeLabel = when (prefs.defaultResizeMode) { 1 -> "Crop / Zoom"; 2 -> "Fill / Stretch"; else -> "Fit" }
-    val subColorLabel = SubtitleTextColor.entries.firstOrNull { it.argb == prefs.subtitles.textColorArgb }?.label ?: "White"
+    BackHandler(enabled = selectedCategory != null) {
+        selectedCategory = null
+    }
+
+    val activeProfile = profiles.firstOrNull { it.id == prefs.activeProfileId } ?: profiles.firstOrNull()
+    val profileName = activeProfile?.name ?: prefs.activeProfileId.replaceFirstChar { it.uppercase() }
+    val profileColor = activeProfile?.avatarColorHex?.let { Color(it) } ?: tokens.accent
+    val watchTimeText = remember(minutesWatched) {
+        if (minutesWatched >= 60) "${minutesWatched / 60}h ${minutesWatched % 60}m" else "${minutesWatched}m"
+    }
+
+    fun categorySummary(cat: SettingsCategory): String = when (cat) {
+        SettingsCategory.APPEARANCE -> "${prefs.accentTheme.label} · ${prefs.glassIntensity.label} · ${prefs.heroStyle.label}"
+        SettingsCategory.PLAYER -> "${prefs.player.decoderMode.shortLabel} · ${prefs.player.doubleTapSeekSec}s tap · ${prefs.player.controlsAutoHideSec}s hide · ${prefs.player.toolbarAlignment.label}"
+        SettingsCategory.AUDIO -> "Night: ${prefs.player.nightMode.label} · Boost ${prefs.player.volumeBoostPercent}% · ${prefs.preferredAudioLanguage.uppercase()}"
+        SettingsCategory.SUBTITLES -> "${prefs.subtitles.fontFamily.label} · ${prefs.subtitles.fontSizeSp.roundToInt()}sp · ${(prefs.subtitles.textOpacity * 100).roundToInt()}% · ${prefs.subtitles.preferredLanguage.ifBlank { "Off" }.uppercase()}"
+        SettingsCategory.STREAMS -> "${prefs.defaultStreamSortMode.name.replace("_", " ")} · Cap ${prefs.maxResolutionCap.label}${if (prefs.smartAutoPlay) " · Auto-Play" else ""}"
+        SettingsCategory.DOWNLOADS -> "${if (prefs.wifiOnlyDownloads) "Wi-Fi only" else "Any network"} · ${prefs.downloadSubfolder}"
+        SettingsCategory.LIVETV_NETWORK -> "DNS: ${prefs.dohProvider.label} · EPG ${if (prefs.epgAutoDetect) "Auto" else "Manual"}"
+        SettingsCategory.INTEGRATIONS -> {
+            val connected = listOf(prefs.webDavUrl, prefs.jellyfinUrl, prefs.tmdbApiKey, prefs.traktClientId, prefs.anilistToken, prefs.wetrakrKey, prefs.publicMetaDbKey).count { it.isNotBlank() }
+            if (connected == 0) "WebDAV, Jellyfin, TMDB, Trakt, AniList & more" else "$connected service(s) configured"
+        }
+        SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · Cache $cacheSizeLabel · Media3 + FFmpeg"
+    }
 
     if (showExtPlayerPicker) {
         val players = remember { queryVideoPlayers(context) }
@@ -245,233 +449,806 @@ fun SettingsScreen(
         )
     }
 
-    // Center & cap Settings at 780dp on rotated tablets for clean Apple TV / Netflix readability
+    val filteredCategories = remember(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) SettingsCategory.entries
+        else SettingsCategory.entries.filter {
+            it.title.lowercase().contains(q) || it.searchKeywords.contains(q)
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize().background(Color.Transparent),
         contentAlignment = Alignment.TopCenter,
     ) {
-        LazyColumn(
+        AnimatedContent(
+            targetState = selectedCategory,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "settingsCategoryNav",
             modifier = Modifier
-                .widthIn(max = 780.dp)
+                .widthIn(max = 860.dp)
                 .fillMaxSize()
                 .statusBarsPadding(),
-            contentPadding = PaddingValues(start = layout.edgePadding, end = layout.edgePadding, top = 14.dp, bottom = layout.bottomContentPadding),
-        ) {
-            item {
-                Text("Settings", style = MaterialTheme.typography.displaySmall)
-                cacheNotice?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tokens.accent) }
-            }
-
-            item {
-                SettingSectionHeader("Profile")
-                ObsidianSectionCard {
-                    SettingRow("Active Profile & Insights", prefs.activeProfileId, showDivider = false) { onOpenProfiles() }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Appearance & Navigation")
-                ObsidianSectionCard {
-                    SettingRow("Accent Theme", prefs.accentTheme.label) { viewModel.cycleAccent(prefs.accentTheme) }
-                    SettingRow("Glass UI Mode", prefs.glassIntensity.label) { viewModel.cycleGlass(prefs.glassIntensity) }
-                    SettingRow("Hero Style", prefs.heroStyle.label) { viewModel.toggleHeroStyle(prefs.heroStyle) }
-                    ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
-                    ToggleRow("Dynamic Hero Background", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
-                    ToggleRow("Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) }
-                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
-                    SettingRow("Navigation Bar Position (Phone)", prefs.navBarPosition.label) { viewModel.toggleNavPosition(prefs.navBarPosition) }
-                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
-                    ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) }
-                    ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) }
-                    ByoKeyField("App Background Image URL", appBgDraft, "https://.../bg.jpg (optional)", { appBgDraft = it }, showDivider = false) { viewModel.saveAppBgUrl(appBgDraft) }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Details & Smart Streams")
-                ObsidianSectionCard {
-                    ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) }
-                    ToggleRow("Show Download Button on Details", prefs.showDownloadButton) { viewModel.toggleShowDownloadButton(it) }
-                    ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) }
-                    ToggleRow("Search Bar in Stream Sheet", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
-                    ToggleRow("Hide CAM / TS Low Quality", prefs.hideLowQualityStreams) { viewModel.toggleHideLowQuality(it) }
-                    SettingRow("Default Stream Sort", prefs.defaultStreamSortMode.name.replace("_", " ")) { viewModel.cycleDefaultStreamSort(prefs.defaultStreamSortMode) }
-                    SettingRow("Max Resolution Cap", prefs.maxResolutionCap.label) { viewModel.cycleMaxResCap(prefs.maxResolutionCap) }
-                    ToggleRow("Save Data on Mobile Network", prefs.saveDataOnCellular) { viewModel.toggleSaveDataCellular(it) }
-                    ToggleRow("Smart Auto-Play (Best Match)", prefs.smartAutoPlay) { viewModel.toggleSmartAutoPlay(it) }
-                    ToggleRow("Fall Back to Next Source", prefs.fallbackToNextSource) { viewModel.toggleFallbackNext(it) }
-                    SettingRow("Preferred Audio Language", prefs.preferredAudioLanguage.uppercase()) { viewModel.cyclePreferredAudio(prefs.preferredAudioLanguage) }
-                    SettingRow("Secondary Audio Language", prefs.secondaryAudioLanguage.ifBlank { "None" }.uppercase()) { viewModel.cycleSecondaryAudio(prefs.secondaryAudioLanguage) }
-                    SettingRow("External Player App", prefs.player.externalPlayerPackage ?: "System Chooser", showDivider = false) { showExtPlayerPicker = true }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Player & Interface")
-                ObsidianSectionCard {
-                    SettingRow("Decoder Engine", prefs.player.decoderMode.label) { viewModel.cycleDecoderMode(prefs.player.decoderMode) }
-                    SettingRow("Seek Precision", prefs.player.seekPrecision.label) { viewModel.cycleSeekPrecision(prefs.player.seekPrecision) }
-                    SettingRow("Buffer & Back-Buffer Cache", prefs.player.bufferProfile.label) { viewModel.cycleBufferProfile(prefs.player.bufferProfile) }
-                    SettingRow("HTTP Transport Engine", prefs.player.transportMode.label) { viewModel.cycleTransportMode(prefs.player.transportMode) }
-                    ToggleRow("Skip Silence (Audio)", prefs.player.skipSilence) { viewModel.toggleSkipSilence(it) }
-                    SettingRow("Default Playback Speed", "${prefs.defaultPlaybackSpeed}×") { viewModel.cycleDefaultSpeed(prefs.defaultPlaybackSpeed) }
-                    SettingRow("Default Aspect / Resize", resizeLabel) { viewModel.cycleResizeMode(prefs.defaultResizeMode) }
-                    ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) }
-                    ToggleRow("Show Skip Intro Button", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) }
-                    SettingRow("Skip Intro Duration", "${prefs.player.skipIntroOffsetSec}s") { viewModel.cycleSkipOffset(prefs.player.skipIntroOffsetSec) }
-                    ToggleRow("Show 'Ends at' Clock Time", prefs.player.showEndTime) { viewModel.toggleShowEndTime(it) }
-                    ToggleRow("Avoid Notch & Rounded Corners", prefs.player.avoidNotchAndCorners) { viewModel.toggleAvoidNotch(it) }
-                    ToggleRow("Show Title Logo in Player", prefs.player.showTitleLogo) { viewModel.toggleShowTitleLogo(it) }
-                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek) { viewModel.toggleSwipeToSeek(it) }
-                    ToggleRow("Auto Picture-in-Picture", prefs.player.autoPipOnMinimize) { viewModel.toggleAutoPip(it) }
-                    ToggleRow("Movie Recommendations Near End", prefs.player.movieRecommendations) { viewModel.toggleMovieRecs(it) }
-                    SettingRow("Watched Threshold", "${prefs.player.watchedThresholdPercent}%") { viewModel.cycleWatchedThreshold(prefs.player.watchedThresholdPercent) }
-                    ToggleRow("Private Viewing (No History)", prefs.player.privateViewing, showDivider = false) { viewModel.togglePrivateViewing(it) }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Audio DSP")
-                ObsidianSectionCard {
-                    SettingRow("Night Mode Dialogue Lift", prefs.player.nightMode.label) { viewModel.cycleNightMode(prefs.player.nightMode) }
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                        Text("Default Volume Boost: ${volBoostDraft.roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                        Slider(
-                            value = volBoostDraft,
-                            onValueChange = { volBoostDraft = it },
-                            onValueChangeFinished = { viewModel.setVolumeBoost(volBoostDraft.roundToInt()) },
-                            valueRange = 100f..200f,
-                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                        )
-                    }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Subtitle Styling")
-                ObsidianSectionCard {
-                    SettingRow("Text Color", subColorLabel) {
-                        val idx = SubtitleTextColor.entries.indexOfFirst { it.argb == prefs.subtitles.textColorArgb }.let { if (it < 0) 0 else it }
-                        val next = SubtitleTextColor.entries[(idx + 1) % SubtitleTextColor.entries.size]
-                        viewModel.updateSubtitles(prefs.subtitles.copy(textColorArgb = next.argb))
-                    }
-                    SettingRow("Edge Style", prefs.subtitles.edgeStyle.label) {
-                        val next = SubtitleEdgeStyle.entries[(prefs.subtitles.edgeStyle.ordinal + 1) % SubtitleEdgeStyle.entries.size]
-                        viewModel.updateSubtitles(prefs.subtitles.copy(edgeStyle = next))
-                    }
-                    SettingRow("Preferred Subtitle Language", prefs.subtitles.preferredLanguage.ifBlank { "Off" }.uppercase()) {
-                        val langs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
-                        val next = langs[(langs.indexOf(prefs.subtitles.preferredLanguage).coerceAtLeast(-1) + 1) % langs.size]
-                        viewModel.updateSubtitles(prefs.subtitles.copy(preferredLanguage = next))
-                    }
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text("Font Size: ${subFontDraft.roundToInt()} sp", style = MaterialTheme.typography.titleMedium)
-                        Slider(
-                            value = subFontDraft,
-                            onValueChange = { subFontDraft = it },
-                            onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(fontSizeSp = subFontDraft)) },
-                            valueRange = 12f..38f,
-                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                        )
-                        Text("Background Opacity: ${(subOpacityDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                        Slider(
-                            value = subOpacityDraft,
-                            onValueChange = { subOpacityDraft = it },
-                            onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = subOpacityDraft)) },
-                            valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                        )
-                        Text("Bottom Offset: ${(subOffsetDraft * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                        Slider(
-                            value = subOffsetDraft,
-                            onValueChange = { subOffsetDraft = it },
-                            onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) },
-                            valueRange = 0.02f..0.30f,
-                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-                        )
-                        HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
-                    }
-                    ToggleRow("Per-Line Subtitle Background", prefs.subtitles.backgroundPerLine, showDivider = false) { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundPerLine = it)) }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Downloads")
-                ObsidianSectionCard {
-                    ToggleRow("Wi-Fi Only Downloads", prefs.wifiOnlyDownloads) { viewModel.toggleWifiOnlyDownloads(it) }
-                    ToggleRow("Smart Downloads", prefs.smartDownloads) { viewModel.toggleSmartDownloads(it) }
-                    ByoKeyField("Download Subfolder (under Movies/)", subfolderDraft, "MYTHOS", { subfolderDraft = it }, showDivider = false) { viewModel.saveDownloadSubfolder(subfolderDraft) }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Network & Live TV")
-                ObsidianSectionCard {
-                    SettingRow("DNS over HTTPS (DoH)", prefs.dohProvider.label) { viewModel.cycleDoh(prefs.dohProvider) }
-                    ToggleRow("EPG Auto-Detect (M3U / Xtream)", prefs.epgAutoDetect) { viewModel.toggleEpgAutoDetect(it) }
-                    SettingRow("Manage Live TV (M3U / Xtream / XMLTV)", "Open", showDivider = false) { onOpenLiveTv() }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Self-Hosted Cloud (Library → Cloud)")
-                ObsidianSectionCard {
-                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("WebDAV Server", style = MaterialTheme.typography.titleMedium)
-                        MythosInputField(value = webDavUrl, onValueChange = { webDavUrl = it }, placeholder = "https://cloud.example.com/dav")
-                        MythosInputField(value = webDavUser, onValueChange = { webDavUser = it }, placeholder = "Username")
-                        MythosInputField(value = webDavPass, onValueChange = { webDavPass = it }, placeholder = "Password", visualTransformation = PasswordVisualTransformation())
-                        Button(onClick = { viewModel.saveWebDav(webDavUrl, webDavUser, webDavPass) }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent), shape = RoundedCornerShape(8.dp)) { Text("Save WebDAV") }
-                    }
-                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
-                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Jellyfin / Emby Server", style = MaterialTheme.typography.titleMedium)
-                        MythosInputField(value = jfUrl, onValueChange = { jfUrl = it }, placeholder = "https://media.example.com")
-                        MythosInputField(value = jfUserId, onValueChange = { jfUserId = it }, placeholder = "User ID")
-                        MythosInputField(value = jfToken, onValueChange = { jfToken = it }, placeholder = "Access Token", visualTransformation = PasswordVisualTransformation())
-                        Button(onClick = { viewModel.saveJellyfin(jfUrl, jfUserId, jfToken) }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent), shape = RoundedCornerShape(8.dp)) { Text("Save Jellyfin") }
-                    }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Integrations & BYO Keys")
-                ObsidianSectionCard {
-                    ByoKeyField(
-                        label = "TMDB API Key",
-                        value = tmdbDraft,
-                        placeholder = "Paste TMDB v3 key or v4 read token",
-                        onValueChange = { tmdbDraft = it },
-                        helperText = "Optional: unlocks More Like This recommendations, franchise collections, cast photos & metadata fallback (themoviedb.org). Leave blank to disable.",
-                    ) { viewModel.saveTmdbKey(tmdbDraft) }
-                    ByoKeyField("Trakt Client ID", traktDraft, "Paste Trakt Client ID", { traktDraft = it }) { viewModel.saveTraktClientId(traktDraft) }
-                    ByoKeyField("AniList Access Token", anilistDraft, "Paste AniList token", { anilistDraft = it }) { viewModel.saveAnilistToken(anilistDraft) }
-                    ByoKeyField("WeTrakr API Key", wetrakrDraft, "Paste WeTrakr key", { wetrakrDraft = it }) { viewModel.saveWetrakrKey(wetrakrDraft) }
-                    ByoKeyField("PublicMetaDB Key", pmdbDraft, "Paste PublicMetaDB key", { pmdbDraft = it }, showDivider = false) { viewModel.savePublicMetaDbKey(pmdbDraft) }
-                }
-            }
-
-            item {
-                SettingSectionHeader("Maintenance & About")
-                ObsidianSectionCard {
-                    SettingRow("Clear Temp Subtitle & Image Cache", "Tap to clear") {
-                        val subDir = File(context.cacheDir, "mythos_subs")
-                        runCatching {
-                            subDir.deleteRecursively()
-                            SingletonImageLoader.get(context).memoryCache?.clear()
-                            context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() }
+        ) { activeCat ->
+            if (activeCat == null) {
+                // === PROFILE & SETTINGS HUB ===
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = layout.edgePadding,
+                        end = layout.edgePadding,
+                        top = 14.dp,
+                        bottom = layout.bottomContentPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text("Settings", style = MaterialTheme.typography.displaySmall)
+                                Text(
+                                    "Profile insights, player controls & preferences",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MythosColors.TextMuted,
+                                )
+                            }
+                            Text(
+                                "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(tokens.accent.copy(alpha = 0.14f))
+                                    .border(0.75.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
                         }
-                        cacheNotice = "Cache cleared."
                     }
-                    SettingRow("Reset All Preferences", "Keep addons & history") { showResetConfirm = true }
-                    SettingRow("Version", "${BuildConfig.VERSION_NAME} — App: MIT · FFmpeg: GPL-3.0")
-                    SettingRow("Advanced Decoder", "Media3 1.11.1 + NextLib 0.19 (dav1d AV1, libass, H.264/HEVC, VP8/9, AC3, DTS, TrueHD)")
-                    SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
+
+                    // NuvioMobile-Enhanced Profile Insights Hero Card
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            profileColor.copy(alpha = 0.24f),
+                                            MythosColors.Abyss,
+                                            MythosColors.Abyss,
+                                        ),
+                                    ),
+                                )
+                                .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(18.dp))
+                                .clickable { onOpenProfiles() }
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(profileColor, profileColor.copy(alpha = 0.55f)),
+                                                ),
+                                            )
+                                            .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = profileName.take(1).uppercase(),
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
+                                            color = Color.White,
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = profileName,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 17.sp),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Active Profile · Tap to switch or edit",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MythosColors.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text("Profiles", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                InsightStatTile("Watched", watchedCount.toString(), Modifier.weight(1f))
+                                InsightStatTile("Time", watchTimeText, Modifier.weight(1f))
+                                InsightStatTile("Library", savedCount.toString(), Modifier.weight(1f))
+                                InsightStatTile("Avg Rating", if (avgRating > 0f) "%.1f".format(avgRating) else "—", Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Instant Settings Search
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                MythosInputField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = "Search settings (decoder, subtitles, skip, dns)…",
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = MythosColors.TextMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                            if (searchQuery.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MythosColors.Mist)
+                                        .clickable { searchQuery = "" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    cacheNotice?.let { note ->
+                        item {
+                            Text(note, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                        }
+                    }
+
+                    if (filteredCategories.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("No settings match \"$searchQuery\"", style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextMuted)
+                            }
+                        }
+                    } else if (layout.isMediumOrWider) {
+                        items(filteredCategories.chunked(2)) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                pair.forEach { cat ->
+                                    SettingsCategoryCard(
+                                        category = cat,
+                                        summary = categorySummary(cat),
+                                        accent = tokens.accent,
+                                        onClick = { selectedCategory = cat },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        items(filteredCategories) { cat ->
+                            SettingsCategoryCard(
+                                category = cat,
+                                summary = categorySummary(cat),
+                                accent = tokens.accent,
+                                onClick = { selectedCategory = cat },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            } else {
+                // === CATEGORY DETAIL VIEW ===
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = layout.edgePadding,
+                        end = layout.edgePadding,
+                        top = 12.dp,
+                        bottom = layout.bottomContentPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MythosColors.Mist)
+                                    .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
+                                    .clickable { selectedCategory = null },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(activeCat.title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(categorySummary(activeCat), style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    cacheNotice?.let { note ->
+                        item {
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.accent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(tokens.accent.copy(alpha = 0.14f))
+                                    .border(0.75.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+
+                    when (activeCat) {
+                        SettingsCategory.APPEARANCE -> {
+                            item {
+                                SettingSectionLabel("Theme & Surfaces")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Accent Theme", AccentTheme.entries, prefs.accentTheme, { it.label.substringBefore(" ") }) { viewModel.setAccent(it) }
+                                    SegmentedSettingBlock("Glass UI Mode", GlassUiIntensity.entries, prefs.glassIntensity, { it.label }) { viewModel.setGlass(it) }
+                                    SegmentedSettingBlock("Hero Style", HeroStyle.entries, prefs.heroStyle, { it.label }) { viewModel.setHeroStyle(it) }
+                                    ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
+                                    ToggleRow("Dynamic Hero Background Tint", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
+                                    ToggleRow("Catalog Rail Accent Underline", prefs.catalogAccentUnderline, showDivider = false) { viewModel.toggleAccentUnderline(it) }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Navigation & Home Cards")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Nav Bar Position (Phone)", NavBarPosition.entries, prefs.navBarPosition, { it.label }) { viewModel.setNavPosition(it) }
+                                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
+                                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
+                                    ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) }
+                                    ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) }
+                                    ByoKeyField("App Background Image URL", appBgDraft, "https://.../bg.jpg (optional)", { appBgDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.saveAppBgUrl(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "App background cleared." else "App background URL saved."
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.PLAYER -> {
+                            item {
+                                SettingSectionLabel("Playback Engine")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Decoder Engine", DecoderMode.entries, prefs.player.decoderMode, { it.shortLabel }) { viewModel.setDecoderMode(it) }
+                                    SegmentedSettingBlock("Seek Precision", SeekPrecision.entries, prefs.player.seekPrecision, { it.shortLabel }) { viewModel.setSeekPrecision(it) }
+                                    SegmentedSettingBlock("Buffer & Cache Profile", BufferProfile.entries, prefs.player.bufferProfile, { it.shortLabel }) { viewModel.setBufferProfile(it) }
+                                    SegmentedSettingBlock("HTTP Transport", TransportMode.entries, prefs.player.transportMode, { it.shortLabel }) { viewModel.setTransportMode(it) }
+                                    SegmentedSettingBlock("Default Speed", listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f), prefs.defaultPlaybackSpeed, { "${it}×" }) { viewModel.setDefaultSpeed(it) }
+                                    SegmentedSettingBlock("Default Aspect / Resize", listOf(0, 1, 2), prefs.defaultResizeMode, { when (it) { 1 -> "Crop"; 2 -> "Fill"; else -> "Fit" } }, showDivider = false) { viewModel.setResizeMode(it) }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Player Interface (Nuvio Enhanced)")
+                                ObsidianSectionCard {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        val isCleanActive = !prefs.player.glassButtons && prefs.player.showSkipButtons && prefs.player.showSpeedRail && prefs.player.showEndTime
+                                        val isGlassActive = prefs.player.glassButtons
+                                        Text(
+                                            text = "Nuvio Clean",
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isCleanActive) Color.Black else Color.White,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isCleanActive) Color.White else MythosColors.Mist)
+                                                .border(0.75.dp, if (isCleanActive) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    viewModel.toggleGlassControls(false)
+                                                    viewModel.toggleShowSkip(true)
+                                                    viewModel.toggleShowSpeedRail(true)
+                                                    viewModel.toggleShowEndTime(true)
+                                                    viewModel.toggleQualityChipsOnPause(true)
+                                                    viewModel.toggleBufferedRange(true)
+                                                    cacheNotice = "Applied Nuvio Clean player preset."
+                                                }
+                                                .padding(vertical = 8.dp),
+                                        )
+                                        Text(
+                                            text = "Frosted Glass",
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isGlassActive) Color.Black else Color.White,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isGlassActive) Color.White else MythosColors.Mist)
+                                                .border(0.75.dp, if (isGlassActive) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    viewModel.toggleGlassControls(true)
+                                                    viewModel.toggleShowSkip(true)
+                                                    viewModel.toggleShowSpeedRail(true)
+                                                    viewModel.toggleShowEndTime(true)
+                                                    viewModel.toggleQualityChipsOnPause(true)
+                                                    viewModel.toggleBufferedRange(true)
+                                                    cacheNotice = "Applied Frosted Glass player preset."
+                                                }
+                                                .padding(vertical = 8.dp),
+                                        )
+                                    }
+                                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                    ToggleRow("Start Player in Landscape", prefs.player.defaultLandscapeLock) { viewModel.toggleDefaultLandscapeLock(it) }
+                                    ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) }
+                                    ToggleRow("Show Skip Buttons (-/+, Intro)", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) }
+                                    ToggleRow("Middle-Left Speed Rail (Landscape)", prefs.player.showSpeedRail) { viewModel.toggleShowSpeedRail(it) }
+                                    ToggleRow("Show Quality Badges When Paused", prefs.player.showQualityChipsOnPause) { viewModel.toggleQualityChipsOnPause(it) }
+                                    ToggleRow("Show Buffered Range on Seekbar", prefs.player.showBufferedRange) { viewModel.toggleBufferedRange(it) }
+                                    ToggleRow("Show 'Ends at' Clock Time", prefs.player.showEndTime) { viewModel.toggleShowEndTime(it) }
+                                    ToggleRow("Show Title Logo in Player", prefs.player.showTitleLogo) { viewModel.toggleShowTitleLogo(it) }
+                                    ToggleRow("Avoid Notch & Rounded Corners", prefs.player.avoidNotchAndCorners) { viewModel.toggleAvoidNotch(it) }
+                                    SegmentedSettingBlock("Bottom Bar Alignment (Wide)", PlayerBarAlignment.entries, prefs.player.toolbarAlignment, { it.label }) { viewModel.setToolbarAlignment(it) }
+                                    SegmentedSettingBlock("Controls Auto-Hide", listOf(3, 4, 6, 8), prefs.player.controlsAutoHideSec, { "${it}s" }, showDivider = false) { viewModel.setControlsAutoHideSec(it) }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Touch Gestures & Skip")
+                                ObsidianSectionCard {
+                                    ToggleRow("Double-Tap Left/Right Seek", prefs.player.doubleTapSeekEnabled) { viewModel.toggleDoubleTapSeek(it) }
+                                    SegmentedSettingBlock("Double-Tap / Skip Step", listOf(5, 10, 15, 20, 30), prefs.player.doubleTapSeekSec, { "${it}s" }) { viewModel.setDoubleTapSeekSec(it) }
+                                    ToggleRow("Press-and-Hold 2× Speed Boost", prefs.player.holdToSpeedEnabled) { viewModel.toggleHoldToSpeed(it) }
+                                    ToggleRow("Side Swipe Brightness / Volume", prefs.player.sideGesturesEnabled) { viewModel.toggleSideGestures(it) }
+                                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek) { viewModel.toggleSwipeToSeek(it) }
+                                    SegmentedSettingBlock("Skip Intro Jump", listOf(15, 30, 60, 85, 120), prefs.player.skipIntroOffsetSec, { "${it}s" }, showDivider = false) { viewModel.setSkipIntroOffset(it) }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Behavior & Privacy")
+                                ObsidianSectionCard {
+                                    ToggleRow("Auto Picture-in-Picture on Leave", prefs.player.autoPipOnMinimize) { viewModel.toggleAutoPip(it) }
+                                    SegmentedSettingBlock("Watched Threshold", listOf(80, 85, 90, 95, 98), prefs.player.watchedThresholdPercent, { "$it%" }) { viewModel.setWatchedThreshold(it) }
+                                    ToggleRow("Private Viewing (No History)", prefs.player.privateViewing) { viewModel.togglePrivateViewing(it) }
+                                    SettingRow("External Player App", prefs.player.externalPlayerPackage ?: "System Chooser", showDivider = false) { showExtPlayerPicker = true }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.AUDIO -> {
+                            item {
+                                SettingSectionLabel("Audio & Dialogue Enhancement")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Night Mode Dialogue Lift", NightModeLevel.entries, prefs.player.nightMode, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { viewModel.setNightMode(it) }
+                                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Default Volume Boost", style = MaterialTheme.typography.titleMedium)
+                                            Text("${volBoostDraft.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                                        }
+                                        Slider(
+                                            value = volBoostDraft,
+                                            onValueChange = { volBoostDraft = it },
+                                            onValueChangeFinished = { viewModel.setVolumeBoost(volBoostDraft.roundToInt()) },
+                                            valueRange = 100f..200f,
+                                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                                        )
+                                        Text("Values above 100% apply LoudnessEnhancer DSP boost.", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                                    }
+                                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                    ToggleRow("Skip Silence (Audio)", prefs.player.skipSilence) { viewModel.toggleSkipSilence(it) }
+                                    val langs = listOf("en", "bn", "hi", "ja", "ko", "es", "fr", "de", "ar")
+                                    SegmentedSettingBlock("Preferred Audio Language", langs, prefs.preferredAudioLanguage, { it.uppercase() }) { viewModel.setPreferredAudio(it) }
+                                    val secLangs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
+                                    SegmentedSettingBlock("Secondary Audio Language", secLangs, prefs.secondaryAudioLanguage, { it.ifBlank { "Off" }.uppercase() }, showDivider = false) { viewModel.setSecondaryAudio(it) }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.SUBTITLES -> {
+                            item {
+                                SubtitleLivePreview(
+                                    fontFamily = prefs.subtitles.fontFamily,
+                                    fontSizeSp = subFontDraft,
+                                    textColor = Color(prefs.subtitles.textColorArgb),
+                                    textOpacity = subTextOpacityDraft,
+                                    bgOpacity = subOpacityDraft,
+                                    perLine = prefs.subtitles.backgroundPerLine,
+                                    edgeStyle = prefs.subtitles.edgeStyle,
+                                )
+                            }
+                            item {
+                                SettingSectionLabel("Typography & Appearance")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Font Family", SubtitleFontFamily.entries, prefs.subtitles.fontFamily, { it.label }) { viewModel.updateSubtitles(prefs.subtitles.copy(fontFamily = it)) }
+                                    SegmentedSettingBlock("Text Color", SubtitleTextColor.entries, SubtitleTextColor.entries.firstOrNull { it.argb == prefs.subtitles.textColorArgb } ?: SubtitleTextColor.WHITE, { it.label }) { viewModel.updateSubtitles(prefs.subtitles.copy(textColorArgb = it.argb)) }
+                                    SegmentedSettingBlock("Edge Style", SubtitleEdgeStyle.entries, prefs.subtitles.edgeStyle, { it.label }) { viewModel.updateSubtitles(prefs.subtitles.copy(edgeStyle = it)) }
+                                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                        SliderHeader("Font Size (up to 60sp)", "${subFontDraft.roundToInt()} sp")
+                                        Slider(value = subFontDraft, onValueChange = { subFontDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(fontSizeSp = subFontDraft)) }, valueRange = 12f..60f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                                        SliderHeader("Text Opacity (HDR comfort)", "${(subTextOpacityDraft * 100).roundToInt()}%")
+                                        Slider(value = subTextOpacityDraft, onValueChange = { subTextOpacityDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(textOpacity = subTextOpacityDraft)) }, valueRange = 0.2f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                                        SliderHeader("Background Opacity", "${(subOpacityDraft * 100).roundToInt()}%")
+                                        Slider(value = subOpacityDraft, onValueChange = { subOpacityDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundOpacity = subOpacityDraft)) }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                                        SliderHeader("Bottom Offset", "${(subOffsetDraft * 100).roundToInt()}%")
+                                        Slider(value = subOffsetDraft, onValueChange = { subOffsetDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) }, valueRange = 0.02f..0.30f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                                    }
+                                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                    ToggleRow("Per-Line Background Box", prefs.subtitles.backgroundPerLine) { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundPerLine = it)) }
+                                    val subLangs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
+                                    SegmentedSettingBlock("Preferred Subtitle Language", subLangs, prefs.subtitles.preferredLanguage, { it.ifBlank { "Off" }.uppercase() }, showDivider = false) { viewModel.updateSubtitles(prefs.subtitles.copy(preferredLanguage = it)) }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.STREAMS -> {
+                            item {
+                                SettingSectionLabel("Details Page & Smart Ranking")
+                                ObsidianSectionCard {
+                                    ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) }
+                                    ToggleRow("Show Download Button on Details", prefs.showDownloadButton) { viewModel.toggleShowDownloadButton(it) }
+                                    ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) }
+                                    ToggleRow("Search Bar in Stream Sheet", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
+                                    ToggleRow("Hide CAM / TS Low Quality", prefs.hideLowQualityStreams) { viewModel.toggleHideLowQuality(it) }
+                                    SegmentedSettingBlock("Default Stream Sort", StreamSortMode.entries, prefs.defaultStreamSortMode, { it.name.replace("_", " ") }) { viewModel.setDefaultStreamSort(it) }
+                                    SegmentedSettingBlock("Max Resolution Cap", MaxResolutionCap.entries, prefs.maxResolutionCap, { it.label }) { viewModel.setMaxResCap(it) }
+                                    ToggleRow("Save Data on Mobile Network", prefs.saveDataOnCellular) { viewModel.toggleSaveDataCellular(it) }
+                                    ToggleRow("Smart Auto-Play (Best Match)", prefs.smartAutoPlay) { viewModel.toggleSmartAutoPlay(it) }
+                                    ToggleRow("Fall Back to Next Source", prefs.fallbackToNextSource, showDivider = false) { viewModel.toggleFallbackNext(it) }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.DOWNLOADS -> {
+                            item {
+                                SettingSectionLabel("Offline Storage")
+                                ObsidianSectionCard {
+                                    ToggleRow("Wi-Fi Only Downloads", prefs.wifiOnlyDownloads) { viewModel.toggleWifiOnlyDownloads(it) }
+                                    ByoKeyField("Download Subfolder (under Movies/)", subfolderDraft, "MYTHOS", { subfolderDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.saveDownloadSubfolder(cleaned)
+                                        cacheNotice = "Download folder updated."
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.LIVETV_NETWORK -> {
+                            item {
+                                SettingSectionLabel("Encrypted DNS & EPG")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("DNS over HTTPS (DoH)", DohProvider.entries, prefs.dohProvider, { it.label }) { viewModel.setDoh(it) }
+                                    ToggleRow("EPG Auto-Detect (M3U / Xtream)", prefs.epgAutoDetect) { viewModel.toggleEpgAutoDetect(it) }
+                                    ByoKeyField("Custom XMLTV EPG URL", epgDraft, "https://.../epg.xml.gz", { epgDraft = it }) { cleaned ->
+                                        viewModel.saveCustomEpgUrl(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "Custom EPG URL cleared." else "Custom EPG URL saved."
+                                    }
+                                    SettingRow("Manage Live TV Playlists & Providers", "Open", showDivider = false) { onOpenLiveTv() }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.INTEGRATIONS -> {
+                            item {
+                                SettingSectionLabel("Self-Hosted Cloud (Library → Cloud)")
+                                ObsidianSectionCard {
+                                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("WebDAV Server", style = MaterialTheme.typography.titleMedium)
+                                        MythosInputField(value = webDavUrl, onValueChange = { webDavUrl = it }, placeholder = "https://cloud.example.com/dav")
+                                        MythosInputField(value = webDavUser, onValueChange = { webDavUser = it }, placeholder = "Username")
+                                        MythosInputField(value = webDavPass, onValueChange = { webDavPass = it }, placeholder = "Password", visualTransformation = PasswordVisualTransformation())
+                                        Button(
+                                            onClick = {
+                                                viewModel.saveWebDav(webDavUrl, webDavUser, webDavPass)
+                                                cacheNotice = if (webDavUrl.isBlank()) "WebDAV cleared." else "WebDAV settings saved."
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) { Text("Save WebDAV") }
+                                    }
+                                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Jellyfin / Emby Server", style = MaterialTheme.typography.titleMedium)
+                                        MythosInputField(value = jfUrl, onValueChange = { jfUrl = it }, placeholder = "https://media.example.com")
+                                        MythosInputField(value = jfUserId, onValueChange = { jfUserId = it }, placeholder = "User ID")
+                                        MythosInputField(value = jfToken, onValueChange = { jfToken = it }, placeholder = "Access Token", visualTransformation = PasswordVisualTransformation())
+                                        Button(
+                                            onClick = {
+                                                viewModel.saveJellyfin(jfUrl, jfUserId, jfToken)
+                                                cacheNotice = if (jfUrl.isBlank()) "Jellyfin cleared." else "Jellyfin settings saved."
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) { Text("Save Jellyfin") }
+                                    }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("BYO API Keys & Tracking")
+                                ObsidianSectionCard {
+                                    ByoKeyField(
+                                        label = "TMDB API Key",
+                                        value = tmdbDraft,
+                                        placeholder = "Paste TMDB v3 key or v4 read token",
+                                        onValueChange = { tmdbDraft = it },
+                                        helperText = "Active: unlocks More Like This, cast photos & metadata enrichment (themoviedb.org).",
+                                    ) { cleaned ->
+                                        viewModel.saveTmdbKey(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "TMDB API key cleared." else "TMDB API key saved."
+                                    }
+                                    ByoKeyField(
+                                        label = "Trakt Client ID",
+                                        value = traktDraft,
+                                        placeholder = "Paste Trakt Client ID",
+                                        onValueChange = { traktDraft = it },
+                                        helperText = "Stored locally on device — reserved for upcoming Trakt sync.",
+                                    ) { cleaned ->
+                                        viewModel.saveTraktClientId(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "Trakt Client ID cleared." else "Trakt Client ID saved locally."
+                                    }
+                                    ByoKeyField(
+                                        label = "AniList Access Token",
+                                        value = anilistDraft,
+                                        placeholder = "Paste AniList token",
+                                        onValueChange = { anilistDraft = it },
+                                        helperText = "Stored locally on device — reserved for upcoming AniList sync.",
+                                    ) { cleaned ->
+                                        viewModel.saveAnilistToken(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "AniList token cleared." else "AniList token saved locally."
+                                    }
+                                    ByoKeyField(
+                                        label = "WeTrakr API Key",
+                                        value = wetrakrDraft,
+                                        placeholder = "Paste WeTrakr key",
+                                        onValueChange = { wetrakrDraft = it },
+                                        helperText = "Stored locally on device — reserved for upcoming WeTrakr sync.",
+                                    ) { cleaned ->
+                                        viewModel.saveWetrakrKey(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "WeTrakr key cleared." else "WeTrakr key saved locally."
+                                    }
+                                    ByoKeyField(
+                                        label = "PublicMetaDB Key",
+                                        value = pmdbDraft,
+                                        placeholder = "Paste PublicMetaDB key",
+                                        onValueChange = { pmdbDraft = it },
+                                        showDivider = false,
+                                        helperText = "Stored locally on device — reserved for upcoming PublicMetaDB sync.",
+                                    ) { cleaned ->
+                                        viewModel.savePublicMetaDbKey(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "PublicMetaDB key cleared." else "PublicMetaDB key saved locally."
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.ABOUT -> {
+                            item {
+                                SettingSectionLabel("Maintenance")
+                                ObsidianSectionCard {
+                                    SettingRow("Clear Subtitle & Image Cache", cacheSizeLabel) {
+                                        ioScope.launch {
+                                            val (freedMb, nextLabel) = withContext(Dispatchers.IO) {
+                                                val before = computeCacheSizeBytes(context)
+                                                val subDir = File(context.cacheDir, "mythos_subs")
+                                                runCatching {
+                                                    subDir.deleteRecursively()
+                                                    SingletonImageLoader.get(context).memoryCache?.clear()
+                                                    context.cacheDir.listFiles()?.forEach { if (it.name.contains("image")) it.deleteRecursively() }
+                                                }
+                                                val after = computeCacheSizeBytes(context)
+                                                val freed = ((before - after).coerceAtLeast(0L) / (1024.0 * 1024.0))
+                                                freed to formatBytesLabel(after)
+                                            }
+                                            cacheSizeLabel = nextLabel
+                                            cacheNotice = "Cache cleared (${"%.1f".format(freedMb)} MB freed)."
+                                        }
+                                    }
+                                    SettingRow("Reset All Preferences", "Keep addons & history", showDivider = false) { showResetConfirm = true }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("About MYTHOS")
+                                ObsidianSectionCard {
+                                    SettingRow("Version", "${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})")
+                                    SettingRow("Playback Stack", "Media3 1.11.1 + NextLib 0.19 (FFmpeg, AV1, libass)")
+                                    SettingRow("Licenses", "App: MIT · FFmpeg: GPL-3.0")
+                                    SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun InsightStatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.34f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(vertical = 9.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, softWrap = false)
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MythosColors.TextMuted, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun SettingsCategoryCard(
+    category: SettingsCategory,
+    summary: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(MythosColors.Abyss)
+            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accent.copy(alpha = 0.14f))
+                .border(0.75.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(category.icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(category.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(summary, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SubtitleLivePreview(
+    fontFamily: SubtitleFontFamily,
+    fontSizeSp: Float,
+    textColor: Color,
+    textOpacity: Float,
+    bgOpacity: Float,
+    perLine: Boolean,
+    edgeStyle: SubtitleEdgeStyle,
+) {
+    val fam = when (fontFamily) {
+        SubtitleFontFamily.SANS_SERIF -> FontFamily.SansSerif
+        SubtitleFontFamily.SERIF -> FontFamily.Serif
+        SubtitleFontFamily.MONOSPACE -> FontFamily.Monospace
+        SubtitleFontFamily.DEFAULT -> FontFamily.Default
+    }
+    val shadow = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW || edgeStyle == SubtitleEdgeStyle.OUTLINE) {
+        Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(1.5f, 1.5f), blurRadius = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW) 6f else 2f)
+    } else null
+    val previewSp = fontSizeSp.coerceIn(13f, 28f).sp
+    val previewBg = Color.Black.copy(alpha = bgOpacity.coerceIn(0f, 1f))
+    val previewStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontFamily = fam,
+        fontSize = previewSp,
+        lineHeight = previewSp * 1.25f,
+        fontWeight = FontWeight.Medium,
+        shadow = shadow,
+    )
+    val previewFg = textColor.copy(alpha = textOpacity.coerceIn(0.2f, 1f))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(106.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF202634), Color(0xFF10121A), Color(0xFF251A24)),
+                ),
+            )
+            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        if (perLine) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf("Live Subtitle Preview", "\"We'll meet beneath the stars.\"").forEach { line ->
+                    Text(
+                        text = line,
+                        textAlign = TextAlign.Center,
+                        style = previewStyle,
+                        color = previewFg,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(previewBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "Live Subtitle Preview\n\"We'll meet beneath the stars.\"",
+                textAlign = TextAlign.Center,
+                style = previewStyle,
+                color = previewFg,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(previewBg)
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+private fun computeCacheSizeBytes(context: Context): Long = runCatching {
+    val dirs = listOf(File(context.cacheDir, "mythos_subs")) +
+        context.cacheDir.listFiles()?.filter { it.name.contains("image") }.orEmpty()
+    dirs.sumOf { d -> if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L }
+}.getOrDefault(0L)
+
+private fun formatBytesLabel(bytes: Long): String =
+    if (bytes >= 1024L * 1024L) "${"%.1f".format(bytes / (1024.0 * 1024.0))} MB"
+    else "${bytes / 1024L} KB"
+
+private fun computeCacheSizeLabel(context: Context): String = formatBytesLabel(computeCacheSizeBytes(context))
 
 private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = runCatching {
     val pm = context.packageManager
@@ -483,6 +1260,54 @@ private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = ru
 }.getOrDefault(emptyList())
 
 @Composable
+private fun SliderHeader(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Text(value, style = MaterialTheme.typography.labelMedium, color = LocalMythosTokens.current.accent)
+    }
+}
+
+@Composable
+private fun <T> SegmentedSettingBlock(
+    title: String,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    showDivider: Boolean = true,
+    onSelect: (T) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 11.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { opt ->
+                val isSel = opt == selected
+                Text(
+                    text = labelOf(opt),
+                    maxLines = 1,
+                    softWrap = false,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
+                    color = if (isSel) Color.Black else Color.White,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSel) Color.White else MythosColors.Mist)
+                        .border(0.75.dp, if (isSel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(8.dp))
+                        .clickable { onSelect(opt) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(11.dp))
+        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+    }
+}
+
+@Composable
 private fun ByoKeyField(
     label: String,
     value: String,
@@ -490,7 +1315,7 @@ private fun ByoKeyField(
     onValueChange: (String) -> Unit,
     showDivider: Boolean = true,
     helperText: String? = null,
-    onSave: () -> Unit,
+    onSave: (String) -> Unit,
 ) {
     val tokens = LocalMythosTokens.current
     Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -500,14 +1325,18 @@ private fun ByoKeyField(
         }
         MythosInputField(value = value, onValueChange = onValueChange, placeholder = placeholder)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onSave, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) {
+            Button(
+                onClick = { onSave(value) },
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                shape = RoundedCornerShape(8.dp),
+            ) {
                 Text(if (value.isBlank()) "Save" else "Update")
             }
             if (value.isNotBlank()) {
                 TextButton(
                     onClick = {
                         onValueChange("")
-                        onSave()
+                        onSave("")
                     },
                 ) {
                     Text("Clear", color = MythosColors.TextSecondary)
@@ -519,13 +1348,12 @@ private fun ByoKeyField(
 }
 
 @Composable
-private fun SettingSectionHeader(title: String) {
-    Spacer(Modifier.height(22.dp))
+private fun SettingSectionLabel(title: String) {
     Text(
         text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
         color = LocalMythosTokens.current.accent,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 6.dp),
     )
 }
 
@@ -533,8 +1361,8 @@ private fun SettingSectionHeader(title: String) {
 private fun SettingRow(title: String, value: String, showDivider: Boolean = true, onClick: (() -> Unit)? = null) {
     Column(modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(top = 13.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextMuted)
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 10.dp))
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(13.dp))
         if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
@@ -543,10 +1371,22 @@ private fun SettingRow(title: String, value: String, showDivider: Boolean = true
 
 @Composable
 private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = true, onToggle: (Boolean) -> Unit) {
+    val tokens = LocalMythosTokens.current
     Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Switch(checked = checked, onCheckedChange = onToggle)
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = tokens.accent,
+                    checkedBorderColor = tokens.accent,
+                    uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
+                    uncheckedTrackColor = MythosColors.Mist,
+                    uncheckedBorderColor = MythosColors.HairlineSubtle,
+                ),
+            )
         }
         Spacer(Modifier.height(4.dp))
         if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
