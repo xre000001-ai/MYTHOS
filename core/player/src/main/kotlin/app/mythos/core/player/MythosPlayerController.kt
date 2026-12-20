@@ -116,7 +116,7 @@ data class ExternalSubtitleInput(
 @OptIn(UnstableApi::class)
 @Singleton
 class MythosPlayerController @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val okHttpClient: OkHttpClient,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())

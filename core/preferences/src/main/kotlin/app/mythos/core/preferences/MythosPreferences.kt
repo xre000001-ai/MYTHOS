@@ -110,7 +110,7 @@ data class MythosAppPreferences(
 
 @Singleton
 class MythosPreferencesRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) {
     private object Keys {
         val ACCENT = stringPreferencesKey("accent_theme")

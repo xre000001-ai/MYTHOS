@@ -18,7 +18,7 @@ import javax.inject.Singleton
 
 @Singleton
 class DeviceCapabilityProbe @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) {
     private data class StaticDeviceSpecs(
         val totalRamMb: Int,

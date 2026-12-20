@@ -26,7 +26,7 @@ enum class CastProtocol {
  */
 @Singleton
 class CastManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) {
     private val _discoveredDevices = MutableStateFlow<List<CastDevice>>(emptyList())
     val discoveredDevices: StateFlow<List<CastDevice>> = _discoveredDevices.asStateFlow()

@@ -729,6 +729,7 @@ class InstalledAddonRepository @Inject constructor(
         // from the next addon in priority order.
         val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
         var winningMeta: MediaItem? = null
+        var preferred: MediaItem? = null
         coroutineScope {
             val attempts = targets.map { (addon, effectiveType) ->
                 async {
@@ -747,7 +748,6 @@ class InstalledAddonRepository @Inject constructor(
                     )
                 }
             }
-            var preferred: MediaItem? = null
             for (attempt in attempts) {
                 val item = attempt.await() ?: continue
                 if (!isSeriesLike || item.kind == MediaKind.MOVIE) {
@@ -763,10 +763,11 @@ class InstalledAddonRepository @Inject constructor(
                     }
                     continue
                 }
-                winningMeta = if (preferred == null) {
+                val currentPreferred = preferred
+                winningMeta = if (currentPreferred == null) {
                     item
                 } else {
-                    MetaMerger.mergePreservePrimary(preferred, item)
+                    MetaMerger.mergePreservePrimary(currentPreferred, item)
                 }
                 break
             }
@@ -775,8 +776,8 @@ class InstalledAddonRepository @Inject constructor(
         }
         val resolvedWinner = winningMeta
         if (resolvedWinner != null) {
-            val normalizedKindMeta = if (type.equals("anime", true) && resolvedWinner.kind == app.mythos.core.model.MediaKind.SERIES) {
-                resolvedWinner.copy(kind = app.mythos.core.model.MediaKind.ANIME)
+            val normalizedKindMeta = if (type.equals("anime", true) && resolvedWinner.kind == MediaKind.SERIES) {
+                resolvedWinner.copy(kind = MediaKind.ANIME)
             } else {
                 resolvedWinner
             }
