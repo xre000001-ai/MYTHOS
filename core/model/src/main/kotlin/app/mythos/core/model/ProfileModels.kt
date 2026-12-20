@@ -101,7 +101,10 @@ data class AddonManifest(
 ) {
     fun supportsResource(resourceName: String, type: String? = null, mediaId: String? = null): Boolean {
         if (resourceSpecs.isEmpty()) {
-            return resourceName in resources
+            if (resourceName !in resources) return false
+            val typeOk = type == null || types.isEmpty() || types.any { it.equals(type, true) }
+            val idOk = mediaId == null || idPrefixes.isEmpty() || idPrefixes.any { mediaId.startsWith(it, ignoreCase = true) }
+            return typeOk && idOk
         }
         return resourceSpecs.any { spec ->
             if (spec.name != resourceName) return@any false

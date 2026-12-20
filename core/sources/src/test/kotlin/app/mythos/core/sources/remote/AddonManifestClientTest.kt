@@ -176,4 +176,63 @@ class AddonManifestClientTest {
         assertThat(cat.requiresGenreOnly()).isTrue()
         assertThat(cat.genreOptions()).containsExactly("Drama", "Sci-Fi")
     }
+
+    @Test
+    fun encodeAddonPathSegment_encodesColonsLikeNuvioAndStremioV3() {
+        assertThat(AddonManifestClient.encodeAddonPathSegment("tt0903747:1:2"))
+            .isEqualTo("tt0903747%3A1%3A2")
+        assertThat(AddonManifestClient.encodeAddonPathSegment("kitsu:7442:1"))
+            .isEqualTo("kitsu%3A7442%3A1")
+        assertThat(AddonManifestClient.encodeAddonPathSegment("tmdb:1003596"))
+            .isEqualTo("tmdb%3A1003596")
+        assertThat(AddonManifestClient.encodeAddonPathSegment("a b/c~d_e-f.g"))
+            .isEqualTo("a%20b%2Fc~d_e-f.g")
+    }
+
+    @Test
+    fun parseManifestJson_inheritsRootTypesAndIdPrefixesForStringAndMinimalResources() {
+        val raw = """
+            {
+              "id": "stream.addon",
+              "name": "Stream Addon",
+              "version": "1.0.0",
+              "types": ["movie", "series"],
+              "idPrefixes": ["tt"],
+              "resources": ["stream", { "name": "subtitles" }]
+            }
+        """.trimIndent()
+        val manifest = AddonManifestClient.parseManifestJson(raw, json)
+        assertThat(manifest.supportsResource("stream", "movie", "tt1160419")).isTrue()
+        assertThat(manifest.supportsResource("stream", "anime", "tt1160419")).isFalse()
+        assertThat(manifest.supportsResource("stream", "series", "kitsu:7442:1")).isFalse()
+        assertThat(manifest.supportsResource("subtitles", "series", "tt0903747:1:1")).isTrue()
+        assertThat(manifest.supportsResource("subtitles", "series", "kitsu:7442:1")).isFalse()
+
+        val legacy = manifest.copy(resourceSpecs = emptyList())
+        assertThat(legacy.supportsResource("stream", "movie", "tt1160419")).isTrue()
+        assertThat(legacy.supportsResource("stream", "series", "kitsu:7442:1")).isFalse()
+        assertThat(legacy.supportsResource("stream", "anime", "tt1160419")).isFalse()
+    }
+
+    @Test
+    fun parseStreamBundle_usesBehaviorHintsVideoSizeWhenTitleOmitsSize() {
+        val raw = """
+            {
+              "streams": [
+                {
+                  "name": "1080p",
+                  "description": "Direct stream",
+                  "url": "https://cdn.example.invalid/video.mkv",
+                  "behaviorHints": {
+                    "filename": "Movie.2026.1080p.WEB-DL.mkv",
+                    "videoSize": 2147483648
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val resp = json.decodeFromString<AddonStreamResponse>(raw)
+        val bundle = AddonManifestClient.parseStreamBundle(resp, "ex", "Example")
+        assertThat(bundle.directPlayable.single().fileSizeBytes).isEqualTo(2_147_483_648L)
+    }
 }

@@ -170,6 +170,7 @@ data class AddonStreamBehaviorHintsDto(
     val notWebReady: Boolean? = null,
     val bingeGroup: String? = null,
     val filename: String? = null,
+    val videoSize: Long? = null,
     val proxyHeaders: AddonProxyHeadersDto? = null,
 )
 
@@ -310,7 +311,7 @@ class AddonManifestClient(
         sourceId: String = rootUrl,
         sourceName: String = "",
     ): Result<MediaItem> = suspendCatching {
-        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
+        val encodedId = encodeAddonPathSegment(id)
         withTimeout(META_TIMEOUT_MS) {
             val httpResp = httpClient.get(buildUrl("meta/$type/$encodedId.json"))
             check(httpResp.status.isSuccess()) { "Meta HTTP ${httpResp.status.value}" }
@@ -325,7 +326,7 @@ class AddonManifestClient(
         addonName: String,
         providerId: String = rootUrl,
     ): Result<AddonStreamBundle> = suspendCatching {
-        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
+        val encodedId = encodeAddonPathSegment(id)
         withTimeout(STREAM_TIMEOUT_MS) {
             val httpResp = httpClient.get(buildUrl("stream/$type/$encodedId.json"))
             check(httpResp.status.isSuccess()) { "Stream HTTP ${httpResp.status.value}" }
@@ -343,7 +344,7 @@ class AddonManifestClient(
         fetchStreamBundle(type, id, addonName, providerId).map { it.directPlayable }
 
     suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = suspendCatching {
-        val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("%3A", ":")
+        val encodedId = encodeAddonPathSegment(id)
         withTimeout(SUBTITLES_TIMEOUT_MS) {
             val httpResp = httpClient.get(buildUrl("subtitles/$type/$encodedId.json"))
             check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
@@ -415,6 +416,35 @@ class AddonManifestClient(
                 "$pathPart/manifest.json"
             }
             return if (queryPart.isNotBlank()) "$manifestPath?$queryPart" else manifestPath
+        }
+
+        private const val ADDON_URL_HEX = "0123456789ABCDEF"
+
+        /**
+         * Exact Nuvio `AddonTransportUrls.encodeAddonPathSegment()`:
+         * RFC 3986 path-segment encoding (`:` -> `%3A`, space -> `%20`, unreserved kept literal)
+         * so strict Stremio v3 routers (Cloudflare/Nginx/Hono/Go) match `meta/`, `stream/`, `subtitles/`.
+         */
+        fun encodeAddonPathSegment(segment: String): String = buildString(segment.length) {
+            segment.encodeToByteArray().forEach { byte ->
+                val value = byte.toInt() and 0xFF
+                val char = value.toChar()
+                if (
+                    char in 'a'..'z' ||
+                    char in 'A'..'Z' ||
+                    char in '0'..'9' ||
+                    char == '-' ||
+                    char == '_' ||
+                    char == '.' ||
+                    char == '~'
+                ) {
+                    append(char)
+                } else {
+                    append('%')
+                    append(ADDON_URL_HEX[value shr 4])
+                    append(ADDON_URL_HEX[value and 0x0F])
+                }
+            }
         }
 
         fun configureUrl(manifestUrl: String): String {
@@ -1003,11 +1033,13 @@ class AddonManifestClient(
             val dto = json.decodeFromString<StremioManifestDto>(rawJson)
             val specs = dto.resources.mapNotNull { el ->
                 when (el) {
-                    is JsonPrimitive -> el.contentOrNull?.let { AddonResourceSpec(name = it) }
+                    is JsonPrimitive -> el.contentOrNull?.let {
+                        AddonResourceSpec(name = it, types = dto.types, idPrefixes = dto.idPrefixes)
+                    }
                     is JsonObject -> {
                         val name = el["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                        val types = (el["types"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
-                        val prefixes = (el["idPrefixes"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+                        val types = (el["types"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty().ifEmpty { dto.types }
+                        val prefixes = (el["idPrefixes"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty().ifEmpty { dto.idPrefixes }
                         AddonResourceSpec(name = name, types = types, idPrefixes = prefixes)
                     }
                     else -> null
@@ -1128,7 +1160,7 @@ class AddonManifestClient(
                             audioLayout = parseAudioLayout(inspect),
                             audioLanguages = parseAudioLanguages(inspect),
                             releaseType = parseReleaseType(inspect, streamUrl),
-                            fileSizeBytes = parseFileSizeBytes(inspect),
+                            fileSizeBytes = parseFileSizeBytes(inspect) ?: dto.behaviorHints?.videoSize?.takeIf { it > 0L },
                             headers = reqHeaders,
                             subtitles = streamSubs,
                         )

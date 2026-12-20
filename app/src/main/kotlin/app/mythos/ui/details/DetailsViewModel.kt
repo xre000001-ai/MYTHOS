@@ -267,7 +267,11 @@ class DetailsViewModel @Inject constructor(
             val resolvedMeta = meta ?: MediaItem(
                 id = mediaId,
                 title = mediaId,
-                kind = if (mediaType.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
+                kind = when {
+                    mediaType.equals("anime", true) -> MediaKind.ANIME
+                    mediaType.equals("series", true) || mediaType.equals("tv", true) -> MediaKind.SERIES
+                    else -> MediaKind.MOVIE
+                },
             )
 
             _state.value = _state.value.copy(
@@ -379,6 +383,32 @@ class DetailsViewModel @Inject constructor(
         )
     }
 
+    private fun buildAlternateStreamIds(streamId: String, item: MediaItem?): List<String> {
+        val imdb = item?.imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val parts = streamId.split(":")
+        // Series episode formatted as `tmdb:<id>:<season>:<episode>` -> also match `tt<id>:<season>:<episode>`
+        if (streamId.startsWith("tmdb:", ignoreCase = true) && parts.size >= 4) {
+            val s = parts[parts.size - 2].toIntOrNull()
+            val e = parts[parts.size - 1].toIntOrNull()
+            return if (s != null && e != null && imdb != null) {
+                listOf("$imdb:$s:$e")
+            } else {
+                emptyList()
+            }
+        }
+        // Episode IDs (e.g. `tt123:1:1` or `kitsu:7442:1`) must NOT be replaced with root movie/series IDs
+        val isMovieLike = !streamId.contains(":") || (streamId.startsWith("tmdb:", ignoreCase = true) && parts.size == 2)
+        if (!isMovieLike) return emptyList()
+        return listOfNotNull(
+            item?.defaultVideoId,
+            imdb,
+            item?.id,
+            loadedRootMediaId.takeIf { it.isNotBlank() },
+        ).map { it.trim() }
+            .filter { it.isNotEmpty() && it != streamId }
+            .distinct()
+    }
+
     fun loadStreams(
         streamId: String,
         mediaType: String,
@@ -386,6 +416,7 @@ class DetailsViewModel @Inject constructor(
         forceRefresh: Boolean = false,
     ) {
         val cacheKey = "$mediaType::$streamId"
+        val altIds = buildAlternateStreamIds(streamId, _state.value.item)
 
         // 1. Instant cache hit (NEVER auto-refetch when sheet is reopened after results arrived!)
         if (!forceRefresh) {
@@ -395,6 +426,7 @@ class DetailsViewModel @Inject constructor(
                     bundle = hit,
                     prefs = prefs,
                     fromCache = true,
+                    stillLoading = false,
                 )
                 return
             }
@@ -425,11 +457,28 @@ class DetailsViewModel @Inject constructor(
                     streamId != loadedRootMediaId &&
                     (forceRefresh || streamId !in episodeSubtitleCache)
                 val episodeSubsJob = if (needEpisodeSubs) {
-                    async { addonRepo.fetchSubtitles(mediaType, streamId) }
+                    async { addonRepo.fetchSubtitles(mediaType, streamId, altIds) }
                 } else {
                     null
                 }
-                val res = addonRepo.fetchStreamsWithErrors(mediaType, streamId)
+                val res = addonRepo.fetchStreamsProgressive(mediaType, streamId, altIds) { partial ->
+                    if (inFlightStreamKey == cacheKey) {
+                        val partialBundle = CachedStreamBundle(
+                            directPlayable = partial.bundle.directPlayable,
+                            externalLinks = partial.bundle.externalLinks,
+                            skippedP2pCount = partial.bundle.skippedP2pHashes.size,
+                            addonErrors = partial.errors,
+                            fetchedAtEpochMs = System.currentTimeMillis(),
+                        )
+                        applyStreamBundle(
+                            streamId = streamId,
+                            bundle = partialBundle,
+                            prefs = prefs,
+                            fromCache = false,
+                            stillLoading = true,
+                        )
+                    }
+                }
                 if (episodeSubsJob != null) {
                     val fetchedEpSubs = suspendOrNull { episodeSubsJob.await() }.orEmpty()
                     episodeSubtitleCache[streamId] = fetchedEpSubs
@@ -454,6 +503,7 @@ class DetailsViewModel @Inject constructor(
                     bundle = cachedBundle,
                     prefs = prefs,
                     fromCache = false,
+                    stillLoading = false,
                 )
             } catch (_: CancellationException) {
                 // Cancelled cleanly by user or episode switch — leave state intact
@@ -470,13 +520,14 @@ class DetailsViewModel @Inject constructor(
         bundle: CachedStreamBundle,
         prefs: MythosAppPreferences,
         fromCache: Boolean,
+        stillLoading: Boolean = false,
     ) {
         val marked = bundle.directPlayable.map { cand ->
             cand.copy(isLastUsed = cand.url == _state.value.lastStreamUrl)
         }
         _state.value = _state.value.copy(
             activeStreamId = streamId,
-            streamsLoading = false,
+            streamsLoading = stillLoading,
             isStreamsFromCache = fromCache,
             streamsFetchedAtEpochMs = bundle.fetchedAtEpochMs,
             addonStreamErrors = bundle.addonErrors,

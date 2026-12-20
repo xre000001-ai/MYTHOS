@@ -182,7 +182,12 @@ fun DetailsScreen(
         }
         if (autoOpenSources && !autoSourcesRequested && !ui.loading) {
             autoSourcesRequested = true
-            if (mediaType.equals("series", true)) {
+            val isSeriesLike = mediaType.equals("series", true) ||
+                mediaType.equals("anime", true) ||
+                mediaType.equals("tv", true) ||
+                it.kind == MediaKind.SERIES ||
+                it.kind == MediaKind.ANIME
+            if (isSeriesLike) {
                 val allEps = seasons.flatMap { s -> s.episodes }
                 val targetEp = (if (autoEpisodeId.isNotBlank()) allEps.firstOrNull { ep -> ep.id == autoEpisodeId } else null)
                     ?: allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
@@ -217,7 +222,8 @@ fun DetailsScreen(
         val currentItem = ui.item
         if (showSourcesSheet && autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && currentItem != null) {
             val best = ui.rankedStreams.first()
-            val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+            val isSeriesEp = (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || currentItem.kind == MediaKind.SERIES || currentItem.kind == MediaKind.ANIME)
+            val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
             viewModel.markSmartAutoPlayDone()
             showSourcesSheet = false
             viewModel.preparePlaybackSession(
@@ -1091,7 +1097,8 @@ fun DetailsScreen(
                                     Button(
                                         onClick = {
                                             showSourcesSheet = false
-                                            val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                            val isSeriesEp = mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME
+                                            val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
                                             viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, epKey, forceRestart)
                                             onOpenPlayer()
                                         },
@@ -1187,7 +1194,8 @@ fun DetailsScreen(
                                     textShadow = glassTextShadow,
                                     onClick = {
                                         showSourcesSheet = false
-                                        val epKey = if (mediaType.equals("series", true) && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                        val isSeriesEp = mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME
+                                        val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
                                         viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
                                         onOpenPlayer()
                                     },

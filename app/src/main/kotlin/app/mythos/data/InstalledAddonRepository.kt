@@ -13,6 +13,8 @@ import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonManifestClient
+import app.mythos.core.model.StreamCandidate
+import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
 import app.mythos.core.sources.remote.MetaMerger
@@ -20,6 +22,7 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -785,67 +788,159 @@ class InstalledAddonRepository @Inject constructor(
         )
     }
 
-    suspend fun fetchStreamsWithErrors(type: String, id: String): AddonStreamsFetchResult {
+    private data class AddonQueryTarget(
+        val addon: InstalledAddon,
+        val effectiveType: String,
+        val effectiveId: String,
+    )
+
+    /**
+     * Exact Nuvio-faithful target matcher for `meta`, `stream`, and `subtitles`:
+     * - Checks exact `type` first, AND maps `anime`/`tv` -> `series` fallback so movie/series addons
+     *   (Torrentio, Comet, MediaFusion, WebStreamr, AIOStreams, OpenSubtitles, Cinemeta) still work on anime!
+     * - Checks primary `id` first, then any `altIds` (e.g., `tmdb:` <-> `imdbId`) ONLY for addons that
+     *   didn't already match an earlier ID, so every addon is queried at most once with its supported prefix.
+     */
+    private fun resolveAddonTargets(
+        addons: List<InstalledAddon>,
+        resourceName: String,
+        type: String,
+        ids: List<String>,
+    ): List<AddonQueryTarget> {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanIds.isEmpty()) return emptyList()
+        val seriesFallback = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val seenAddonIds = HashSet<String>()
+        val targets = mutableListOf<AddonQueryTarget>()
+        for (candidateId in cleanIds) {
+            for (addon in addons) {
+                if (addon.id in seenAddonIds) continue
+                if (addon.manifest.supportsResource(resourceName, type, candidateId)) {
+                    seenAddonIds += addon.id
+                    targets += AddonQueryTarget(addon, type, candidateId)
+                }
+            }
+            if (seriesFallback != null) {
+                for (addon in addons) {
+                    if (addon.id in seenAddonIds) continue
+                    if (addon.manifest.supportsResource(resourceName, seriesFallback, candidateId)) {
+                        seenAddonIds += addon.id
+                        targets += AddonQueryTarget(addon, seriesFallback, candidateId)
+                    }
+                }
+            }
+        }
+        return targets
+    }
+
+    /**
+     * Exact Nuvio `StreamsRepository` progressive stream fetching:
+     * Launches all compatible stream addons concurrently and emits snapshots via [onPartial]
+     * the instant each addon responds, so fast addons (0.3s) appear immediately without
+     * waiting 12–18s for slow or timed-out addons.
+     */
+    suspend fun fetchStreamsProgressive(
+        type: String,
+        id: String,
+        altIds: List<String> = emptyList(),
+        onPartial: suspend (AddonStreamsFetchResult) -> Unit,
+    ): AddonStreamsFetchResult {
         val addons = installedAddons.first().filter { it.enabled }
-        val matching = addons.filter { it.manifest.supportsResource("stream", type, id) }
-        if (matching.isEmpty()) {
+        val targets = resolveAddonTargets(addons, "stream", type, listOf(id) + altIds)
+        if (targets.isEmpty()) {
             return AddonStreamsFetchResult(AddonStreamBundle(), emptyList(), queriedAddonCount = 0)
         }
-        val errors = ConcurrentHashMap.newKeySet<String>()
-        val bundles = coroutineScope {
-            matching.map { addon ->
-                async {
-                    val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                    client.fetchStreamBundle(
-                        type = type,
-                        id = id,
-                        addonName = addon.manifest.name,
-                        providerId = addon.id,
+        val channel = Channel<Triple<String, AddonStreamBundle, String?>>(capacity = targets.size)
+        val accumulatedPlayable = mutableListOf<StreamCandidate>()
+        val accumulatedExternal = mutableListOf<AddonExternalLink>()
+        val accumulatedSkipped = mutableListOf<String>()
+        val accumulatedErrors = mutableListOf<String>()
+
+        coroutineScope {
+            targets.forEach { target ->
+                launch {
+                    val client = AddonManifestClient(httpClient, target.addon.manifestUrl, json)
+                    val pair = client.fetchStreamBundle(
+                        type = target.effectiveType,
+                        id = target.effectiveId,
+                        addonName = target.addon.manifest.name,
+                        providerId = target.addon.id,
                     ).fold(
-                        onSuccess = { it },
+                        onSuccess = { it to null },
                         onFailure = { err ->
                             if (err is CancellationException) throw err
-                            errors.add("${addon.manifest.name}: ${err.message ?: "failed"}")
-                            AddonStreamBundle()
+                            AddonStreamBundle() to "${target.addon.manifest.name}: ${err.message ?: "failed"}"
                         },
                     )
+                    channel.send(Triple(target.addon.id, pair.first, pair.second))
                 }
-            }.awaitAll()
+            }
+            repeat(targets.size) {
+                val (_, bundle, error) = channel.receive()
+                accumulatedPlayable += bundle.directPlayable
+                accumulatedExternal += bundle.externalLinks
+                accumulatedSkipped += bundle.skippedP2pHashes
+                if (error != null) accumulatedErrors += error
+                onPartial(
+                    AddonStreamsFetchResult(
+                        bundle = AddonStreamBundle(
+                            directPlayable = accumulatedPlayable.toList(),
+                            externalLinks = accumulatedExternal.toList(),
+                            skippedP2pHashes = accumulatedSkipped.toList(),
+                        ),
+                        errors = accumulatedErrors.toList(),
+                        queriedAddonCount = targets.size,
+                    ),
+                )
+            }
         }
+        channel.close()
         return AddonStreamsFetchResult(
             bundle = AddonStreamBundle(
-                directPlayable = bundles.flatMap { it.directPlayable },
-                externalLinks = bundles.flatMap { it.externalLinks },
-                skippedP2pHashes = bundles.flatMap { it.skippedP2pHashes },
+                directPlayable = accumulatedPlayable.toList(),
+                externalLinks = accumulatedExternal.toList(),
+                skippedP2pHashes = accumulatedSkipped.toList(),
             ),
-            errors = errors.toList(),
-            queriedAddonCount = matching.size,
+            errors = accumulatedErrors.toList(),
+            queriedAddonCount = targets.size,
         )
     }
 
-    suspend fun fetchStreams(type: String, id: String): AddonStreamBundle =
-        fetchStreamsWithErrors(type, id).bundle
+    suspend fun fetchStreamsWithErrors(
+        type: String,
+        id: String,
+        altIds: List<String> = emptyList(),
+    ): AddonStreamsFetchResult = fetchStreamsProgressive(type, id, altIds) {}
 
-    suspend fun fetchSubtitles(type: String, id: String): List<AddonSubtitleDto> {
+    suspend fun fetchStreams(type: String, id: String, altIds: List<String> = emptyList()): AddonStreamBundle =
+        fetchStreamsWithErrors(type, id, altIds).bundle
+
+    suspend fun fetchSubtitles(
+        type: String,
+        id: String,
+        altIds: List<String> = emptyList(),
+    ): List<AddonSubtitleDto> {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return emptyList()
-        val subKey = "${addonSignature(addons)}::$type::$id"
+        val allIds = (listOf(id) + altIds).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val subKey = "${addonSignature(addons)}::$type::${allIds.joinToString(",")}"
         getValid(subtitleCache, subKey)?.let { return it }
 
+        val targets = resolveAddonTargets(addons, "subtitles", type, allIds)
+        if (targets.isEmpty()) return emptyList()
         val subs = coroutineScope {
-            addons.filter { it.manifest.supportsResource("subtitles", type, id) }
-                .map { addon ->
-                    async {
-                        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                        client.fetchSubtitles(type, id).fold(
-                            onSuccess = { it },
-                            onFailure = { err ->
-                                if (err is CancellationException) throw err
-                                emptyList()
-                            },
-                        )
-                    }
-                }.awaitAll().flatten()
+            targets.map { target ->
+                async {
+                    val client = AddonManifestClient(httpClient, target.addon.manifestUrl, json)
+                    client.fetchSubtitles(target.effectiveType, target.effectiveId).fold(
+                        onSuccess = { it },
+                        onFailure = { err ->
+                            if (err is CancellationException) throw err
+                            emptyList()
+                        },
+                    )
+                }
+            }.awaitAll().flatten()
         }
         if (subs.isNotEmpty()) {
             putTimed(subtitleCache, subKey, subs, CATALOG_TTL_NS, maxEntries = 64)
