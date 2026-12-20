@@ -348,14 +348,19 @@ fun DetailsScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .widthIn(max = 580.dp)
-                                .padding(start = layout.edgePadding, end = layout.edgePadding, top = 64.dp, bottom = 22.dp),
+                                .padding(
+                                    start = layout.edgePadding,
+                                    end = layout.edgePadding,
+                                    top = if (layout.isShortLandscape) 56.dp else 64.dp,
+                                    bottom = if (layout.isShortLandscape) 18.dp else 22.dp,
+                                ),
                         ) {
                             MythosTitleLogo(
                                 title = item.title,
                                 logoUrl = item.logoUrl,
                                 alignment = Alignment.CenterStart,
                                 textAlign = TextAlign.Start,
-                                maxLogoHeight = if (layout.isShortLandscape) 64.dp else 90.dp,
+                                maxLogoHeight = if (layout.isShortLandscape) 56.dp else 90.dp,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(10.dp))
@@ -838,7 +843,7 @@ fun DetailsScreen(
                     accent = tokens.accent,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight(0.86f)
+                        .fillMaxHeight(if (layout.isShortLandscape) 0.94f else 0.86f)
                         .navigationBarsPadding()
                         .imePadding(),
                 ) {

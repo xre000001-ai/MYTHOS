@@ -140,7 +140,7 @@ object SmartHeroFraming {
         aspectWidth: Int,
         aspectHeight: Int,
         isWideViewport: Boolean = false,
-        subjectXFraction: Float = 0.56f,
+        subjectXFraction: Float = 0.50f,
     ): Pair<Float, Float> {
         if (aspectHeight == 0) return 0f to -1.0f
         if (isWideViewport) {

@@ -217,7 +217,8 @@ fun HomeScreen(
                                 if (roundedHero) {
                                     Modifier
                                         .statusBarsPadding()
-                                        .padding(horizontal = layout.edgePadding, vertical = 8.dp)
+                                        .padding(horizontal = layout.edgePadding)
+                                        .padding(top = 10.dp, bottom = 6.dp)
                                         .clip(RoundedCornerShape(18.dp))
                                         .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(18.dp))
                                 } else {
@@ -237,7 +238,7 @@ fun HomeScreen(
                                 posterUrl = item.posterUrl,
                                 contentDescription = item.title,
                                 isWideViewport = isWide,
-                                alignmentBiasX = biasX,
+                                alignmentBiasX = if (isWide) biasX else 0f,
                                 alignmentBiasY = biasY,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -254,7 +255,11 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .widthIn(max = 520.dp)
-                                    .padding(start = layout.edgePadding, end = layout.edgePadding, bottom = 32.dp),
+                                    .padding(
+                                        start = layout.edgePadding,
+                                        end = layout.edgePadding,
+                                        bottom = if (layout.isShortLandscape) 20.dp else 32.dp,
+                                    ),
                                 horizontalAlignment = Alignment.Start,
                             ) {
                                 Row(
@@ -282,7 +287,7 @@ fun HomeScreen(
                                     logoUrl = active.logoUrl,
                                     alignment = Alignment.CenterStart,
                                     textAlign = TextAlign.Start,
-                                    maxLogoHeight = if (layout.isShortLandscape) 64.dp else 94.dp,
+                                    maxLogoHeight = if (layout.isShortLandscape) 56.dp else 94.dp,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 if (active.genres.isNotEmpty()) {
@@ -356,7 +361,8 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                                    .padding(horizontal = 20.dp)
+                                    .padding(top = 12.dp, bottom = 20.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Row(
@@ -393,6 +399,7 @@ fun HomeScreen(
                                         text = active.genres.take(3).joinToString("  •  "),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MythosColors.TextPrimary.copy(alpha = 0.86f),
+                                        textAlign = TextAlign.Center,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -643,7 +650,13 @@ private fun HeroPrimaryButton(
     ) {
         Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.Black)
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.Black,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -660,13 +673,19 @@ private fun HeroSecondaryButton(
             .clip(RoundedCornerShape(6.dp))
             .background(Color(0xFF282830).copy(alpha = 0.78f))
             .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 20.dp, vertical = 11.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
