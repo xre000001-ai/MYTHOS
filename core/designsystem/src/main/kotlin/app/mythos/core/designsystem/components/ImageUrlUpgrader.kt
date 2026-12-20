@@ -1,10 +1,8 @@
 package app.mythos.core.designsystem.components
 
 /**
- * Pure-Kotlin CDN image URL upgrader & framing classifier.
- * Prevents low-resolution thumbnails from being stretched across landscape heroes / tablets,
- * and flags portrait artwork placed inside wide landscape viewports so callers can fit cleanly
- * instead of over-zooming & chopping off the top.
+ * Pure-Kotlin CDN image URL upgrader.
+ * Prevents low-resolution thumbnails from being stretched across landscape heroes / tablets.
  */
 object ImageUrlUpgrader {
 
@@ -44,39 +42,5 @@ object ImageUrlUpgrader {
         }
 
         return trimmed
-    }
-
-    /**
-     * Returns true when an image with natural size (imgW x imgH) should be rendered with
-     * ContentScale.Fit over an ambient backdrop rather than hyper-zoomed ContentScale.Crop.
-     *
-     * Protects two cases users see in landscape:
-     * 1. Portrait poster (ratio ~0.67) inside a landscape container (ratio >= 1.25) -> avoids 2.6x-4.2x zoom!
-     * 2. Extreme aspect mismatch (containerRatio / imageRatio > maxCropRatio) -> avoids slicing off heads/titles!
-     */
-    fun shouldFitInsteadOfCrop(
-        imageWidth: Int,
-        imageHeight: Int,
-        containerWidth: Int,
-        containerHeight: Int,
-        maxCropRatio: Float = 2.0f,
-    ): Boolean {
-        if (imageWidth <= 0 || imageHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) {
-            return false
-        }
-        val imgRatio = imageWidth.toFloat() / imageHeight.toFloat()
-        val boxRatio = containerWidth.toFloat() / containerHeight.toFloat()
-        val isPortraitInLandscape = imgRatio < 1.12f && boxRatio >= 1.22f
-        if (isPortraitInLandscape) return true
-        val distortion = if (boxRatio > imgRatio) boxRatio / imgRatio else imgRatio / boxRatio
-        return distortion > maxCropRatio
-    }
-
-    /**
-     * Returns true when an image URL clearly points to a portrait poster path (before bitmap loads).
-     */
-    fun looksLikePosterUrl(url: String?): Boolean {
-        val lower = url?.lowercase() ?: return false
-        return "/poster/" in lower && "/background/" !in lower
     }
 }

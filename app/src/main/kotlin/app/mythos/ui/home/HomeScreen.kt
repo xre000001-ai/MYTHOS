@@ -237,9 +237,8 @@ fun HomeScreen(
                                 posterUrl = item.posterUrl,
                                 contentDescription = item.title,
                                 isWideViewport = isWide,
-                                preferPosterInPortrait = false,
                                 alignmentBiasX = biasX,
-                                alignmentBiasY = if (isWide) biasY else -0.35f,
+                                alignmentBiasY = biasY,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

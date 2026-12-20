@@ -132,7 +132,7 @@ fun StreamGlassSheetContainer(
                     model = candidateUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alignment = androidx.compose.ui.BiasAlignment(0f, -0.35f),
+                    alignment = androidx.compose.ui.BiasAlignment(0f, -0.88f),
                     onError = { hideArtwork = true },
                     modifier = Modifier
                         .fillMaxSize()

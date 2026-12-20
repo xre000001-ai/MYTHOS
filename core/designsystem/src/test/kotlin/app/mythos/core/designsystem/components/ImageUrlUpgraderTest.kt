@@ -34,26 +34,4 @@ class ImageUrlUpgraderTest {
         val signed = "https://cdn.example.com/posters/movie.jpg?sig=abc123"
         assertThat(ImageUrlUpgrader.upgrade(signed, preferHighResBackdrop = true)).isEqualTo(signed)
     }
-
-    @Test
-    fun shouldFitInsteadOfCrop_flagsPortraitInLandscapeAndExtremeRatio() {
-        // 2:3 portrait poster inside 16:9 card -> MUST fit (avoids 2.67x zoom & top chop!)
-        assertThat(ImageUrlUpgrader.shouldFitInsteadOfCrop(1000, 1500, 1600, 900)).isTrue()
-        // 2:3 portrait poster inside 915x360 short phone landscape hero -> MUST fit (avoids 3.8x zoom!)
-        assertThat(ImageUrlUpgrader.shouldFitInsteadOfCrop(600, 900, 915, 360)).isTrue()
-        // Normal 16:9 backdrop inside 16:9 or 1280x560 tablet hero -> Crop cleanly!
-        assertThat(ImageUrlUpgrader.shouldFitInsteadOfCrop(1920, 1080, 1280, 720)).isFalse()
-        assertThat(ImageUrlUpgrader.shouldFitInsteadOfCrop(1920, 1080, 1280, 560)).isFalse()
-        // Extreme 2.85:1 phone landscape hero with 1.5:1 photo -> borderline (1.90 <= 2.0) Crop; 1.2:1 -> Fit
-        assertThat(ImageUrlUpgrader.shouldFitInsteadOfCrop(1200, 1000, 915, 320)).isTrue()
-        // Unknown dims -> don't force fit
-        assertThat(ImageUrlUpgrader.shouldFitInsteadOfCrop(0, 0, 1000, 500)).isFalse()
-    }
-
-    @Test
-    fun looksLikePosterUrl_detectsMetahubPosterPaths() {
-        assertThat(ImageUrlUpgrader.looksLikePosterUrl("https://images.metahub.space/poster/large/tt123/img")).isTrue()
-        assertThat(ImageUrlUpgrader.looksLikePosterUrl("https://images.metahub.space/background/large/tt123/img")).isFalse()
-        assertThat(ImageUrlUpgrader.looksLikePosterUrl(null)).isFalse()
-    }
 }

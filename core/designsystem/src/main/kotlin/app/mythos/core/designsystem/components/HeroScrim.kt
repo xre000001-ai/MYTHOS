@@ -33,16 +33,16 @@ fun HeroAtmosphericScrim(
     val tintWash = if (dynamicEnabled) ambientTint.copy(alpha = 0.22f) else Color.Transparent
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Proportional top vignette so short landscape phone heroes stay bright & visible
+        // Light top vignette so upper backdrop edges stay bright & unclipped while keeping top controls legible
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(if (isWideBillboard) 0.24f else 0.26f)
+                .fillMaxHeight(if (isWideBillboard) 0.22f else 0.22f)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        0f to MythosColors.Void.copy(alpha = 0.72f),
-                        0.55f to MythosColors.Void.copy(alpha = 0.20f),
+                        0f to MythosColors.Void.copy(alpha = 0.56f),
+                        0.55f to MythosColors.Void.copy(alpha = 0.14f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -142,13 +142,13 @@ object SmartHeroFraming {
         isWideViewport: Boolean = false,
         subjectXFraction: Float = 0.56f,
     ): Pair<Float, Float> {
-        if (aspectHeight == 0) return 0f to -0.70f
+        if (aspectHeight == 0) return 0f to -0.88f
         if (isWideViewport) {
-            // Preserve upper frame & heads/titles cleanly on widescreen/landscape billboards (-1f = top edge)
-            return 0.10f to -0.78f
+            // Top-anchor widescreen/landscape billboards (-1f = top edge) so heads/titles never clip at top
+            return 0.08f to -0.94f
         }
         val isWideBackdrop = aspectWidth.toFloat() / aspectHeight.toFloat() > 1.4f
         val x = if (isWideBackdrop) ((subjectXFraction - 0.5f) * 2f).coerceIn(-0.4f, 0.4f) else 0f
-        return x to -0.62f
+        return x to -0.86f
     }
 }

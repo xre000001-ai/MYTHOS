@@ -487,30 +487,21 @@ fun MythosHeroArtwork(
     posterUrl: String?,
     contentDescription: String,
     isWideViewport: Boolean,
-    preferPosterInPortrait: Boolean = false,
-    alignmentBiasX: Float = if (isWideViewport) 0.10f else 0f,
-    alignmentBiasY: Float = if (isWideViewport) -0.35f else if (preferPosterInPortrait) -0.30f else -0.35f,
+    alignmentBiasX: Float = if (isWideViewport) 0.08f else 0f,
+    alignmentBiasY: Float = if (isWideViewport) -0.94f else -0.86f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var primaryFailed by remember(backdropUrl, posterUrl, isWideViewport, preferPosterInPortrait) { mutableStateOf(false) }
-    val primaryUrl = remember(backdropUrl, posterUrl, isWideViewport, preferPosterInPortrait) {
-        when {
-            isWideViewport -> backdropUrl?.takeIf { it.isNotBlank() } ?: posterUrl
-            preferPosterInPortrait -> posterUrl?.takeIf { it.isNotBlank() } ?: backdropUrl
-            else -> backdropUrl?.takeIf { it.isNotBlank() } ?: posterUrl
-        }
+    var primaryFailed by remember(backdropUrl, posterUrl) { mutableStateOf(false) }
+    val primaryUrl = remember(backdropUrl, posterUrl) {
+        backdropUrl?.takeIf { it.isNotBlank() } ?: posterUrl?.takeIf { it.isNotBlank() }
     }
     val fallbackUrl = remember(backdropUrl, posterUrl, primaryUrl) {
-        when (primaryUrl) {
-            backdropUrl -> posterUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
-            else -> backdropUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
-        }
+        posterUrl?.takeIf { it.isNotBlank() && it != primaryUrl }
     }
-    val usingPosterForPortrait = !isWideViewport && preferPosterInPortrait && !posterUrl.isNullOrBlank()
     val rawUrl = if (primaryFailed) fallbackUrl else primaryUrl
-    val resolvedUrl = remember(rawUrl, usingPosterForPortrait) {
-        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = !usingPosterForPortrait)
+    val resolvedUrl = remember(rawUrl) {
+        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = true)
     }
     val request = remember(resolvedUrl) {
         resolvedUrl?.let {
@@ -545,7 +536,7 @@ fun MythosHeroArtwork(
 /**
  * Full-bleed `16:9` artwork tile for Continue Watching & Episode stills.
  * Uses the landscape still when available and falls back seamlessly to the poster
- * cropped full-bleed with upper bias so titles without stills never look blank.
+ * cropped full-bleed with top-weighted bias so titles never clip off the top.
  */
 @Composable
 fun PortraitSafeLandscapeArtwork(
@@ -578,7 +569,7 @@ fun PortraitSafeLandscapeArtwork(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, -0.35f),
+                alignment = BiasAlignment(0f, -0.88f),
                 onError = {
                     if (!primaryFailed && !fallbackPosterUrl.isNullOrBlank() && rawUrl != fallbackPosterUrl) {
                         primaryFailed = true
@@ -646,7 +637,7 @@ fun MythosPosterCard(
                 model = imageRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, if (landscape) -0.35f else -0.30f),
+                alignment = BiasAlignment(0f, if (landscape) -0.88f else -0.50f),
                 onError = { imageFailed = true },
                 modifier = Modifier.fillMaxSize(),
             )
