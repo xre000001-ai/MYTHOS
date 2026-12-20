@@ -111,7 +111,11 @@ class HomeViewModel @Inject constructor(
         return MediaItem(
             id = lib.mediaId,
             title = lib.title,
-            kind = if (lib.kind.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
+            kind = when {
+                lib.kind.equals("anime", true) -> MediaKind.ANIME
+                lib.kind.equals("series", true) || lib.kind.equals("tv", true) -> MediaKind.SERIES
+                else -> MediaKind.MOVIE
+            },
             year = lib.year,
             rating = lib.rating,
             posterUrl = lib.posterUrl,
@@ -323,13 +327,7 @@ class HomeViewModel @Inject constructor(
                                 val idx = cur.heroes.indexOfFirst { it.id == hero.id }
                                 if (idx < 0) return@withPermit
                                 val existing = cur.heroes[idx]
-                                val existingScore = app.mythos.core.sources.remote.MetaMerger.scoreRichness(existing)
-                                val enrichedScore = app.mythos.core.sources.remote.MetaMerger.scoreRichness(enriched)
-                                val merged = if (enrichedScore >= existingScore) {
-                                    app.mythos.core.sources.remote.MetaMerger.merge(enriched, existing)
-                                } else {
-                                    app.mythos.core.sources.remote.MetaMerger.merge(existing, enriched)
-                                }
+                                val merged = app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(enriched, existing)
                                 val updated = cur.heroes.toMutableList()
                                 updated[idx] = merged
                                 _state.value = cur.copy(heroes = updated)

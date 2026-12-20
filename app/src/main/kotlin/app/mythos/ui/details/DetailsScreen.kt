@@ -808,7 +808,11 @@ fun DetailsScreen(
                         title = ui.collectionTitle.ifBlank { "Collection" },
                         items = ui.collectionItems,
                         onItemClick = { rec ->
-                            val nextType = if (rec.kind == MediaKind.SERIES) "series" else "movie"
+                            val nextType = when (rec.kind) {
+                                MediaKind.ANIME -> "anime"
+                                MediaKind.SERIES -> "series"
+                                else -> "movie"
+                            }
                             onOpenDetails(nextType, rec.id)
                         },
                     )
@@ -822,7 +826,11 @@ fun DetailsScreen(
                         title = "More Like This",
                         items = ui.recommendations,
                         onItemClick = { rec ->
-                            val nextType = if (rec.kind == MediaKind.SERIES) "series" else "movie"
+                            val nextType = when (rec.kind) {
+                                MediaKind.ANIME -> "anime"
+                                MediaKind.SERIES -> "series"
+                                else -> "movie"
+                            }
                             onOpenDetails(nextType, rec.id)
                         },
                     )

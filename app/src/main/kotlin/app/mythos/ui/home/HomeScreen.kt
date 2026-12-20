@@ -200,7 +200,11 @@ fun HomeScreen(
                 item(key = "hero") {
                     val pagerState = rememberPagerState(pageCount = { ui.heroes.size })
                     val active = ui.heroes[pagerState.currentPage.coerceIn(ui.heroes.indices)]
-                    val activeType = if (active.kind == MediaKind.SERIES) "series" else "movie"
+                    val activeType = when (active.kind) {
+                        MediaKind.ANIME -> "anime"
+                        MediaKind.SERIES -> "series"
+                        else -> "movie"
+                    }
                     val isWide = layout.isWideBillboard
                     val roundedHero = !isWide && prefs.heroStyle == HeroStyle.ROUNDED_CARD
                     val heroHeight = if (roundedHero) layout.heroHeight * 0.90f else layout.heroHeight
@@ -288,7 +292,11 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     NetflixBadge(
-                                        label = if (active.kind == MediaKind.SERIES) "SERIES" else "FILM",
+                                        label = when (active.kind) {
+                                            MediaKind.ANIME -> "ANIME"
+                                            MediaKind.SERIES -> "SERIES"
+                                            else -> "FILM"
+                                        },
                                         backgroundColor = tokens.accent.copy(alpha = 0.9f),
                                         borderColor = Color.Transparent,
                                     )
@@ -391,7 +399,11 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     NetflixBadge(
-                                        label = if (active.kind == MediaKind.SERIES) "SERIES" else "FILM",
+                                        label = when (active.kind) {
+                                            MediaKind.ANIME -> "ANIME"
+                                            MediaKind.SERIES -> "SERIES"
+                                            else -> "FILM"
+                                        },
                                         backgroundColor = tokens.accent.copy(alpha = 0.9f),
                                         borderColor = Color.Transparent,
                                     )
@@ -657,7 +669,11 @@ fun HomeScreen(
                         rail.items.size >= 10,
                     onLoadMore = { viewModel.loadMoreForRail(rail.id) },
                     onItemClick = { item ->
-                        val t = if (item.kind == MediaKind.SERIES) "series" else "movie"
+                        val t = when (item.kind) {
+                            MediaKind.ANIME -> "anime"
+                            MediaKind.SERIES -> "series"
+                            else -> "movie"
+                        }
                         onOpenDetails(t, item.id, false)
                     },
                 )

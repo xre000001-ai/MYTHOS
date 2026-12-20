@@ -403,7 +403,7 @@ class DetailsViewModel @Inject constructor(
             item?.defaultVideoId,
             imdb,
             item?.id,
-            loadedRootMediaId.takeIf { it.isNotBlank() },
+            loadedRootMediaId?.takeIf { it.isNotBlank() },
         ).map { it.trim() }
             .filter { it.isNotEmpty() && it != streamId }
             .distinct()
@@ -879,17 +879,25 @@ class DetailsViewModel @Inject constructor(
 
     fun toggleSave(profileId: String, item: MediaItem) {
         val currentlySaved = _state.value.isSaved
+        val cleanProfile = profileId.ifBlank { "default" }
+        val savedId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: item.id
+        val savedKind = when (item.kind) {
+            MediaKind.ANIME -> "anime"
+            MediaKind.SERIES -> "series"
+            else -> "movie"
+        }
         viewModelScope.launch {
             if (currentlySaved) {
-                libraryDao.remove(profileId.ifBlank { "default" }, item.id)
+                libraryDao.remove(cleanProfile, savedId)
+                if (item.id != savedId) libraryDao.remove(cleanProfile, item.id)
                 _state.value = _state.value.copy(isSaved = false)
             } else {
                 libraryDao.upsert(
                     LibraryItemEntity(
-                        profileId = profileId.ifBlank { "default" },
-                        mediaId = item.id,
+                        profileId = cleanProfile,
+                        mediaId = savedId,
                         title = item.title,
-                        kind = if (item.kind == MediaKind.SERIES) "series" else "movie",
+                        kind = savedKind,
                         posterUrl = item.posterUrl ?: item.backdropUrl,
                         year = item.year,
                         rating = item.rating,
@@ -903,13 +911,20 @@ class DetailsViewModel @Inject constructor(
     }
 
     fun setRating(profileId: String, item: MediaItem, rating: Int) {
+        val cleanProfile = profileId.ifBlank { "default" }
+        val savedId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: item.id
+        val savedKind = when (item.kind) {
+            MediaKind.ANIME -> "anime"
+            MediaKind.SERIES -> "series"
+            else -> "movie"
+        }
         viewModelScope.launch {
             libraryDao.upsert(
                 LibraryItemEntity(
-                    profileId = profileId.ifBlank { "default" },
-                    mediaId = item.id,
+                    profileId = cleanProfile,
+                    mediaId = savedId,
                     title = item.title,
-                    kind = if (item.kind == MediaKind.SERIES) "series" else "movie",
+                    kind = savedKind,
                     posterUrl = item.posterUrl ?: item.backdropUrl,
                     year = item.year,
                     rating = item.rating,

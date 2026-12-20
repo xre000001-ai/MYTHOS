@@ -717,7 +717,9 @@ class AddonManifestClient(
             val type = obj["type"].asTrimmedString() ?: "movie"
             val isSeries = type.equals("series", ignoreCase = true) || type.equals("tv", ignoreCase = true)
             val isAnime = type.equals("anime", ignoreCase = true)
-            val rawYear = obj["releaseInfo"].asTrimmedString() ?: obj["year"].asTrimmedString()
+            val rawYear = obj["releaseInfo"].asTrimmedString()
+                ?: obj["year"].asTrimmedString()
+                ?: obj["released"].asTrimmedString()
             val parsedYear = rawYear?.let { yearRegex.find(it)?.value?.toIntOrNull() } ?: 0
             val parsedRuntime = parseRuntimeMinutes(obj["runtime"]) ?: parseRuntimeMinutes(obj["duration"])
             val parsedRating = obj["imdbRating"].asFloatOrNull() ?: obj["rating"].asFloatOrNull() ?: 0f
@@ -914,7 +916,7 @@ class AddonManifestClient(
         }
 
         fun parseMetaDto(dto: AddonMetaDto, sourceId: String, sourceName: String = ""): MediaItem {
-            val isSeries = dto.type.equals("series", ignoreCase = true)
+            val isSeries = dto.type.equals("series", ignoreCase = true) || dto.type.equals("tv", ignoreCase = true)
             val isAnime = dto.type.equals("anime", ignoreCase = true)
             val rawYear = dto.releaseInfo.asTrimmedString() ?: dto.year.asTrimmedString()
             val parsedYear = rawYear?.let { yearRegex.find(it)?.value?.toIntOrNull() } ?: 0

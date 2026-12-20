@@ -487,7 +487,11 @@ fun DiscoverScreen(
         if (isSearchMode && prefs.recentSearchesEnabled) {
             viewModel.recordRecentSearch(trimmedQuery)
         }
-        val type = if (item.kind == MediaKind.SERIES) "series" else "movie"
+        val type = when (item.kind) {
+            MediaKind.ANIME -> "anime"
+            MediaKind.SERIES -> "series"
+            else -> "movie"
+        }
         onOpenDetails(type, item.id)
     }
 
@@ -507,10 +511,10 @@ fun DiscoverScreen(
     }
 
     val unifiedMovies = remember(allUniqueItems) {
-        allUniqueItems.filter { it.kind != MediaKind.SERIES }
+        allUniqueItems.filter { it.kind == MediaKind.MOVIE }
     }
     val unifiedSeries = remember(allUniqueItems) {
-        allUniqueItems.filter { it.kind == MediaKind.SERIES }
+        allUniqueItems.filter { it.kind == MediaKind.SERIES || it.kind == MediaKind.ANIME }
     }
     val topResult = remember(allUniqueItems, trimmedQuery, isSearchMode) {
         if (!isSearchMode || allUniqueItems.isEmpty()) null
@@ -1562,7 +1566,13 @@ private fun TopResultHeroCard(
     val runtime = item.runtimeMinutes
     val metaLine = buildList {
         if (item.year > 1900) add(item.year.toString())
-        add(if (item.kind == MediaKind.SERIES) "Series" else "Movie")
+        add(
+            when (item.kind) {
+                MediaKind.ANIME -> "Anime"
+                MediaKind.SERIES -> "Series"
+                else -> "Movie"
+            },
+        )
         if (runtime != null && runtime > 0) add("${runtime}m")
         if (item.sourceName.isNotBlank()) add(item.sourceName)
     }.joinToString(" · ")

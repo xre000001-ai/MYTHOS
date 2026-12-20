@@ -114,7 +114,7 @@ object TmdbParser {
         todayIso: String = LocalDate.now().toString(),
     ): TmdbEnrichment? {
         val tmdbId = obj.long("id") ?: return null
-        val isSeries = mediaType.equals("series", true) || mediaType.equals("tv", true)
+        val isSeries = mediaType.equals("series", true) || mediaType.equals("tv", true) || mediaType.equals("anime", true)
         val title = (if (isSeries) obj.str("name") else obj.str("title"))
             ?: obj.str("title")
             ?: obj.str("name")
@@ -228,7 +228,7 @@ object TmdbParser {
         limit: Int = MAX_RECOMMENDATIONS,
     ): List<MediaItem> {
         if (results == null) return emptyList()
-        val isDefaultSeries = mediaType.equals("series", true) || mediaType.equals("tv", true)
+        val isDefaultSeries = mediaType.equals("series", true) || mediaType.equals("tv", true) || mediaType.equals("anime", true)
         return results.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o.long("id") ?: return@mapNotNull null
@@ -432,7 +432,7 @@ class TmdbClient @Inject constructor(
         val key = apiKey.trim()
         if (key.isBlank()) return null
 
-        val isSeries = mediaType.equals("series", true) || mediaType.equals("tv", true)
+        val isSeries = mediaType.equals("series", true) || mediaType.equals("tv", true) || mediaType.equals("anime", true)
         val kindPath = if (isSeries) "tv" else "movie"
         val cacheKey = "$kindPath::${rawId.trim().lowercase()}"
 
