@@ -204,13 +204,30 @@ class DetailsViewModel @Inject constructor(
                 episodeProgressMap = progressMap,
             )
 
-            // STRICT ADDON-FIRST METADATA:
-            // Wait for full /meta/ metadata from the user's installed addons (never rush to render
-            // low-res catalog stubs or race TMDB metadata over the user's installed addons).
-            // Previously opened items hit `metaCache` in 0ms with full installed-addon metadata.
+            // Exact Nuvio `MetaDetailsRepository` + `TmdbMetadataService` flow:
+            // 1. If ID is `tmdb:` and user configured a TMDB key, resolve `tmdb:` -> `imdb_id` FIRST
+            //    so `tt`-only installed addons (Cinemeta, AIOMetadata, etc.) stay primary.
+            // 2. Query user's enabled addons strictly in priority order (`isPinned DESC, name ASC`).
+            // 3. When NO TMDB key is configured: ZERO TMDB calls — 100% pure installed addon metadata.
+            // 4. When user DID configure a TMDB key: enrich non-destructively (`mergePreservePrimary`) —
+            //    keeping every valid addon field while filling missing artwork/details, upgrading cast
+            //    headshots/roles, and attaching More Like This + Collections.
             val tmdbKey = prefs.tmdbApiKey.trim()
+            var preloadedTmdb: app.mythos.core.sources.remote.TmdbEnrichment? = null
+            var lookupId = mediaId
+            if (mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
+                preloadedTmdb = tmdbClient.fetchEnrichment(
+                    rawId = mediaId,
+                    mediaType = mediaType,
+                    title = cached?.title.orEmpty(),
+                    year = cached?.year ?: 0,
+                    apiKey = tmdbKey,
+                )
+                preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() }?.let { lookupId = it }
+            }
+
             var addonMetaReceived = false
-            var meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
+            var meta = addonRepo.fetchMetaProgressive(mediaType, lookupId) { partial ->
                 if (loadedMediaKey == mediaKey) {
                     addonMetaReceived = true
                     _state.value = _state.value.copy(
@@ -220,43 +237,31 @@ class DetailsViewModel @Inject constructor(
                 }
             }
 
-            // If user tapped a TMDB recommendation/collection card ("tmdb:123") and no installed addon
-            // supplied /meta/ for that ID, resolve its IMDb ID first so installed addons provide full meta & streams.
-            var preloadedTmdb: app.mythos.core.sources.remote.TmdbEnrichment? = null
-            var resolvedImdbForSubs: String? = null
-            if (!addonMetaReceived && mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
-                preloadedTmdb = tmdbClient.fetchEnrichment(
-                    rawId = mediaId,
-                    mediaType = mediaType,
-                    title = "",
-                    year = 0,
-                    apiKey = tmdbKey,
-                )
-                val imdbId = preloadedTmdb?.imdbId
-                if (!imdbId.isNullOrBlank()) {
-                    resolvedImdbForSubs = imdbId
-                    val addonMeta = addonRepo.fetchMeta(mediaType, imdbId)
-                    if (addonMeta != null) {
+            // If `lookupId` was translated from `tmdb:` -> `tt...` and no addon served `tt...`, retry raw `mediaId`.
+            if (!addonMetaReceived && lookupId != mediaId) {
+                meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
+                    if (loadedMediaKey == mediaKey) {
                         addonMetaReceived = true
-                        meta = preserveRealBackdrop(
-                            preserveRealBackdrop(addonMeta, preloadedTmdb?.meta),
-                            cached,
+                        _state.value = _state.value.copy(
+                            loading = false,
+                            item = preserveRealBackdrop(partial, cached),
                         )
-                    } else {
-                        meta = preloadedTmdb?.meta?.let { preserveRealBackdrop(it, cached) }
                     }
-                } else {
-                    meta = preloadedTmdb?.meta?.let { preserveRealBackdrop(it, cached) }
                 }
             }
 
             if (meta == null) {
-                meta = cached ?: if (isSameMedia) prev.item else null
+                meta = preloadedTmdb?.meta?.let { preserveRealBackdrop(it, cached) }
+                    ?: cached
+                    ?: if (isSameMedia) prev.item else null
             } else {
-                meta = preserveRealBackdrop(
-                    preserveRealBackdrop(meta, cached),
-                    preloadedTmdb?.meta,
-                )
+                val base = preserveRealBackdrop(meta, cached)
+                val tmdbMeta = preloadedTmdb?.meta
+                meta = if (tmdbMeta != null) {
+                    app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(base, tmdbMeta)
+                } else {
+                    base
+                }
             }
 
             val resolvedMeta = meta ?: MediaItem(
@@ -285,16 +290,23 @@ class DetailsViewModel @Inject constructor(
                 episodeProgressMap = progressMap,
             )
 
-            // Non-blocking subtitle resolution so slow subtitle addons never stall Details rendering
-            val imdbSubId = resolvedImdbForSubs
+            // Non-blocking subtitle resolution across `defaultVideoId`, `imdbId`, and raw `mediaId`
+            // so `tt`-only subtitle addons work seamlessly for `tmdb:` & `kitsu:` titles that expose an IMDb ID.
+            val subLookupIds = listOfNotNull(
+                resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
+                resolvedMeta.imdbId?.takeIf { it.isNotBlank() },
+                preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() },
+                mediaId.takeIf { it.isNotBlank() },
+            ).distinct()
             launch {
-                val primarySubs = suspendOrNull { addonRepo.fetchSubtitles(mediaType, mediaId) }.orEmpty()
-                val imdbSubs = if (!imdbSubId.isNullOrBlank()) {
-                    suspendOrNull { addonRepo.fetchSubtitles(mediaType, imdbSubId) }.orEmpty()
-                } else {
-                    emptyList()
+                var finalSubs = emptyList<app.mythos.core.sources.remote.AddonSubtitleDto>()
+                for (sid in subLookupIds) {
+                    val found = suspendOrNull { addonRepo.fetchSubtitles(mediaType, sid) }.orEmpty()
+                    if (found.isNotEmpty()) {
+                        finalSubs = found
+                        break
+                    }
                 }
-                val finalSubs = if (imdbSubs.isNotEmpty()) imdbSubs else primarySubs
                 if (loadedMediaKey != mediaKey) return@launch
                 if (finalSubs.isNotEmpty() || !isSameMedia) {
                     rootSubtitles = finalSubs
@@ -307,12 +319,13 @@ class DetailsViewModel @Inject constructor(
                 }
             }
 
-            // Optional background TMDB call strictly for Recommendations & Collections when configured.
-            // NEVER overwrite or merge TMDB metadata into `state.item` when installed addons provided meta.
+            // Optional Nuvio-style TMDB enrichment when user explicitly entered a TMDB key in Settings.
+            // Uses `mergePreservePrimary` so valid addon fields always win; TMDB fills gaps (cast photos,
+            // tagline, runtime, directors, writers, missing backdrop/logo) plus More Like This & Collections.
             if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
                 launch {
                     val enriched = tmdbClient.fetchEnrichment(
-                        rawId = resolvedMeta.id,
+                        rawId = resolvedMeta.imdbId?.takeIf { it.isNotBlank() } ?: resolvedMeta.id,
                         mediaType = mediaType,
                         title = resolvedMeta.title,
                         year = resolvedMeta.year,
@@ -320,10 +333,10 @@ class DetailsViewModel @Inject constructor(
                     ) ?: return@launch
                     if (loadedMediaKey != mediaKey) return@launch
                     val curItem = _state.value.item
-                    val updatedItem = when {
-                        curItem == null -> enriched.meta
-                        addonMetaReceived -> preserveRealBackdrop(curItem, enriched.meta)
-                        else -> curItem
+                    val updatedItem = if (curItem == null) {
+                        enriched.meta
+                    } else {
+                        app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(curItem, enriched.meta)
                     }
                     _state.value = _state.value.copy(
                         item = updatedItem,
@@ -750,7 +763,6 @@ class DetailsViewModel @Inject constructor(
                 title = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
                 stillUrl = ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }
                     ?: item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                    ?: ArtworkPolicy.metahubBackdropFallback(mediaId)
                     ?: item?.posterUrl,
                 overview = ep.overview,
                 airDate = ep.airDate,
@@ -797,7 +809,6 @@ class DetailsViewModel @Inject constructor(
             logoUrl = item?.logoUrl,
             backdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
                 ?: matchedEpisode?.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }
-                ?: ArtworkPolicy.metahubBackdropFallback(mediaId)
                 ?: item?.posterUrl,
             posterUrl = item?.posterUrl,
             overview = matchedEpisode?.overview?.ifBlank { item?.overview.orEmpty() } ?: item?.overview.orEmpty(),

@@ -95,16 +95,6 @@ object ArtworkPolicy {
     }
 
     /**
-     * Fast `1280x720` Stremio/Metahub backdrop CDN fallback strictly for IMDb (`tt...`) titles
-     * when the addon's own backdrop is missing, poster-like, portrait, or returns HTTP 403/404.
-     * Always preferred over showing a portrait poster as a full-bleed Hero background.
-     */
-    fun metahubBackdropFallback(mediaId: String?): String? {
-        val imdb = extractImdbId(mediaId) ?: return null
-        return "https://images.metahub.space/background/medium/$imdb/img"
-    }
-
-    /**
      * True for Metahub `/background/medium/` URLs which already serve crisp 1280x720–1920x1080
      * JPEGs (117–751 KB), avoiding 3–10x heavier 4K `/large/` downloads on compact tiles & sheets.
      */

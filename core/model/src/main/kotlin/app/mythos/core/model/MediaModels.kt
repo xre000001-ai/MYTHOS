@@ -31,6 +31,8 @@ enum class PosterShape {
 data class MediaItem(
     val id: String,
     val title: String,
+    val imdbId: String? = null,
+    val defaultVideoId: String? = null,
     val originalTitle: String? = null,
     val tagline: String = "",
     val overview: String = "",

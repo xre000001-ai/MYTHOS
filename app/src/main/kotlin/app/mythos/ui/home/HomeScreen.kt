@@ -575,7 +575,7 @@ fun HomeScreen(
                                     cachedMeta?.let { m ->
                                         PortraitSafeLandscapeArtwork(
                                             landscapeUrl = m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
-                                            fallbackBackdropUrl = ArtworkPolicy.metahubBackdropFallback(rec.mediaId),
+                                            fallbackBackdropUrl = null,
                                             fallbackPosterUrl = m.posterUrl,
                                             contentDescription = m.title,
                                             modifier = Modifier.fillMaxSize(),
@@ -806,7 +806,6 @@ private fun AddonCatalogRail(
                 val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
                 val img = if (itemIsLandscape) {
                     item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                        ?: ArtworkPolicy.metahubBackdropFallback(item.id)
                         ?: item.posterUrl
                 } else {
                     item.posterUrl ?: item.backdropUrl

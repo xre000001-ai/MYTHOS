@@ -751,6 +751,11 @@ class AddonManifestClient(
             val lang = extractStringList(obj["language"]).firstOrNull().orEmpty()
             val origTitle = (obj["originalTitle"].asTrimmedString() ?: obj["originalName"].asTrimmedString())
                 ?.takeIf { !it.equals(name, true) }
+            val imdbId = (obj["imdb_id"].asTrimmedString() ?: obj["imdbId"].asTrimmedString())
+                ?.takeIf { it.startsWith("tt", ignoreCase = true) }
+                ?: id.takeIf { it.startsWith("tt", ignoreCase = true) }?.substringBefore(':')
+            val behaviorHints = obj["behaviorHints"] as? JsonObject
+            val defaultVideoId = behaviorHints?.get("defaultVideoId").asTrimmedString()
 
             val videosArr = obj["videos"] as? JsonArray
             val parsedEpisodes = videosArr?.mapNotNull { entry ->
@@ -761,6 +766,8 @@ class AddonManifestClient(
             return MediaItem(
                 id = id,
                 title = name,
+                imdbId = imdbId,
+                defaultVideoId = defaultVideoId,
                 originalTitle = origTitle,
                 tagline = obj["tagline"].asTrimmedString().orEmpty(),
                 overview = (obj["description"].asTrimmedString() ?: obj["overview"].asTrimmedString()).orEmpty(),

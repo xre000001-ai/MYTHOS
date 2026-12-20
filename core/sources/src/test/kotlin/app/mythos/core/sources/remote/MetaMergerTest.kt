@@ -1,5 +1,7 @@
 package app.mythos.core.sources.remote
 
+import app.mythos.core.model.CastMember
+import app.mythos.core.model.MediaItem
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
 import org.junit.Test
@@ -322,9 +324,6 @@ class MetaMergerTest {
         assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(kitsuPoster, poster)).isFalse()
         assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(poster, poster)).isFalse()
         assertThat(app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(realBg, poster)).isTrue()
-        assertThat(app.mythos.core.model.ArtworkPolicy.metahubBackdropFallback("tt1160419:1:2"))
-            .isEqualTo("https://images.metahub.space/background/medium/tt1160419/img")
-        assertThat(app.mythos.core.model.ArtworkPolicy.metahubBackdropFallback("kitsu:42")).isNull()
 
         val badAddon = AddonManifestClient.parseMetaEnvelopeJson(
             """{ "meta": { "id": "tt1160419", "type": "movie", "name": "Dune", "poster": "$poster", "background": "$rpdb403" } }""",
@@ -410,5 +409,73 @@ class MetaMergerTest {
 
         val fakePosterInBg = honestNoBg.copy(backdropUrl = "https://image.tmdb.org/t/p/w1280/same.jpg")
         assertThat(MetaMerger.scoreRichness(fakePosterInBg)).isEqualTo(MetaMerger.scoreRichness(honestNoBg))
+    }
+
+    @Test
+    fun parseMetaEnvelope_preservesImdbIdAndDefaultVideoId_forTmdbAddonItems() {
+        val raw = """
+            {
+              "meta": {
+                "id": "tmdb:1003596",
+                "imdb_id": "tt21357150",
+                "type": "movie",
+                "name": "Example Movie",
+                "behaviorHints": {
+                  "defaultVideoId": "tt21357150"
+                },
+                "poster": "https://image.tmdb.org/t/p/w500/p.jpg",
+                "background": "https://image.tmdb.org/t/p/original/bg.jpg"
+              }
+            }
+        """.trimIndent()
+        val parsed = AddonManifestClient.parseMetaEnvelopeJson(raw, sourceId = "tmdb-addon", sourceName = "TMDB")!!
+        assertThat(parsed.id).isEqualTo("tmdb:1003596")
+        assertThat(parsed.imdbId).isEqualTo("tt21357150")
+        assertThat(parsed.defaultVideoId).isEqualTo("tt21357150")
+    }
+
+    @Test
+    fun mergePreservePrimary_keepsAddonFieldsWhileFillingGapsAndCastPhotos() {
+        val addonPrimary = MediaItem(
+            id = "tt1160419",
+            imdbId = "tt1160419",
+            defaultVideoId = "tt1160419",
+            title = "Addon Title",
+            overview = "Addon overview.",
+            posterUrl = "https://addon.example/poster.jpg",
+            backdropUrl = "https://addon.example/backdrop.jpg",
+            sourceName = "Cinemeta",
+            cast = listOf(CastMember(name = "Timothée Chalamet", role = "")),
+        )
+        val tmdbSecondary = MediaItem(
+            id = "tmdb:438631",
+            imdbId = "tt1160419",
+            title = "TMDB Title",
+            tagline = "Beyond fear, destiny awaits.",
+            overview = "Much longer TMDB overview that must NOT overwrite the user's primary addon overview.",
+            posterUrl = "https://image.tmdb.org/t/p/w500/tmdbPoster.jpg",
+            backdropUrl = "https://image.tmdb.org/t/p/w1280/tmdbBackdrop.jpg",
+            logoUrl = "https://image.tmdb.org/t/p/w500/logo.png",
+            runtimeMinutes = 155,
+            directors = listOf("Denis Villeneuve"),
+            sourceName = "TMDB",
+            cast = listOf(
+                CastMember(name = "Timothée Chalamet", role = "Paul Atreides", avatarUrl = "https://image.tmdb.org/t/p/w185/tim.jpg"),
+                CastMember(name = "Rebecca Ferguson", role = "Lady Jessica", avatarUrl = "https://image.tmdb.org/t/p/w185/reb.jpg"),
+            ),
+        )
+        val merged = MetaMerger.mergePreservePrimary(addonPrimary, tmdbSecondary)
+        assertThat(merged.title).isEqualTo("Addon Title")
+        assertThat(merged.overview).isEqualTo("Addon overview.")
+        assertThat(merged.posterUrl).isEqualTo("https://addon.example/poster.jpg")
+        assertThat(merged.backdropUrl).isEqualTo("https://addon.example/backdrop.jpg")
+        assertThat(merged.tagline).isEqualTo("Beyond fear, destiny awaits.")
+        assertThat(merged.logoUrl).isEqualTo("https://image.tmdb.org/t/p/w500/logo.png")
+        assertThat(merged.runtimeMinutes).isEqualTo(155)
+        assertThat(merged.directors).containsExactly("Denis Villeneuve")
+        assertThat(merged.cast.first().name).isEqualTo("Timothée Chalamet")
+        assertThat(merged.cast.first().role).isEqualTo("Paul Atreides")
+        assertThat(merged.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w185/tim.jpg")
+        assertThat(merged.cast).hasSize(2)
     }
 }

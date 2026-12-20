@@ -1324,7 +1324,6 @@ fun DiscoverScreen(
                                 title = item.title,
                                 imageUrl = if (itemLandscape) {
                                     item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                                        ?: ArtworkPolicy.metahubBackdropFallback(item.id)
                                         ?: item.posterUrl
                                 } else {
                                     item.posterUrl ?: item.backdropUrl
@@ -1493,7 +1492,6 @@ fun DiscoverScreen(
                                         title = item.title,
                                         imageUrl = if (secLandscape) {
                                             item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                                                ?: ArtworkPolicy.metahubBackdropFallback(item.id)
                                                 ?: item.posterUrl
                                         } else {
                                             item.posterUrl ?: item.backdropUrl
@@ -1585,7 +1583,7 @@ private fun TopResultHeroCard(
         ) {
             PortraitSafeLandscapeArtwork(
                 landscapeUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
-                fallbackBackdropUrl = ArtworkPolicy.metahubBackdropFallback(item.id),
+                fallbackBackdropUrl = null,
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize(),
@@ -1716,7 +1714,6 @@ private fun UnifiedMediaRow(
                     title = item.title,
                     imageUrl = if (itemLandscape) {
                         item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                            ?: ArtworkPolicy.metahubBackdropFallback(item.id)
                             ?: item.posterUrl
                     } else {
                         item.posterUrl ?: item.backdropUrl

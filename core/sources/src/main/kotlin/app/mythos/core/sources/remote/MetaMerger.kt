@@ -65,7 +65,7 @@ object MetaMerger {
                 ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
         }
         // Keep `backdropUrl` strictly honest: `null` when neither item carries a real landscape backdrop,
-        // so callers and UI layers fall back to Metahub/TMDB backdrops before ever touching `posterUrl`.
+        // so UI layers fall back to `posterUrl` strictly as the last resort.
         val bestBackdrop = pDistinctBackdrop ?: sDistinctBackdrop
 
         val pDistinctPoster = primary.posterUrl?.takeIf {
@@ -99,6 +99,8 @@ object MetaMerger {
 
         return primary.copy(
             title = primary.title.takeIf { it.isNotBlank() && it != primary.id } ?: secondary.title,
+            imdbId = primary.imdbId?.takeIf { it.isNotBlank() } ?: secondary.imdbId?.takeIf { it.isNotBlank() },
+            defaultVideoId = primary.defaultVideoId?.takeIf { it.isNotBlank() } ?: secondary.defaultVideoId?.takeIf { it.isNotBlank() },
             originalTitle = primary.originalTitle?.takeIf { it.isNotBlank() } ?: secondary.originalTitle?.takeIf { it.isNotBlank() },
             tagline = primary.tagline.ifBlank { secondary.tagline },
             overview = bestOverview,
@@ -121,6 +123,58 @@ object MetaMerger {
             awards = primary.awards.ifBlank { secondary.awards },
             sourceName = combinedSources,
             seasons = mergeSeasons(primary.seasons, secondary.seasons, bestPoster),
+        )
+    }
+
+    /**
+     * Nuvio-faithful priority merge: preserves EVERY valid field supplied by [primary]
+     * (the user's higher-priority installed addon), filling only missing/empty/broken fields
+     * and enriching cast headshots/roles from [secondary] (fallback addon or optional TMDB key).
+     */
+    fun mergePreservePrimary(primary: MediaItem, secondary: MediaItem): MediaItem {
+        val pBackdrop = primary.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl) &&
+                ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl)
+        }
+        val sBackdrop = secondary.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl) &&
+                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
+        }
+        val bestBackdrop = pBackdrop ?: sBackdrop
+        val bestPoster = primary.posterUrl?.takeIf { it.isNotBlank() }
+            ?: secondary.posterUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isLikelyBackdropUrl(it, bestBackdrop) }
+        val combinedSources = listOf(primary.sourceName, secondary.sourceName)
+            .flatMap { it.split(" · ") }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
+            .distinct()
+            .joinToString(" · ")
+        return primary.copy(
+            title = primary.title.takeIf { it.isNotBlank() && it != primary.id } ?: secondary.title,
+            imdbId = primary.imdbId?.takeIf { it.isNotBlank() } ?: secondary.imdbId?.takeIf { it.isNotBlank() },
+            defaultVideoId = primary.defaultVideoId?.takeIf { it.isNotBlank() } ?: secondary.defaultVideoId?.takeIf { it.isNotBlank() },
+            originalTitle = primary.originalTitle?.takeIf { it.isNotBlank() } ?: secondary.originalTitle?.takeIf { it.isNotBlank() },
+            tagline = primary.tagline.ifBlank { secondary.tagline },
+            overview = primary.overview.ifBlank { secondary.overview },
+            year = if (primary.year > 0) primary.year else secondary.year,
+            runtimeMinutes = primary.runtimeMinutes?.takeIf { it > 0 } ?: secondary.runtimeMinutes?.takeIf { it > 0 },
+            rating = if (primary.rating > 0f) primary.rating else secondary.rating,
+            ageRating = primary.ageRating.ifBlank { secondary.ageRating },
+            genres = primary.genres.ifEmpty { secondary.genres },
+            language = primary.language.ifBlank { secondary.language },
+            backdropUrl = bestBackdrop,
+            posterUrl = bestPoster,
+            posterShape = if (primary.posterShape != PosterShape.POSTER) primary.posterShape else secondary.posterShape,
+            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: secondary.logoUrl?.takeIf { it.isNotBlank() },
+            trailerUrl = primary.trailerUrl?.takeIf { it.isNotBlank() } ?: secondary.trailerUrl?.takeIf { it.isNotBlank() },
+            cast = mergeCast(primary.cast, secondary.cast),
+            directors = primary.directors.ifEmpty { secondary.directors },
+            writers = primary.writers.ifEmpty { secondary.writers },
+            status = primary.status.ifBlank { secondary.status },
+            country = primary.country.ifBlank { secondary.country },
+            awards = primary.awards.ifBlank { secondary.awards },
+            sourceName = combinedSources,
+            seasons = if (primary.seasons.any { it.episodes.isNotEmpty() }) primary.seasons else mergeSeasons(primary.seasons, secondary.seasons, bestPoster),
         )
     }
 

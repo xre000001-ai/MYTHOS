@@ -172,36 +172,42 @@ fun DetailsScreen(
 
     LaunchedEffect(mediaId, mediaType, prefs.activeProfileId) {
         viewModel.load(mediaId, mediaType, prefs)
-        if (autoOpenSources && !autoSourcesRequested && !mediaType.equals("series", true)) {
-            autoSourcesRequested = true
-            activeStreamId = mediaId
-            showSourcesSheet = true
-            viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
-        }
     }
 
-    LaunchedEffect(ui.item?.seasons, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
+    LaunchedEffect(ui.item, ui.loading, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
         val it = ui.item ?: return@LaunchedEffect
         val seasons = it.seasons
         if (seasons.isNotEmpty() && seasons.none { s -> s.number == selectedSeason }) {
             selectedSeason = seasons.first().number
         }
-        if (autoOpenSources && mediaType.equals("series", true) && !autoSourcesRequested && !ui.loading) {
-            val allEps = seasons.flatMap { s -> s.episodes }
-            val targetEp = (if (autoEpisodeId.isNotBlank()) allEps.firstOrNull { it.id == autoEpisodeId } else null)
-                ?: allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
-                ?: allEps.firstOrNull()
+        if (autoOpenSources && !autoSourcesRequested && !ui.loading) {
             autoSourcesRequested = true
-            if (targetEp != null) {
-                selectedSeason = targetEp.seasonNumber
-                activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
-                activeStreamId = targetEp.id
-                showSourcesSheet = true
-                viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
+            if (mediaType.equals("series", true)) {
+                val allEps = seasons.flatMap { s -> s.episodes }
+                val targetEp = (if (autoEpisodeId.isNotBlank()) allEps.firstOrNull { ep -> ep.id == autoEpisodeId } else null)
+                    ?: allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
+                    ?: allEps.firstOrNull()
+                if (targetEp != null) {
+                    selectedSeason = targetEp.seasonNumber
+                    activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
+                    activeStreamId = targetEp.id
+                    showSourcesSheet = true
+                    viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
+                } else {
+                    val movieStreamId = it.defaultVideoId?.takeIf { s -> s.isNotBlank() }
+                        ?: it.imdbId?.takeIf { s -> s.isNotBlank() }
+                        ?: mediaId
+                    activeStreamId = movieStreamId
+                    showSourcesSheet = true
+                    viewModel.loadStreams(movieStreamId, mediaType, prefs, forceRefresh = false)
+                }
             } else {
-                activeStreamId = mediaId
+                val movieStreamId = it.defaultVideoId?.takeIf { s -> s.isNotBlank() }
+                    ?: it.imdbId?.takeIf { s -> s.isNotBlank() }
+                    ?: mediaId
+                activeStreamId = movieStreamId
                 showSourcesSheet = true
-                viewModel.loadStreams(mediaId, mediaType, prefs, forceRefresh = false)
+                viewModel.loadStreams(movieStreamId, mediaType, prefs, forceRefresh = false)
             }
         }
     }
@@ -279,7 +285,10 @@ fun DetailsScreen(
     val allEpisodes = item.seasons.flatMap { it.episodes }
     val defaultEp = allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
         ?: currentEpisodes.firstOrNull()
-    val defaultStreamId = defaultEp?.id ?: item.id
+    val defaultStreamId = defaultEp?.id
+        ?: item.defaultVideoId?.takeIf { it.isNotBlank() }
+        ?: item.imdbId?.takeIf { it.isNotBlank() }
+        ?: item.id
     val defaultLabel = defaultEp?.let { "${item.title} S${it.seasonNumber}E${it.episodeNumber}" } ?: item.title
     val playLabel = when {
         ui.resumePositionMs > 15_000L && defaultEp != null -> "Resume S${defaultEp.seasonNumber}E${defaultEp.episodeNumber}"
@@ -830,7 +839,6 @@ fun DetailsScreen(
         // (never swap to a low-res episode still thumbnail when selecting an episode).
         val sheetArtworkUrl = remember(item.id, item.backdropUrl, item.posterUrl) {
             item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                ?: ArtworkPolicy.metahubBackdropFallback(item.id)
                 ?: item.posterUrl?.takeIf { it.isNotBlank() }
         }
         val streamsListState = rememberLazyListState()
@@ -1496,8 +1504,7 @@ private fun EpisodeCardItem(
         ) {
             PortraitSafeLandscapeArtwork(
                 landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() },
-                fallbackBackdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                    ?: ArtworkPolicy.metahubBackdropFallback(item.id),
+                fallbackBackdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
                 modifier = Modifier.fillMaxSize(),

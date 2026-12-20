@@ -203,7 +203,6 @@ class HomeViewModel @Inject constructor(
         refreshJob = viewModelScope.launch {
             val f = _state.value.filter
             val cfg = _catalogConfig.value
-            val tmdbKey = _tmdbApiKey.value
             _state.value = _state.value.copy(loading = true, errorMessage = null)
             val result = addonRepo.fetchHomeRails(
                 typeFilter = f.typeArg,
@@ -216,32 +215,23 @@ class HomeViewModel @Inject constructor(
             if (cfg.maxItemsPerRail > 0) {
                 _exhaustedRails.value = result.rails.map { it.id }.toSet()
             }
-            // Build MYTHOS curated "Top" catalog (default ON; user can hide/reorder from Catalog Settings!)
+            // Build optional curated "Top" rail strictly from the user's installed addon catalogs
+            // (exact Nuvio model: Home rails & Hero never silently inject TMDB items over user addons).
             val topEnabled = cfg.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in cfg.hiddenKeys
             val topItems: List<MediaItem> = if (topEnabled) {
-                val tmdbTop = if (tmdbKey.isNotBlank()) {
-                    tmdbClient.fetchTopCatalog(f.typeArg, tmdbKey)
-                } else {
-                    emptyList()
-                }
-                if (tmdbTop.isNotEmpty()) {
-                    tmdbTop.forEach { addonRepo.cacheItem(it) }
-                    tmdbTop.take(15)
-                } else {
-                    result.rails.flatMap { it.items }
-                        .filter { !it.posterUrl.isNullOrBlank() && !ArtworkPolicy.isSameImage(it.posterUrl, it.backdropUrl) }
-                        .distinctBy { it.id }
-                        .distinctBy { it.title.trim().lowercase() }
-                        .sortedByDescending { item ->
-                            var score = item.rating * 12f
-                            if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 20f
-                            if (!item.logoUrl.isNullOrBlank()) score += 10f
-                            if (item.overview.isNotBlank()) score += 5f
-                            if (item.year >= 2022) score += 4f
-                            score
-                        }
-                        .take(12)
-                }
+                result.rails.flatMap { it.items }
+                    .filter { !it.posterUrl.isNullOrBlank() && !ArtworkPolicy.isSameImage(it.posterUrl, it.backdropUrl) }
+                    .distinctBy { it.id }
+                    .distinctBy { it.title.trim().lowercase() }
+                    .sortedByDescending { item ->
+                        var score = item.rating * 12f
+                        if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 20f
+                        if (!item.logoUrl.isNullOrBlank()) score += 10f
+                        if (item.overview.isNotBlank()) score += 5f
+                        if (item.year >= 2022) score += 4f
+                        score
+                    }
+                    .take(12)
             } else {
                 emptyList()
             }
@@ -250,7 +240,7 @@ class HomeViewModel @Inject constructor(
                 CatalogRail(
                     id = CatalogOrganizer.MYTHOS_TOP_KEY,
                     title = CatalogOrganizer.resolveTitle(CatalogOrganizer.MYTHOS_TOP_KEY, "Top", cfg),
-                    subtitle = if (tmdbKey.isNotBlank() && topItems.firstOrNull()?.sourceName == "TMDB") "MYTHOS · TRENDING & TOP RATED" else "MYTHOS · CURATED PICKS",
+                    subtitle = "MYTHOS · CURATED PICKS",
                     style = RailStyle.TOP_RANKED,
                     posterShape = PosterShape.POSTER,
                     items = topItems,

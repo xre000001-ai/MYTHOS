@@ -263,10 +263,6 @@ fun StreamGlassSheetContainer(
                     if (none { it.first == cleanBg }) add(cleanBg to false)
                 }
             }
-            val metahubFallback = ArtworkPolicy.metahubBackdropFallback(mediaId)
-            if (metahubFallback != null && none { it.first == metahubFallback }) {
-                add(metahubFallback to false)
-            }
             val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanPoster != null) {
                 val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster

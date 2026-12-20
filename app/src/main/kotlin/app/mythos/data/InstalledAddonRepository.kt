@@ -20,7 +20,6 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -212,6 +211,7 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun setPinned(addon: InstalledAddon, pinned: Boolean) {
         sourceDao.setPinned(addon.id, pinned)
+        clearResponseCaches()
     }
 
     suspend fun setEnabled(addon: InstalledAddon, enabled: Boolean) {
@@ -708,16 +708,18 @@ class InstalledAddonRepository @Inject constructor(
         if (targets.isEmpty()) {
             return cached
         }
-        val resultsChannel = Channel<MediaItem?>(capacity = targets.size)
-        // Never seed from a catalog summary stub (`cached`) — always build strictly from installed addon /meta/ responses
-        // and keep the richest addon /meta/ response as primary so sparse/fast addons never degrade rich metadata.
-        var mergedSoFar: MediaItem? = null
-        var receivedAny = false
+        // Exact Nuvio `MetaDetailsRepository.resolveMetaFromManifests()` pattern:
+        // Fire enabled matching addon /meta/ requests concurrently (pinned addons first, then user order),
+        // then resolve STRICTLY in priority order so a faster lower-priority addon never hijacks your #1 addon!
+        // For series/anime, if the #1 addon has 0 episodes, keep it as `preferred` and fill missing episodes/fields
+        // from the next addon in priority order.
+        val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
+        var winningMeta: MediaItem? = null
         coroutineScope {
-            targets.forEach { (addon, effectiveType) ->
-                launch {
+            val attempts = targets.map { (addon, effectiveType) ->
+                async {
                     val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                    val res = client.fetchMeta(
+                    client.fetchMeta(
                         type = effectiveType,
                         id = id,
                         sourceId = addon.id,
@@ -729,31 +731,40 @@ class InstalledAddonRepository @Inject constructor(
                             null
                         },
                     )
-                    resultsChannel.send(res)
                 }
             }
-            repeat(targets.size) {
-                val item = resultsChannel.receive() ?: return@repeat
-                receivedAny = true
-                mergedSoFar = when {
-                    mergedSoFar == null -> item
-                    MetaMerger.scoreRichness(item) > MetaMerger.scoreRichness(mergedSoFar!!) ->
-                        MetaMerger.merge(item, mergedSoFar!!)
-                    else -> MetaMerger.merge(mergedSoFar!!, item)
+            var preferred: MediaItem? = null
+            for (attempt in attempts) {
+                val item = attempt.await() ?: continue
+                if (!isSeriesLike) {
+                    winningMeta = item
+                    break
                 }
-                mergedSoFar?.let { partial ->
-                    val preserved = preserveCachedBackdrop(partial, cached)
-                    cacheItem(preserved)
-                    onPartial(preserved)
+                if (item.seasons.none { it.episodes.isNotEmpty() }) {
+                    if (preferred == null) {
+                        preferred = item
+                        val preserved = preserveCachedBackdrop(item, cached)
+                        cacheItem(preserved)
+                        onPartial(preserved)
+                    }
+                    continue
                 }
+                winningMeta = if (preferred == null) {
+                    item
+                } else {
+                    MetaMerger.mergePreservePrimary(preferred, item)
+                }
+                break
             }
+            if (winningMeta == null) winningMeta = preferred
+            attempts.forEach { it.cancel() }
         }
-        resultsChannel.close()
-        if (receivedAny && mergedSoFar != null) {
-            val finalMeta = preserveCachedBackdrop(mergedSoFar!!, cached)
+        if (winningMeta != null) {
+            val finalMeta = preserveCachedBackdrop(winningMeta, cached)
+            cacheItem(finalMeta)
+            onPartial(finalMeta)
             val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
-            val needsEpisodes = type.equals("series", true) || type.equals("anime", true)
-            val hasEps = !needsEpisodes || finalMeta.seasons.any { it.episodes.isNotEmpty() }
+            val hasEps = !isSeriesLike || finalMeta.seasons.any { it.episodes.isNotEmpty() }
             val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
             putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
             return finalMeta
