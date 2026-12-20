@@ -24,6 +24,12 @@ data class ActivePlaybackSession(
     val providerName: String = "",
     val streamLabel: String = "",
     val logoUrl: String? = null,
+    val backdropUrl: String? = null,
+    val overview: String = "",
+    val releaseInfo: String = "",
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
     val fallbackStreams: List<FallbackStreamCandidate> = emptyList(),
 )
 

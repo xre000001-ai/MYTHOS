@@ -831,13 +831,13 @@ fun SettingsScreen(
                                     ToggleRow("Start Player in Landscape", prefs.player.defaultLandscapeLock) { viewModel.toggleDefaultLandscapeLock(it) }
                                     ToggleRow("Glass Backgrounds on Controls", prefs.player.glassButtons) { viewModel.toggleGlassControls(it) }
                                     ToggleRow("Show Skip Buttons (-/+, Intro)", prefs.player.showSkipButtons) { viewModel.toggleShowSkip(it) }
-                                    ToggleRow("Middle-Left Speed Rail (Landscape)", prefs.player.showSpeedRail) { viewModel.toggleShowSpeedRail(it) }
-                                    ToggleRow("Show Quality Badges When Paused", prefs.player.showQualityChipsOnPause) { viewModel.toggleQualityChipsOnPause(it) }
+                                    ToggleRow("Show Speed Control in Toolbar", prefs.player.showSpeedRail) { viewModel.toggleShowSpeedRail(it) }
+                                    ToggleRow("Show Quality Badges in Overlay", prefs.player.showQualityChipsOnPause) { viewModel.toggleQualityChipsOnPause(it) }
                                     ToggleRow("Show Buffered Range on Seekbar", prefs.player.showBufferedRange) { viewModel.toggleBufferedRange(it) }
                                     ToggleRow("Show 'Ends at' Clock Time", prefs.player.showEndTime) { viewModel.toggleShowEndTime(it) }
                                     ToggleRow("Show Title Logo in Player", prefs.player.showTitleLogo) { viewModel.toggleShowTitleLogo(it) }
                                     ToggleRow("Avoid Notch & Rounded Corners", prefs.player.avoidNotchAndCorners) { viewModel.toggleAvoidNotch(it) }
-                                    SegmentedSettingBlock("Bottom Bar Alignment (Wide)", PlayerBarAlignment.entries, prefs.player.toolbarAlignment, { it.label }) { viewModel.setToolbarAlignment(it) }
+                                    SegmentedSettingBlock("Bottom Toolbar Alignment", PlayerBarAlignment.entries, prefs.player.toolbarAlignment, { it.label }) { viewModel.setToolbarAlignment(it) }
                                     SegmentedSettingBlock("Controls Auto-Hide", listOf(3, 4, 6, 8), prefs.player.controlsAutoHideSec, { "${it}s" }, showDivider = false) { viewModel.setControlsAutoHideSec(it) }
                                 }
                             }

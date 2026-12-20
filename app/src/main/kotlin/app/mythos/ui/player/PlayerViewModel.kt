@@ -8,6 +8,7 @@ import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
+import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.TransportMode
@@ -124,6 +125,13 @@ class PlayerViewModel @Inject constructor(
     fun saveSubtitleStyle(config: SubtitleStyleConfig) {
         viewModelScope.launch { prefsRepo.updateSubtitleStyle(config) }
     }
+    fun setToolbarAlignment(alignment: PlayerBarAlignment) {
+        viewModelScope.launch { prefsRepo.setToolbarAlignment(alignment) }
+    }
+    fun setToolbarLayoutEncoded(encoded: String) {
+        viewModelScope.launch { prefsRepo.setToolbarLayoutEncoded(encoded) }
+    }
+    fun setSeekIncrementSec(sec: Int) = controller.setSeekIncrementSec(sec)
     fun hasNextFallbackSource(): Boolean = sessionStore.current?.fallbackStreams?.isNotEmpty() == true
     fun switchToNextFallbackSource(
         resumePositionMs: Long,

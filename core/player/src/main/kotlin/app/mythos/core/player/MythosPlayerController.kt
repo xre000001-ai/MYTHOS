@@ -179,6 +179,7 @@ class MythosPlayerController @Inject constructor(
     private var originalSubtitles: List<ExternalSubtitleInput> = emptyList()
     private var activeSubtitles: List<ExternalSubtitleInput> = emptyList()
     private var currentSpeed: Float = 1.0f
+    private var seekIncrementMs: Long = 10_000L
     private var lastPreferredAudio: String = "en"
     private var lastPreferredSub: String = ""
     private var lastNightMode: NightModeLevel = NightModeLevel.OFF
@@ -239,6 +240,10 @@ class MythosPlayerController @Inject constructor(
 
     fun clearDecoderNotice() {
         _decoderNotice.value = null
+    }
+
+    fun setSeekIncrementSec(sec: Int) {
+        seekIncrementMs = sec.coerceIn(5, 60) * 1_000L
     }
 
     private fun toMedia3SeekParameters(precision: SeekPrecision): SeekParameters = when (precision) {
@@ -448,8 +453,8 @@ class MythosPlayerController @Inject constructor(
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)
                 .setLoadControl(loadControl)
-                .setSeekBackIncrementMs(10_000L)
-                .setSeekForwardIncrementMs(10_000L)
+                .setSeekBackIncrementMs(seekIncrementMs)
+                .setSeekForwardIncrementMs(seekIncrementMs)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -460,8 +465,8 @@ class MythosPlayerController @Inject constructor(
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)
                 .setLoadControl(loadControl)
-                .setSeekBackIncrementMs(10_000L)
-                .setSeekForwardIncrementMs(10_000L)
+                .setSeekBackIncrementMs(seekIncrementMs)
+                .setSeekForwardIncrementMs(seekIncrementMs)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)

@@ -181,6 +181,7 @@ class MythosPreferencesRepository @Inject constructor(
         val SHOW_BUFFERED_RANGE = booleanPreferencesKey("player_show_buffered_range")
         val AUTO_HIDE_SEC = intPreferencesKey("player_controls_auto_hide_sec")
         val TOOLBAR_ALIGNMENT = stringPreferencesKey("player_toolbar_alignment")
+        val TOOLBAR_LAYOUT = stringPreferencesKey("player_toolbar_layout")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
@@ -272,6 +273,7 @@ class MythosPreferencesRepository @Inject constructor(
                 showBufferedRange = p[Keys.SHOW_BUFFERED_RANGE] ?: true,
                 controlsAutoHideSec = (p[Keys.AUTO_HIDE_SEC] ?: 4).coerceIn(2, 12),
                 toolbarAlignment = PlayerBarAlignment.entries.firstOrNull { it.name == p[Keys.TOOLBAR_ALIGNMENT] } ?: PlayerBarAlignment.LEFT,
+                toolbarLayoutEncoded = p[Keys.TOOLBAR_LAYOUT] ?: "",
             ),
             subtitles = SubtitleStyleConfig(
                 fontSizeSp = (p[Keys.SUB_FONT_SP] ?: 20f).coerceIn(12f, 60f),
@@ -357,6 +359,7 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setShowBufferedRange(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.SHOW_BUFFERED_RANGE] = enabled } }
     suspend fun setControlsAutoHideSec(sec: Int) { context.mythosDataStore.edit { it[Keys.AUTO_HIDE_SEC] = sec.coerceIn(2, 12) } }
     suspend fun setToolbarAlignment(alignment: PlayerBarAlignment) { context.mythosDataStore.edit { it[Keys.TOOLBAR_ALIGNMENT] = alignment.name } }
+    suspend fun setToolbarLayoutEncoded(encoded: String) { context.mythosDataStore.edit { it[Keys.TOOLBAR_LAYOUT] = encoded } }
 
     suspend fun setTmdbApiKey(key: String) { context.mythosDataStore.edit { it[Keys.TMDB_KEY] = key.trim() } }
     suspend fun setTraktClientId(id: String) { context.mythosDataStore.edit { it[Keys.TRAKT_CLIENT_ID] = id.trim() } }

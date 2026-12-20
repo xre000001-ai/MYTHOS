@@ -31,6 +31,7 @@ import app.mythos.core.sources.remote.AddonSubtitleDto
 import app.mythos.core.sources.remote.MetaMerger
 import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.ActivePlaybackSession
+import app.mythos.data.FallbackStreamCandidate
 import app.mythos.data.InstalledAddonRepository
 import app.mythos.data.PlaybackSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -620,6 +621,27 @@ class DetailsViewModel @Inject constructor(
                 )
             }
             .toList()
+        val item = _state.value.item
+        val matchedEpisode = item?.seasons
+            ?.asSequence()
+            ?.flatMap { it.episodes.asSequence() }
+            ?.firstOrNull { ep ->
+                ep.id == episodeKey ||
+                    episodeKey.equals("S${ep.seasonNumber}E${ep.episodeNumber}", ignoreCase = true) ||
+                    episodeKey.equals("s%02de%02d".format(ep.seasonNumber, ep.episodeNumber), ignoreCase = true) ||
+                    episodeKey.endsWith(":${ep.seasonNumber}:${ep.episodeNumber}")
+            }
+        val parsedSeMatch = Regex("""(?i)S(\d{1,2})\s*E(\d{1,3})""").find(episodeKey)
+            ?: Regex("""(?i)(\d{1,2})x(\d{1,3})""").find(episodeKey)
+        val seasonNum = matchedEpisode?.seasonNumber ?: parsedSeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val episodeNum = matchedEpisode?.episodeNumber ?: parsedSeMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val releaseLine = buildList {
+            if (item != null && item.year > 0) add(item.year.toString())
+            val runtime = matchedEpisode?.runtimeMinutes?.takeIf { it > 0 } ?: item?.runtimeMinutes?.takeIf { it > 0 }
+            if (runtime != null) add("${runtime}m")
+            item?.ageRating?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (stream.providerName.isNotBlank()) add(stream.providerName)
+        }.joinToString(" · ")
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = stream.url,
@@ -631,7 +653,13 @@ class DetailsViewModel @Inject constructor(
             startPositionMs = resumeMs,
             providerName = stream.providerName,
             streamLabel = stream.title,
-            logoUrl = _state.value.item?.logoUrl,
+            logoUrl = item?.logoUrl,
+            backdropUrl = matchedEpisode?.stillUrl ?: item?.backdropUrl ?: item?.posterUrl,
+            overview = matchedEpisode?.overview?.ifBlank { item?.overview.orEmpty() } ?: item?.overview.orEmpty(),
+            releaseInfo = releaseLine,
+            seasonNumber = seasonNum,
+            episodeNumber = episodeNum,
+            episodeTitle = matchedEpisode?.title?.takeIf { it.isNotBlank() },
             fallbackStreams = fallbackQueue,
         )
     }

@@ -62,6 +62,105 @@ enum class PlayerBarAlignment(val label: String) {
 }
 
 @Serializable
+enum class PlayerToolbarButton(val storageId: String, val label: String) {
+    SUBTITLES("subtitles", "Subtitles"),
+    AUDIO("audio", "Audio"),
+    QUALITY("quality", "Quality"),
+    DECODER("decoder", "Decoder"),
+    SPEED("speed", "Speed"),
+    RESIZE("resize", "Aspect Ratio"),
+    LOOP("loop", "A-B Loop"),
+    PIP("pip", "Picture-in-Picture"),
+    INFO("info", "Stream Info"),
+    EXTERNAL("external", "External Player"),
+    ;
+
+    companion object {
+        fun fromStorageId(value: String): PlayerToolbarButton? =
+            entries.firstOrNull { it.storageId.equals(value.trim(), ignoreCase = true) }
+    }
+}
+
+@Serializable
+enum class PlayerToolbarPlacement(val storageCode: String, val label: String) {
+    BAR("v", "Bar"),
+    OVERFLOW("o", "More"),
+    HIDDEN("h", "Hide"),
+    ;
+
+    fun next(): PlayerToolbarPlacement = when (this) {
+        BAR -> OVERFLOW
+        OVERFLOW -> HIDDEN
+        HIDDEN -> BAR
+    }
+
+    companion object {
+        fun fromStorageCode(code: String): PlayerToolbarPlacement = when (code.trim().lowercase()) {
+            "o" -> OVERFLOW
+            "h" -> HIDDEN
+            else -> BAR
+        }
+    }
+}
+
+@Serializable
+data class PlayerToolbarEntry(
+    val button: PlayerToolbarButton,
+    val placement: PlayerToolbarPlacement = PlayerToolbarPlacement.BAR,
+)
+
+@Serializable
+data class PlayerToolbarLayout(
+    val entries: List<PlayerToolbarEntry>,
+) {
+    val visibleButtons: List<PlayerToolbarButton>
+        get() = entries.filter { it.placement == PlayerToolbarPlacement.BAR }.map { it.button }
+
+    val overflowButtons: List<PlayerToolbarButton>
+        get() = entries.filter { it.placement == PlayerToolbarPlacement.OVERFLOW }.map { it.button }
+
+    fun withPlacement(button: PlayerToolbarButton, placement: PlayerToolbarPlacement): PlayerToolbarLayout =
+        copy(entries = entries.map { if (it.button == button) it.copy(placement = placement) else it })
+
+    fun moved(fromIndex: Int, toIndex: Int): PlayerToolbarLayout {
+        if (fromIndex !in entries.indices || toIndex !in entries.indices || fromIndex == toIndex) return this
+        val updated = entries.toMutableList()
+        updated.add(toIndex, updated.removeAt(fromIndex))
+        return copy(entries = updated)
+    }
+
+    fun encode(): String = entries.joinToString(",") { "${it.button.storageId}:${it.placement.storageCode}" }
+
+    companion object {
+        val Default = PlayerToolbarLayout(
+            entries = listOf(
+                PlayerToolbarEntry(PlayerToolbarButton.SUBTITLES, PlayerToolbarPlacement.BAR),
+                PlayerToolbarEntry(PlayerToolbarButton.AUDIO, PlayerToolbarPlacement.BAR),
+                PlayerToolbarEntry(PlayerToolbarButton.QUALITY, PlayerToolbarPlacement.BAR),
+                PlayerToolbarEntry(PlayerToolbarButton.DECODER, PlayerToolbarPlacement.BAR),
+                PlayerToolbarEntry(PlayerToolbarButton.SPEED, PlayerToolbarPlacement.BAR),
+                PlayerToolbarEntry(PlayerToolbarButton.RESIZE, PlayerToolbarPlacement.OVERFLOW),
+                PlayerToolbarEntry(PlayerToolbarButton.LOOP, PlayerToolbarPlacement.OVERFLOW),
+                PlayerToolbarEntry(PlayerToolbarButton.PIP, PlayerToolbarPlacement.OVERFLOW),
+                PlayerToolbarEntry(PlayerToolbarButton.INFO, PlayerToolbarPlacement.OVERFLOW),
+                PlayerToolbarEntry(PlayerToolbarButton.EXTERNAL, PlayerToolbarPlacement.OVERFLOW),
+            ),
+        )
+
+        fun decode(encoded: String?): PlayerToolbarLayout {
+            if (encoded.isNullOrBlank()) return Default
+            val parsed = encoded.split(',').mapNotNull { token ->
+                val btn = PlayerToolbarButton.fromStorageId(token.substringBefore(':')) ?: return@mapNotNull null
+                val placement = PlayerToolbarPlacement.fromStorageCode(token.substringAfter(':', "v"))
+                PlayerToolbarEntry(btn, placement)
+            }.distinctBy { it.button }
+            val missing = Default.entries.filter { def -> parsed.none { it.button == def.button } }
+            return PlayerToolbarLayout(parsed + missing)
+        }
+    }
+}
+
+@Serializable
 enum class SubtitleTextColor(val label: String, val argb: Long) {
     WHITE("White", 0xFFFFFFFF),
     YELLOW("Cinema Yellow", 0xFFFFE066),
@@ -163,6 +262,7 @@ data class PlayerControlConfig(
     val showBufferedRange: Boolean = true,
     val controlsAutoHideSec: Int = 4,
     val toolbarAlignment: PlayerBarAlignment = PlayerBarAlignment.LEFT,
+    val toolbarLayoutEncoded: String = "",
 )
 
 @Serializable
