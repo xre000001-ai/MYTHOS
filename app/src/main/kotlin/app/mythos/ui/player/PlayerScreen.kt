@@ -1544,17 +1544,18 @@ fun PlayerScreen(
             }
         }
 
+        val decoderBadge = StreamPlaybackPolicy.classifyEngineBadge(
+            info.videoDecoderName,
+            info.audioDecoderName,
+            decoderMode.shortLabel,
+        )
+
         // === EXACT NUVIO MOBILE-ENHANCED (PlayerControls.kt + PlayerControlActions.kt) OVERLAY ===
         AnimatedVisibility(
             visible = initialLoadCompleted && controlsVisible && !isLocked && !isInPipMode,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
         ) {
-            val decoderBadge = StreamPlaybackPolicy.classifyEngineBadge(
-                info.videoDecoderName,
-                info.audioDecoderName,
-                decoderMode.shortLabel,
-            )
             val qualityChips = remember(
                 info.widthPx,
                 info.heightPx,
