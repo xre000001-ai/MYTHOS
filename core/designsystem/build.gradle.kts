@@ -30,7 +30,6 @@ dependencies {
     api(project(":core:model"))
     api(platform(libs.androidx.compose.bom))
     api(libs.bundles.compose)
-    implementation(libs.androidx.palette)
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)

@@ -22,7 +22,6 @@ dependencies {
     api(libs.bundles.ktor)
     api(libs.okhttp)
     api(libs.okhttp.dnsoverhttps)
-    implementation(libs.okhttp.logging)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 }

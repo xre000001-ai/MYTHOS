@@ -3,7 +3,6 @@ package app.mythos.ui.player
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -119,7 +118,6 @@ import app.mythos.core.model.PlayerToolbarPlacement
 import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 // Exact NuvioMobile-Enhanced PlayerLiquidGlass tokens
 internal val PlayerGlassCapsuleShape = RoundedCornerShape(percent = 50)

@@ -63,6 +63,7 @@ class PlayerViewModel @Inject constructor(
     fun startActiveSession(
         initialSpeed: Float,
         preferredAudioLanguage: String,
+        secondaryAudioLanguage: String,
         preferredSubtitleLanguage: String,
         decoderMode: DecoderMode,
         seekPrecision: SeekPrecision,
@@ -78,6 +79,7 @@ class PlayerViewModel @Inject constructor(
             subtitles = s.subtitles,
             initialSpeed = initialSpeed,
             preferredAudioLanguage = preferredAudioLanguage,
+            secondaryAudioLanguage = secondaryAudioLanguage,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
             decoderMode = decoderMode,
             seekPrecision = seekPrecision,
@@ -138,6 +140,7 @@ class PlayerViewModel @Inject constructor(
         candidate: FallbackStreamCandidate,
         resumePositionMs: Long,
         preferredAudioLanguage: String,
+        secondaryAudioLanguage: String,
         preferredSubtitleLanguage: String,
     ) {
         val cur = sessionStore.current ?: return
@@ -160,6 +163,7 @@ class PlayerViewModel @Inject constructor(
             subtitles = updated.subtitles,
             initialSpeed = controller.selectedSpeed.value,
             preferredAudioLanguage = preferredAudioLanguage,
+            secondaryAudioLanguage = secondaryAudioLanguage,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
             decoderMode = controller.decoderMode.value,
             seekPrecision = controller.seekPrecision.value,
@@ -171,6 +175,7 @@ class PlayerViewModel @Inject constructor(
     fun switchToNextFallbackSource(
         resumePositionMs: Long,
         preferredAudioLanguage: String,
+        secondaryAudioLanguage: String,
         preferredSubtitleLanguage: String,
     ): FallbackStreamCandidate? {
         val cur = sessionStore.current ?: return null
@@ -195,6 +200,7 @@ class PlayerViewModel @Inject constructor(
             subtitles = updated.subtitles,
             initialSpeed = controller.selectedSpeed.value,
             preferredAudioLanguage = preferredAudioLanguage,
+            secondaryAudioLanguage = secondaryAudioLanguage,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
             decoderMode = controller.decoderMode.value,
             seekPrecision = controller.seekPrecision.value,

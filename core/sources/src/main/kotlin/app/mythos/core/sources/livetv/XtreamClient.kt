@@ -7,6 +7,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -43,24 +44,31 @@ class XtreamClient @Inject constructor(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
-    suspend fun fetchLiveChannels(config: LiveSourceConfig.XtreamServer): Result<List<LiveChannel>> = runCatching {
+    suspend fun fetchLiveChannels(config: LiveSourceConfig.XtreamServer): Result<List<LiveChannel>> = try {
         val base = config.serverUrl.trimEnd('/')
         val encUser = URLEncoder.encode(config.username, "UTF-8").replace("+", "%20")
         val encPass = URLEncoder.encode(config.password, "UTF-8").replace("+", "%20")
 
-        val categories = runCatching {
+        val categories = try {
             val catResp = httpClient.get("$base/player_api.php") {
                 parameter("username", config.username)
                 parameter("password", config.password)
                 parameter("action", "get_live_categories")
             }
-            if (!catResp.status.isSuccess()) return@runCatching emptyMap()
-            json.decodeFromString<List<XtreamCategoryDto>>(catResp.bodyAsText())
-                .mapNotNull { dto ->
-                    val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-                    cid to dto.categoryName
-                }.toMap()
-        }.getOrDefault(emptyMap())
+            if (!catResp.status.isSuccess()) {
+                emptyMap()
+            } else {
+                json.decodeFromString<List<XtreamCategoryDto>>(catResp.bodyAsText())
+                    .mapNotNull { dto ->
+                        val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                        cid to dto.categoryName
+                    }.toMap()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyMap()
+        }
 
         val streamResp = httpClient.get("$base/player_api.php") {
             parameter("username", config.username)
@@ -72,26 +80,32 @@ class XtreamClient @Inject constructor(
         require(rawText.startsWith("[")) { "Invalid Xtream credentials or unexpected response." }
         val streams = json.decodeFromString<List<XtreamStreamDto>>(rawText)
 
-        streams.mapIndexedNotNull { index, dto ->
-            val sid = (dto.streamId as? JsonPrimitive)?.contentOrNull ?: return@mapIndexedNotNull null
-            val catId = (dto.categoryId as? JsonPrimitive)?.contentOrNull
-            LiveChannel(
-                id = "${config.id}_$sid",
-                name = dto.name.ifBlank { "Stream $sid" },
-                streamUrl = "$base/live/$encUser/$encPass/$sid.m3u8",
-                logoUrl = dto.streamIcon?.takeIf { it.startsWith("http") },
-                groupTitle = catId?.let { categories[it] } ?: "Live",
-                tvgId = dto.epgChannelId?.takeIf { it.isNotBlank() },
-                sourceId = config.id,
-                number = index + 1,
-            )
-        }
+        Result.success(
+            streams.mapIndexedNotNull { index, dto ->
+                val sid = (dto.streamId as? JsonPrimitive)?.contentOrNull ?: return@mapIndexedNotNull null
+                val catId = (dto.categoryId as? JsonPrimitive)?.contentOrNull
+                LiveChannel(
+                    id = "${config.id}_$sid",
+                    name = dto.name.ifBlank { "Stream $sid" },
+                    streamUrl = "$base/live/$encUser/$encPass/$sid.m3u8",
+                    logoUrl = dto.streamIcon?.takeIf { it.startsWith("http") },
+                    groupTitle = catId?.let { categories[it] } ?: "Live",
+                    tvgId = dto.epgChannelId?.takeIf { it.isNotBlank() },
+                    sourceId = config.id,
+                    number = index + 1,
+                )
+            },
+        )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     fun xmltvUrl(config: LiveSourceConfig.XtreamServer): String {
         val base = config.serverUrl.trimEnd('/')
-        val encUser = URLEncoder.encode(config.username, "UTF-8")
-        val encPass = URLEncoder.encode(config.password, "UTF-8")
+        val encUser = URLEncoder.encode(config.username, "UTF-8").replace("+", "%20")
+        val encPass = URLEncoder.encode(config.password, "UTF-8").replace("+", "%20")
         return "$base/xmltv.php?username=$encUser&password=$encPass"
     }
 }

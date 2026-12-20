@@ -3,6 +3,7 @@ package app.mythos.core.sources.remote
 import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoResolution
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -31,7 +32,7 @@ class WebDavClient(
     private val mediaExtensions = setOf("mp4", "mkv", "mov", "webm", "avi", "m3u8")
 
     suspend fun listVideoFiles(path: String = "/"): Result<List<StreamCandidate>> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val baseUri = URI(baseUrl.trimEnd('/') + "/")
             val targetUrl = if (path == "/" || path.isBlank()) baseUri.toString() else baseUri.resolve(path.trimStart('/')).toString()
             val body = """
@@ -58,8 +59,12 @@ class WebDavClient(
 
             okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
                 check(response.isSuccessful || response.code == 207) { "WebDAV HTTP ${response.code}" }
-                parseMultiStatus(response.body?.string().orEmpty(), baseUri, authHeader)
+                Result.success(parseMultiStatus(response.body?.string().orEmpty(), baseUri, authHeader))
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 

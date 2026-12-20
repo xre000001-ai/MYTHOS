@@ -302,7 +302,6 @@ class SettingsViewModel @Inject constructor(
     fun setSkipIntroOffset(sec: Int) = viewModelScope.launch { repo.setSkipIntroOffset(sec) }
     fun toggleSwipeToSeek(v: Boolean) = viewModelScope.launch { repo.setSwipeToSeek(v) }
     fun toggleAutoPip(v: Boolean) = viewModelScope.launch { repo.setAutoPip(v) }
-    fun toggleMovieRecs(v: Boolean) = viewModelScope.launch { repo.setMovieRecommendations(v) }
     fun setWatchedThreshold(pct: Int) = viewModelScope.launch { repo.setWatchedThreshold(pct) }
     fun togglePrivateViewing(v: Boolean) = viewModelScope.launch { repo.setPrivateViewing(v) }
     fun setExternalPlayerPkg(pkg: String?) = viewModelScope.launch { repo.setExternalPlayerPackage(pkg) }
@@ -792,7 +791,10 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        val isCleanActive = !prefs.player.glassButtons && prefs.player.showSkipButtons && prefs.player.showSpeedRail && prefs.player.showEndTime
+                                        val speedEnabledInToolbar = PlayerToolbarLayout
+                                            .decode(prefs.player.toolbarLayoutEncoded)
+                                            .let { PlayerToolbarButton.SPEED in it.bar || PlayerToolbarButton.SPEED in it.overflow }
+                                        val isCleanActive = !prefs.player.glassButtons && prefs.player.showSkipButtons && speedEnabledInToolbar && prefs.player.showEndTime
                                         val isGlassActive = prefs.player.glassButtons
                                         Text(
                                             text = "Nuvio Clean",

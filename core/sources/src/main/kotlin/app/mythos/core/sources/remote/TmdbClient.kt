@@ -452,7 +452,7 @@ class TmdbClient @Inject constructor(
         apiKey: String,
         params: Map<String, String> = emptyMap(),
     ): JsonObject? = withTimeoutOrNull(5_000L) {
-        runCatching {
+        try {
             val useBearer = TmdbParser.isBearerToken(apiKey)
             val response = httpClient.get("$baseUrl$path") {
                 header("Accept", "application/json")
@@ -463,8 +463,12 @@ class TmdbClient @Inject constructor(
                 }
                 params.forEach { (k, v) -> parameter(k, v) }
             }
-            if (!response.status.isSuccess()) return@runCatching null
+            if (!response.status.isSuccess()) return@withTimeoutOrNull null
             json.parseToJsonElement(response.bodyAsText()) as? JsonObject
-        }.getOrNull()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     }
 }

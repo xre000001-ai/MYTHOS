@@ -11,6 +11,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -48,8 +49,9 @@ class JellyfinClient(
 ) {
     private val base = serverUrl.trimEnd('/')
 
-    suspend fun fetchLibrary(searchTerm: String? = null, limit: Int = 60): Result<List<MediaItem>> = runCatching {
-        val resp = httpClient.get("$base/Users/${URLEncoder.encode(userId, "UTF-8")}/Items") {
+    suspend fun fetchLibrary(searchTerm: String? = null, limit: Int = 60): Result<List<MediaItem>> = try {
+        val encUserId = URLEncoder.encode(userId, "UTF-8").replace("+", "%20")
+        val resp = httpClient.get("$base/Users/$encUserId/Items") {
             header("X-Emby-Token", accessToken)
             parameter("IncludeItemTypes", "Movie,Series")
             parameter("Recursive", true)
@@ -60,25 +62,31 @@ class JellyfinClient(
         check(resp.status.isSuccess()) { "Jellyfin HTTP ${resp.status.value}" }
         val parsed = json.decodeFromString<JellyfinItemsResponse>(resp.bodyAsText())
 
-        parsed.items.map { dto ->
-            MediaItem(
-                id = dto.id,
-                title = dto.name,
-                overview = dto.overview,
-                kind = if (dto.type == "Series") MediaKind.SERIES else MediaKind.MOVIE,
-                year = dto.year,
-                rating = dto.rating,
-                runtimeMinutes = dto.runtimeTicks?.let { (it / 600_000_000L).toInt() },
-                genres = dto.genres,
-                posterUrl = "$base/Items/${dto.id}/Images/Primary",
-                backdropUrl = "$base/Items/${dto.id}/Images/Backdrop",
-                sourceId = sourceId,
-            )
-        }
+        Result.success(
+            parsed.items.map { dto ->
+                MediaItem(
+                    id = dto.id,
+                    title = dto.name,
+                    overview = dto.overview,
+                    kind = if (dto.type == "Series") MediaKind.SERIES else MediaKind.MOVIE,
+                    year = dto.year,
+                    rating = dto.rating,
+                    runtimeMinutes = dto.runtimeTicks?.let { (it / 600_000_000L).toInt() },
+                    genres = dto.genres,
+                    posterUrl = "$base/Items/${dto.id}/Images/Primary",
+                    backdropUrl = "$base/Items/${dto.id}/Images/Backdrop",
+                    sourceId = sourceId,
+                )
+            },
+        )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     fun directStreamCandidate(itemId: String, title: String): StreamCandidate {
-        val encodedToken = URLEncoder.encode(accessToken, "UTF-8")
+        val encodedToken = URLEncoder.encode(accessToken, "UTF-8").replace("+", "%20")
         return StreamCandidate(
             id = "jf_$itemId",
             url = "$base/Videos/$itemId/stream?static=true&api_key=$encodedToken",

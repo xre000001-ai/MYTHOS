@@ -112,7 +112,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -475,6 +474,7 @@ fun PlayerScreen(
             viewModel.startActiveSession(
                 initialSpeed = prefs.defaultPlaybackSpeed,
                 preferredAudioLanguage = prefs.preferredAudioLanguage,
+                secondaryAudioLanguage = prefs.secondaryAudioLanguage,
                 preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
                 decoderMode = prefs.player.decoderMode,
                 seekPrecision = prefs.player.seekPrecision,
@@ -568,6 +568,7 @@ fun PlayerScreen(
             val next = viewModel.switchToNextFallbackSource(
                 resumePositionMs = positionMs,
                 preferredAudioLanguage = prefs.preferredAudioLanguage,
+                secondaryAudioLanguage = prefs.secondaryAudioLanguage,
                 preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
             )
             if (next != null) {
@@ -1001,6 +1002,7 @@ fun PlayerScreen(
                                     val next = viewModel.switchToNextFallbackSource(
                                         resumePositionMs = positionMs,
                                         preferredAudioLanguage = prefs.preferredAudioLanguage,
+                                        secondaryAudioLanguage = prefs.secondaryAudioLanguage,
                                         preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
                                     )
                                     if (next != null) {
@@ -2531,6 +2533,7 @@ fun PlayerScreen(
                                 candidate = src,
                                 resumePositionMs = positionMs,
                                 preferredAudioLanguage = prefs.preferredAudioLanguage,
+                                secondaryAudioLanguage = prefs.secondaryAudioLanguage,
                                 preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
                             )
                             gestureHud = "Switched to ${src.providerName.ifBlank { "source" }}"

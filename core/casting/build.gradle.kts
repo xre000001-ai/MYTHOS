@@ -18,7 +18,6 @@ android {
 
 dependencies {
     api(project(":core:model"))
-    implementation(libs.play.services.cast.framework)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.kotlinx.coroutines.android)

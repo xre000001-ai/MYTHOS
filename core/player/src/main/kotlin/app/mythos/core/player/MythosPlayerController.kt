@@ -181,6 +181,7 @@ class MythosPlayerController @Inject constructor(
     private var currentSpeed: Float = 1.0f
     private var seekIncrementMs: Long = 10_000L
     private var lastPreferredAudio: String = "en"
+    private var lastSecondaryAudio: String = ""
     private var lastPreferredSub: String = ""
     private var lastNightMode: NightModeLevel = NightModeLevel.OFF
     private var lastVolumeBoost: Int = 100
@@ -331,8 +332,12 @@ class MythosPlayerController @Inject constructor(
             .clearOverrides()
             .clearVideoSizeConstraints()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, lastPreferredSub.isBlank())
-        if (lastPreferredAudio.isNotBlank()) {
-            paramsBuilder.setPreferredAudioLanguage(lastPreferredAudio)
+        val preferredAudioList = listOf(lastPreferredAudio, lastSecondaryAudio)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (preferredAudioList.isNotEmpty()) {
+            paramsBuilder.setPreferredAudioLanguages(*preferredAudioList.toTypedArray())
         }
         if (lastPreferredSub.isNotBlank()) {
             paramsBuilder.setPreferredTextLanguage(lastPreferredSub)
@@ -851,6 +856,7 @@ class MythosPlayerController @Inject constructor(
         subtitles: List<ExternalSubtitleInput> = emptyList(),
         initialSpeed: Float = 1.0f,
         preferredAudioLanguage: String = "en",
+        secondaryAudioLanguage: String = "",
         preferredSubtitleLanguage: String = "",
         decoderMode: DecoderMode = _decoderMode.value,
         seekPrecision: SeekPrecision = _seekPrecision.value,
@@ -865,6 +871,7 @@ class MythosPlayerController @Inject constructor(
         originalSubtitles = subtitles
         activeSubtitles = subtitles
         lastPreferredAudio = preferredAudioLanguage
+        lastSecondaryAudio = secondaryAudioLanguage
         lastPreferredSub = preferredSubtitleLanguage
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
@@ -987,7 +994,7 @@ class MythosPlayerController @Inject constructor(
                         sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
                         reqBuilder.header("User-Agent", sanitized.userAgent)
                     } else {
-                        reqBuilder.header("User-Agent", "MYTHOS/1.6")
+                        reqBuilder.header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
                     }
                     val body = streamingOkHttpClient.newCall(reqBuilder.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
@@ -1045,6 +1052,7 @@ class MythosPlayerController @Inject constructor(
             subtitles = originalSubtitles,
             initialSpeed = currentSpeed,
             preferredAudioLanguage = lastPreferredAudio,
+            secondaryAudioLanguage = lastSecondaryAudio,
             preferredSubtitleLanguage = lastPreferredSub,
             decoderMode = _decoderMode.value,
             seekPrecision = _seekPrecision.value,

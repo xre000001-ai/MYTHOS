@@ -244,15 +244,19 @@ class AddonManifestClient(
         return if (manifestQuery.isNotBlank()) "$base?$manifestQuery" else base
     }
 
-    suspend fun fetchManifest(): Result<AddonManifest> = try {
-        val clean = normalizeManifestUrl(manifestUrl)
-        require(clean.startsWith("https://")) { "Addon manifest URL must start with https://" }
-        val raw = httpClient.get(clean).bodyAsText()
-        Result.success(parseManifestJson(raw, json))
+    private inline fun <T> suspendCatching(block: () -> T): Result<T> = try {
+        Result.success(block())
     } catch (ce: kotlinx.coroutines.CancellationException) {
         throw ce
     } catch (t: Throwable) {
         Result.failure(t)
+    }
+
+    suspend fun fetchManifest(): Result<AddonManifest> = suspendCatching {
+        val clean = normalizeManifestUrl(manifestUrl)
+        require(clean.startsWith("https://")) { "Addon manifest URL must start with https://" }
+        val raw = httpClient.get(clean).bodyAsText()
+        parseManifestJson(raw, json)
     }
 
     suspend fun fetchCatalog(
@@ -263,7 +267,7 @@ class AddonManifestClient(
         skip: Int = 0,
         sourceId: String = rootUrl,
         sourceName: String = "",
-    ): Result<List<MediaItem>> = runCatching {
+    ): Result<List<MediaItem>> = suspendCatching {
         val extras = buildList {
             if (!searchQuery.isNullOrBlank()) {
                 add("search=${URLEncoder.encode(searchQuery.trim(), "UTF-8").replace("+", "%20")}")
@@ -288,7 +292,7 @@ class AddonManifestClient(
         id: String,
         sourceId: String = rootUrl,
         sourceName: String = "",
-    ): Result<MediaItem> = runCatching {
+    ): Result<MediaItem> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
         val raw = httpClient.get(buildUrl("meta/$type/$encodedId.json")).bodyAsText()
         val env = json.decodeFromString<AddonMetaEnvelope>(raw)
@@ -300,7 +304,7 @@ class AddonManifestClient(
         id: String,
         addonName: String,
         providerId: String = rootUrl,
-    ): Result<AddonStreamBundle> = runCatching {
+    ): Result<AddonStreamBundle> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
         val raw = httpClient.get(buildUrl("stream/$type/$encodedId.json")).bodyAsText()
         val resp = json.decodeFromString<AddonStreamResponse>(raw)
@@ -315,7 +319,7 @@ class AddonManifestClient(
     ): Result<List<StreamCandidate>> =
         fetchStreamBundle(type, id, addonName, providerId).map { it.directPlayable }
 
-    suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = runCatching {
+    suspend fun fetchSubtitles(type: String, id: String): Result<List<AddonSubtitleDto>> = suspendCatching {
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("%3A", ":")
         val raw = httpClient.get(buildUrl("subtitles/$type/$encodedId.json")).bodyAsText()
         json.decodeFromString<AddonSubtitlesResponse>(raw).subtitles.filter {
