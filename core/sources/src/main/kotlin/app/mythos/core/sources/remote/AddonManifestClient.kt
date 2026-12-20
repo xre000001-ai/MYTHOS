@@ -591,15 +591,16 @@ class AddonManifestClient(
                 ?: vObj["episode_number"].asIntOrNull()
                 ?: vObj["episodeNumber"].asIntOrNull()
             if ((sNum == null || eNum == null || eNum <= 0) && rawId.isNotBlank()) {
-                val m2 = idEpisodeRegex.matchEntire(rawId)
-                if (m2 != null) {
-                    if (sNum == null) sNum = m2.groupValues[1].toIntOrNull()
-                    if (eNum == null || eNum <= 0) eNum = m2.groupValues[2].toIntOrNull()
+                // Check single-episode anime prefixes (kitsu/mal/anilist/anidb:<id>:<ep>) FIRST so <id> is never mistaken for a season!
+                val m1 = idSingleEpisodeRegex.matchEntire(rawId)
+                if (m1 != null) {
+                    if (sNum == null) sNum = 1
+                    if (eNum == null || eNum <= 0) eNum = m1.groupValues[1].toIntOrNull()
                 } else {
-                    val m1 = idSingleEpisodeRegex.matchEntire(rawId)
-                    if (m1 != null) {
-                        if (sNum == null) sNum = 1
-                        if (eNum == null || eNum <= 0) eNum = m1.groupValues[1].toIntOrNull()
+                    val m2 = idEpisodeRegex.matchEntire(rawId)
+                    if (m2 != null) {
+                        if (sNum == null) sNum = m2.groupValues[1].toIntOrNull()
+                        if (eNum == null || eNum <= 0) eNum = m2.groupValues[2].toIntOrNull()
                     }
                 }
             }
