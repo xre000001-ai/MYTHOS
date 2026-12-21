@@ -119,8 +119,15 @@ class HomeViewModel @Inject constructor(
     private var refreshJob: Job? = null
     private var heroMetaJob: Job? = null
     private var refreshGeneration: Int = 0
+    private var lastHandledReselectTick: Int = 0
     private var railSources: Map<String, CatalogRef> = emptyMap()
     private val rawOffsets = mutableMapOf<String, Int>()
+
+    fun consumeReselectTick(tick: Int): Boolean {
+        if (tick <= 0 || tick == lastHandledReselectTick) return false
+        lastHandledReselectTick = tick
+        return true
+    }
 
     private val _loadingMoreRails = MutableStateFlow<Set<String>>(emptySet())
     val loadingMoreRails: StateFlow<Set<String>> = _loadingMoreRails.asStateFlow()

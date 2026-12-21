@@ -123,7 +123,7 @@ fun HomeScreen(
     }
 
     LaunchedEffect(homeReselectTick) {
-        if (homeReselectTick > 0 && listState.layoutInfo.totalItemsCount > 0) {
+        if (viewModel.consumeReselectTick(homeReselectTick) && listState.layoutInfo.totalItemsCount > 0) {
             listState.animateScrollToItem(0)
         }
     }
@@ -592,9 +592,9 @@ fun HomeScreen(
                                     Box(
                                         Modifier.fillMaxSize().background(
                                             Brush.verticalGradient(
-                                                0f to Color.Black.copy(alpha = 0.22f),
-                                                0.55f to Color.Black.copy(alpha = 0.14f),
-                                                1f to Color.Black.copy(alpha = 0.90f),
+                                                0f to Color.Black.copy(alpha = 0.10f),
+                                                0.55f to Color.Black.copy(alpha = 0.08f),
+                                                1f to Color.Black.copy(alpha = 0.70f),
                                             ),
                                         ),
                                     )

@@ -27,71 +27,91 @@ import app.mythos.core.designsystem.theme.MythosColors
 fun HeroAtmosphericScrim(
     ambientTint: Color,
     isWideBillboard: Boolean = false,
+    isDetailsBackdrop: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val dynamicEnabled = LocalMythosTokens.current.dynamicBackgroundEnabled
-    val tintWash = if (dynamicEnabled) ambientTint.copy(alpha = 0.12f) else Color.Transparent
+    val tintWash = if (dynamicEnabled) {
+        ambientTint.copy(alpha = if (isDetailsBackdrop && !isWideBillboard) 0.05f else 0.08f)
+    } else {
+        Color.Transparent
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         // Subtle top vignette keeping the top edge of the backdrop bright, unclipped & clean
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.14f)
+                .fillMaxHeight(if (isDetailsBackdrop && !isWideBillboard) 0.10f else 0.12f)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        0f to MythosColors.Void.copy(alpha = 0.24f),
-                        0.55f to MythosColors.Void.copy(alpha = 0.04f),
+                        0f to MythosColors.Void.copy(alpha = if (isDetailsBackdrop && !isWideBillboard) 0.14f else 0.20f),
+                        0.60f to MythosColors.Void.copy(alpha = 0.02f),
                         1f to Color.Transparent,
                     ),
                 ),
         )
 
-        // Directional side gradient — bold on widescreen tablet so left billboard typography pops
+        // Directional side gradient — only needed on widescreen billboard or subtle edge blend on Home portrait
         if (isWideBillboard) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to MythosColors.Void.copy(alpha = 0.80f),
-                            0.26f to MythosColors.Void.copy(alpha = 0.50f),
-                            0.48f to MythosColors.Void.copy(alpha = 0.14f),
-                            0.72f to Color.Transparent,
+                            0f to MythosColors.Void.copy(alpha = 0.72f),
+                            0.24f to MythosColors.Void.copy(alpha = 0.42f),
+                            0.46f to MythosColors.Void.copy(alpha = 0.10f),
+                            0.68f to Color.Transparent,
                             1f to Color.Transparent,
                         ),
                     ),
             )
-        } else {
+        } else if (!isDetailsBackdrop) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to MythosColors.Void.copy(alpha = 0.22f),
-                            0.30f to Color.Transparent,
-                            0.70f to Color.Transparent,
-                            1f to MythosColors.Void.copy(alpha = 0.22f),
+                            0f to MythosColors.Void.copy(alpha = 0.16f),
+                            0.26f to Color.Transparent,
+                            0.74f to Color.Transparent,
+                            1f to MythosColors.Void.copy(alpha = 0.16f),
                         ),
                     ),
             )
         }
 
-        // Light, clean bottom melt into pure #000000 OLED canvas without darkening the lower half of the artwork
+        // Clean, airy bottom melt into pure #000000 OLED canvas without shadowing the artwork
+        val bottomHeight = when {
+            isDetailsBackdrop && !isWideBillboard -> 0.22f
+            isWideBillboard -> 0.28f
+            else -> 0.30f
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(if (isWideBillboard) 0.34f else 0.36f)
+                .fillMaxHeight(bottomHeight)
                 .align(Alignment.BottomCenter)
                 .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.36f to tintWash,
-                        0.68f to MythosColors.Void.copy(alpha = 0.38f),
-                        0.90f to MythosColors.Void.copy(alpha = 0.78f),
-                        1f to MythosColors.Void,
-                    ),
+                    if (isDetailsBackdrop && !isWideBillboard) {
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.45f to tintWash,
+                            0.75f to MythosColors.Void.copy(alpha = 0.22f),
+                            0.93f to MythosColors.Void.copy(alpha = 0.62f),
+                            1f to MythosColors.Void,
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.36f to tintWash,
+                            0.66f to MythosColors.Void.copy(alpha = 0.26f),
+                            0.88f to MythosColors.Void.copy(alpha = 0.64f),
+                            1f to MythosColors.Void,
+                        )
+                    },
                 ),
         )
     }

@@ -112,6 +112,9 @@ class InstalledAddonRepository @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaItem>?): Boolean =
             size > MAX_CACHE_ITEMS
     }
+    // Remembers the FIRST catalog addon that provided each mediaId (never overwritten by meta fallbacks
+    // or unrelated concurrent rails) so Continue Watching / Library / Collection still respect origin priority.
+    private val catalogOriginAddonIds = ConcurrentHashMap<String, String>()
     private val homeCache = ConcurrentHashMap<String, TimedEntry<HomeAddonResult>>()
     private val browseCache = ConcurrentHashMap<String, TimedEntry<AddonGroupedResult>>()
     private val singleCatalogCache = ConcurrentHashMap<String, TimedEntry<AddonSearchSection>>()
@@ -166,6 +169,7 @@ class InstalledAddonRepository @Inject constructor(
         subtitleCache.clear()
         synchronized(streamSessions) { streamSessions.clear() }
         synchronized(itemCacheLock) { itemCache.clear() }
+        catalogOriginAddonIds.clear()
     }
 
     val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
@@ -185,7 +189,10 @@ class InstalledAddonRepository @Inject constructor(
             }
     }
 
-    fun cacheItem(item: MediaItem) {
+    fun cacheItem(item: MediaItem, fromCatalog: Boolean = false) {
+        if (fromCatalog && item.sourceId.isNotBlank() && item.sourceId != "local") {
+            catalogOriginAddonIds.putIfAbsent(item.id, item.sourceId)
+        }
         synchronized(itemCacheLock) {
             val existing = itemCache[item.id]
             // Strict addon-only isolation: never blend items across different addons in memory!
@@ -194,7 +201,7 @@ class InstalledAddonRepository @Inject constructor(
             itemCache[item.id] = when {
                 existing == null -> item
                 existing.sourceId == item.sourceId && MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> item
-                existing.sourceId != item.sourceId -> item
+                existing.sourceId != item.sourceId && !fromCatalog -> item
                 else -> existing
             }
         }
@@ -370,7 +377,7 @@ class InstalledAddonRepository @Inject constructor(
                             val trimmed = if (maxItems > 0) items.take(maxItems) else items
                             if (trimmed.isEmpty()) null
                             else {
-                                trimmed.forEach { cacheItem(it) }
+                                trimmed.forEach { cacheItem(it, fromCatalog = true) }
                                 val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
                                 val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
                                 railSources[railId] = ref
@@ -441,7 +448,7 @@ class InstalledAddonRepository @Inject constructor(
             sourceId = addon.id,
             sourceName = addon.manifest.name,
         ).onSuccess { list ->
-            list.forEach { cacheItem(it) }
+            list.forEach { cacheItem(it, fromCatalog = true) }
         }
     } catch (ce: CancellationException) {
         throw ce
@@ -507,7 +514,7 @@ class InstalledAddonRepository @Inject constructor(
             val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
             if (unique.isEmpty()) null
             else {
-                unique.forEach { cacheItem(it) }
+                unique.forEach { cacheItem(it, fromCatalog = true) }
                 val sec = AddonSearchSection(
                     id = ref.key,
                     addonId = addon.id,
@@ -597,7 +604,7 @@ class InstalledAddonRepository @Inject constructor(
                             val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
                             if (unique.isEmpty()) null
                             else {
-                                unique.forEach { cacheItem(it) }
+                                unique.forEach { cacheItem(it, fromCatalog = true) }
                                 AddonSearchSection(
                                     id = ref.key,
                                     addonId = addon.id,
@@ -684,7 +691,7 @@ class InstalledAddonRepository @Inject constructor(
                             val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
                             if (unique.isEmpty()) null
                             else {
-                                unique.forEach { cacheItem(it) }
+                                unique.forEach { cacheItem(it, fromCatalog = true) }
                                 AddonSearchSection(
                                     id = ref.key,
                                     addonId = addon.id,
@@ -740,8 +747,9 @@ class InstalledAddonRepository @Inject constructor(
     ): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
         val cached = getCachedItem(id)
-        val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() }
-            ?: cached?.sourceId?.trim()?.takeIf { it.isNotEmpty() }
+        val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
+            ?: catalogOriginAddonIds[id]?.takeIf { it.isNotBlank() }
+            ?: cached?.sourceId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
         val metaKey = "${addonSignature(addons)}::$type::$id::${effectivePreferredAddonId.orEmpty()}"
         if (!forceRefresh) {
             getValid(metaCache, metaKey)?.let { hit ->

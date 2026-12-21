@@ -188,11 +188,12 @@ fun DetailsScreen(
                     ?: allEps.firstOrNull { ep -> "${it.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
                     ?: allEps.firstOrNull()
                 if (targetEp != null) {
+                    val targetStreamId = targetEp.id.takeIf { s -> s.isNotBlank() } ?: "${it.id}:${targetEp.seasonNumber}:${targetEp.episodeNumber}"
                     selectedSeason = targetEp.seasonNumber
                     activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
-                    activeStreamId = targetEp.id
+                    activeStreamId = targetStreamId
                     showSourcesSheet = true
-                    viewModel.loadStreams(targetEp.id, mediaType, prefs, forceRefresh = false)
+                    viewModel.loadStreams(targetStreamId, mediaType, prefs, forceRefresh = false)
                 } else {
                     val movieStreamId = it.defaultVideoId?.takeIf { s -> s.isNotBlank() }
                         ?: it.imdbId?.takeIf { s -> s.isNotBlank() }
@@ -344,7 +345,9 @@ fun DetailsScreen(
         allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
             ?: currentEpisodes.firstOrNull()
     }
-    val defaultStreamId = defaultEp?.id
+    val defaultStreamId = defaultEp?.let { ep ->
+        ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
+    }
         ?: item.defaultVideoId?.takeIf { it.isNotBlank() }
         ?: item.imdbId?.takeIf { it.isNotBlank() }
         ?: item.id
@@ -413,6 +416,7 @@ fun DetailsScreen(
                     HeroAtmosphericScrim(
                         ambientTint = tokens.accent.copy(alpha = 0.22f),
                         isWideBillboard = isWide,
+                        isDetailsBackdrop = true,
                     )
 
                     Box(
@@ -591,7 +595,8 @@ fun DetailsScreen(
                                 item {
                                     ActionIcon(Icons.Rounded.Shuffle, "Random") {
                                         val pick = currentEpisodes.random()
-                                        openSourcesFor(pick.id, "${item.title} S${pick.seasonNumber}E${pick.episodeNumber}")
+                                        val pickStreamId = pick.id.takeIf { it.isNotBlank() } ?: "${item.id}:${pick.seasonNumber}:${pick.episodeNumber}"
+                                        openSourcesFor(pickStreamId, "${item.title} S${pick.seasonNumber}E${pick.episodeNumber}")
                                     }
                                 }
                             }
@@ -965,7 +970,8 @@ fun DetailsScreen(
                 Triple(id, providerNames[id] ?: byAddon[id]?.firstOrNull()?.candidate?.providerName ?: id, byAddon[id].orEmpty())
             }
         }
-        val showAddonSectionHeaders = ui.selectedProviderId == null && (groupedStreams.size > 1 || distinctProviders.size > 1)
+        val showAddonSectionHeaders = ui.selectedProviderId == null &&
+            (groupedStreams.size > 1 || (distinctProviders.size > 1 && ui.loadingAddonIds.isNotEmpty()))
         val keyedStreams = remember(ui.rankedStreams) {
             val seen = mutableMapOf<String, Int>()
             ui.rankedStreams.map { ranked ->
@@ -1122,7 +1128,7 @@ fun DetailsScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 item(key = "all_addons") {
                                     FilterChipPill(
-                                        label = "All (${ui.rankedStreams.size})",
+                                        label = "All (${ui.totalAvailableStreamCount})",
                                         selected = ui.selectedProviderId == null,
                                         activeBg = tokens.accent,
                                         glassPill = true,

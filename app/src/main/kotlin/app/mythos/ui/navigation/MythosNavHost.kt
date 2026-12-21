@@ -72,6 +72,8 @@ import javax.inject.Inject
 class NavSessionViewModel @Inject constructor(
     private val sessionStore: PlaybackSessionStore,
 ) : ViewModel() {
+    fun currentSourceAddonId(): String = sessionStore.current?.sourceAddonId.orEmpty()
+
     fun setDirectSession(
         title: String,
         url: String,
@@ -338,9 +340,11 @@ fun MythosNavHost(
                         onBack = { navController.popBackStack() },
                         onEnterPip = onEnterPip,
                         onPlayNextEpisode = { nextMediaId, nextMediaType, nextEpisodeVideoId ->
+                            val originAddon = navSessionViewModel.currentSourceAddonId()
+                            val srcParam = if (originAddon.isNotBlank()) "&sourceAddon=${Uri.encode(originAddon)}" else ""
                             navController.popBackStack(MythosRoutes.PLAYER, inclusive = true)
                             navController.navigate(
-                                "details/${Uri.encode(nextMediaType)}/${Uri.encode(nextMediaId)}?autoSources=true&episode=${Uri.encode(nextEpisodeVideoId)}",
+                                "details/${Uri.encode(nextMediaType)}/${Uri.encode(nextMediaId)}?autoSources=true&episode=${Uri.encode(nextEpisodeVideoId)}$srcParam",
                             ) {
                                 popUpTo(MythosRoutes.DETAILS) { inclusive = true }
                                 launchSingleTop = true

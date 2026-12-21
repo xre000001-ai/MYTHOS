@@ -514,7 +514,28 @@ class AddonManifestClientTest {
         )
         assertThat(bundle.directPlayable.single().url).isEqualTo("https://addon.example.invalid/media/1080p.m3u8")
         assertThat(bundle.directPlayable.single().subtitles.single().url).isEqualTo("https://addon.example.invalid/v1/subs/en.vtt")
-        assertThat(bundle.externalLinks.single().url).isEqualTo("https://addon.example.invalid/watch/item-1")
+        assertThat(bundle.externalLinks.single().externalUrl).isEqualTo("https://addon.example.invalid/watch/item-1")
+    }
+
+    @Test
+    fun parseSubtitlesJson_resolvesRelativeUrlsAgainstManifestUrl() {
+        val raw = """
+            {
+              "subtitles": [
+                { "url": "/subs/en.vtt", "lang": "eng" },
+                { "url": "tracks/bn.srt", "lang": "ben" }
+              ]
+            }
+        """.trimIndent()
+        val subs = AddonManifestClient.parseSubtitlesJson(
+            rawJson = raw,
+            json = json,
+            manifestUrl = "https://addon.example.invalid/v1/manifest.json",
+        )
+        assertThat(subs.map { it.url }).containsExactly(
+            "https://addon.example.invalid/subs/en.vtt",
+            "https://addon.example.invalid/v1/tracks/bn.srt",
+        ).inOrder()
     }
 
     @Test

@@ -23,6 +23,7 @@ data class ActivePlaybackSession(
     val mediaId: String = "",
     val mediaType: String = "movie",
     val episodeKey: String = "main",
+    val sourceAddonId: String = "",
     val startPositionMs: Long = 0L,
     val providerName: String = "",
     val streamLabel: String = "",

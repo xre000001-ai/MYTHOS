@@ -83,6 +83,7 @@ data class DetailsUiState(
     val subtitles: List<AddonSubtitleDto> = emptyList(),
     val allRawStreams: List<StreamCandidate> = emptyList(),
     val rankedStreams: List<RankedStream> = emptyList(),
+    val totalAvailableStreamCount: Int = 0,
     val deviceCaps: DeviceCapabilities = DeviceCapabilities(),
     val pinnedSourceIds: Set<String> = emptySet(),
     val streamQuery: String = "",
@@ -128,6 +129,7 @@ class DetailsViewModel @Inject constructor(
     private var rootSubtitles: List<AddonSubtitleDto> = emptyList()
     private var loadedRootMediaId: String? = null
     private var loadedMediaType: String = "movie"
+    private var loadedSourceAddonId: String = ""
     private var loadedMediaKey: String? = null
     private var loadJob: Job? = null
     private var streamFetchJob: Job? = null
@@ -146,6 +148,7 @@ class DetailsViewModel @Inject constructor(
         val isSameMedia = loadedMediaKey == mediaKey
         loadedMediaKey = mediaKey
         loadedMediaType = mediaType
+        loadedSourceAddonId = cleanSourceAddon
         loadJob?.cancel()
         if (!isSameMedia) {
             streamFetchJob?.cancel()
@@ -347,8 +350,17 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    fun hasCachedStreams(streamId: String, mediaType: String): Boolean =
-        "$mediaType::$streamId" in streamCache
+    private fun resolveEffectiveType(mediaType: String, item: MediaItem?): String = when {
+        item?.kind == MediaKind.MOVIE -> "movie"
+        item?.kind == MediaKind.SERIES -> "series"
+        mediaType.equals("tv", true) -> "series"
+        else -> mediaType
+    }
+
+    fun hasCachedStreams(streamId: String, mediaType: String): Boolean {
+        val effectiveType = resolveEffectiveType(mediaType, _state.value.item)
+        return "$effectiveType::$streamId" in streamCache
+    }
 
     fun cancelStreamFetch() {
         streamFetchJob?.cancel()
@@ -365,11 +377,17 @@ class DetailsViewModel @Inject constructor(
     }
 
     private fun buildAlternateStreamIds(streamId: String, item: MediaItem?): List<String> {
+        val parts = streamId.split(":")
         val matchedEp = item?.seasons?.asSequence()
             ?.flatMap { it.episodes.asSequence() }
-            ?.firstOrNull { it.id == streamId }
+            ?.firstOrNull { ep ->
+                ep.id == streamId ||
+                    (parts.size >= 3 &&
+                        ep.seasonNumber == parts[parts.size - 2].toIntOrNull() &&
+                        ep.episodeNumber == parts[parts.size - 1].toIntOrNull() &&
+                        streamId.startsWith("${item.id}:"))
+            }
         val imdb = item?.imdbId?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
-        val parts = streamId.split(":")
         val isRootMoviePrefix = parts.size == 2 && (
             streamId.startsWith("tmdb:", ignoreCase = true) ||
                 streamId.startsWith("kitsu:", ignoreCase = true) ||
@@ -441,16 +459,11 @@ class DetailsViewModel @Inject constructor(
         prefs: MythosAppPreferences,
         forceRefresh: Boolean = false,
     ) {
-        val cacheKey = "$mediaType::$streamId"
         val currentItem = _state.value.item
         // Exact Nuvio `MetaDetailsScreen` behavior: prefer resolved `meta.type` while keeping `anime`
         // (resolveAddonTargets checks `anime` first and falls back to `series` automatically).
-        val effectiveType = when {
-            currentItem?.kind == MediaKind.MOVIE -> "movie"
-            currentItem?.kind == MediaKind.SERIES -> "series"
-            mediaType.equals("tv", true) -> "series"
-            else -> mediaType
-        }
+        val effectiveType = resolveEffectiveType(mediaType, currentItem)
+        val cacheKey = "$effectiveType::$streamId"
         val altIds = buildAlternateStreamIds(streamId, currentItem)
         val embeddedStreams = findEmbeddedStreams(currentItem, streamId)
 
@@ -511,7 +524,11 @@ class DetailsViewModel @Inject constructor(
                     (streamId != loadedRootMediaId || rootSubtitles.isEmpty()) &&
                     (forceRefresh || streamId !in episodeSubtitleCache)
                 val episodeSubsJob = if (needEpisodeSubs) {
-                    async { addonRepo.fetchSubtitles(effectiveType, streamId, altIds, forceRefresh = forceRefresh) }
+                    async {
+                        suspendOrNull {
+                            addonRepo.fetchSubtitles(effectiveType, streamId, altIds, forceRefresh = forceRefresh)
+                        }.orEmpty()
+                    }
                 } else {
                     null
                 }
@@ -789,7 +806,21 @@ class DetailsViewModel @Inject constructor(
             filter = filter,
             sortMode = effectiveSort,
         )
-        _state.value = s.copy(rankedStreams = ranked, deviceCaps = caps)
+        val totalAvailable = if (s.selectedProviderId == null) {
+            ranked.size
+        } else {
+            ranker.filterAndRank(
+                candidates = s.allRawStreams,
+                capabilities = caps,
+                filter = filter,
+                sortMode = effectiveSort,
+            ).size
+        }
+        _state.value = s.copy(
+            rankedStreams = ranked,
+            totalAvailableStreamCount = totalAvailable,
+            deviceCaps = caps,
+        )
     }
 
     private fun mergeAddonSubtitles(
@@ -946,6 +977,7 @@ class DetailsViewModel @Inject constructor(
             mediaId = canonicalMediaId,
             mediaType = mediaType,
             episodeKey = episodeKey,
+            sourceAddonId = loadedSourceAddonId,
             startPositionMs = resumeMs,
             providerName = stream.providerName,
             streamLabel = stream.title,

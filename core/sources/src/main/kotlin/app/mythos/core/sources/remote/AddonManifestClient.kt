@@ -396,7 +396,7 @@ class AddonManifestClient(
         }
         withTimeout(SUBTITLES_TIMEOUT_MS) {
             val raw = fetchJsonText(buildUrl(path), label = "Subtitles", forceRefresh = forceRefresh)
-            parseSubtitlesJson(raw, json)
+            parseSubtitlesJson(raw, json, manifestUrl = manifestUrl)
         }
     }
 
@@ -835,7 +835,7 @@ class AddonManifestClient(
                 ?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
             val epImdbSeason = vObj["imdbSeason"].asIntOrNull() ?: vObj["imdb_season"].asIntOrNull()
             val epImdbEpisode = vObj["imdbEpisode"].asIntOrNull() ?: vObj["imdb_episode"].asIntOrNull()
-            val embeddedStreams = parseEmbeddedStreams(vObj["streams"])
+            val embeddedStreams = parseEmbeddedStreams(vObj["streams"], manifestUrl = manifestUrl)
             return Episode(
                 id = rawId.ifBlank { "$seriesId:$season:$epNum" },
                 seriesId = seriesId,
@@ -878,11 +878,11 @@ class AddonManifestClient(
                 if (k.isNotEmpty() && v != null) k to v else null
             }.toMap()
 
-        private fun parseSubtitleListFromElement(el: JsonElement?): List<AddonSubtitleDto> {
+        private fun parseSubtitleListFromElement(el: JsonElement?, manifestUrl: String = ""): List<AddonSubtitleDto> {
             val arr = el as? JsonArray ?: return emptyList()
             return arr.mapNotNull { entry ->
                 val obj = entry as? JsonObject ?: return@mapNotNull null
-                val url = obj["url"].asTrimmedString().cleanHttpUrl() ?: return@mapNotNull null
+                val url = obj["url"].asTrimmedString().cleanHttpUrl(manifestUrl) ?: return@mapNotNull null
                 val lang = obj["lang"].asTrimmedString()
                     ?: obj["language"].asTrimmedString()
                     ?: obj["languageCode"].asTrimmedString()
@@ -908,14 +908,15 @@ class AddonManifestClient(
         fun parseSubtitlesJson(
             rawJson: String,
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
+            manifestUrl: String = "",
         ): List<AddonSubtitleDto> {
             ensureJsonResponseBody(rawJson, contentType = null, label = "Subtitles")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed subtitles JSON")
-            return parseSubtitleListFromElement(root["subtitles"])
+            return parseSubtitleListFromElement(root["subtitles"], manifestUrl = manifestUrl)
         }
 
-        private fun parseStreamDtoFromObject(obj: JsonObject): AddonStreamDto? {
+        private fun parseStreamDtoFromObject(obj: JsonObject, manifestUrl: String = ""): AddonStreamDto? {
             val url = obj["url"].asTrimmedString()
             val externalUrl = obj["externalUrl"].asTrimmedString()
             val infoHash = obj["infoHash"].asTrimmedString()
@@ -947,18 +948,23 @@ class AddonManifestClient(
                         proxyHeaders = if (reqHeaders.isNotEmpty()) AddonProxyHeadersDto(request = reqHeaders) else null,
                     )
                 },
-                subtitles = parseSubtitleListFromElement(obj["subtitles"]),
+                subtitles = parseSubtitleListFromElement(obj["subtitles"], manifestUrl = manifestUrl),
             )
         }
 
-        private fun parseEmbeddedStreams(el: JsonElement?): List<StreamCandidate> {
+        private fun parseEmbeddedStreams(el: JsonElement?, manifestUrl: String = ""): List<StreamCandidate> {
             val arr = el as? JsonArray ?: return emptyList()
             val dtos = arr.mapNotNull { entry ->
                 val obj = entry as? JsonObject ?: return@mapNotNull null
-                runCatching { parseStreamDtoFromObject(obj) }.getOrNull()
+                runCatching { parseStreamDtoFromObject(obj, manifestUrl = manifestUrl) }.getOrNull()
             }
             if (dtos.isEmpty()) return emptyList()
-            return parseStreamBundle(AddonStreamResponse(dtos), providerId = "embedded", addonName = "Embedded").directPlayable
+            return parseStreamBundle(
+                AddonStreamResponse(dtos),
+                providerId = "embedded",
+                addonName = "Embedded",
+                manifestUrl = manifestUrl,
+            ).directPlayable
         }
 
         /**
@@ -980,7 +986,7 @@ class AddonManifestClient(
             val streamsArr = root["streams"] as? JsonArray ?: return AddonStreamBundle()
             val dtos = streamsArr.mapNotNull { entry ->
                 val obj = entry as? JsonObject ?: return@mapNotNull null
-                runCatching { parseStreamDtoFromObject(obj) }.getOrNull()
+                runCatching { parseStreamDtoFromObject(obj, manifestUrl = manifestUrl) }.getOrNull()
             }
             return parseStreamBundle(AddonStreamResponse(dtos), providerId, addonName, manifestUrl = manifestUrl)
         }

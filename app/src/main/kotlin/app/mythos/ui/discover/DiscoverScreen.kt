@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -144,13 +145,47 @@ data class DiscoverFilterState(
 
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
     private val addonRepo: InstalledAddonRepository,
     private val prefsRepo: MythosPreferencesRepository,
 ) : ViewModel() {
-    // Persistent UI filter/search/expansion state scoped to the Search NavBackStackEntry
-    // so opening Details/Player and returning NEVER resets search query, tabs, filters, or scroll!
-    private val _filterState = MutableStateFlow(DiscoverFilterState())
+    // Persistent UI filter/search/expansion state scoped to the Search NavBackStackEntry + SavedStateHandle
+    // so opening Details/Player (and even background process death) NEVER resets query, tabs, filters, or scroll!
+    private val _filterState = MutableStateFlow(
+        DiscoverFilterState(
+            query = savedStateHandle.get<String>(KEY_QUERY).orEmpty(),
+            selectedType = savedStateHandle.get<String>(KEY_TYPE),
+            selectedGenre = savedStateHandle.get<String>(KEY_GENRE),
+            selectedAddonId = savedStateHandle.get<String>(KEY_ADDON_ID),
+            selectedCatalogKey = savedStateHandle.get<String>(KEY_CATALOG_KEY),
+            expandedGroup = runCatching {
+                ExpandedGroup.valueOf(savedStateHandle.get<String>(KEY_EXPANDED_GROUP) ?: ExpandedGroup.NONE.name)
+            }.getOrDefault(ExpandedGroup.NONE),
+            expandedSectionId = savedStateHandle.get<String>(KEY_EXPANDED_SECTION_ID),
+            forcedShortQuery = savedStateHandle.get<String>(KEY_FORCED_SHORT_QUERY),
+        ),
+    )
     val filterState: StateFlow<DiscoverFilterState> = _filterState.asStateFlow()
+
+    private fun updateFilterState(transform: (DiscoverFilterState) -> DiscoverFilterState) {
+        val next = transform(_filterState.value)
+        _filterState.value = next
+        savedStateHandle[KEY_QUERY] = next.query
+        savedStateHandle[KEY_TYPE] = next.selectedType
+        savedStateHandle[KEY_GENRE] = next.selectedGenre
+        savedStateHandle[KEY_ADDON_ID] = next.selectedAddonId
+        savedStateHandle[KEY_CATALOG_KEY] = next.selectedCatalogKey
+        savedStateHandle[KEY_EXPANDED_GROUP] = next.expandedGroup.name
+        savedStateHandle[KEY_EXPANDED_SECTION_ID] = next.expandedSectionId
+        savedStateHandle[KEY_FORCED_SHORT_QUERY] = next.forcedShortQuery
+    }
+
+    private var lastHandledReselectTick: Int = 0
+    fun consumeReselectTick(tick: Int): Boolean {
+        if (tick <= 0 || tick == lastHandledReselectTick) return false
+        lastHandledReselectTick = tick
+        return true
+    }
 
     var browseScrollIndex: Int = 0
     var browseScrollOffset: Int = 0
@@ -176,63 +211,69 @@ class DiscoverViewModel @Inject constructor(
     }
 
     fun updateQuery(next: String) {
-        val cur = _filterState.value
         val nextTrim = next.trim()
-        val changedTrim = nextTrim != cur.query.trim()
-        _filterState.value = cur.copy(
-            query = next,
-            selectedGenre = if (nextTrim.isNotEmpty()) null else cur.selectedGenre,
-            selectedCatalogKey = if (nextTrim.isNotEmpty()) null else cur.selectedCatalogKey,
-            forcedShortQuery = if (nextTrim != cur.forcedShortQuery) null else cur.forcedShortQuery,
-            expandedGroup = if (changedTrim) ExpandedGroup.NONE else cur.expandedGroup,
-            expandedSectionId = if (changedTrim) null else cur.expandedSectionId,
-        )
+        val changedTrim = nextTrim != _filterState.value.query.trim()
+        updateFilterState { cur ->
+            cur.copy(
+                query = next,
+                selectedGenre = if (nextTrim.isNotEmpty()) null else cur.selectedGenre,
+                selectedCatalogKey = if (nextTrim.isNotEmpty()) null else cur.selectedCatalogKey,
+                forcedShortQuery = if (nextTrim != cur.forcedShortQuery) null else cur.forcedShortQuery,
+                expandedGroup = if (changedTrim) ExpandedGroup.NONE else cur.expandedGroup,
+                expandedSectionId = if (changedTrim) null else cur.expandedSectionId,
+            )
+        }
         if (changedTrim) resetScrollPositions()
     }
 
     fun clearQuery() {
-        val cur = _filterState.value
-        _filterState.value = cur.copy(
-            query = "",
-            forcedShortQuery = null,
-            expandedGroup = ExpandedGroup.NONE,
-            expandedSectionId = null,
-        )
+        updateFilterState { cur ->
+            cur.copy(
+                query = "",
+                forcedShortQuery = null,
+                expandedGroup = ExpandedGroup.NONE,
+                expandedSectionId = null,
+            )
+        }
         resetScrollPositions()
     }
 
     fun selectRecentSearch(recent: String) {
-        _filterState.value = _filterState.value.copy(
-            query = recent,
-            selectedGenre = null,
-            selectedCatalogKey = null,
-            forcedShortQuery = null,
-            expandedGroup = ExpandedGroup.NONE,
-            expandedSectionId = null,
-        )
+        updateFilterState { cur ->
+            cur.copy(
+                query = recent,
+                selectedGenre = null,
+                selectedCatalogKey = null,
+                forcedShortQuery = null,
+                expandedGroup = ExpandedGroup.NONE,
+                expandedSectionId = null,
+            )
+        }
         resetScrollPositions()
     }
 
     fun setSelectedType(type: String?) {
-        val cur = _filterState.value
-        if (cur.selectedType == type) return
-        _filterState.value = cur.copy(
-            selectedType = type,
-            selectedCatalogKey = null,
-            expandedGroup = ExpandedGroup.NONE,
-            expandedSectionId = null,
-        )
+        if (_filterState.value.selectedType == type) return
+        updateFilterState { cur ->
+            cur.copy(
+                selectedType = type,
+                selectedCatalogKey = null,
+                expandedGroup = ExpandedGroup.NONE,
+                expandedSectionId = null,
+            )
+        }
         resetScrollPositions()
     }
 
     fun setSelectedCatalogKey(key: String?, autoAdjust: Boolean = false) {
-        val cur = _filterState.value
-        if (cur.selectedCatalogKey == key) return
-        _filterState.value = cur.copy(
-            selectedCatalogKey = key,
-            expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
-            expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
-        )
+        if (_filterState.value.selectedCatalogKey == key) return
+        updateFilterState { cur ->
+            cur.copy(
+                selectedCatalogKey = key,
+                expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
+                expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
+            )
+        }
         if (!autoAdjust) {
             gridScrollIndex = 0
             gridScrollOffset = 0
@@ -240,25 +281,27 @@ class DiscoverViewModel @Inject constructor(
     }
 
     fun setSelectedGenre(genre: String?, autoAdjust: Boolean = false) {
-        val cur = _filterState.value
-        if (cur.selectedGenre == genre) return
-        _filterState.value = cur.copy(
-            selectedGenre = genre,
-            expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
-            expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
-        )
+        if (_filterState.value.selectedGenre == genre) return
+        updateFilterState { cur ->
+            cur.copy(
+                selectedGenre = genre,
+                expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
+                expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
+            )
+        }
         if (!autoAdjust) resetScrollPositions()
     }
 
     fun setSelectedAddonId(addonId: String?, autoAdjust: Boolean = false) {
-        val cur = _filterState.value
-        if (cur.selectedAddonId == addonId) return
-        _filterState.value = cur.copy(
-            selectedAddonId = addonId,
-            expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
-            selectedCatalogKey = if (autoAdjust) cur.selectedCatalogKey else null,
-            expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
-        )
+        if (_filterState.value.selectedAddonId == addonId) return
+        updateFilterState { cur ->
+            cur.copy(
+                selectedAddonId = addonId,
+                expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
+                selectedCatalogKey = if (autoAdjust) cur.selectedCatalogKey else null,
+                expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
+            )
+        }
         if (!autoAdjust) resetScrollPositions()
     }
 
@@ -268,31 +311,45 @@ class DiscoverViewModel @Inject constructor(
             gridScrollIndex = 0
             gridScrollOffset = 0
         }
-        _filterState.value = cur.copy(expandedGroup = group, expandedSectionId = sectionId)
+        updateFilterState { it.copy(expandedGroup = group, expandedSectionId = sectionId) }
     }
 
     fun collapseExpanded() {
-        val cur = _filterState.value
-        _filterState.value = cur.copy(
-            expandedGroup = ExpandedGroup.NONE,
-            expandedSectionId = null,
-        )
+        updateFilterState { cur ->
+            cur.copy(
+                expandedGroup = ExpandedGroup.NONE,
+                expandedSectionId = null,
+            )
+        }
     }
 
     fun setForcedShortQuery(q: String?) {
-        _filterState.value = _filterState.value.copy(forcedShortQuery = q)
+        updateFilterState { it.copy(forcedShortQuery = q) }
     }
 
     fun clearAllFilters() {
-        _filterState.value = _filterState.value.copy(
-            selectedType = null,
-            selectedGenre = null,
-            selectedAddonId = null,
-            selectedCatalogKey = null,
-            expandedGroup = ExpandedGroup.NONE,
-            expandedSectionId = null,
-        )
+        updateFilterState { cur ->
+            cur.copy(
+                selectedType = null,
+                selectedGenre = null,
+                selectedAddonId = null,
+                selectedCatalogKey = null,
+                expandedGroup = ExpandedGroup.NONE,
+                expandedSectionId = null,
+            )
+        }
         resetScrollPositions()
+    }
+
+    private companion object {
+        const val KEY_QUERY = "discover_query"
+        const val KEY_TYPE = "discover_type"
+        const val KEY_GENRE = "discover_genre"
+        const val KEY_ADDON_ID = "discover_addon_id"
+        const val KEY_CATALOG_KEY = "discover_catalog_key"
+        const val KEY_EXPANDED_GROUP = "discover_expanded_group"
+        const val KEY_EXPANDED_SECTION_ID = "discover_expanded_section_id"
+        const val KEY_FORCED_SHORT_QUERY = "discover_forced_short_query"
     }
 
     val activeAddons: StateFlow<List<AddonChipOption>> = addonRepo.installedAddons
@@ -337,6 +394,7 @@ class DiscoverViewModel @Inject constructor(
     val hasLoadedOnce: StateFlow<Boolean> = _hasLoadedOnce.asStateFlow()
 
     private var loadJob: Job? = null
+    private var genreJob: Job? = null
     private var loadGeneration: Int = 0
     private var lastRequestSignature: String? = null
     private var activeQueryForPaging: String? = null
@@ -350,7 +408,8 @@ class DiscoverViewModel @Inject constructor(
     val exhaustedSectionIds: StateFlow<Set<String>> = _exhaustedSectionIds.asStateFlow()
 
     fun refreshGenres(typeFilter: String? = null, selectedCatalogRef: CatalogRef? = null) {
-        viewModelScope.launch {
+        genreJob?.cancel()
+        genreJob = viewModelScope.launch {
             _genres.value = addonRepo.getAvailableGenres(typeFilter, selectedCatalogRef)
         }
     }
@@ -547,7 +606,7 @@ fun DiscoverScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(searchReselectTick) {
-        if (searchReselectTick > 0) {
+        if (viewModel.consumeReselectTick(searchReselectTick)) {
             delay(60L)
             runCatching { searchFocusRequester.requestFocus() }
             keyboardController?.show()
@@ -566,10 +625,6 @@ fun DiscoverScreen(
     var retryTick by remember { mutableIntStateOf(0) }
     var handledRetryTick by remember { mutableIntStateOf(0) }
 
-    BackHandler(enabled = expandedGroup != ExpandedGroup.NONE) {
-        viewModel.collapseExpanded()
-    }
-
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val errors by viewModel.errors.collectAsStateWithLifecycle()
     val genres by viewModel.genres.collectAsStateWithLifecycle()
@@ -581,6 +636,7 @@ fun DiscoverScreen(
     val allCatalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
     val activeAddonSignature = remember(activeAddons) { activeAddons.joinToString(",") { it.id } }
+    val hasAnimeCatalog = remember(allCatalogRefs) { allCatalogRefs.any { it.type.equals("anime", true) } }
 
     val trimmedQuery = query.trim()
     val isSearchMode = trimmedQuery.isNotEmpty()
@@ -598,6 +654,14 @@ fun DiscoverScreen(
     val selectedCatalogRef = remember(browseCatalogPills, selectedCatalogKey, isSearchMode) {
         if (isSearchMode || selectedCatalogKey == null) null
         else browseCatalogPills.firstOrNull { it.key == selectedCatalogKey }
+    }
+
+    BackHandler(enabled = expandedGroup != ExpandedGroup.NONE || selectedCatalogRef != null) {
+        if (expandedGroup != ExpandedGroup.NONE) {
+            viewModel.collapseExpanded()
+        } else if (selectedCatalogRef != null) {
+            viewModel.setSelectedCatalogKey(null)
+        }
     }
 
     // Keep filters valid & scope Genre dropdown accurately (guard against transient empty lists on return!)
@@ -942,6 +1006,7 @@ fun DiscoverScreen(
             val activeTypeLabel = when (selectedType) {
                 "movie" -> "Movies"
                 "series" -> "Series"
+                "anime" -> "Anime"
                 else -> "Type: All"
             }
             val activeCatalogLabel = selectedCatalogRef?.let {
@@ -970,11 +1035,12 @@ fun DiscoverScreen(
                             onDismissRequest = { showTypeMenu = false },
                             modifier = Modifier.background(Color(0xFF141824)),
                         ) {
-                            listOf(
-                                null to "All Types",
-                                "movie" to "Movies",
-                                "series" to "Series",
-                            ).forEach { (id, lbl) ->
+                            buildList<Pair<String?, String>> {
+                                add(null to "All Types")
+                                add("movie" to "Movies")
+                                add("series" to "Series")
+                                if (hasAnimeCatalog || selectedType == "anime") add("anime" to "Anime")
+                            }.forEach { (id, lbl) ->
                                 val sel = selectedType == id
                                 DropdownMenuItem(
                                     text = {
@@ -1822,8 +1888,8 @@ private fun TopResultHeroCard(
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.50f to Color.Black.copy(alpha = 0.24f),
-                            1.0f to Color.Black.copy(alpha = 0.78f),
+                            0.55f to Color.Black.copy(alpha = 0.16f),
+                            1.0f to Color.Black.copy(alpha = 0.66f),
                         ),
                     ),
             )
