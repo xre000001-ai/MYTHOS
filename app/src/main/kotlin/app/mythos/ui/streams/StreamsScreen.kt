@@ -125,6 +125,7 @@ import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.ui.details.DetailsUiState
 import app.mythos.ui.details.DetailsViewModel
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import kotlinx.coroutines.delay
@@ -371,19 +372,57 @@ fun StreamsScreen(
                 ?: item?.posterUrl?.takeIf { it.isNotBlank() }
         }
     }
-    val backdropBgRequest = remember(backdropBgUrl) {
-        val targetUrl = if (ArtworkPolicy.isMetahubMediumBackdrop(backdropBgUrl)) {
-            backdropBgUrl
-        } else {
-            ImageUrlUpgrader.upgrade(
-                backdropBgUrl,
-                preferHighResBackdrop = true,
-                preferOriginalBackdrop = false,
+    val bgCandidates = remember(backdropBgUrl, item?.backdropUrl, item?.posterUrl) {
+        buildList {
+            fun addUnique(u: String) {
+                if (u.isNotBlank() && u !in this) add(u)
+            }
+            val listRaw = listOfNotNull(
+                backdropBgUrl?.trim()?.takeIf { it.isNotEmpty() },
+                item?.backdropUrl?.trim()?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
+                item?.posterUrl?.trim()?.takeIf { it.isNotEmpty() },
             )
+            listRaw.forEach { raw ->
+                if (ArtworkPolicy.isMetahubMediumBackdrop(raw)) {
+                    addUnique(raw)
+                } else {
+                    val upgraded = ImageUrlUpgrader.upgrade(
+                        raw,
+                        preferHighResBackdrop = true,
+                        preferOriginalBackdrop = false,
+                    )
+                    if (!upgraded.isNullOrBlank()) addUnique(upgraded)
+                    addUnique(raw)
+                }
+            }
         }
-        targetUrl?.let { url ->
+    }
+    val bgCandidatesKey = remember(bgCandidates) { bgCandidates.joinToString("|") }
+    var bgCandidateIdx by remember(bgCandidatesKey) { mutableIntStateOf(0) }
+    var bgRetry by remember(bgCandidatesKey, bgCandidateIdx) { mutableIntStateOf(0) }
+    var bgPendingRetry by remember(bgCandidatesKey, bgCandidateIdx) { mutableStateOf(false) }
+    var bgLastLoadedKey by remember(bgCandidatesKey) { mutableStateOf<String?>(null) }
+    val activeBgUrl = bgCandidates.getOrNull(bgCandidateIdx)
+    val bgMemoryKey = activeBgUrl?.let { "streams_bg:$it" }
+    LaunchedEffect(bgPendingRetry, bgRetry, bgCandidateIdx, bgCandidatesKey) {
+        if (!bgPendingRetry) return@LaunchedEffect
+        val waitMs = when (bgRetry) {
+            0 -> 700L
+            1 -> 1_500L
+            else -> 2_800L
+        }
+        delay(waitMs)
+        bgPendingRetry = false
+        bgRetry += 1
+    }
+    val backdropBgRequest = remember(activeBgUrl, bgMemoryKey, bgLastLoadedKey, bgRetry) {
+        activeBgUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
+                .memoryCacheKey(bgMemoryKey)
+                .placeholderMemoryCacheKey(bgLastLoadedKey)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()
@@ -505,14 +544,34 @@ fun StreamsScreen(
 
         // Full-screen blurred backdrop (matches Nuvio StreamsScreen; gracefully falls back to dark scrim on API < 31).
         if (backdropBgRequest != null) {
-            AsyncImage(
-                model = backdropBgRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(24.dp),
-            )
+            androidx.compose.runtime.key(activeBgUrl, bgRetry) {
+                AsyncImage(
+                    model = backdropBgRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = {
+                        bgPendingRetry = false
+                        bgLastLoadedKey = bgMemoryKey
+                    },
+                    onError = { errState ->
+                        val msg = errState.result.throwable.message?.trim().orEmpty()
+                        val permanent = msg.startsWith("HTTP 400", true) ||
+                            msg.startsWith("HTTP 401", true) ||
+                            msg.startsWith("HTTP 403", true) ||
+                            msg.startsWith("HTTP 404", true) ||
+                            msg.startsWith("HTTP 410", true)
+                        if (!permanent && bgRetry < 3 && !bgPendingRetry) {
+                            bgPendingRetry = true
+                        } else if (bgCandidateIdx < bgCandidates.lastIndex) {
+                            bgPendingRetry = false
+                            bgCandidateIdx += 1
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(24.dp),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1596,16 +1655,38 @@ private fun NuvioStreamCard(
         ) {
             if (!addonLogoUrl.isNullOrBlank()) {
                 var logoFailed by remember(addonLogoUrl) { mutableStateOf(false) }
+                var logoRetry by remember(addonLogoUrl) { mutableIntStateOf(0) }
+                var logoPendingRetry by remember(addonLogoUrl) { mutableStateOf(false) }
+                LaunchedEffect(logoPendingRetry, logoRetry, addonLogoUrl) {
+                    if (!logoPendingRetry) return@LaunchedEffect
+                    delay(if (logoRetry == 0) 700L else 1_500L)
+                    logoPendingRetry = false
+                    logoRetry += 1
+                }
                 if (!logoFailed) {
-                    AsyncImage(
-                        model = addonLogoUrl,
-                        contentDescription = s.providerName,
-                        contentScale = ContentScale.Fit,
-                        onError = { logoFailed = true },
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(6.dp)),
-                    )
+                    androidx.compose.runtime.key(addonLogoUrl, logoRetry) {
+                        AsyncImage(
+                            model = addonLogoUrl,
+                            contentDescription = s.providerName,
+                            contentScale = ContentScale.Fit,
+                            onError = { errState ->
+                                val msg = errState.result.throwable.message?.trim().orEmpty()
+                                val permanent = msg.startsWith("HTTP 400", true) ||
+                                    msg.startsWith("HTTP 401", true) ||
+                                    msg.startsWith("HTTP 403", true) ||
+                                    msg.startsWith("HTTP 404", true) ||
+                                    msg.startsWith("HTTP 410", true)
+                                if (!permanent && logoRetry < 2 && !logoPendingRetry) {
+                                    logoPendingRetry = true
+                                } else {
+                                    logoFailed = true
+                                }
+                            },
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                        )
+                    }
                     Spacer(Modifier.height(2.dp))
                 }
             }

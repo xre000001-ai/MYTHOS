@@ -21,7 +21,9 @@ import app.mythos.core.designsystem.theme.MythosTheme
 import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
+import app.mythos.data.InstalledAddonRepository
 import app.mythos.ui.navigation.MythosNavHost
+import coil3.SingletonImageLoader
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onEach
@@ -38,6 +40,7 @@ sealed interface PlayerKeyCommand {
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var preferencesRepository: MythosPreferencesRepository
+    @Inject lateinit var addonRepository: InstalledAddonRepository
     val keyCommands = MutableSharedFlow<PlayerKeyCommand>(extraBufferCapacity = 8)
     @Volatile var isPlayerActive: Boolean = false
     @Volatile var autoPipEnabled: Boolean = true
@@ -91,6 +94,16 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+        }
+    }
+
+    override fun onDestroy() {
+        val exitingApp = isFinishing && !isChangingConfigurations
+        super.onDestroy()
+        if (exitingApp) {
+            runCatching { SingletonImageLoader.get(applicationContext).memoryCache?.clear() }
+            runCatching { addonRepository.clearResponseCaches() }
+            MythosApplication.purgePersistentCachesAsync(applicationContext)
         }
     }
 

@@ -98,8 +98,10 @@ import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import kotlinx.coroutines.delay
 
 @kotlin.OptIn(
     ExperimentalFoundationApi::class,
@@ -648,18 +650,51 @@ fun DetailsScreen(
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        val castAvatarReq = remember(member.avatarUrl) {
-                                            ImageUrlUpgrader.upgrade(member.avatarUrl)?.let {
-                                                ImageRequest.Builder(context).data(it).size(320, 320).precision(Precision.INEXACT).build()
+                                        val castAvatarUrl = remember(member.avatarUrl) {
+                                            ImageUrlUpgrader.upgrade(member.avatarUrl)
+                                        }
+                                        var avatarFailed by remember(castAvatarUrl) { mutableStateOf(false) }
+                                        var avatarRetry by remember(castAvatarUrl) { mutableIntStateOf(0) }
+                                        var avatarPendingRetry by remember(castAvatarUrl) { mutableStateOf(false) }
+                                        LaunchedEffect(avatarPendingRetry, avatarRetry, castAvatarUrl) {
+                                            if (!avatarPendingRetry) return@LaunchedEffect
+                                            delay(if (avatarRetry == 0) 700L else 1_500L)
+                                            avatarPendingRetry = false
+                                            avatarRetry += 1
+                                        }
+                                        val castAvatarReq = remember(castAvatarUrl, avatarRetry) {
+                                            castAvatarUrl?.let {
+                                                ImageRequest.Builder(context)
+                                                    .data(it)
+                                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                                    .diskCachePolicy(CachePolicy.DISABLED)
+                                                    .size(320, 320)
+                                                    .precision(Precision.INEXACT)
+                                                    .build()
                                             }
                                         }
-                                        if (castAvatarReq != null) {
-                                            AsyncImage(
-                                                model = castAvatarReq,
-                                                contentDescription = member.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                            )
+                                        if (castAvatarReq != null && !avatarFailed) {
+                                            androidx.compose.runtime.key(castAvatarUrl, avatarRetry) {
+                                                AsyncImage(
+                                                    model = castAvatarReq,
+                                                    contentDescription = member.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    onError = { errState ->
+                                                        val msg = errState.result.throwable.message?.trim().orEmpty()
+                                                        val permanent = msg.startsWith("HTTP 400", true) ||
+                                                            msg.startsWith("HTTP 401", true) ||
+                                                            msg.startsWith("HTTP 403", true) ||
+                                                            msg.startsWith("HTTP 404", true) ||
+                                                            msg.startsWith("HTTP 410", true)
+                                                        if (!permanent && avatarRetry < 2 && !avatarPendingRetry) {
+                                                            avatarPendingRetry = true
+                                                        } else {
+                                                            avatarFailed = true
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                                )
+                                            }
                                         } else {
                                             Text(
                                                 text = member.name.split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString(""),

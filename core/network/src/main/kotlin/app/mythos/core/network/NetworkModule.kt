@@ -13,7 +13,6 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
-import okhttp3.Cache
 import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -24,7 +23,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.EOFException
-import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -96,8 +94,23 @@ object MythosConnectionPools {
     }
 
     fun registerImagePool(pool: ConnectionPool): ConnectionPool {
+        imagePool = pool
         if (pool !in pools) pools += pool
         return pool
+    }
+
+    @Volatile
+    private var imagePool: ConnectionPool? = null
+    private val lastImageEvictNs = AtomicLong(0L)
+
+    fun evictImageIfAllowed() {
+        val pool = imagePool ?: return
+        val now = System.nanoTime()
+        val prev = lastImageEvictNs.get()
+        if (prev != 0L && now - prev < MIN_EVICT_INTERVAL_NS) return
+        if (lastImageEvictNs.compareAndSet(prev, now)) {
+            runCatching { pool.evictAll() }
+        }
     }
 
     fun evictApiIfAllowed() {
@@ -148,13 +161,21 @@ class TransientRetryInterceptor(
                 response = chain.proceed(req)
                 val code = response.code
                 val retryAfterMs = parseRetryAfterMs(response.header("Retry-After"))
+                val badImageBody = code == 200 && isInvalidImageResponse(response)
                 val delayMs = if (attempt < maxRetries && !call.isCanceled()) {
-                    computeRetryDelay(code, attempt, retryAfterMs)
+                    if (badImageBody) {
+                        jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() })
+                    } else {
+                        computeRetryDelay(code, attempt, retryAfterMs)?.let(::jitteredDelay)
+                    }
                 } else {
                     null
                 }
                 if (delayMs == null) return response
                 response.close()
+                if (attempt >= 1) {
+                    MythosConnectionPools.evictImageIfAllowed()
+                }
                 if (!sleepInterruptibly(call, delayMs)) {
                     throw IOException("Canceled during retry")
                 }
@@ -164,13 +185,36 @@ class TransientRetryInterceptor(
                 if (call.isCanceled() || attempt >= maxRetries || !isTransientTransportFailure(e)) {
                     throw e
                 }
-                val delayMs = RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }
+                if (attempt >= 1) {
+                    MythosConnectionPools.evictImageIfAllowed()
+                }
+                val delayMs = jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() })
                 if (!sleepInterruptibly(call, delayMs)) {
                     throw e
                 }
                 attempt++
             }
         }
+    }
+
+    private fun isInvalidImageResponse(response: Response): Boolean {
+        val contentType = response.header("Content-Type")?.trim()?.lowercase().orEmpty()
+        if (contentType.startsWith("text/html") ||
+            contentType.startsWith("text/plain") ||
+            contentType.startsWith("application/json") ||
+            contentType.startsWith("application/xml") ||
+            contentType.startsWith("text/xml")
+        ) {
+            return true
+        }
+        val contentLength = response.header("Content-Length")?.trim()?.toLongOrNull()
+        return contentLength == 0L
+    }
+
+    private fun jitteredDelay(baseMs: Long): Long {
+        if (baseMs <= 0L) return 0L
+        val factor = 0.85 + Math.random() * 0.30
+        return (baseMs * factor).toLong().coerceAtLeast(150L)
     }
 
     private fun sleepInterruptibly(call: okhttp3.Call, delayMs: Long): Boolean {
@@ -206,7 +250,7 @@ class TransientRetryInterceptor(
     }
 
     companion object {
-        private val RETRY_DELAYS_MS = longArrayOf(250L, 650L, 1_200L)
+        private val RETRY_DELAYS_MS = longArrayOf(250L, 600L, 1_200L, 2_200L, 3_500L)
     }
 }
 
@@ -355,10 +399,10 @@ object NetworkModule {
             maxRequests = 96
             maxRequestsPerHost = 24
         }
-        val httpCache = Cache(File(context.cacheDir, "mythos_http_cache"), 40L * 1024L * 1024L)
         val apiPool = MythosConnectionPools.registerApiPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
         return OkHttpClient.Builder()
-            .cache(httpCache)
+            // Session-only cache policy: never persist HTTP responses to disk across app restarts.
+            .cache(null)
             .dns(DynamicDohResolver)
             .addInterceptor(NetworkErrorInterceptor())
             .dispatcher(dispatcher)

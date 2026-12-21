@@ -52,6 +52,7 @@ import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.isPermanentImageHttpError
 import app.mythos.core.model.ArtworkPolicy
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
 
@@ -275,17 +276,21 @@ fun StreamGlassSheetContainer(
             }
         }
     }
-    var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
-    var retryAttempt by remember(candidates, candidateIdx) { mutableIntStateOf(0) }
-    var pendingRetry by remember(candidates, candidateIdx) { mutableStateOf(false) }
-    var hideArtwork by remember(candidates) { mutableStateOf(false) }
+    val candidatesKey = remember(candidates) { candidates.joinToString("|") { "${it.first}:${it.second}" } }
+    var candidateIdx by remember(candidatesKey) { mutableIntStateOf(0) }
+    var recoveryCycle by remember(candidatesKey) { mutableIntStateOf(0) }
+    var sawTransientError by remember(candidatesKey, recoveryCycle) { mutableStateOf(false) }
+    var lastLoadedKey by remember(candidatesKey) { mutableStateOf<String?>(null) }
+    var retryAttempt by remember(candidatesKey, candidateIdx, recoveryCycle) { mutableIntStateOf(0) }
+    var pendingRetry by remember(candidatesKey, candidateIdx, recoveryCycle) { mutableStateOf(false) }
+    var hideArtwork by remember(candidatesKey) { mutableStateOf(false) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
     val effectiveUrl = activeCandidate?.first
     var isPortraitArtwork by remember(effectiveUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
 
-    LaunchedEffect(pendingRetry, candidateIdx, candidates) {
+    LaunchedEffect(pendingRetry, candidateIdx, retryAttempt, candidatesKey, recoveryCycle) {
         if (!pendingRetry) return@LaunchedEffect
         val waitMs = if (activeCandidate?.second == false) {
             when (retryAttempt) {
@@ -301,11 +306,25 @@ fun StreamGlassSheetContainer(
         pendingRetry = false
         retryAttempt += 1
     }
+    LaunchedEffect(hideArtwork, sawTransientError, candidatesKey, recoveryCycle) {
+        if (hideArtwork && sawTransientError && recoveryCycle < 2) {
+            delay(7_500L)
+            recoveryCycle += 1
+            candidateIdx = 0
+            sawTransientError = false
+            hideArtwork = false
+        }
+    }
 
-    val backdropRequest = remember(effectiveUrl) {
+    val memoryKey = effectiveUrl?.let { "glass:$it" }
+    val backdropRequest = remember(effectiveUrl, memoryKey, lastLoadedKey, retryAttempt, recoveryCycle) {
         effectiveUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
+                .memoryCacheKey(memoryKey)
+                .placeholderMemoryCacheKey(lastLoadedKey)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()
@@ -320,7 +339,7 @@ fun StreamGlassSheetContainer(
     ) {
         // Layer 1: Sharp, unblurred cover picture decoded at fast HD resolution (1280x720) behind the scrolling cards
         if (backdropRequest != null && !hideArtwork) {
-            key(retryAttempt) {
+            key(effectiveUrl, retryAttempt, recoveryCycle) {
                 AsyncImage(
                     model = backdropRequest,
                     contentDescription = null,
@@ -328,6 +347,8 @@ fun StreamGlassSheetContainer(
                     alignment = BiasAlignment(0f, if (isPortraitArtwork) -1.0f else -0.70f),
                     onSuccess = { state ->
                         pendingRetry = false
+                        sawTransientError = false
+                        lastLoadedKey = memoryKey
                         val im = state.result.image
                         if (im.width > 0 && im.height > 0) {
                             val isPortrait = im.height > im.width
@@ -341,6 +362,7 @@ fun StreamGlassSheetContainer(
                     },
                     onError = { errState ->
                         val permanent = isPermanentImageHttpError(errState.result.throwable)
+                        if (!permanent) sawTransientError = true
                         val maxRetries = if (activeCandidate?.second == false) 4 else 2
                         if (!permanent && retryAttempt < maxRetries) {
                             pendingRetry = true

@@ -52,6 +52,7 @@ import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.sources.remote.MetaCachePolicy
@@ -69,6 +70,7 @@ import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
 import app.mythos.ui.streams.StreamsScreen
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -244,13 +246,31 @@ fun MythosNavHost(
             .background(MythosColors.Void),
     ) {
         val context = LocalContext.current
-        val bgRequest = remember(prefs.appBackgroundUrl) {
-            ImageUrlUpgrader.upgrade(
-                prefs.appBackgroundUrl.takeIf { it.isNotBlank() },
-                preferHighResBackdrop = true,
-                preferOriginalBackdrop = false,
-            )?.let {
-                ImageRequest.Builder(context).data(it).size(1280, 720).precision(Precision.INEXACT).build()
+        val bgUrl = remember(prefs.appBackgroundUrl) {
+            val raw = prefs.appBackgroundUrl.takeIf { it.isNotBlank() }
+            if (ArtworkPolicy.isMetahubMediumBackdrop(raw)) {
+                raw
+            } else {
+                ImageUrlUpgrader.upgrade(
+                    raw,
+                    preferHighResBackdrop = true,
+                    preferOriginalBackdrop = false,
+                )
+            }
+        }
+        val bgMemoryKey = bgUrl?.let { "app_bg:$it" }
+        var bgLastLoadedKey by remember(bgUrl) { mutableStateOf<String?>(null) }
+        val bgRequest = remember(bgUrl, bgMemoryKey, bgLastLoadedKey) {
+            bgUrl?.let {
+                ImageRequest.Builder(context)
+                    .data(it)
+                    .memoryCacheKey(bgMemoryKey)
+                    .placeholderMemoryCacheKey(bgLastLoadedKey)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .size(1280, 720)
+                    .precision(Precision.INEXACT)
+                    .build()
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {
@@ -268,12 +288,15 @@ fun MythosNavHost(
                 bgPendingRetry = false
                 bgRetry += 1
             }
-            key(bgRetry) {
+            key(bgUrl, bgRetry) {
                 AsyncImage(
                     model = bgRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    onSuccess = { bgPendingRetry = false },
+                    onSuccess = {
+                        bgPendingRetry = false
+                        bgLastLoadedKey = bgMemoryKey
+                    },
                     onError = { errState ->
                         val msg = errState.result.throwable.message?.trim().orEmpty()
                         val permanent = msg.startsWith("HTTP 400", true) ||

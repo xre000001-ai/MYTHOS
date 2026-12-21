@@ -180,58 +180,12 @@ class InstalledAddonRepository @Inject constructor(
     private val originAddonsFile: File by lazy { File(context.filesDir, "mythos_origin_addons.json") }
 
     private suspend fun ensureOriginAddonsLoaded() {
-        if (originAddonsLoaded.get()) return
-        originAddonsMutex.withLock {
-            if (originAddonsLoaded.get()) return
-            val startVersion = snapshotVersion.get()
-            val loaded = runCatching {
-                if (originAddonsFile.exists()) {
-                    json.decodeFromString<Map<String, String>>(originAddonsFile.readText())
-                } else {
-                    emptyMap()
-                }
-            }.getOrDefault(emptyMap())
-            if (snapshotVersion.get() == startVersion) {
-                loaded.forEach { (id, addonId) ->
-                    val cleanId = id.trim()
-                    val cleanAddon = addonId.trim()
-                    if (cleanId.isNotEmpty() && cleanAddon.isNotEmpty() && cleanAddon != "local") {
-                        catalogOriginAddonIds.putIfAbsent(cleanId, cleanAddon)
-                    }
-                }
-                originAddonsLoaded.set(true)
-            }
-        }
+        // Session-only cache policy: keep catalog origin addon IDs in RAM only while the app is open.
+        originAddonsLoaded.set(true)
     }
 
     private fun scheduleOriginAddonsPersist() {
-        if (!originPersistScheduled.compareAndSet(false, true)) return
-        val version = snapshotVersion.get()
-        repoScope.launch {
-            try {
-                delay(ORIGIN_PERSIST_DEBOUNCE_MS)
-                originAddonsMutex.withLock {
-                    if (snapshotVersion.get() != version) return@withLock
-                    val snapshot: Map<String, String> = LinkedHashMap<String, String>().apply {
-                        for ((k, v) in catalogOriginAddonIds) {
-                            if (size >= MAX_CACHE_ITEMS) break
-                            put(k, v)
-                        }
-                    }
-                    runCatching {
-                        val encoded = json.encodeToString(snapshot)
-                        val tmp = File(context.filesDir, "${originAddonsFile.name}.tmp")
-                        tmp.writeText(encoded)
-                        if (!tmp.renameTo(originAddonsFile)) {
-                            originAddonsFile.writeText(encoded)
-                            tmp.delete()
-                        }
-                    }
-                }
-            } finally {
-                originPersistScheduled.set(false)
-            }
-        }
+        // Session-only cache policy: never persist origin addon maps across app restarts.
     }
     private val homeCache = TimedCache<String, HomeAddonResult>(maxEntries = 16)
     private val browseCache = TimedCache<String, AddonGroupedResult>(maxEntries = 32)
@@ -614,74 +568,14 @@ class InstalledAddonRepository @Inject constructor(
     suspend fun loadHomeSnapshot(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
-    ): Pair<HomeAddonResult, Boolean>? = withContext(Dispatchers.IO) {
-        ensureOriginAddonsLoaded()
-        val startEpoch = cacheEpoch.get()
-        val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return@withContext null
-        val expectedKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
-        val file = snapshotFileFor(typeFilter)
-        val snap = snapshotMutex.withLock {
-            if (!file.exists()) return@withLock null
-            runCatching {
-                json.decodeFromString<PersistedHomeSnapshot>(file.readText())
-            }.getOrNull()
-        } ?: return@withContext null
-        if (snap.schemaVersion < HOME_SNAPSHOT_SCHEMA_VERSION || snap.cacheKey != expectedKey || snap.rails.isEmpty()) {
-            return@withContext null
-        }
-        snap.rails.forEach { rail -> rail.items.forEach { cacheItem(it, fromCatalog = true) } }
-        val result = HomeAddonResult(
-            installedCount = addons.size,
-            rails = snap.rails,
-            errors = emptyList(),
-            railSources = snap.railSources,
-        )
-        val ageMs = System.currentTimeMillis() - snap.savedAtEpochMs
-        val hasAllPopulatedRails = snap.rails.all { it.items.isNotEmpty() }
-        val isFresh = !snap.isPartial && hasAllPopulatedRails && ageMs in 0L until HOME_SNAPSHOT_FRESH_MS
-        if (isFresh && cacheEpoch.get() == startEpoch) {
-            homeCache.put(expectedKey, result, HOME_SNAPSHOT_FRESH_MS * 1_000_000L)
-        }
-        result to isFresh
-    }
+    ): Pair<HomeAddonResult, Boolean>? = null
 
     private fun saveHomeSnapshotAsync(
         cacheKey: String,
         typeFilter: String?,
         result: HomeAddonResult,
     ) {
-        if (result.rails.isEmpty()) return
-        val version = snapshotVersion.get()
-        val isPartial = result.errors.isNotEmpty() || result.rails.size > HOME_SNAPSHOT_MAX_RAILS
-        val cappedRails = result.rails.take(HOME_SNAPSHOT_MAX_RAILS).map { rail ->
-            rail.copy(items = rail.items.take(HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL))
-        }
-        val cappedIds = cappedRails.mapTo(HashSet()) { it.id }
-        val snap = PersistedHomeSnapshot(
-            cacheKey = cacheKey,
-            savedAtEpochMs = System.currentTimeMillis(),
-            installedCount = result.installedCount,
-            rails = cappedRails,
-            railSources = result.railSources.filterKeys { it in cappedIds },
-            schemaVersion = HOME_SNAPSHOT_SCHEMA_VERSION,
-            isPartial = isPartial,
-        )
-        val targetFile = snapshotFileFor(typeFilter)
-        repoScope.launch {
-            snapshotMutex.withLock {
-                if (snapshotVersion.get() != version) return@withLock
-                runCatching {
-                    val encoded = json.encodeToString(snap)
-                    val tmp = File(context.cacheDir, "${targetFile.name}.tmp")
-                    tmp.writeText(encoded)
-                    if (!tmp.renameTo(targetFile)) {
-                        targetFile.writeText(encoded)
-                        tmp.delete()
-                    }
-                }
-            }
-        }
+        // Session-only cache policy: keep Home catalog cache strictly in RAM while the app stays open.
     }
 
     suspend fun fetchHomeRails(
