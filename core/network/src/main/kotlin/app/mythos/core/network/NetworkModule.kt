@@ -14,6 +14,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
@@ -22,13 +23,192 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Singleton
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
+import java.security.cert.CertificateException
+
+/** HTTP status codes that indicate a transient server/CDN/rate-limit hiccup worth retrying. */
+fun isRetryableHttpStatus(code: Int): Boolean =
+    code == 408 || code == 429 || code in 500..504 || code in 520..524
+
+/**
+ * Classifies whether an [IOException] represents a transient transport drop worth retrying
+ * (including carrier-NAT/Cloudflare mid-TLS socket resets and EOFs), while failing fast on
+ * DNS NXDOMAIN and certificate/pinning verification errors.
+ */
+fun isTransientTransportFailure(error: Throwable): Boolean {
+    if (error !is IOException) return false
+    if (error is UnknownHostException || error is SSLPeerUnverifiedException) return false
+    if (error is SSLException) {
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is CertificateException || cur is SSLPeerUnverifiedException) return false
+            if (cur is SocketException || cur is EOFException || cur is SocketTimeoutException) return true
+            cur = cur.cause
+        }
+        val msg = error.message?.lowercase().orEmpty()
+        if ("cert" in msg || "trust" in msg || "verify" in msg || "pin" in msg || "hostname" in msg) {
+            return false
+        }
+        return "reset" in msg ||
+            "abort" in msg ||
+            "broken pipe" in msg ||
+            "closed" in msg ||
+            "unexpected end of stream" in msg ||
+            "eof" in msg ||
+            "timed out" in msg ||
+            "timeout" in msg
+    }
+    return true
+}
+
+/**
+ * Shared registry of OkHttp [ConnectionPool]s (API JSON pool + isolated Coil image pool) so
+ * retries after repeated failures and manual Refresh can evict wedged half-open HTTP/2 sockets
+ * cleanly without cross-starving image vs JSON traffic.
+ */
+object MythosConnectionPools {
+    private const val MIN_EVICT_INTERVAL_NS = 5L * 1_000_000_000L
+    private val pools = CopyOnWriteArrayList<ConnectionPool>()
+
+    @Volatile
+    private var apiPool: ConnectionPool? = null
+    private val lastApiEvictNs = AtomicLong(0L)
+    private val lastAllEvictNs = AtomicLong(0L)
+
+    fun registerApiPool(pool: ConnectionPool): ConnectionPool {
+        apiPool = pool
+        if (pool !in pools) pools += pool
+        return pool
+    }
+
+    fun registerImagePool(pool: ConnectionPool): ConnectionPool {
+        if (pool !in pools) pools += pool
+        return pool
+    }
+
+    fun evictApiIfAllowed() {
+        val pool = apiPool ?: return
+        val now = System.nanoTime()
+        val prev = lastApiEvictNs.get()
+        if (prev != 0L && now - prev < MIN_EVICT_INTERVAL_NS) return
+        if (lastApiEvictNs.compareAndSet(prev, now)) {
+            runCatching { pool.evictAll() }
+        }
+    }
+
+    fun evictAll(force: Boolean = false) {
+        val now = System.nanoTime()
+        val prev = lastAllEvictNs.get()
+        if (!force && prev != 0L && now - prev < MIN_EVICT_INTERVAL_NS) return
+        lastAllEvictNs.set(now)
+        lastApiEvictNs.set(now)
+        pools.forEach { pool ->
+            runCatching { pool.evictAll() }
+        }
+    }
+}
+
+/**
+ * Transparent OkHttp retry interceptor for Coil image downloads.
+ * Retries transient HTTP codes (408, 429, 502-504, Cloudflare 520-524) and transient socket/TLS
+ * drops with slice-sleeping so fast scrolling cancels in-flight retries within 50ms.
+ * Never retries 400/401/403/404/410, cert errors, or NXDOMAIN.
+ */
+class TransientRetryInterceptor(
+    private val maxRetries: Int = 2,
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val baseRequest = chain.request()
+        val call = chain.call()
+        var attempt = 0
+        while (true) {
+            val req = if (attempt > 0) {
+                baseRequest.newBuilder()
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .build()
+            } else {
+                baseRequest
+            }
+            var response: Response? = null
+            try {
+                response = chain.proceed(req)
+                val code = response.code
+                val retryAfterMs = parseRetryAfterMs(response.header("Retry-After"))
+                val delayMs = if (attempt < maxRetries && !call.isCanceled()) {
+                    computeRetryDelay(code, attempt, retryAfterMs)
+                } else {
+                    null
+                }
+                if (delayMs == null) return response
+                response.close()
+                if (!sleepInterruptibly(call, delayMs)) {
+                    throw IOException("Canceled during retry")
+                }
+                attempt++
+            } catch (e: IOException) {
+                response?.close()
+                if (call.isCanceled() || attempt >= maxRetries || !isTransientTransportFailure(e)) {
+                    throw e
+                }
+                val delayMs = RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }
+                if (!sleepInterruptibly(call, delayMs)) {
+                    throw e
+                }
+                attempt++
+            }
+        }
+    }
+
+    private fun sleepInterruptibly(call: okhttp3.Call, delayMs: Long): Boolean {
+        var remaining = delayMs
+        while (remaining > 0L) {
+            if (call.isCanceled()) return false
+            val slice = minOf(remaining, 50L)
+            try {
+                Thread.sleep(slice)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+            remaining -= slice
+        }
+        return !call.isCanceled()
+    }
+
+    private fun parseRetryAfterMs(value: String?): Long? {
+        val seconds = value?.trim()?.takeIf { it.isNotEmpty() }?.toLongOrNull() ?: return null
+        if (seconds < 0L) return null
+        return (seconds * 1_000L).coerceAtMost(60_000L)
+    }
+
+    private fun computeRetryDelay(code: Int, attempt: Int, retryAfterMs: Long?): Long? = when {
+        code == 429 -> {
+            if (retryAfterMs != null && retryAfterMs > 1_500L) null
+            else (retryAfterMs ?: 650L).coerceIn(300L, 1_500L)
+        }
+        isRetryableHttpStatus(code) ->
+            RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }
+        else -> null
+    }
+
+    companion object {
+        private val RETRY_DELAYS_MS = longArrayOf(250L, 650L, 1_200L)
+    }
+}
 
 /**
  * Runtime-switchable DNS-over-HTTPS router shared by Ktor, Coil, and Media3 ExoPlayer.
@@ -176,18 +356,19 @@ object NetworkModule {
             maxRequestsPerHost = 24
         }
         val httpCache = Cache(File(context.cacheDir, "mythos_http_cache"), 40L * 1024L * 1024L)
+        val apiPool = MythosConnectionPools.registerApiPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
         return OkHttpClient.Builder()
             .cache(httpCache)
             .dns(DynamicDohResolver)
             .addInterceptor(NetworkErrorInterceptor())
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
+            .connectionPool(apiPool)
             .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(35, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()

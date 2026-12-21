@@ -82,4 +82,16 @@ class AddonHealthTrackerTest {
         tracker.recordSuccess("xperience", AddonHealthTracker.RESOURCE_CATALOG)
         assertThat(tracker.isInCooldown("xperience", now, AddonHealthTracker.RESOURCE_CATALOG)).isFalse()
     }
+
+    @Test
+    fun cloudflare522_triggersTransientCooldownAfterTwoFailures() {
+        val now = 30_000L
+        val tracker = AddonHealthTracker { now }
+
+        tracker.recordFailure("cfaddon", AddonHttpException(522), now, AddonHealthTracker.RESOURCE_META)
+        assertThat(tracker.isInCooldown("cfaddon", now, AddonHealthTracker.RESOURCE_META)).isFalse()
+
+        tracker.recordFailure("cfaddon", AddonHttpException(522), now, AddonHealthTracker.RESOURCE_META)
+        assertThat(tracker.isInCooldown("cfaddon", now, AddonHealthTracker.RESOURCE_META)).isTrue()
+    }
 }

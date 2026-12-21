@@ -156,6 +156,7 @@ class HomeViewModel @Inject constructor(
 
     private val _exhaustedRails = MutableStateFlow<Set<String>>(emptySet())
     val exhaustedRails: StateFlow<Set<String>> = _exhaustedRails.asStateFlow()
+    private val loadMoreCooldownUntilMs = mutableMapOf<String, Long>()
 
     fun setFilter(filter: HomeFilter) {
         if (filter == _state.value.filter) return
@@ -167,6 +168,8 @@ class HomeViewModel @Inject constructor(
         if (_catalogConfig.value.maxItemsPerRail > 0) return
         val ref = railSources[railId] ?: return
         if (railId in _loadingMoreRails.value || railId in _exhaustedRails.value) return
+        val retryAfter = loadMoreCooldownUntilMs[railId]
+        if (retryAfter != null && System.currentTimeMillis() < retryAfter) return
         val curOffset = rawOffsets[railId] ?: return
         if (curOffset <= 0 || curOffset >= 5_000) {
             _exhaustedRails.value = _exhaustedRails.value + railId
@@ -185,6 +188,7 @@ class HomeViewModel @Inject constructor(
             if (gen != refreshGeneration) return@launch
             res.fold(
                 onSuccess = { page ->
+                    loadMoreCooldownUntilMs.remove(railId)
                     if (page.isEmpty()) {
                         _exhaustedRails.value = _exhaustedRails.value + railId
                     } else {
@@ -206,7 +210,13 @@ class HomeViewModel @Inject constructor(
                 },
                 onFailure = { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
-                    _exhaustedRails.value = _exhaustedRails.value + railId
+                    val msg = err.message.orEmpty()
+                    val permanent = msg.contains("HTTP 400") || msg.contains("HTTP 404") || msg.contains("HTTP 410")
+                    if (permanent) {
+                        _exhaustedRails.value = _exhaustedRails.value + railId
+                    } else {
+                        loadMoreCooldownUntilMs[railId] = System.currentTimeMillis() + 3_000L
+                    }
                 },
             )
             _loadingMoreRails.value = _loadingMoreRails.value - railId

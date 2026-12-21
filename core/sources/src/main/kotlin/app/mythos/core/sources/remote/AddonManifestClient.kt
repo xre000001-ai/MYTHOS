@@ -16,6 +16,8 @@ import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
+import app.mythos.core.network.MythosConnectionPools
+import app.mythos.core.network.isTransientTransportFailure
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -35,11 +37,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.io.IOException
-import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Locale
-import javax.net.ssl.SSLException
+
+private class TransientEmptyBodyException(message: String) : IllegalStateException(message)
 
 /**
  * Typed HTTP error carrying exact status code and optional parsed `Retry-After` delay
@@ -279,12 +280,13 @@ class AddonManifestClient(
         url: String,
         label: String,
         forceRefresh: Boolean,
+        isRetry: Boolean,
         canRetry: Boolean,
     ): Pair<String?, Long?> {
         val resp = httpClient.get(url) {
             header(HttpHeaders.Accept, "application/json")
             header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
-            if (forceRefresh) {
+            if (forceRefresh || isRetry) {
                 header(HttpHeaders.CacheControl, "no-cache")
             }
         }
@@ -302,34 +304,80 @@ class AddonManifestClient(
         return body to null
     }
 
+    private fun backoffDelayForAttempt(retryNumber: Int, serverRetryAfterMs: Long? = null): Long {
+        val base = RETRY_BACKOFF_MS.getOrElse((retryNumber - 1).coerceAtLeast(0)) { RETRY_BACKOFF_MS.last() }
+        return if (serverRetryAfterMs != null) maxOf(serverRetryAfterMs, base) else base
+    }
+
+    private fun hasBudgetForRetry(startMs: Long, delayMs: Long, totalTimeoutMs: Long): Boolean {
+        if (totalTimeoutMs <= 0L) return true
+        val elapsedMs = (System.nanoTime() - startMs) / 1_000_000L
+        return elapsedMs + delayMs + MIN_RETRY_REMAINING_BUDGET_MS <= totalTimeoutMs
+    }
+
     private suspend fun fetchJsonText(
         url: String,
         label: String,
         forceRefresh: Boolean = false,
         attemptTimeoutMs: Long = 0L,
+        totalTimeoutMs: Long = 0L,
     ): String {
+        val startNs = System.nanoTime()
         var attempt = 0
+        var emptyBodyRetries = 0
         while (true) {
             try {
-                val (body, retryDelayMs) = if (attemptTimeoutMs > 0L) {
-                    withTimeout(attemptTimeoutMs) {
-                        executeJsonGetOnce(url, label, forceRefresh, canRetry = attempt < MAX_TRANSIENT_RETRIES)
+                val remainingMs = if (totalTimeoutMs > 0L) {
+                    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                    (totalTimeoutMs - elapsedMs).coerceAtLeast(1_000L)
+                } else {
+                    Long.MAX_VALUE
+                }
+                val effectiveTimeoutMs = when {
+                    attemptTimeoutMs > 0L && totalTimeoutMs > 0L -> minOf(attemptTimeoutMs, remainingMs)
+                    attemptTimeoutMs > 0L -> attemptTimeoutMs
+                    totalTimeoutMs > 0L -> remainingMs
+                    else -> 0L
+                }
+                val (body, retryDelayMs) = if (effectiveTimeoutMs > 0L) {
+                    withTimeout(effectiveTimeoutMs) {
+                        executeJsonGetOnce(
+                            url = url,
+                            label = label,
+                            forceRefresh = forceRefresh,
+                            isRetry = attempt > 0,
+                            canRetry = attempt < MAX_TRANSIENT_RETRIES,
+                        )
                     }
                 } else {
-                    executeJsonGetOnce(url, label, forceRefresh, canRetry = attempt < MAX_TRANSIENT_RETRIES)
+                    executeJsonGetOnce(
+                        url = url,
+                        label = label,
+                        forceRefresh = forceRefresh,
+                        isRetry = attempt > 0,
+                        canRetry = attempt < MAX_TRANSIENT_RETRIES,
+                    )
                 }
                 if (body != null) return body
-                attempt++
-                val delayMs = if (attempt == 1) {
-                    retryDelayMs ?: TRANSIENT_IO_RETRY_DELAY_MS
-                } else {
-                    maxOf(retryDelayMs ?: SECOND_TRANSIENT_RETRY_DELAY_MS, SECOND_TRANSIENT_RETRY_DELAY_MS)
+                val nextRetry = attempt + 1
+                val delayMs = backoffDelayForAttempt(nextRetry, retryDelayMs)
+                if (attempt >= MAX_TRANSIENT_RETRIES || !hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                    throw IllegalStateException("$label transient failure after ${attempt + 1} attempts")
+                }
+                attempt = nextRetry
+                if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
+                    MythosConnectionPools.evictApiIfAllowed()
                 }
                 delay(delayMs)
             } catch (te: TimeoutCancellationException) {
-                if (attempt < MAX_TRANSIENT_RETRIES && attemptTimeoutMs > 0L) {
-                    attempt++
-                    delay(if (attempt == 1) TRANSIENT_IO_RETRY_DELAY_MS else SECOND_TRANSIENT_RETRY_DELAY_MS)
+                val nextRetry = attempt + 1
+                val delayMs = backoffDelayForAttempt(nextRetry)
+                if (attempt < MAX_TRANSIENT_RETRIES && effectiveTimeoutAllowed(attemptTimeoutMs, totalTimeoutMs) && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                    attempt = nextRetry
+                    if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
+                        MythosConnectionPools.evictApiIfAllowed()
+                    }
+                    delay(delayMs)
                     continue
                 }
                 throw te
@@ -337,16 +385,34 @@ class AddonManifestClient(
                 throw ce
             } catch (http: AddonHttpException) {
                 throw http
+            } catch (empty: TransientEmptyBodyException) {
+                val nextRetry = attempt + 1
+                val delayMs = backoffDelayForAttempt(nextRetry)
+                if (emptyBodyRetries < 2 && attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                    emptyBodyRetries += 1
+                    attempt = nextRetry
+                    delay(delayMs)
+                    continue
+                }
+                throw empty
             } catch (t: Throwable) {
-                if (attempt < MAX_TRANSIENT_RETRIES && isRetryableIoFailure(t)) {
-                    attempt++
-                    delay(if (attempt == 1) TRANSIENT_IO_RETRY_DELAY_MS else SECOND_TRANSIENT_RETRY_DELAY_MS)
+                val nextRetry = attempt + 1
+                val delayMs = backoffDelayForAttempt(nextRetry)
+                if (attempt < MAX_TRANSIENT_RETRIES && isRetryableIoFailure(t) && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                    attempt = nextRetry
+                    if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
+                        MythosConnectionPools.evictApiIfAllowed()
+                    }
+                    delay(delayMs)
                     continue
                 }
                 throw t
             }
         }
     }
+
+    private fun effectiveTimeoutAllowed(attemptTimeoutMs: Long, totalTimeoutMs: Long): Boolean =
+        attemptTimeoutMs > 0L || totalTimeoutMs > 0L
 
     private inline fun <T> suspendCatching(block: () -> T): Result<T> = try {
         Result.success(block())
@@ -361,10 +427,14 @@ class AddonManifestClient(
     suspend fun fetchManifest(forceRefresh: Boolean = false): Result<AddonManifest> = suspendCatching {
         val clean = normalizeManifestUrl(manifestUrl)
         require(isSupportedAddonScheme(clean)) { "Addon manifest URL must start with http:// or https://" }
-        withTimeout(MANIFEST_TIMEOUT_MS) {
-            val raw = fetchJsonText(clean, label = "Manifest", forceRefresh = forceRefresh)
-            parseManifestJson(raw, json, manifestUrl = clean)
-        }
+        val raw = fetchJsonText(
+            clean,
+            label = "Manifest",
+            forceRefresh = forceRefresh,
+            attemptTimeoutMs = MANIFEST_ATTEMPT_TIMEOUT_MS,
+            totalTimeoutMs = MANIFEST_TOTAL_TIMEOUT_MS,
+        )
+        parseManifestJson(raw, json, manifestUrl = clean)
     }
 
     suspend fun fetchCatalog(
@@ -392,12 +462,13 @@ class AddonManifestClient(
         val encodedType = encodeAddonPathSegment(type)
         val encodedCatalogId = encodeAddonPathSegment(catalogId)
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
-        // Per-attempt timeout lets attempt 1 retry on a fresh socket if attempt 0 stalls on a dead keep-alive.
+        // Per-attempt timeout lets retries switch to a fresh socket if an earlier keep-alive stalls.
         val raw = fetchJsonText(
             url,
             label = "Catalog",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = CATALOG_TIMEOUT_MS,
+            totalTimeoutMs = CATALOG_TOTAL_TIMEOUT_MS,
         )
         parseCatalogJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
     }
@@ -416,6 +487,7 @@ class AddonManifestClient(
             label = "Meta",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = META_TIMEOUT_MS,
+            totalTimeoutMs = META_TOTAL_TIMEOUT_MS,
         )
         parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
             ?: throw IllegalStateException("No metadata returned for $id")
@@ -430,14 +502,14 @@ class AddonManifestClient(
     ): Result<AddonStreamBundle> = suspendCatching {
         val encodedType = encodeAddonPathSegment(type)
         val encodedId = encodeAddonPathSegment(id)
-        withTimeout(STREAM_TIMEOUT_MS) {
-            val raw = fetchJsonText(
-                buildUrl("stream/$encodedType/$encodedId.json"),
-                label = "Stream",
-                forceRefresh = forceRefresh,
-            )
-            parseStreamsJson(raw, providerId, addonName, json, manifestUrl = manifestUrl)
-        }
+        val raw = fetchJsonText(
+            buildUrl("stream/$encodedType/$encodedId.json"),
+            label = "Stream",
+            forceRefresh = forceRefresh,
+            attemptTimeoutMs = STREAM_ATTEMPT_TIMEOUT_MS,
+            totalTimeoutMs = STREAM_TOTAL_TIMEOUT_MS,
+        )
+        parseStreamsJson(raw, providerId, addonName, json, manifestUrl = manifestUrl)
     }
 
     suspend fun fetchStreams(
@@ -467,10 +539,14 @@ class AddonManifestClient(
         } else {
             "subtitles/$encodedType/$encodedId/${extras.joinToString("&")}.json"
         }
-        withTimeout(SUBTITLES_TIMEOUT_MS) {
-            val raw = fetchJsonText(buildUrl(path), label = "Subtitles", forceRefresh = forceRefresh)
-            parseSubtitlesJson(raw, json, manifestUrl = manifestUrl)
-        }
+        val raw = fetchJsonText(
+            buildUrl(path),
+            label = "Subtitles",
+            forceRefresh = forceRefresh,
+            attemptTimeoutMs = SUBTITLES_ATTEMPT_TIMEOUT_MS,
+            totalTimeoutMs = SUBTITLES_TOTAL_TIMEOUT_MS,
+        )
+        parseSubtitlesJson(raw, json, manifestUrl = manifestUrl)
     }
 
     suspend fun runDiagnostics(): List<AddonDiagnosticStep> {
@@ -529,21 +605,27 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.16 (Stremio-Addon-Client)"
-        private const val MAX_TRANSIENT_RETRIES = 2
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.17 (Stremio-Addon-Client)"
+        private const val MAX_TRANSIENT_RETRIES = 6
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
-        private const val SECOND_TRANSIENT_RETRY_DELAY_MS = 600L
+        private val RETRY_BACKOFF_MS = longArrayOf(250L, 500L, 900L, 1_400L, 2_000L, 2_800L)
+        private const val SOCKET_EVICT_AFTER_ATTEMPT = 2
+        private const val MIN_RETRY_REMAINING_BUDGET_MS = 1_500L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
         private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
 
-        // Aligned with NuvioMobile-Enhanced (`ApiHttpClient.android.kt`): cold AIOStreams / MediaFusion / Comet
-        // scrapes routinely take 12-28s before returning results.
-        private const val MANIFEST_TIMEOUT_MS = 12_000L
+        // Per-attempt + total budgets so dead keep-alive sockets never starve 7 attempts (6 retries)
+        // while cold AIOStreams / MediaFusion / Comet scrapes still get 38-60s overall.
+        private const val MANIFEST_ATTEMPT_TIMEOUT_MS = 8_000L
+        private const val MANIFEST_TOTAL_TIMEOUT_MS = 42_000L
         private const val CATALOG_TIMEOUT_MS = 8_000L
-        // Per-attempt timeout (paired with 2 retries + HedgedMetaResolver) so a stale socket never starves retry.
+        private const val CATALOG_TOTAL_TIMEOUT_MS = 42_000L
         private const val META_TIMEOUT_MS = 9_000L
-        private const val STREAM_TIMEOUT_MS = 30_000L
-        private const val SUBTITLES_TIMEOUT_MS = 10_000L
+        private const val META_TOTAL_TIMEOUT_MS = 45_000L
+        private const val STREAM_ATTEMPT_TIMEOUT_MS = 20_000L
+        private const val STREAM_TOTAL_TIMEOUT_MS = 60_000L
+        private const val SUBTITLES_ATTEMPT_TIMEOUT_MS = 8_000L
+        private const val SUBTITLES_TOTAL_TIMEOUT_MS = 38_000L
 
         fun parseRetryAfterMs(headerValue: String?): Long? {
             val clean = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -553,7 +635,12 @@ class AddonManifestClient(
         }
 
         fun isRetryableHttpStatus(statusCode: Int): Boolean =
-            statusCode == 408 || statusCode == 429 || statusCode == 502 || statusCode == 503 || statusCode == 504
+            statusCode == 408 ||
+                statusCode == 429 ||
+                statusCode == 502 ||
+                statusCode == 503 ||
+                statusCode == 504 ||
+                statusCode in 520..524
 
         /**
          * Returns the inline retry wait in milliseconds, or `null` when the caller should fail fast
@@ -564,12 +651,11 @@ class AddonManifestClient(
                 if (retryAfterMs != null && retryAfterMs > MAX_INLINE_RETRY_DELAY_MS) null
                 else (retryAfterMs ?: 800L).coerceIn(300L, MAX_INLINE_RETRY_DELAY_MS)
             }
-            408, 502, 503, 504 -> TRANSIENT_IO_RETRY_DELAY_MS
+            408, 502, 503, 504, 520, 521, 522, 523, 524 -> TRANSIENT_IO_RETRY_DELAY_MS
             else -> null
         }
 
-        fun isRetryableIoFailure(t: Throwable): Boolean =
-            t is IOException && t !is UnknownHostException && t !is SSLException
+        fun isRetryableIoFailure(t: Throwable): Boolean = isTransientTransportFailure(t)
         private val idEpisodeRegex = Regex("""^.+?:(\d+):(\d+)$""")
         private val idSingleEpisodeRegex = Regex("""^(?:kitsu|mal|anilist|anidb):[^:]+:(\d+)$""", RegexOption.IGNORE_CASE)
         private val schemeRegex = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""")
@@ -631,7 +717,7 @@ class AddonManifestClient(
         private fun ensureJsonResponseBody(rawBody: String, contentType: ContentType?, label: String) {
             val head = rawBody.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
             if (head.isEmpty()) {
-                throw IllegalStateException("$label returned an empty response")
+                throw TransientEmptyBodyException("$label returned an empty response")
             }
             val isHtmlType = contentType?.let {
                 it.contentType.equals("text", ignoreCase = true) && it.contentSubtype.equals("html", ignoreCase = true)
@@ -648,6 +734,13 @@ class AddonManifestClient(
             }
             if (!head.startsWith("{") && !head.startsWith("[")) {
                 throw IllegalStateException("$label returned non-JSON content")
+            }
+            val tail = rawBody.trimEnd(' ', '\t', '\r', '\n')
+            if (
+                (head.startsWith("{") && !tail.endsWith("}")) ||
+                (head.startsWith("[") && !tail.endsWith("]"))
+            ) {
+                throw TransientEmptyBodyException("$label returned a truncated JSON response")
             }
         }
 

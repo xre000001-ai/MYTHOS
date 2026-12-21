@@ -138,6 +138,18 @@ class DetailsViewModel @Inject constructor(
     private var loadedRootMediaId: String? = null
     private var loadedMediaType: String = "movie"
     private var loadedSourceAddonId: String = ""
+    private var lastObservedCacheRevision: Long = addonRepo.cacheRevision.value
+
+    private fun syncCacheRevisionIfChanged(): Boolean {
+        val currentRev = addonRepo.cacheRevision.value
+        if (currentRev == lastObservedCacheRevision) return false
+        lastObservedCacheRevision = currentRev
+        streamCache.clear()
+        episodeSubtitleCache.clear()
+        rootSubtitles = emptyList()
+        rootSubtitlesFetchedForId = null
+        return true
+    }
     private data class DetailsDbSnapshot(
         val savedRow: LibraryItemEntity?,
         val lastUrl: String?,
@@ -165,12 +177,13 @@ class DetailsViewModel @Inject constructor(
         val profileId = prefs.activeProfileId.ifBlank { "default" }
         val cleanSourceAddon = sourceAddonId.trim()
         val mediaKey = "$mediaType::$mediaId::$cleanSourceAddon"
+        val cacheCleared = syncCacheRevisionIfChanged()
         val isSameMedia = loadedMediaKey == mediaKey
         loadedMediaKey = mediaKey
         loadedMediaType = mediaType
         loadedSourceAddonId = cleanSourceAddon
         loadJob?.cancel()
-        if (!isSameMedia) {
+        if (!isSameMedia || cacheCleared) {
             streamFetchJob?.cancel()
             streamFetchJob = null
             inFlightStreamKey = null
@@ -183,7 +196,7 @@ class DetailsViewModel @Inject constructor(
 
         loadJob = viewModelScope.launch {
             val prev = _state.value
-            val fastReturnFromPlayer = !forceRefresh && isSameMedia && prev.item != null && !prev.loading
+            val fastReturnFromPlayer = !forceRefresh && !cacheCleared && isSameMedia && prev.item != null && !prev.loading
             _state.value = if (fastReturnFromPlayer) {
                 // Preserve complete loaded metadata, fetched streams, filters, and cache state when returning from PlayerScreen!
                 prev.copy(
@@ -320,7 +333,7 @@ class DetailsViewModel @Inject constructor(
             val meta = addonRepo.fetchMetaProgressive(
                 type = mediaType,
                 id = mediaId,
-                forceRefresh = forceRefresh,
+                forceRefresh = forceRefresh || cacheCleared,
                 preferredAddonId = cleanSourceAddon.takeIf { it.isNotEmpty() },
                 onErrors = { errs ->
                     synchronized(metaAddonErrors) {
@@ -587,8 +600,9 @@ class DetailsViewModel @Inject constructor(
         val altIds = buildAlternateStreamIds(streamId, currentItem)
         val embeddedStreams = findEmbeddedStreams(currentItem, streamId)
 
+        val effectiveForceRefresh = forceRefresh || syncCacheRevisionIfChanged()
         // 1. Instant cache hit (NEVER auto-refetch when sheet is reopened after results arrived!)
-        if (!forceRefresh) {
+        if (!effectiveForceRefresh) {
             streamCache[cacheKey]?.let { hit ->
                 applyStreamBundle(
                     streamId = streamId,
@@ -617,12 +631,12 @@ class DetailsViewModel @Inject constructor(
                 addonStreamErrors = emptyList(),
                 downloadNotice = null,
                 smartAutoPlayTriggered = false,
-                    allRawStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.allRawStreams,
-                rankedStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.rankedStreams,
-                legalLinks = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.legalLinks,
-                queriedAddons = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.queriedAddons,
-                loadingAddonIds = if (forceRefresh || _state.value.activeStreamId != streamId) emptySet() else _state.value.loadingAddonIds,
-                selectedProviderId = if (forceRefresh || _state.value.activeStreamId != streamId) null else _state.value.selectedProviderId,
+                    allRawStreams = if (effectiveForceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.allRawStreams,
+                rankedStreams = if (effectiveForceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.rankedStreams,
+                legalLinks = if (effectiveForceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.legalLinks,
+                queriedAddons = if (effectiveForceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.queriedAddons,
+                loadingAddonIds = if (effectiveForceRefresh || _state.value.activeStreamId != streamId) emptySet() else _state.value.loadingAddonIds,
+                selectedProviderId = if (effectiveForceRefresh || _state.value.activeStreamId != streamId) null else _state.value.selectedProviderId,
             )
             try {
                 if (embeddedStreams.isNotEmpty()) {
@@ -642,13 +656,13 @@ class DetailsViewModel @Inject constructor(
                 }
                 val alreadyCheckedMovieRootSubs = streamId == loadedRootMediaId && rootSubtitlesFetchedForId == loadedRootMediaId
                 val needEpisodeSubs = streamId.isNotBlank() &&
-                    (forceRefresh || (!alreadyCheckedMovieRootSubs &&
+                    (effectiveForceRefresh || (!alreadyCheckedMovieRootSubs &&
                         (streamId != loadedRootMediaId || rootSubtitles.isEmpty()) &&
                         streamId !in episodeSubtitleCache))
                 val episodeSubsJob = if (needEpisodeSubs) {
                     async {
                         suspendOrNull {
-                            addonRepo.fetchSubtitles(effectiveType, streamId, altIds, forceRefresh = forceRefresh)
+                            addonRepo.fetchSubtitles(effectiveType, streamId, altIds, forceRefresh = effectiveForceRefresh)
                         }.orEmpty()
                     }
                 } else {
@@ -658,7 +672,7 @@ class DetailsViewModel @Inject constructor(
                     type = effectiveType,
                     id = streamId,
                     altIds = altIds,
-                    forceRefresh = forceRefresh,
+                    forceRefresh = effectiveForceRefresh,
                     profileId = prefs.activeProfileId,
                 ) { partial ->
                     withContext(Dispatchers.Main.immediate) {

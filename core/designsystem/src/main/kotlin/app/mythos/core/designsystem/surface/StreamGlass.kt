@@ -24,11 +24,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.isPermanentImageHttpError
 import app.mythos.core.model.ArtworkPolicy
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -272,11 +276,30 @@ fun StreamGlassSheetContainer(
         }
     }
     var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
+    var retryAttempt by remember(candidates, candidateIdx) { mutableIntStateOf(0) }
+    var pendingRetry by remember(candidates, candidateIdx) { mutableStateOf(false) }
     var hideArtwork by remember(candidates) { mutableStateOf(false) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
     val effectiveUrl = activeCandidate?.first
     var isPortraitArtwork by remember(effectiveUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
+    }
+
+    LaunchedEffect(pendingRetry, candidateIdx, candidates) {
+        if (!pendingRetry) return@LaunchedEffect
+        val waitMs = if (activeCandidate?.second == false) {
+            when (retryAttempt) {
+                0 -> 700L
+                1 -> 1_500L
+                2 -> 2_800L
+                else -> 4_200L
+            }
+        } else {
+            if (retryAttempt == 0) 900L else 1_800L
+        }
+        delay(waitMs)
+        pendingRetry = false
+        retryAttempt += 1
     }
 
     val backdropRequest = remember(effectiveUrl) {
@@ -297,34 +320,44 @@ fun StreamGlassSheetContainer(
     ) {
         // Layer 1: Sharp, unblurred cover picture decoded at fast HD resolution (1280x720) behind the scrolling cards
         if (backdropRequest != null && !hideArtwork) {
-            AsyncImage(
-                model = backdropRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, if (isPortraitArtwork) -1.0f else -0.70f),
-                onSuccess = { state ->
-                    val im = state.result.image
-                    if (im.width > 0 && im.height > 0) {
-                        val isPortrait = im.height > im.width
-                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
-                            candidateIdx += 1
-                        } else {
-                            isPortraitArtwork = isPortrait
+            key(retryAttempt) {
+                AsyncImage(
+                    model = backdropRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(0f, if (isPortraitArtwork) -1.0f else -0.70f),
+                    onSuccess = { state ->
+                        pendingRetry = false
+                        val im = state.result.image
+                        if (im.width > 0 && im.height > 0) {
+                            val isPortrait = im.height > im.width
+                            val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                            if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                                candidateIdx += 1
+                            } else {
+                                isPortraitArtwork = isPortrait
+                            }
                         }
-                    }
-                },
-                onError = {
-                    if (candidateIdx < candidates.lastIndex) {
-                        candidateIdx += 1
-                    } else {
-                        hideArtwork = true
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.92f),
-            )
+                    },
+                    onError = { errState ->
+                        val permanent = isPermanentImageHttpError(errState.result.throwable)
+                        val maxRetries = if (activeCandidate?.second == false) 4 else 2
+                        if (!permanent && retryAttempt < maxRetries) {
+                            pendingRetry = true
+                        } else {
+                            pendingRetry = false
+                            if (candidateIdx < candidates.lastIndex) {
+                                candidateIdx += 1
+                            } else {
+                                hideArtwork = true
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.92f),
+                )
+            }
         }
 
         // Layers 2–4 merged into a single cached draw pass (zero extra Box nodes, zero per-frame Brush allocations)

@@ -15,6 +15,7 @@ import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.network.DynamicDohResolver
+import app.mythos.core.network.MythosConnectionPools
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonHealthTracker
 import app.mythos.core.sources.remote.AddonHttpException
@@ -148,6 +149,7 @@ class InstalledAddonRepository @Inject constructor(
     private val snapshotMutex = Mutex()
     private val snapshotVersion = AtomicLong(0L)
     private val cacheEpoch = AtomicLong(0L)
+    private val lastNetworkResetNs = AtomicLong(0L)
     private val _cacheRevision = MutableStateFlow(0L)
     val cacheRevision: StateFlow<Long> = _cacheRevision.asStateFlow()
 
@@ -332,11 +334,17 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     /**
-     * Evicts idle/half-open pooled sockets and clears DNS cache (including any 60s DoH bypass)
-     * so manual refresh / addon refresh recovers cleanly without requiring an app restart.
+     * Evicts idle/half-open pooled sockets (API + Coil image pools) and clears DNS cache
+     * (including any 60s DoH bypass) so manual refresh / addon refresh recovers cleanly
+     * without requiring an app restart. Throttled unless [force] is true.
      */
-    fun resetNetworkConnections() {
+    fun resetNetworkConnections(force: Boolean = false) {
+        val nowNs = System.nanoTime()
+        val prev = lastNetworkResetNs.get()
+        if (!force && prev != 0L && nowNs - prev < NETWORK_RESET_MIN_INTERVAL_NS) return
+        lastNetworkResetNs.set(nowNs)
         runCatching { okHttpClient.connectionPool.evictAll() }
+        runCatching { MythosConnectionPools.evictAll(force = force) }
         runCatching { DynamicDohResolver.clearCache() }
     }
 
@@ -355,7 +363,7 @@ class InstalledAddonRepository @Inject constructor(
         synchronized(itemCacheLock) { itemCache.clear() }
         catalogOriginAddonIds.clear()
         healthTracker.reset()
-        resetNetworkConnections()
+        resetNetworkConnections(force = true)
         _cacheRevision.value = nextEpoch
         repoScope.launch {
             snapshotMutex.withLock {
@@ -465,7 +473,7 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     suspend fun refreshAddon(addon: InstalledAddon): Result<InstalledAddon> {
-        resetNetworkConnections()
+        resetNetworkConnections(force = true)
         return installAddon(addon.manifestUrl)
     }
 
@@ -605,6 +613,7 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         onPartial: (suspend (HomeAddonResult) -> Unit)? = null,
     ): HomeAddonResult = withContext(Dispatchers.IO) {
+        if (forceRefresh) resetNetworkConnections()
         val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
@@ -714,12 +723,18 @@ class InstalledAddonRepository @Inject constructor(
         }
         doneChannel.close()
 
-        // Automatic quiet recovery pass for any catalogs that hiccupped during the cold-start burst.
-        if (failedRefs.isNotEmpty() && cacheEpoch.get() == startEpoch) {
-            delay(HOME_RECOVERY_RETRY_DELAY_MS)
-            val recoveryPermits = Semaphore(2)
+        // Two quiet automatic recovery passes for catalogs that hiccupped during the cold-start burst.
+        // Pass 1 waits 700ms with concurrency 2; Pass 2 waits 1.5s with concurrency 1.
+        var remainingFailed = failedRefs.toMap()
+        for (passIdx in RECOVERY_PASS_DELAYS_MS.indices) {
+            if (remainingFailed.isEmpty() || cacheEpoch.get() != startEpoch) break
+            delay(RECOVERY_PASS_DELAYS_MS[passIdx])
+            if (cacheEpoch.get() != startEpoch) break
+            val recoveryPermits = Semaphore(RECOVERY_PASS_CONCURRENCY[passIdx])
+            val nextFailed = ConcurrentHashMap<Int, CatalogRef>()
+            val recoveredAny = AtomicBoolean(false)
             coroutineScope {
-                failedRefs.entries.forEach { (idx, ref) ->
+                remainingFailed.entries.forEach { (idx, ref) ->
                     launch {
                         recoveryPermits.withPermit {
                             val addon = addonsById[ref.addonId] ?: return@withPermit
@@ -736,6 +751,7 @@ class InstalledAddonRepository @Inject constructor(
                                     errorsByIndex.remove(idx)
                                     val trimmed = if (maxItems > 0) items.take(maxItems) else items
                                     if (trimmed.isNotEmpty()) {
+                                        recoveredAny.set(true)
                                         val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
                                         val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
                                         railSources[railId] = ref
@@ -750,12 +766,24 @@ class InstalledAddonRepository @Inject constructor(
                                 },
                                 onFailure = { err ->
                                     if (err is CancellationException) throw err
+                                    nextFailed[idx] = ref
                                     errorsByIndex[idx] = "${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}"
                                 },
                             )
                         }
                     }
                 }
+            }
+            remainingFailed = nextFailed.toMap()
+            if (onPartial != null && recoveredAny.get() && railsByIndex.isNotEmpty()) {
+                onPartial(
+                    HomeAddonResult(
+                        installedCount = addons.size,
+                        rails = railsByIndex.entries.sortedBy { it.key }.map { it.value },
+                        errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
+                        railSources = railSources.toMap(),
+                    ),
+                )
             }
         }
 
@@ -860,6 +888,7 @@ class InstalledAddonRepository @Inject constructor(
             else -> null
         }
         val startEpoch = cacheEpoch.get()
+        if (forceRefresh) resetNetworkConnections()
         val cacheKey = "${addonSignature(addons)}::${ref.key}::${effectiveGenre.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
             singleCatalogCache.get(cacheKey)?.let { return Result.success(it) }
@@ -905,6 +934,7 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
     ): AddonGroupedResult = withContext(Dispatchers.IO) {
+        if (forceRefresh) resetNetworkConnections()
         val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
@@ -954,7 +984,8 @@ class InstalledAddonRepository @Inject constructor(
         val allOrderedRefs = CatalogOrganizer.sortAndFilter(matchedPairs.map { it.first }, catalogConfig, includeHidden = false).take(60)
         val orderedRefs = filterOutCooldownRefs(allOrderedRefs, forceRefresh = forceRefresh)
         val skippedCooldown = orderedRefs.size < allOrderedRefs.size
-        val errors = ConcurrentHashMap.newKeySet<String>()
+        val errorsByIndex = ConcurrentHashMap<Int, String>()
+        val failedRefs = ConcurrentHashMap<Int, CatalogRef>()
         val sectionsByIndex = ConcurrentHashMap<Int, AddonSearchSection>()
         val browsePermits = Semaphore(DISCOVER_CATALOG_CONCURRENCY)
         val doneChannel = Channel<Int>(capacity = orderedRefs.size.coerceAtLeast(1))
@@ -993,7 +1024,8 @@ class InstalledAddonRepository @Inject constructor(
                                 },
                                 onFailure = { err ->
                                     if (err is CancellationException) throw err
-                                    errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                                    failedRefs[idx] = ref
+                                    errorsByIndex[idx] = "${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}"
                                 },
                             )
                         }
@@ -1011,7 +1043,7 @@ class InstalledAddonRepository @Inject constructor(
                         onPartial(
                             AddonGroupedResult(
                                 sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
-                                errors = errors.toList(),
+                                errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
                             ),
                         )
                     }
@@ -1019,9 +1051,22 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         doneChannel.close()
+        retryFailedGroupedCatalogs(
+            initialFailed = failedRefs,
+            startEpoch = startEpoch,
+            addonsById = addonsById,
+            clientsByAddon = clientsByAddon,
+            catalogConfig = catalogConfig,
+            searchQuery = null,
+            genreLookup = { ref -> exactGenreByKey[ref.key] },
+            errorSuffix = "failed",
+            sectionsByIndex = sectionsByIndex,
+            errorsByIndex = errorsByIndex,
+            onPartial = onPartial,
+        )
         val result = AddonGroupedResult(
             sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
-            errors = errors.toList(),
+            errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
         )
         val browseTtl = when {
             skippedCooldown -> SHORT_ERROR_CACHE_TTL_NS
@@ -1040,6 +1085,81 @@ class InstalledAddonRepository @Inject constructor(
             .flatMap { it.items }
             .distinctBy { "${it.kind}_${it.id}" }
 
+    private suspend fun retryFailedGroupedCatalogs(
+        initialFailed: Map<Int, CatalogRef>,
+        startEpoch: Long,
+        addonsById: Map<String, InstalledAddon>,
+        clientsByAddon: Map<String, AddonManifestClient>,
+        catalogConfig: CatalogOrganizationConfig,
+        searchQuery: String?,
+        genreLookup: (CatalogRef) -> String?,
+        errorSuffix: String,
+        sectionsByIndex: ConcurrentHashMap<Int, AddonSearchSection>,
+        errorsByIndex: ConcurrentHashMap<Int, String>,
+        onPartial: (suspend (AddonGroupedResult) -> Unit)?,
+    ) {
+        var remainingFailed = initialFailed
+        for (passIdx in RECOVERY_PASS_DELAYS_MS.indices) {
+            if (remainingFailed.isEmpty() || cacheEpoch.get() != startEpoch) break
+            delay(RECOVERY_PASS_DELAYS_MS[passIdx])
+            if (cacheEpoch.get() != startEpoch) break
+            val recoveryPermits = Semaphore(RECOVERY_PASS_CONCURRENCY[passIdx])
+            val nextFailed = ConcurrentHashMap<Int, CatalogRef>()
+            val recoveredAny = AtomicBoolean(false)
+            coroutineScope {
+                remainingFailed.entries.forEach { (idx, ref) ->
+                    launch {
+                        recoveryPermits.withPermit {
+                            val addon = addonsById[ref.addonId] ?: return@withPermit
+                            val client = clientsByAddon[ref.addonId] ?: return@withPermit
+                            fetchCatalogShared(
+                                addon = addon,
+                                client = client,
+                                type = ref.type,
+                                catalogId = ref.catalogId,
+                                searchQuery = searchQuery,
+                                genre = genreLookup(ref),
+                                forceRefresh = false,
+                            ).fold(
+                                onSuccess = { rawItems ->
+                                    errorsByIndex.remove(idx)
+                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                    if (unique.isNotEmpty()) {
+                                        recoveredAny.set(true)
+                                        sectionsByIndex[idx] = AddonSearchSection(
+                                            id = ref.key,
+                                            addonId = addon.id,
+                                            addonName = addon.manifest.name,
+                                            catalogId = ref.catalogId,
+                                            catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                            mediaType = ref.type,
+                                            items = unique,
+                                            posterShape = dominantPosterShapeOf(unique),
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    if (err is CancellationException) throw err
+                                    nextFailed[idx] = ref
+                                    errorsByIndex[idx] = "${addon.manifest.name} (${ref.originalName}): ${err.message ?: errorSuffix}"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            remainingFailed = nextFailed.toMap()
+            if (onPartial != null && recoveredAny.get() && sectionsByIndex.isNotEmpty()) {
+                onPartial(
+                    AddonGroupedResult(
+                        sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
+                        errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
+                    ),
+                )
+            }
+        }
+    }
+
     suspend fun searchGrouped(
         query: String,
         typeFilter: String? = null,
@@ -1047,6 +1167,7 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
     ): AddonGroupedResult = withContext(Dispatchers.IO) {
+        if (forceRefresh) resetNetworkConnections()
         val startEpoch = cacheEpoch.get()
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
@@ -1079,7 +1200,8 @@ class InstalledAddonRepository @Inject constructor(
         val allOrderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = true)
         val orderedRefs = filterOutCooldownRefs(allOrderedRefs, forceRefresh = forceRefresh)
         val skippedCooldown = orderedRefs.size < allOrderedRefs.size
-        val errors = ConcurrentHashMap.newKeySet<String>()
+        val errorsByIndex = ConcurrentHashMap<Int, String>()
+        val failedRefs = ConcurrentHashMap<Int, CatalogRef>()
         val sectionsByIndex = ConcurrentHashMap<Int, AddonSearchSection>()
         val searchPermits = Semaphore(DISCOVER_CATALOG_CONCURRENCY)
         val doneChannel = Channel<Int>(capacity = orderedRefs.size.coerceAtLeast(1))
@@ -1118,7 +1240,8 @@ class InstalledAddonRepository @Inject constructor(
                                 },
                                 onFailure = { err ->
                                     if (err is CancellationException) throw err
-                                    errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}")
+                                    failedRefs[idx] = ref
+                                    errorsByIndex[idx] = "${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}"
                                 },
                             )
                         }
@@ -1136,7 +1259,7 @@ class InstalledAddonRepository @Inject constructor(
                         onPartial(
                             AddonGroupedResult(
                                 sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
-                                errors = errors.toList(),
+                                errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
                             ),
                         )
                     }
@@ -1144,9 +1267,22 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         doneChannel.close()
+        retryFailedGroupedCatalogs(
+            initialFailed = failedRefs,
+            startEpoch = startEpoch,
+            addonsById = addonsById,
+            clientsByAddon = clientsByAddon,
+            catalogConfig = catalogConfig,
+            searchQuery = clean,
+            genreLookup = { null },
+            errorSuffix = "search failed",
+            sectionsByIndex = sectionsByIndex,
+            errorsByIndex = errorsByIndex,
+            onPartial = onPartial,
+        )
         val result = AddonGroupedResult(
             sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
-            errors = errors.toList(),
+            errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
         )
         val searchTtl = when {
             skippedCooldown -> SHORT_ERROR_CACHE_TTL_NS
@@ -1189,6 +1325,7 @@ class InstalledAddonRepository @Inject constructor(
         onErrors: (List<String>) -> Unit = {},
         onPartial: suspend (MediaItem) -> Unit,
     ): MediaItem? = withContext(Dispatchers.IO) {
+        if (forceRefresh) resetNetworkConnections()
         val addons = installedAddons.first().filter { it.enabled }
         val cached = getCachedItem(id)
         val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
@@ -1600,6 +1737,7 @@ class InstalledAddonRepository @Inject constructor(
         profileId: String = "default",
         onPartial: suspend (AddonStreamsFetchResult) -> Unit,
     ): AddonStreamsFetchResult = withContext(Dispatchers.IO) {
+        if (forceRefresh) resetNetworkConnections()
         val addons = installedAddons.first().filter { it.enabled }
         val enabledStreamAddons = addons.count { it.manifest.supportsResource("stream") }
         val targets = resolveAddonTargets(addons, "stream", type, listOf(id) + altIds)
@@ -1800,8 +1938,10 @@ class InstalledAddonRepository @Inject constructor(
         private const val HOME_SNAPSHOT_MAX_RAILS = 32
         private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
+        private const val NETWORK_RESET_MIN_INTERVAL_NS = 2L * 1_000_000_000L
         private const val HOME_CATALOG_CONCURRENCY = 5
-        private const val HOME_RECOVERY_RETRY_DELAY_MS = 600L
+        private val RECOVERY_PASS_DELAYS_MS = longArrayOf(700L, 1_500L)
+        private val RECOVERY_PASS_CONCURRENCY = intArrayOf(2, 1)
         private const val DISCOVER_CATALOG_CONCURRENCY = 5
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
         private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS

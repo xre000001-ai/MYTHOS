@@ -1,6 +1,8 @@
 package app.mythos
 
 import android.app.Application
+import app.mythos.core.network.MythosConnectionPools
+import app.mythos.core.network.TransientRetryInterceptor
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -10,10 +12,12 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -22,17 +26,22 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var okHttpClient: OkHttpClient
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Dedicated Dispatcher prevents poster bursts from starving addon/stream/TMDB JSON calls
-        // while still sharing the warm ConnectionPool and DynamicDohResolver.
-        // Disable OkHttp disk cache here so Coil's 150MB DiskCache handles images and the 40MB HTTP
-        // disk cache stays strictly reserved for addon manifest/catalog/meta/subtitle JSON.
+        // Dedicated Dispatcher AND isolated ConnectionPool prevent uncached addon image proxies
+        // (e.g. Xperience /art/) from causing TCP/HTTP2 head-of-line blocking on /catalog/ or /meta/ JSON,
+        // while still sharing DynamicDohResolver and registering in MythosConnectionPools for Refresh resets.
+        val imagePool = MythosConnectionPools.registerImagePool(ConnectionPool(8, 2, TimeUnit.MINUTES))
         val imageClient = okHttpClient.newBuilder()
             .cache(null)
+            .connectionPool(imagePool)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(40, TimeUnit.SECONDS)
+            .addInterceptor(TransientRetryInterceptor(maxRetries = 4))
             .dispatcher(
                 Dispatcher().apply {
                     maxRequests = 24
                     // Cap per-host image downloads at 4 so uncached addon image proxies (e.g. Xperience /art/)
-                    // cannot saturate a shared HTTP/2 connection and starve /catalog/ or /meta/ JSON.
+                    // cannot overwhelm an origin while JSON traffic flows on its own API ConnectionPool.
                     maxRequestsPerHost = 4
                 },
             )

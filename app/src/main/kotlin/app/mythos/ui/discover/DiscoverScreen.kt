@@ -358,6 +358,8 @@ class DiscoverViewModel @Inject constructor(
         .map { list -> list.filter { it.enabled }.map { AddonChipOption(it.id, it.manifest.name) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val cacheRevision: StateFlow<Long> = addonRepo.cacheRevision
+
     val catalogRefs: StateFlow<List<CatalogRef>> = addonRepo.installedAddons
         .map { addons ->
             addons.filter { it.enabled }.flatMap { addon ->
@@ -399,6 +401,7 @@ class DiscoverViewModel @Inject constructor(
     private var genreJob: Job? = null
     private var loadGeneration: Int = 0
     private var lastRequestSignature: String? = null
+    private var lastObservedCacheRevision: Long = addonRepo.cacheRevision.value
     private var activeQueryForPaging: String? = null
     private var activeGenreForPaging: String? = null
     private val rawSectionOffsets = mutableMapOf<String, Int>()
@@ -408,6 +411,7 @@ class DiscoverViewModel @Inject constructor(
 
     private val _exhaustedSectionIds = MutableStateFlow<Set<String>>(emptySet())
     val exhaustedSectionIds: StateFlow<Set<String>> = _exhaustedSectionIds.asStateFlow()
+    private val loadMoreCooldownUntilMs = mutableMapOf<String, Long>()
 
     fun refreshGenres(typeFilter: String? = null, selectedCatalogRef: CatalogRef? = null) {
         genreJob?.cancel()
@@ -421,6 +425,7 @@ class DiscoverViewModel @Inject constructor(
         loadGeneration++
         lastRequestSignature = null
         rawSectionOffsets.clear()
+        loadMoreCooldownUntilMs.clear()
         _loadingMoreSectionIds.value = emptySet()
         _exhaustedSectionIds.value = emptySet()
         _sections.value = emptyList()
@@ -432,6 +437,8 @@ class DiscoverViewModel @Inject constructor(
     fun loadMoreSection(section: AddonSearchSection) {
         val id = section.id
         if (id in _loadingMoreSectionIds.value || id in _exhaustedSectionIds.value) return
+        val retryAfter = loadMoreCooldownUntilMs[id]
+        if (retryAfter != null && System.currentTimeMillis() < retryAfter) return
         val curOffset = rawSectionOffsets[id] ?: section.items.size
         if (curOffset <= 0 || curOffset >= 5_000) {
             _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
@@ -453,6 +460,7 @@ class DiscoverViewModel @Inject constructor(
             if (gen != loadGeneration) return@launch
             res.fold(
                 onSuccess = { page ->
+                    loadMoreCooldownUntilMs.remove(id)
                     if (page.isEmpty()) {
                         _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
                     } else {
@@ -474,7 +482,13 @@ class DiscoverViewModel @Inject constructor(
                 },
                 onFailure = { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
-                    _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                    val msg = err.message.orEmpty()
+                    val permanent = msg.contains("HTTP 400") || msg.contains("HTTP 404") || msg.contains("HTTP 410")
+                    if (permanent) {
+                        _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                    } else {
+                        loadMoreCooldownUntilMs[id] = System.currentTimeMillis() + 3_000L
+                    }
                 },
             )
             _loadingMoreSectionIds.value = _loadingMoreSectionIds.value - id
@@ -492,10 +506,14 @@ class DiscoverViewModel @Inject constructor(
     ) {
         val cleanQuery = query.trim()
         val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() }
+        val currentRev = addonRepo.cacheRevision.value
+        val cacheCleared = currentRev != lastObservedCacheRevision
+        lastObservedCacheRevision = currentRev
+        val effectiveForceRefresh = forceRefresh || cacheCleared
         val signature = "${cleanQuery}|${typeFilter.orEmpty()}|${cleanGenre.orEmpty()}|${selectedCatalogRef?.key.orEmpty()}|$addonSignature|${catalogConfig.hashCode()}"
         // Returning from Details/Player with identical query/filters MUST preserve existing sections,
         // pagination pages, expanded "See All" view, and scroll offsets instead of re-fetching!
-        if (!forceRefresh && lastRequestSignature == signature && (_hasLoadedOnce.value || _loading.value)) {
+        if (!effectiveForceRefresh && lastRequestSignature == signature && (_hasLoadedOnce.value || _loading.value)) {
             return
         }
         // Cancel any in-flight request so slower earlier responses never overwrite newer results.
@@ -516,7 +534,7 @@ class DiscoverViewModel @Inject constructor(
                         query = cleanQuery,
                         typeFilter = typeFilter,
                         catalogConfig = catalogConfig,
-                        forceRefresh = forceRefresh,
+                        forceRefresh = effectiveForceRefresh,
                         onPartial = { partial ->
                             withContext(Dispatchers.Main.immediate) {
                                 if (gen == loadGeneration) {
@@ -538,7 +556,7 @@ class DiscoverViewModel @Inject constructor(
                         ref = selectedCatalogRef,
                         genre = genre,
                         catalogConfig = catalogConfig,
-                        forceRefresh = forceRefresh,
+                        forceRefresh = effectiveForceRefresh,
                     ).fold(
                         onSuccess = { sec ->
                             if (gen != loadGeneration) return@fold
@@ -558,7 +576,7 @@ class DiscoverViewModel @Inject constructor(
                         typeFilter = typeFilter,
                         genre = genre,
                         catalogConfig = catalogConfig,
-                        forceRefresh = forceRefresh,
+                        forceRefresh = effectiveForceRefresh,
                         onPartial = { partial ->
                             withContext(Dispatchers.Main.immediate) {
                                 if (gen == loadGeneration) {
@@ -655,6 +673,8 @@ fun DiscoverScreen(
     val loadingMoreSectionIds by viewModel.loadingMoreSectionIds.collectAsStateWithLifecycle()
     val exhaustedSectionIds by viewModel.exhaustedSectionIds.collectAsStateWithLifecycle()
     val activeAddons by viewModel.activeAddons.collectAsStateWithLifecycle()
+    val cacheRevision by viewModel.cacheRevision.collectAsStateWithLifecycle()
+    var handledCacheRevision by remember { mutableStateOf(cacheRevision) }
     val allCatalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
     val activeAddonSignature = remember(activeAddons) { activeAddons.joinToString(",") { it.id } }
@@ -723,6 +743,7 @@ fun DiscoverScreen(
         selectedGenre,
         selectedCatalogKey,
         activeAddonSignature,
+        cacheRevision,
         prefs.catalogConfig,
         retryTick,
         forcedShortQuery,
@@ -736,7 +757,9 @@ fun DiscoverScreen(
         }
         val forceRefresh = retryTick != handledRetryTick
         handledRetryTick = retryTick
-        if (!forceRefresh && trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
+        val cacheBumped = cacheRevision != handledCacheRevision
+        handledCacheRevision = cacheRevision
+        if (!forceRefresh && !cacheBumped && trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
             delay(600L)
         }
         viewModel.load(

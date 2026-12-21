@@ -1,5 +1,7 @@
 package app.mythos.core.sources.remote
 
+import app.mythos.core.network.isRetryableHttpStatus
+import app.mythos.core.network.isTransientTransportFailure
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.header
@@ -9,6 +11,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import javax.inject.Inject
@@ -84,20 +87,34 @@ class TraktSyncClient @Inject constructor(
         progressPercent: Float,
     ): Result<Unit> = try {
         require(clientId.isNotBlank() && accessToken.isNotBlank())
-        val resp = httpClient.post("$baseUrl/scrobble/pause") {
-            contentType(ContentType.Application.Json)
-            header("trakt-api-version", "2")
-            header("trakt-api-key", clientId)
-            header("Authorization", "Bearer $accessToken")
-            setBody(
-                TraktScrobblePauseRequest(
-                    movie = TraktMovieRefDto(ids = TraktIdsDto(imdb = imdbId)),
-                    progress = progressPercent.coerceIn(0f, 100f),
-                ),
-            )
+        val backoffMs = longArrayOf(300L, 800L)
+        repeat(3) { attempt ->
+            try {
+                val resp = httpClient.post("$baseUrl/scrobble/pause") {
+                    contentType(ContentType.Application.Json)
+                    header("trakt-api-version", "2")
+                    header("trakt-api-key", clientId)
+                    header("Authorization", "Bearer $accessToken")
+                    setBody(
+                        TraktScrobblePauseRequest(
+                            movie = TraktMovieRefDto(ids = TraktIdsDto(imdb = imdbId)),
+                            progress = progressPercent.coerceIn(0f, 100f),
+                        ),
+                    )
+                }
+                if (resp.status.isSuccess()) return Result.success(Unit)
+                val code = resp.status.value
+                if (!isRetryableHttpStatus(code) || attempt == 2) {
+                    error("Trakt HTTP $code")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (attempt == 2 || !isTransientTransportFailure(t)) throw t
+            }
+            delay(backoffMs[attempt])
         }
-        check(resp.status.isSuccess()) { "Trakt HTTP ${resp.status.value}" }
-        Result.success(Unit)
+        Result.failure(IllegalStateException("Trakt scrobble failed"))
     } catch (ce: CancellationException) {
         throw ce
     } catch (t: Throwable) {

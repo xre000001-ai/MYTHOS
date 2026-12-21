@@ -24,9 +24,12 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -243,14 +246,42 @@ fun MythosNavHost(
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {
-            AsyncImage(
-                model = bgRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.24f),
-            )
+            var bgRetry by remember(prefs.appBackgroundUrl) { mutableIntStateOf(0) }
+            var bgPendingRetry by remember(prefs.appBackgroundUrl) { mutableStateOf(false) }
+            LaunchedEffect(bgPendingRetry, bgRetry, prefs.appBackgroundUrl) {
+                if (!bgPendingRetry) return@LaunchedEffect
+                val waitMs = when (bgRetry) {
+                    0 -> 800L
+                    1 -> 1_600L
+                    2 -> 2_800L
+                    else -> 4_200L
+                }
+                delay(waitMs)
+                bgPendingRetry = false
+                bgRetry += 1
+            }
+            key(bgRetry) {
+                AsyncImage(
+                    model = bgRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { bgPendingRetry = false },
+                    onError = { errState ->
+                        val msg = errState.result.throwable.message?.trim().orEmpty()
+                        val permanent = msg.startsWith("HTTP 400", true) ||
+                            msg.startsWith("HTTP 401", true) ||
+                            msg.startsWith("HTTP 403", true) ||
+                            msg.startsWith("HTTP 404", true) ||
+                            msg.startsWith("HTTP 410", true)
+                        if (!permanent && bgRetry < 4) {
+                            bgPendingRetry = true
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.24f),
+                )
+            }
         }
 
         Row(modifier = Modifier.fillMaxSize()) {

@@ -1,10 +1,8 @@
 package app.mythos.core.sources.remote
 
+import app.mythos.core.network.isTransientTransportFailure
 import kotlinx.coroutines.TimeoutCancellationException
-import java.io.IOException
-import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
-import javax.net.ssl.SSLException
 
 /**
  * Tracks per-addon, per-resource transient failures and HTTP 429 rate-limit cooldowns in memory.
@@ -62,7 +60,7 @@ class AddonHealthTracker(
                         cooldownUntilMs = nowMs + waitMs,
                     )
                 }
-                408, 502, 503, 504 -> markTransient(key, nowMs)
+                408, 502, 503, 504, 520, 521, 522, 523, 524 -> markTransient(key, nowMs)
                 else -> Unit // 400/401/403/404 are endpoint/item issues, not transient server overload.
             }
             return
@@ -70,7 +68,7 @@ class AddonHealthTracker(
         val isTimeout = error is TimeoutCancellationException ||
             error.cause is TimeoutCancellationException ||
             error.message?.contains("timed out", ignoreCase = true) == true
-        val isTransientIo = error is IOException && error !is UnknownHostException && error !is SSLException
+        val isTransientIo = isTransientTransportFailure(error)
         if (isTimeout || isTransientIo) {
             markTransient(key, nowMs)
         }

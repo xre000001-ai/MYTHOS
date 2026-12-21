@@ -4,6 +4,8 @@ import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CastMember
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.network.isRetryableHttpStatus
+import app.mythos.core.network.isTransientTransportFailure
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -12,6 +14,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -449,10 +452,15 @@ class TmdbClient @Inject constructor(
         val tmdbId = if (cachedEntry != null && cachedEntry.expiresAtNs > now) {
             if (cachedEntry.tmdbId <= 0L) return null else cachedEntry.tmdbId
         } else {
-            val resolved = resolveTmdbId(rawId, isSeries, title, year, key)
-            val ttlNs = if (resolved != null && resolved > 0L) 30L * 60L * 1_000_000_000L else 60L * 1_000_000_000L
-            synchronized(lock) {
-                resolvedIdCache[cacheKey] = CachedIdEntry(resolved ?: -1L, System.nanoTime() + ttlNs)
+            val (resolved, transientFailure) = resolveTmdbIdWithStatus(rawId, isSeries, title, year, key)
+            if (resolved != null && resolved > 0L) {
+                synchronized(lock) {
+                    resolvedIdCache[cacheKey] = CachedIdEntry(resolved, System.nanoTime() + 30L * 60L * 1_000_000_000L)
+                }
+            } else if (!transientFailure) {
+                synchronized(lock) {
+                    resolvedIdCache[cacheKey] = CachedIdEntry(-1L, System.nanoTime() + 60L * 1_000_000_000L)
+                }
             }
             val resolvedTmdbId = resolved ?: return null
             resolvedTmdbId
@@ -497,33 +505,40 @@ class TmdbClient @Inject constructor(
         return parsed
     }
 
-    private suspend fun resolveTmdbId(
+    private sealed interface JsonFetchResult {
+        data class Ok(val obj: JsonObject) : JsonFetchResult
+        data object Missing : JsonFetchResult
+        data object Transient : JsonFetchResult
+    }
+
+    private suspend fun resolveTmdbIdWithStatus(
         rawId: String,
         isSeries: Boolean,
         title: String,
         year: Int,
         apiKey: String,
-    ): Long? {
+    ): Pair<Long?, Boolean> {
         val clean = rawId.trim()
         if (clean.startsWith("tmdb:", ignoreCase = true)) {
-            return clean.split(':').drop(1)
+            val parsed = clean.split(':').drop(1)
                 .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
                 ?.toLongOrNull()
+            return parsed to false
         }
+        var hadTransient = false
         val imdbBase = clean.substringBefore(':')
         if (imdbBase.length > 2 && imdbBase.startsWith("tt", ignoreCase = true) && imdbBase.drop(2).all { it.isDigit() }) {
-            val found = getJsonObject(
-                path = "/find/$imdbBase",
-                apiKey = apiKey,
-                params = mapOf("external_source" to "imdb_id"),
-            )
-            found?.let { obj ->
-                TmdbParser.extractTmdbIdFromFindResponse(obj, isSeries)?.let { return it }
+            when (val res = getJsonObjectResult("/find/$imdbBase", apiKey, mapOf("external_source" to "imdb_id"))) {
+                is JsonFetchResult.Ok -> {
+                    TmdbParser.extractTmdbIdFromFindResponse(res.obj, isSeries)?.let { return it to false }
+                }
+                JsonFetchResult.Transient -> hadTransient = true
+                JsonFetchResult.Missing -> Unit
             }
         }
-        if (title.isBlank() || title == rawId) return null
+        if (title.isBlank() || title == rawId) return null to hadTransient
         val kindPath = if (isSeries) "tv" else "movie"
-        val searchObj = getJsonObject(
+        val searchRes = getJsonObjectResult(
             path = "/search/$kindPath",
             apiKey = apiKey,
             params = buildMap {
@@ -532,32 +547,60 @@ class TmdbClient @Inject constructor(
                     put(if (isSeries) "first_air_date_year" else "year", year.toString())
                 }
             },
-        ) ?: return null
-        return TmdbParser.extractTmdbIdFromSearchResponse(searchObj, year)
+        )
+        return when (searchRes) {
+            is JsonFetchResult.Ok -> TmdbParser.extractTmdbIdFromSearchResponse(searchRes.obj, year) to false
+            JsonFetchResult.Transient -> null to true
+            JsonFetchResult.Missing -> null to hadTransient
+        }
     }
 
     private suspend fun getJsonObject(
         path: String,
         apiKey: String,
         params: Map<String, String> = emptyMap(),
-    ): JsonObject? = withTimeoutOrNull(5_000L) {
-        try {
-            val useBearer = TmdbParser.isBearerToken(apiKey)
-            val response = httpClient.get("$baseUrl$path") {
-                header("Accept", "application/json")
-                if (useBearer) {
-                    header("Authorization", "Bearer $apiKey")
-                } else {
-                    parameter("api_key", apiKey)
+    ): JsonObject? = (getJsonObjectResult(path, apiKey, params) as? JsonFetchResult.Ok)?.obj
+
+    private suspend fun getJsonObjectResult(
+        path: String,
+        apiKey: String,
+        params: Map<String, String> = emptyMap(),
+    ): JsonFetchResult = withTimeoutOrNull(9_000L) {
+        val useBearer = TmdbParser.isBearerToken(apiKey)
+        val backoffMs = longArrayOf(250L, 650L)
+        repeat(3) { attempt ->
+            try {
+                val response = httpClient.get("$baseUrl$path") {
+                    header("Accept", "application/json")
+                    if (useBearer) {
+                        header("Authorization", "Bearer $apiKey")
+                    } else {
+                        parameter("api_key", apiKey)
+                    }
+                    params.forEach { (k, v) -> parameter(k, v) }
                 }
-                params.forEach { (k, v) -> parameter(k, v) }
+                if (response.status.isSuccess()) {
+                    val obj = json.parseToJsonElement(response.bodyAsText()) as? JsonObject
+                    return@withTimeoutOrNull if (obj != null) JsonFetchResult.Ok(obj) else JsonFetchResult.Missing
+                }
+                val code = response.status.value
+                if (!isRetryableHttpStatus(code)) {
+                    return@withTimeoutOrNull if (code == 404 || code == 400 || code == 401 || code == 403 || code == 410) {
+                        JsonFetchResult.Missing
+                    } else {
+                        JsonFetchResult.Transient
+                    }
+                }
+                if (attempt == 2) return@withTimeoutOrNull JsonFetchResult.Transient
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (attempt == 2 || !isTransientTransportFailure(t)) {
+                    return@withTimeoutOrNull JsonFetchResult.Transient
+                }
             }
-            if (!response.status.isSuccess()) return@withTimeoutOrNull null
-            json.parseToJsonElement(response.bodyAsText()) as? JsonObject
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            null
+            delay(backoffMs[attempt])
         }
-    }
+        JsonFetchResult.Transient
+    } ?: JsonFetchResult.Transient
 }

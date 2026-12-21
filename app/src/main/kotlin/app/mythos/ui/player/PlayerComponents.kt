@@ -126,7 +126,10 @@ import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 
@@ -225,11 +228,24 @@ internal fun NuvioOpeningOverlay(
             }
         }
         var backdropIdx by remember(backdropCandidates) { mutableIntStateOf(0) }
+        var backdropRetry by remember(backdropCandidates, backdropIdx) { mutableIntStateOf(0) }
+        var pendingBackdropRetry by remember(backdropCandidates, backdropIdx) { mutableStateOf(false) }
         val activeBg = backdropCandidates.getOrNull(backdropIdx)
         val backdropReq = remember(activeBg?.first) {
             activeBg?.first?.let {
                 ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
             }
+        }
+        LaunchedEffect(pendingBackdropRetry, backdropIdx, backdropCandidates) {
+            if (!pendingBackdropRetry) return@LaunchedEffect
+            val waitMs = when (backdropRetry) {
+                0 -> 700L
+                1 -> 1_400L
+                else -> 2_600L
+            }
+            delay(waitMs)
+            pendingBackdropRetry = false
+            backdropRetry += 1
         }
         val logoReq = remember(cleanLogo) {
             ImageUrlUpgrader.upgrade(cleanLogo)?.let {
@@ -247,25 +263,39 @@ internal fun NuvioOpeningOverlay(
             val titleFontSize = if (maxWidth < 600.dp) 28.sp else 38.sp
 
             if (backdropReq != null) {
-                AsyncImage(
-                    model = backdropReq,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    onSuccess = { state ->
-                        val im = state.result.image
-                        val hasLaterBg = (backdropIdx + 1 until backdropCandidates.size).any { !backdropCandidates[it].second }
-                        if (im.height > im.width && activeBg?.second == false && hasLaterBg) {
-                            backdropIdx += 1
-                        }
-                    },
-                    onError = {
-                        if (backdropIdx < backdropCandidates.lastIndex) {
-                            backdropIdx += 1
-                        }
-                    },
-                )
+                key(backdropRetry) {
+                    AsyncImage(
+                        model = backdropReq,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        onSuccess = { state ->
+                            pendingBackdropRetry = false
+                            val im = state.result.image
+                            val hasLaterBg = (backdropIdx + 1 until backdropCandidates.size).any { !backdropCandidates[it].second }
+                            if (im.height > im.width && activeBg?.second == false && hasLaterBg) {
+                                backdropIdx += 1
+                            }
+                        },
+                        onError = { errState ->
+                            val msg = errState.result.throwable.message?.trim().orEmpty()
+                            val permanent = msg.startsWith("HTTP 400", true) ||
+                                msg.startsWith("HTTP 401", true) ||
+                                msg.startsWith("HTTP 403", true) ||
+                                msg.startsWith("HTTP 404", true) ||
+                                msg.startsWith("HTTP 410", true)
+                            if (!permanent && backdropRetry < 3) {
+                                pendingBackdropRetry = true
+                            } else {
+                                pendingBackdropRetry = false
+                                if (backdropIdx < backdropCandidates.lastIndex) {
+                                    backdropIdx += 1
+                                }
+                            }
+                        },
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

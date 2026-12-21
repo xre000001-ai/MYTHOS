@@ -188,13 +188,17 @@ class MythosPlayerController @Inject constructor(
     }
 
     // Streaming-tuned OkHttpClient (shares DynamicDohResolver & TLS):
-    // HTTP/1.1 eliminates HTTP/2 RST_STREAM / CANCEL seek errors on Debrid, CDN, nginx, and IPTV hosts.
+    // - HTTP/1.1 eliminates HTTP/2 RST_STREAM / CANCEL seek errors on Debrid, CDN, nginx, and IPTV hosts.
+    // - cache(null) keeps video segments out of the 40MB JSON API disk cache.
+    // - callTimeout(0) overrides okHttpClient's 35s API callTimeout so long MP4/MKV streams are NEVER killed mid-play!
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .cache(null)
         .protocols(listOf(Protocol.HTTP_1_1))
         .addInterceptor(streamingNetworkInterceptor)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -208,7 +212,7 @@ class MythosPlayerController @Inject constructor(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
         )
 
-    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
+    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(10) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val ex = loadErrorInfo.exception
             if (ex is FileNotFoundException || ex is ParserException) return C.TIME_UNSET
@@ -458,14 +462,29 @@ class MythosPlayerController @Inject constructor(
             .callTimeout(timeoutSec, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
             .build()
-        client.newCall(reqBuilder.build()).execute().use { r ->
-            if (!r.isSuccessful) return@use null
-            val ct = r.header("Content-Type")
-            val finalUrl = r.request.url.toString()
-            val bodyStream = r.body?.byteStream() ?: return@use StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl)
-            val head = readHeadUtf8(bodyStream, 2048)
-            StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
+        val req = reqBuilder.build()
+        repeat(3) { attempt ->
+            val outcome = runCatching {
+                client.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) {
+                        val retryable = StreamPlaybackPolicy.shouldRetryHttpStatus(r.code)
+                        return@use (null to retryable)
+                    }
+                    val ct = r.header("Content-Type")
+                    val finalUrl = r.request.url.toString()
+                    val bodyStream = r.body?.byteStream()
+                        ?: return@use (StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl) to false)
+                    val head = readHeadUtf8(bodyStream, 2048)
+                    StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl) to false
+                }
+            }
+            outcome.getOrNull()?.let { (mime, retryable) ->
+                if (mime != null || !retryable || attempt == 2) return mime
+            }
+            if (outcome.isFailure && attempt == 2) return null
+            if (attempt < 2) Thread.sleep(if (attempt == 0) 250L else 600L)
         }
+        null
     }.getOrNull()
 
     private fun prepareWithCurrentSource(
@@ -647,7 +666,7 @@ class MythosPlayerController @Inject constructor(
 
                 val httpStatus = findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
                 val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO
-                val maxIoAttempts = if (canAutoSwitchTransport) 2 else 1
+                val maxIoAttempts = if (canAutoSwitchTransport) 6 else 3
 
                 // Automatic seek/stream IO recovery:
                 // Handle HTTP 403/428 User-Agent challenge on Android DefaultHttpDataSource path
@@ -704,21 +723,32 @@ class MythosPlayerController @Inject constructor(
                     val ioRunnable = Runnable {
                         pendingIoRecoveryRunnable = null
                         if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
-                        if (attempt == 1) {
-                            _decoderNotice.value = "Reconnecting (${activeTransportLabel()})..."
+                        if (attempt >= 2) {
+                            runCatching { streamingOkHttpClient.connectionPool.evictAll() }
+                        }
+                        if (!canAutoSwitchTransport || attempt % 2 == 1) {
+                            _decoderNotice.value = "Reconnecting (${activeTransportLabel()}, try $attempt/$maxIoAttempts)..."
                             prepareWithCurrentSource(player, resumePos, wasPlaying)
                         } else {
                             useFallbackHttp = !useFallbackHttp
                             _decoderNotice.value = if (useFallbackHttp) {
-                                "Switched to Android HTTP"
+                                "Switched to Android HTTP (try $attempt/$maxIoAttempts)"
                             } else {
-                                "Switched to OkHttp H1"
+                                "Switched to OkHttp H1 (try $attempt/$maxIoAttempts)"
                             }
                             rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
                         }
                     }
                     pendingIoRecoveryRunnable = ioRunnable
-                    mainHandler.postDelayed(ioRunnable, if (attempt == 1) 300L else 500L)
+                    val delayMs = when (attempt) {
+                        1 -> 350L
+                        2 -> 700L
+                        3 -> 1_200L
+                        4 -> 1_900L
+                        5 -> 2_800L
+                        else -> 3_800L
+                    }
+                    mainHandler.postDelayed(ioRunnable, delayMs)
                     return
                 }
 
@@ -979,6 +1009,7 @@ class MythosPlayerController @Inject constructor(
 
     fun forceSwitchHttpTransport() {
         if (lastUrl.isBlank()) return
+        runCatching { streamingOkHttpClient.connectionPool.evictAll() }
         useFallbackHttp = !useFallbackHttp
         ioRecoveryAttempts = 0
         val curPos = currentResumePosition(exoPlayer)
@@ -1148,10 +1179,32 @@ class MythosPlayerController @Inject constructor(
                         .readTimeout(8, TimeUnit.SECONDS)
                         .callTimeout(10, TimeUnit.SECONDS)
                         .build()
-                    val body = subClient.newCall(reqBuilder.build()).execute().use { r ->
-                        if (!r.isSuccessful) error("HTTP ${r.code}")
-                        r.body?.string().orEmpty()
+                    val subReq = reqBuilder.build()
+                    var fetchedSub: String? = null
+                    repeat(3) { subAttempt ->
+                        if (fetchedSub != null) return@repeat
+                        var shouldRetry = false
+                        try {
+                            subClient.newCall(subReq).execute().use { r ->
+                                if (r.isSuccessful) {
+                                    fetchedSub = r.body?.string().orEmpty()
+                                } else {
+                                    val code = r.code
+                                    if (!StreamPlaybackPolicy.shouldRetryHttpStatus(code) || subAttempt == 2) {
+                                        error("HTTP $code")
+                                    }
+                                    shouldRetry = true
+                                }
+                            }
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            if (subAttempt == 2 || t !is java.io.IOException || t is java.net.UnknownHostException) throw t
+                            shouldRetry = true
+                        }
+                        if (shouldRetry) kotlinx.coroutines.delay(if (subAttempt == 0) 250L else 650L)
                     }
+                    val body = fetchedSub.orEmpty()
                     val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
                     val isVttContent = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("WEBVTT", ignoreCase = true)
                     val ext = if (isVttContent || sub.url.contains(".vtt", true)) "vtt" else "srt"
@@ -1198,6 +1251,7 @@ class MythosPlayerController @Inject constructor(
 
     fun retry() {
         if (lastUrl.isBlank()) return
+        runCatching { streamingOkHttpClient.connectionPool.evictAll() }
         val pos = if (exoPlayer?.isCurrentMediaItemLive == true) 0L else exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         loadStream(
             url = lastUrl,
