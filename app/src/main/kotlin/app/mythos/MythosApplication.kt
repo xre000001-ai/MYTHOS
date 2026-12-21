@@ -6,12 +6,12 @@ import android.content.Context
 import android.os.Build
 import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.network.MythosConnectionPools
+import app.mythos.core.network.MythosNoDelaySocketFactory
 import app.mythos.core.network.isRetryableHttpStatus
 import app.mythos.core.network.isTransientTransportFailure
 import app.mythos.image.ArtworkFallbackInterceptor
-import app.mythos.image.NoDelaySocketFactory
+import app.mythos.image.NetworkChangeMonitor
 import app.mythos.image.StaleWhileRevalidateCacheStrategy
-import app.mythos.image.imageConnectivityChecker
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -21,6 +21,7 @@ import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
+import coil3.network.ConnectivityChecker
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.allowHardware
@@ -46,6 +47,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Watch Wi-Fi <-> Mobile Data transitions so stale DNS & dead sockets flush immediately.
+        NetworkChangeMonitor.register(this)
         // Metadata cache is strictly session-only: purge any legacy persisted metadata files on startup
         // while preserving Coil's image disk cache and non-meta HTTP cache.
         purgePersistentMetadataCachesAsync(this)
@@ -53,12 +56,14 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Standalone image OkHttpClient matching official NuvioTV:
-        // - Does NOT inherit API client's MetaNoCache* interceptors or pingInterval.
-        // - Disables Nagle's algorithm (NoDelaySocketFactory) for faster first-frame TLS requests.
-        // - Uses IPv4-first DynamicDohResolver so broken dual-stack IPv6 routes never stall.
-        // - Fast timeouts + compact non-evicting retry so a single bad poster NEVER drops healthy
-        //   HTTP/2 sockets for hero backdrops & logos or hangs for minutes before fallback runs.
+        // Standalone image OkHttpClient:
+        // - Does NOT inherit API client's MetaNoCache* interceptors.
+        // - Uses MythosNoDelaySocketFactory (TCP_NODELAY) + IPv4-first DynamicDohResolver.
+        // - Generous mobile-safe timeouts (15s/25s/45s) + pingInterval(20s) so large backdrops
+        //   and Fanart PNG logos never get killed mid-transfer on high-latency cellular/ISP links.
+        // - Transparently steps TMDB /original/*.jpg|.jpeg down to /w1280/ (up to 10x smaller & faster,
+        //   falling back to /original/ on 404/410) matching NuvioMobile-Enhanced TmdbImageSizing.
+        // - Never evicts shared pool on a single-URL retry so healthy HTTP/2 streams stay intact.
         val imagePool = MythosConnectionPools.registerImagePool(ConnectionPool(16, 2, TimeUnit.MINUTES))
         val imageHeaderInterceptor = Interceptor { chain ->
             val req = chain.request()
@@ -74,7 +79,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
         val imageClient = OkHttpClient.Builder()
             .cache(null)
             .dns(DynamicDohResolver)
-            .socketFactory(NoDelaySocketFactory)
+            .socketFactory(MythosNoDelaySocketFactory)
             .connectionPool(imagePool)
             .dispatcher(
                 Dispatcher().apply {
@@ -82,15 +87,17 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     maxRequestsPerHost = 16
                 },
             )
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(18, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .addInterceptor(imageHeaderInterceptor)
-            .addInterceptor(ImageRetryInterceptor(maxRetries = 2))
+            .addInterceptor(TmdbBackdropSizeInterceptor())
+            .addInterceptor(ImageRetryInterceptor(maxRetries = 4))
             .build()
 
         val imageLoaderRef: () -> ImageLoader = { SingletonImageLoader.get(this) }
@@ -113,12 +120,14 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                                 imageLoaderProvider = imageLoaderRef,
                             )
                         },
-                        connectivityChecker = ::imageConnectivityChecker,
+                        // Always let OkHttp attempt network fetches (disk cache is still checked first).
+                        // Prevents phantom HTTP 504 errors during Wi-Fi <-> Mobile handoffs, VPNs,
+                        // Private DNS, or OEM battery-saver states where ConnectivityManager lies briefly.
+                        connectivityChecker = { ConnectivityChecker.ONLINE },
                     ),
                 )
             }
             .memoryCache {
-                // Exact NuvioTV RAM-tiered MemoryCache sizing (avoids evicting hero backdrops/logos on modern phones).
                 val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 val memoryInfo = ActivityManager.MemoryInfo()
                 activityManager?.getMemoryInfo(memoryInfo)
@@ -133,7 +142,6 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
-            // Exact NuvioTV 200 MB disk cache for backdrops, title graphics, posters, and stills.
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(context.cacheDir, "mythos_image_cache").toOkioPath())
@@ -143,24 +151,53 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
             .precision(Precision.INEXACT)
-            // Exact NuvioTV: software ARGB_8888 avoids GPU/blur/scrim glitches & black frames on Android 10-14 devices.
             .allowHardware(false)
             .allowRgb565(false)
-            // Exact NuvioTV: cap parallel decodes so bursts of row posters never starve hero backdrop & logo decodes.
             .bitmapFactoryMaxParallelism(4)
             .crossfade(false)
             .build()
     }
 
     /**
-     * Compact, non-evicting retry interceptor tailored for Coil images (NuvioTV parity):
+     * Rewrites oversized TMDB `/t/p/original/` JPEG backdrop downloads to `/t/p/w1280/`
+     * (measured 2.8x-10.1x smaller, crisp 1280px WebP HD) while keeping PNG logos untouched and
+     * transparently falling back to `/original/` if `/w1280/` ever returns 404/410.
+     */
+    private class TmdbBackdropSizeInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val originalReq = chain.request()
+            val url = originalReq.url.toString()
+            if (!TMDB_ORIGINAL_JPG_REGEX.containsMatchIn(url)) {
+                return chain.proceed(originalReq)
+            }
+            val sizedUrl = url.replaceFirst(TMDB_ORIGINAL_PATH_REGEX, "/t/p/w1280/")
+            val resp = chain.proceed(originalReq.newBuilder().url(sizedUrl).build())
+            if (resp.code == 404 || resp.code == 410) {
+                resp.close()
+                return chain.proceed(originalReq)
+            }
+            return resp
+        }
+
+        private companion object {
+            val TMDB_ORIGINAL_JPG_REGEX = Regex(
+                """^https?://image\.tmdb\.org/t/p/original/[^?#]+\.jpe?g(?:[?#].*)?$""",
+                RegexOption.IGNORE_CASE,
+            )
+            val TMDB_ORIGINAL_PATH_REGEX = Regex("""/t/p/original/""", RegexOption.IGNORE_CASE)
+        }
+    }
+
+    /**
+     * Patient, non-evicting retry interceptor tailored for flaky mobile/ISP links:
+     * - Never shrinks connect/read timeouts on retry (keeps full 15s/25s budget every attempt).
      * - Never calls `pool.evictAll()` (so one dead URL never aborts healthy backdrop/logo downloads).
      * - Fails fast on HTTP 400/401/403/404/410, NXDOMAIN, and cert errors so `ArtworkFallbackInterceptor`
      *   immediately switches to alternate URLs (`/medium/`, `live.metahub.space`, `/w1280/`, poster).
-     * - Gives transient HTTP codes, HTTP-200 non-image/0-byte bodies, and socket timeouts quick retries.
+     * - Retries transient HTTP codes, HTTP-200 non-image/0-byte bodies, and socket timeouts up to 4 times.
      */
     private class ImageRetryInterceptor(
-        private val maxRetries: Int = 2,
+        private val maxRetries: Int = 4,
     ) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val baseRequest = chain.request()
@@ -174,37 +211,30 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                 } else {
                     baseRequest
                 }
-                val attemptChain = if (attempt > 0) {
-                    chain
-                        .withConnectTimeout(4, TimeUnit.SECONDS)
-                        .withReadTimeout(6, TimeUnit.SECONDS)
-                } else {
-                    chain
-                }
                 var response: Response? = null
                 try {
-                    response = attemptChain.proceed(req)
+                    response = chain.proceed(req)
                     val code = response.code
                     val badImageBody = code == 200 && isInvalidImageResponse(response)
                     val shouldRetry = attempt < maxRetries && !call.isCanceled() &&
                         (badImageBody || (code != 429 && isRetryableHttpStatus(code)) || isShortRetry429(code, response))
                     if (!shouldRetry) return response
                     response.close()
-                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { 800L }))) {
+                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }))) {
                         throw IOException("Canceled during image retry")
                     }
                     attempt += 1
                 } catch (e: SocketTimeoutException) {
                     response?.close()
                     if (call.isCanceled() || attempt >= maxRetries) throw e
-                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { 600L }))) throw e
+                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }))) throw e
                     attempt += 1
                 } catch (e: IOException) {
                     response?.close()
                     if (call.isCanceled() || attempt >= maxRetries || !isTransientTransportFailure(e)) {
                         throw e
                     }
-                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { 800L }))) throw e
+                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }))) throw e
                     attempt += 1
                 }
             }
@@ -232,7 +262,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
         private fun jitteredDelay(baseMs: Long): Long {
             val factor = 0.85 + Math.random() * 0.30
-            return (baseMs * factor).toLong().coerceAtLeast(150L)
+            return (baseMs * factor).toLong().coerceAtLeast(200L)
         }
 
         private fun sleepInterruptibly(call: okhttp3.Call, delayMs: Long): Boolean {
@@ -252,12 +282,12 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
         }
 
         private companion object {
-            val RETRY_DELAYS_MS = longArrayOf(300L, 800L)
+            val RETRY_DELAYS_MS = longArrayOf(350L, 800L, 1_600L, 3_000L)
         }
     }
 
     companion object {
-        private const val IMAGE_USER_AGENT = "MYTHOS/1.8.21 (Android; OkHttp)"
+        private const val IMAGE_USER_AGENT = "MYTHOS/1.8.22 (Android; OkHttp)"
         private const val IMAGE_ACCEPT_HEADER =
             "image/avif,image/webp,image/svg+xml,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
 

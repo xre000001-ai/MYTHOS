@@ -352,18 +352,20 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     /**
-     * Evicts idle/half-open pooled sockets (API + Coil image pools) and clears DNS cache
-     * (including any 60s DoH bypass) so manual refresh / addon refresh recovers cleanly
-     * without requiring an app restart. Throttled unless [force] is true.
+     * Clears stale DNS (including any 60s DoH cooldown) so refresh recovers cleanly without
+     * tearing down healthy in-flight image/API sockets. Full socket-pool eviction runs only on
+     * explicit manual resets ([force] = true) or network-interface switches (`NetworkChangeMonitor`).
      */
     fun resetNetworkConnections(force: Boolean = false) {
         val nowNs = System.nanoTime()
         val prev = lastNetworkResetNs.get()
         if (!force && prev != 0L && nowNs - prev < NETWORK_RESET_MIN_INTERVAL_NS) return
         lastNetworkResetNs.set(nowNs)
-        runCatching { okHttpClient.connectionPool.evictAll() }
-        runCatching { MythosConnectionPools.evictAll(force = force) }
         runCatching { DynamicDohResolver.clearCache() }
+        if (force) {
+            runCatching { okHttpClient.connectionPool.evictAll() }
+            runCatching { MythosConnectionPools.evictAll(force = true) }
+        }
     }
 
     /**

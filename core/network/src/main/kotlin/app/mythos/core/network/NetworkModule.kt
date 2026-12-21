@@ -28,6 +28,7 @@ import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -36,9 +37,42 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Singleton
+import javax.net.SocketFactory
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
 import java.security.cert.CertificateException
+
+/**
+ * Turns off Nagle's algorithm (`TCP_NODELAY`) for API, Coil, and Media3 OkHttp clients so new TLS
+ * connections do not stall an extra round trip waiting for socket ACKs (NuvioTV parity).
+ */
+object MythosNoDelaySocketFactory : SocketFactory() {
+    private val delegate: SocketFactory = getDefault()
+
+    override fun createSocket(): Socket = delegate.createSocket().noDelay()
+
+    override fun createSocket(host: String?, port: Int): Socket =
+        delegate.createSocket(host, port).noDelay()
+
+    override fun createSocket(
+        host: String?,
+        port: Int,
+        localHost: InetAddress?,
+        localPort: Int,
+    ): Socket = delegate.createSocket(host, port, localHost, localPort).noDelay()
+
+    override fun createSocket(host: InetAddress?, port: Int): Socket =
+        delegate.createSocket(host, port).noDelay()
+
+    override fun createSocket(
+        address: InetAddress?,
+        port: Int,
+        localAddress: InetAddress?,
+        localPort: Int,
+    ): Socket = delegate.createSocket(address, port, localAddress, localPort).noDelay()
+
+    private fun Socket.noDelay(): Socket = apply { runCatching { tcpNoDelay = true } }
+}
 
 /** HTTP status codes that indicate a transient server/CDN/rate-limit hiccup worth retrying. */
 fun isRetryableHttpStatus(code: Int): Boolean =
@@ -285,9 +319,10 @@ object DynamicDohResolver : Dns {
 
     private val bootstrapClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
+        .socketFactory(MythosNoDelaySocketFactory)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
-        .callTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -431,6 +466,7 @@ object NetworkModule {
         return OkHttpClient.Builder()
             .cache(httpCache)
             .dns(DynamicDohResolver)
+            .socketFactory(MythosNoDelaySocketFactory)
             .addInterceptor(MetaNoCacheRequestInterceptor())
             .addInterceptor(NetworkErrorInterceptor())
             .addNetworkInterceptor(MetaNoCacheResponseInterceptor())

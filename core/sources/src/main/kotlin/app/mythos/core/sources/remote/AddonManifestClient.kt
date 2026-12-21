@@ -374,18 +374,12 @@ class AddonManifestClient(
                     throw IllegalStateException("$label transient failure after ${attempt + 1} attempts")
                 }
                 attempt = nextRetry
-                if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
-                    MythosConnectionPools.evictApiIfAllowed()
-                }
                 delay(delayMs)
             } catch (te: TimeoutCancellationException) {
                 val nextRetry = attempt + 1
                 val delayMs = backoffDelayForAttempt(nextRetry)
                 if (attempt < MAX_TRANSIENT_RETRIES && effectiveTimeoutAllowed(attemptTimeoutMs, totalTimeoutMs) && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
                     attempt = nextRetry
-                    if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
-                        MythosConnectionPools.evictApiIfAllowed()
-                    }
                     delay(delayMs)
                     continue
                 }
@@ -409,9 +403,6 @@ class AddonManifestClient(
                 val delayMs = backoffDelayForAttempt(nextRetry)
                 if (attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
                     attempt = nextRetry
-                    if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
-                        MythosConnectionPools.evictApiIfAllowed()
-                    }
                     delay(delayMs)
                     continue
                 }
@@ -421,9 +412,6 @@ class AddonManifestClient(
                 val delayMs = backoffDelayForAttempt(nextRetry)
                 if (attempt < MAX_TRANSIENT_RETRIES && isRetryableIoFailure(t) && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
                     attempt = nextRetry
-                    if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
-                        MythosConnectionPools.evictApiIfAllowed()
-                    }
                     delay(delayMs)
                     continue
                 }
@@ -634,7 +622,7 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.21 (Stremio-Addon-Client)"
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.22 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 10
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
         private val RETRY_BACKOFF_MS = longArrayOf(250L, 650L, 1_200L, 2_000L, 3_000L, 4_200L, 5_500L, 7_000L, 8_500L, 10_000L)
