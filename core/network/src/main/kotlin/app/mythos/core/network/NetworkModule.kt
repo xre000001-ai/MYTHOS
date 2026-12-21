@@ -13,6 +13,7 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import okhttp3.Cache
 import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -23,6 +24,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.EOFException
+import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -380,6 +382,36 @@ private class NetworkErrorInterceptor : Interceptor {
         }
 }
 
+/**
+ * Ensures `/meta/` JSON responses are NEVER read from or persisted into OkHttp's disk cache,
+ * while keeping HTTP caching enabled for catalogs, manifests, subtitles, and other non-meta traffic.
+ */
+private class MetaNoCacheRequestInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val updated = if (req.url.encodedPath.contains("/meta/", ignoreCase = true)) {
+            req.newBuilder().cacheControl(CacheControl.FORCE_NETWORK).build()
+        } else {
+            req
+        }
+        return chain.proceed(updated)
+    }
+}
+
+private class MetaNoCacheResponseInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val resp = chain.proceed(chain.request())
+        return if (resp.request.url.encodedPath.contains("/meta/", ignoreCase = true)) {
+            resp.newBuilder()
+                .header("Cache-Control", "no-store, no-cache")
+                .removeHeader("Pragma")
+                .build()
+        } else {
+            resp
+        }
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
@@ -399,12 +431,15 @@ object NetworkModule {
             maxRequests = 96
             maxRequestsPerHost = 24
         }
+        // Keep HTTP disk cache enabled for non-meta requests while MetaNoCache* strictly bypasses `/meta/`.
+        val httpCache = Cache(File(context.cacheDir, "mythos_http_cache"), 40L * 1024L * 1024L)
         val apiPool = MythosConnectionPools.registerApiPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
         return OkHttpClient.Builder()
-            // Session-only cache policy: never persist HTTP responses to disk across app restarts.
-            .cache(null)
+            .cache(httpCache)
             .dns(DynamicDohResolver)
+            .addInterceptor(MetaNoCacheRequestInterceptor())
             .addInterceptor(NetworkErrorInterceptor())
+            .addNetworkInterceptor(MetaNoCacheResponseInterceptor())
             .dispatcher(dispatcher)
             .connectionPool(apiPool)
             .pingInterval(20, TimeUnit.SECONDS)

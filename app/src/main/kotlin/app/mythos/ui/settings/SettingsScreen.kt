@@ -1798,7 +1798,7 @@ fun SettingsScreen(
                             item {
                                 SettingSectionLabel("Maintenance")
                                 ObsidianSectionCard {
-                                    SettingRow("Clear Session & Subtitle Cache", cacheSizeLabel) {
+                                    SettingRow("Clear Image, Subtitle & HTTP Cache", cacheSizeLabel) {
                                         ioScope.launch {
                                             val (freedMb, nextLabel) = withContext(Dispatchers.IO) {
                                                 val before = computeCacheSizeBytes(context)
@@ -1813,7 +1813,7 @@ fun SettingsScreen(
                                                 freed to formatBytesLabel(after)
                                             }
                                             cacheSizeLabel = nextLabel
-                                            cacheNotice = "Cache cleared (${String.format(Locale.US, "%.1f", freedMb)} MB freed · session-only RAM cache)."
+                                            cacheNotice = "Cache cleared (${String.format(Locale.US, "%.1f", freedMb)} MB freed)."
                                         }
                                     }
                                     SettingRow("Reset All Preferences", "Keep addons & history", showDivider = false) { showResetConfirm = true }
@@ -1995,11 +1995,9 @@ private fun computeCacheSizeBytes(context: Context): Long = runCatching {
     }
 }.getOrDefault(0L)
 
-private fun formatBytesLabel(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> "${String.format(Locale.US, "%.1f", bytes / (1024.0 * 1024.0))} MB"
-    bytes > 0L -> "${bytes / 1024L} KB"
-    else -> "0 KB · Session RAM only"
-}
+private fun formatBytesLabel(bytes: Long): String =
+    if (bytes >= 1024L * 1024L) "${String.format(Locale.US, "%.1f", bytes / (1024.0 * 1024.0))} MB"
+    else "${bytes / 1024L} KB"
 
 private fun computeCacheSizeLabel(context: Context): String = formatBytesLabel(computeCacheSizeBytes(context))
 

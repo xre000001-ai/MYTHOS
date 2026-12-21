@@ -18,6 +18,7 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
 import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -29,8 +30,9 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        // Guarantee zero leftover disk cache survives across app restarts (session-only RAM caching).
-        purgePersistentCachesAsync(this)
+        // Metadata cache is strictly session-only: purge any legacy persisted metadata files on startup
+        // while preserving Coil's image disk cache and non-meta HTTP cache.
+        purgePersistentMetadataCachesAsync(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
@@ -73,15 +75,19 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    // Session-only RAM cache (15% cap prevents 256MB Android ART heap OOM during Hero + Video playback).
-                    // Vanishes immediately when the app closes or is killed.
+                    // 15% cap prevents 256MB Android ART heap OOM during Hero + Video playback.
                     .maxSizePercent(context, 0.15)
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
-            // Zero persistent image disk cache across restarts.
-            .diskCache(null as DiskCache?)
-            .diskCachePolicy(CachePolicy.DISABLED)
+            // Keep Coil disk cache enabled (150 MB) so backdrops, logos, posters, and stills stay fast & reliable.
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(context.cacheDir, "mythos_image_cache").toOkioPath())
+                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .build()
+            }
+            .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
             // Full 32-bit ARGB_8888 prevents 16-bit RGB_565 banding on dark cinematic posters, backdrops, and OLED displays.
             .allowRgb565(false)
@@ -91,18 +97,37 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
     }
 
     companion object {
-        private const val IMAGE_USER_AGENT = "MYTHOS/1.8.19 (Android; OkHttp)"
+        private const val IMAGE_USER_AGENT = "MYTHOS/1.8.20 (Android; OkHttp)"
         private const val IMAGE_ACCEPT_HEADER = "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
 
-        fun purgePersistentCachesAsync(context: Context) {
+        fun purgePersistentMetadataCachesAsync(context: Context) {
             val appContext = context.applicationContext
-            Thread({ purgePersistentCaches(appContext) }, "mythos-cache-purge").apply {
+            Thread({ purgePersistentMetadataCaches(appContext) }, "mythos-meta-purge").apply {
                 isDaemon = true
                 start()
             }
         }
 
+        fun purgePersistentMetadataCaches(context: Context) {
+            runCatching {
+                context.cacheDir.listFiles { file ->
+                    file.name.startsWith("mythos_home_snapshot")
+                }?.forEach { it.deleteRecursively() }
+            }
+            runCatching {
+                val filesDir = context.filesDir
+                listOf(
+                    "mythos_origin_addons.json",
+                    "mythos_origin_addons.json.tmp",
+                ).forEach { name ->
+                    val target = File(filesDir, name)
+                    if (target.exists()) target.delete()
+                }
+            }
+        }
+
         fun purgePersistentCaches(context: Context) {
+            purgePersistentMetadataCaches(context)
             runCatching {
                 val cacheDir = context.cacheDir
                 listOf(
@@ -115,19 +140,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     if (target.exists()) target.deleteRecursively()
                 }
                 cacheDir.listFiles { file ->
-                    file.name.startsWith("mythos_home_snapshot") ||
-                        file.name.contains("image_cache")
+                    file.name.contains("image_cache")
                 }?.forEach { it.deleteRecursively() }
-            }
-            runCatching {
-                val filesDir = context.filesDir
-                listOf(
-                    "mythos_origin_addons.json",
-                    "mythos_origin_addons.json.tmp",
-                ).forEach { name ->
-                    val target = File(filesDir, name)
-                    if (target.exists()) target.delete()
-                }
             }
         }
     }

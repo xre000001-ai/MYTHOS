@@ -324,7 +324,7 @@ fun StreamGlassSheetContainer(
                 .memoryCacheKey(memoryKey)
                 .placeholderMemoryCacheKey(lastLoadedKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()

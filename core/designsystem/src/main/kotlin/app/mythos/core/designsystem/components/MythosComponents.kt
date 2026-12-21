@@ -499,7 +499,7 @@ fun MythosTitleLogo(
                 .memoryCacheKey(logoMemoryKey)
                 .placeholderMemoryCacheKey(lastLoadedLogoKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 512)
                 .precision(Precision.INEXACT)
                 .build()
@@ -655,7 +655,7 @@ fun MythosHeroArtwork(
                 .memoryCacheKey(memoryKey)
                 .placeholderMemoryCacheKey(lastLoadedKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(decodeW, decodeH)
                 .precision(Precision.INEXACT)
                 .build()
@@ -808,7 +808,7 @@ fun PortraitSafeLandscapeArtwork(
                 .memoryCacheKey(memoryKey)
                 .placeholderMemoryCacheKey(lastLoadedKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()
@@ -930,7 +930,7 @@ fun MythosPosterCard(
                 .memoryCacheKey(cardMemoryKey)
                 .placeholderMemoryCacheKey(lastLoadedCardKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(
                     when {
                         landscape -> 720

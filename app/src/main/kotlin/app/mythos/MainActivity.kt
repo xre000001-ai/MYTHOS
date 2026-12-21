@@ -23,7 +23,6 @@ import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.data.InstalledAddonRepository
 import app.mythos.ui.navigation.MythosNavHost
-import coil3.SingletonImageLoader
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onEach
@@ -101,9 +100,9 @@ class MainActivity : ComponentActivity() {
         val exitingApp = isFinishing && !isChangingConfigurations
         super.onDestroy()
         if (exitingApp) {
-            runCatching { SingletonImageLoader.get(applicationContext).memoryCache?.clear() }
-            runCatching { addonRepository.clearResponseCaches() }
-            MythosApplication.purgePersistentCachesAsync(applicationContext)
+            // Clear ONLY metadata caches on app exit; keep Coil image cache and non-meta HTTP cache intact.
+            runCatching { addonRepository.clearMetadataCaches() }
+            MythosApplication.purgePersistentMetadataCachesAsync(applicationContext)
         }
     }
 

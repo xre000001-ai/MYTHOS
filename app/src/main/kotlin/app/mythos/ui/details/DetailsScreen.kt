@@ -667,7 +667,7 @@ fun DetailsScreen(
                                                 ImageRequest.Builder(context)
                                                     .data(it)
                                                     .memoryCachePolicy(CachePolicy.ENABLED)
-                                                    .diskCachePolicy(CachePolicy.DISABLED)
+                                                    .diskCachePolicy(CachePolicy.ENABLED)
                                                     .size(320, 320)
                                                     .precision(Precision.INEXACT)
                                                     .build()

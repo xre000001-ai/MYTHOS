@@ -366,6 +366,37 @@ class InstalledAddonRepository @Inject constructor(
         runCatching { DynamicDohResolver.clearCache() }
     }
 
+    /**
+     * Clears ONLY session metadata caches when the app exits so fresh `/meta/` artwork & details
+     * are fetched on next open, without disturbing Coil's image disk cache or non-meta HTTP cache.
+     */
+    fun clearMetadataCaches() {
+        val nextEpoch = cacheEpoch.incrementAndGet()
+        snapshotVersion.incrementAndGet()
+        homeCache.clear()
+        metaCache.clear()
+        synchronized(itemCacheLock) { itemCache.clear() }
+        catalogOriginAddonIds.clear()
+        originAddonsLoaded.set(true)
+        _cacheRevision.value = nextEpoch
+        repoScope.launch {
+            snapshotMutex.withLock {
+                runCatching {
+                    context.cacheDir.listFiles { file ->
+                        file.name.startsWith("mythos_home_snapshot") &&
+                            (file.name.endsWith(".json") || file.name.endsWith(".json.tmp"))
+                    }?.forEach { it.delete() }
+                }
+            }
+            originAddonsMutex.withLock {
+                runCatching {
+                    originAddonsFile.delete()
+                    File(context.filesDir, "${originAddonsFile.name}.tmp").delete()
+                }
+            }
+        }
+    }
+
     fun clearResponseCaches() {
         val nextEpoch = cacheEpoch.incrementAndGet()
         snapshotVersion.incrementAndGet()
