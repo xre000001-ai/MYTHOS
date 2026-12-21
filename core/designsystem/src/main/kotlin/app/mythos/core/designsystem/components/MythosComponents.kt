@@ -33,11 +33,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -556,14 +559,23 @@ fun MythosHeroArtwork(
         }
     }
     var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
+    var backdropRetryAttempt by remember(candidates, candidateIdx) { mutableIntStateOf(0) }
+    var pendingBackdropRetry by remember(candidates, candidateIdx) { mutableStateOf(false) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
     val resolvedUrl = activeCandidate?.first
     var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
+    LaunchedEffect(pendingBackdropRetry, candidateIdx) {
+        if (pendingBackdropRetry) {
+            delay(500L)
+            pendingBackdropRetry = false
+            backdropRetryAttempt += 1
+        }
+    }
     val decodeW = if (isWideViewport) 1600 else 1280
     val decodeH = if (isWideViewport) 900 else 720
-    val request = remember(resolvedUrl, decodeW, decodeH) {
+    val request = remember(resolvedUrl, decodeW, decodeH, backdropRetryAttempt) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
@@ -579,32 +591,38 @@ fun MythosHeroArtwork(
         modifier = modifier.background(MythosColors.Void),
     ) {
         if (request != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(effectiveBiasX, effectiveBiasY),
-                onSuccess = { state ->
-                    val im = state.result.image
-                    if (im.width > 0 && im.height > 0) {
-                        val isPortrait = im.height > im.width
-                        // If a supposed "backdrop" URL actually returned a portrait poster image,
-                        // skip to the next real widescreen backdrop candidate if one exists!
-                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
-                            candidateIdx += 1
-                        } else {
-                            loadedIsPortrait = isPortrait
+            key(backdropRetryAttempt) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(effectiveBiasX, effectiveBiasY),
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        if (im.width > 0 && im.height > 0) {
+                            val isPortrait = im.height > im.width
+                            // If a supposed "backdrop" URL actually returned a portrait poster image,
+                            // skip to the next real widescreen backdrop candidate if one exists!
+                            val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                            if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                                candidateIdx += 1
+                            } else {
+                                loadedIsPortrait = isPortrait
+                            }
                         }
-                    }
-                },
-                onError = {
-                    if (candidateIdx < candidates.lastIndex) {
-                        candidateIdx += 1
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    onError = {
+                        if (activeCandidate?.second == false && backdropRetryAttempt < 1 && !pendingBackdropRetry) {
+                            // Retry a transient backdrop failure once (e.g. Xperience 302 redirect hiccup)
+                            // before falling back to poster artwork.
+                            pendingBackdropRetry = true
+                        } else if (candidateIdx < candidates.lastIndex) {
+                            candidateIdx += 1
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

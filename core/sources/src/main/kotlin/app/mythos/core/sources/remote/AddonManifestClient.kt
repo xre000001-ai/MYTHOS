@@ -320,11 +320,16 @@ class AddonManifestClient(
                 }
                 if (body != null) return body
                 attempt++
-                delay(retryDelayMs ?: TRANSIENT_IO_RETRY_DELAY_MS)
+                val delayMs = if (attempt == 1) {
+                    retryDelayMs ?: TRANSIENT_IO_RETRY_DELAY_MS
+                } else {
+                    maxOf(retryDelayMs ?: SECOND_TRANSIENT_RETRY_DELAY_MS, SECOND_TRANSIENT_RETRY_DELAY_MS)
+                }
+                delay(delayMs)
             } catch (te: TimeoutCancellationException) {
                 if (attempt < MAX_TRANSIENT_RETRIES && attemptTimeoutMs > 0L) {
                     attempt++
-                    delay(TRANSIENT_IO_RETRY_DELAY_MS)
+                    delay(if (attempt == 1) TRANSIENT_IO_RETRY_DELAY_MS else SECOND_TRANSIENT_RETRY_DELAY_MS)
                     continue
                 }
                 throw te
@@ -335,7 +340,7 @@ class AddonManifestClient(
             } catch (t: Throwable) {
                 if (attempt < MAX_TRANSIENT_RETRIES && isRetryableIoFailure(t)) {
                     attempt++
-                    delay(TRANSIENT_IO_RETRY_DELAY_MS)
+                    delay(if (attempt == 1) TRANSIENT_IO_RETRY_DELAY_MS else SECOND_TRANSIENT_RETRY_DELAY_MS)
                     continue
                 }
                 throw t
@@ -525,17 +530,18 @@ class AddonManifestClient(
 
     companion object {
         const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.16 (Stremio-Addon-Client)"
-        private const val MAX_TRANSIENT_RETRIES = 1
+        private const val MAX_TRANSIENT_RETRIES = 2
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
+        private const val SECOND_TRANSIENT_RETRY_DELAY_MS = 600L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
         private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
 
         // Aligned with NuvioMobile-Enhanced (`ApiHttpClient.android.kt`): cold AIOStreams / MediaFusion / Comet
         // scrapes routinely take 12-28s before returning results.
         private const val MANIFEST_TIMEOUT_MS = 12_000L
-        private const val CATALOG_TIMEOUT_MS = 10_000L
-        // Per-attempt timeout (paired with 1 retry + HedgedMetaResolver) so a stale socket never starves retry.
-        private const val META_TIMEOUT_MS = 10_000L
+        private const val CATALOG_TIMEOUT_MS = 8_000L
+        // Per-attempt timeout (paired with 2 retries + HedgedMetaResolver) so a stale socket never starves retry.
+        private const val META_TIMEOUT_MS = 9_000L
         private const val STREAM_TIMEOUT_MS = 30_000L
         private const val SUBTITLES_TIMEOUT_MS = 10_000L
 

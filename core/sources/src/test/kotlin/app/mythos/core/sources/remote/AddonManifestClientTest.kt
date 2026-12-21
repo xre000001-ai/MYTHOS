@@ -901,6 +901,39 @@ class AddonManifestClientTest {
     }
 
     @Test
+    fun fetchMeta_recoversOnThirdAttemptAfterTwoTransient503s() {
+        val attempts = AtomicInteger(0)
+        withMiniServer(
+            handler = {
+                if (attempts.incrementAndGet() <= 2) {
+                    MiniHttpResponse(503, "Service Unavailable", "temporarily unavailable")
+                } else {
+                    MiniHttpResponse(
+                        statusCode = 200,
+                        reason = "OK",
+                        body = """{"meta":{"id":"ttretry3","type":"movie","name":"Recovered On 3rd"}}""",
+                    )
+                }
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp) { expectSuccess = false }
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val res = runBlocking { client.fetchMeta("movie", "ttretry3") }
+                assertThat(res.isSuccess).isTrue()
+                assertThat(res.getOrThrow().title).isEqualTo("Recovered On 3rd")
+                assertThat(attempts.get()).isEqualTo(3)
+            } finally {
+                http.close()
+            }
+        }
+    }
+
+    @Test
     fun parseMetaEnvelopeJson_acceptsCommonAddonBackdropAliasesAndRejectsPosterUrls() {
         val rawLandscape = """
             {"meta":{"id":"tt1111111","type":"movie","name":"Alias Film","poster":"https://cdn.example.com/poster/p.jpg","landscape":"https://cdn.example.com/art/wide.jpg"}}

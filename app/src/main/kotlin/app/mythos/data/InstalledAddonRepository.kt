@@ -37,6 +37,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -641,7 +642,8 @@ class InstalledAddonRepository @Inject constructor(
             return@withContext HomeAddonResult(installedCount = addons.size, rails = emptyList(), errors = emptyList())
         }
         val maxItems = CatalogOrganizer.clampMaxItems(catalogConfig.maxItemsPerRail)
-        val errors = ConcurrentHashMap.newKeySet<String>()
+        val errorsByIndex = ConcurrentHashMap<Int, String>()
+        val failedRefs = ConcurrentHashMap<Int, CatalogRef>()
         val railSources = ConcurrentHashMap<String, CatalogRef>()
         val railsByIndex = ConcurrentHashMap<Int, CatalogRail>()
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
@@ -682,7 +684,8 @@ class InstalledAddonRepository @Inject constructor(
                                 },
                                 onFailure = { err ->
                                     if (err is CancellationException) throw err
-                                    errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                                    failedRefs[idx] = ref
+                                    errorsByIndex[idx] = "${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}"
                                 },
                             )
                         }
@@ -701,7 +704,7 @@ class InstalledAddonRepository @Inject constructor(
                             HomeAddonResult(
                                 installedCount = addons.size,
                                 rails = railsByIndex.entries.sortedBy { it.key }.map { it.value },
-                                errors = errors.toList(),
+                                errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
                                 railSources = railSources.toMap(),
                             ),
                         )
@@ -710,10 +713,56 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         doneChannel.close()
+
+        // Automatic quiet recovery pass for any catalogs that hiccupped during the cold-start burst.
+        if (failedRefs.isNotEmpty() && cacheEpoch.get() == startEpoch) {
+            delay(HOME_RECOVERY_RETRY_DELAY_MS)
+            val recoveryPermits = Semaphore(2)
+            coroutineScope {
+                failedRefs.entries.forEach { (idx, ref) ->
+                    launch {
+                        recoveryPermits.withPermit {
+                            val addon = addonsById[ref.addonId] ?: return@withPermit
+                            val client = clientsByAddon[ref.addonId] ?: return@withPermit
+                            fetchCatalogShared(
+                                addon = addon,
+                                client = client,
+                                type = ref.type,
+                                catalogId = ref.catalogId,
+                                genre = ref.defaultGenre,
+                                forceRefresh = false,
+                            ).fold(
+                                onSuccess = { items ->
+                                    errorsByIndex.remove(idx)
+                                    val trimmed = if (maxItems > 0) items.take(maxItems) else items
+                                    if (trimmed.isNotEmpty()) {
+                                        val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
+                                        val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
+                                        railSources[railId] = ref
+                                        railsByIndex[idx] = CatalogRail(
+                                            id = railId,
+                                            title = displayTitle,
+                                            subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
+                                            posterShape = dominantPosterShapeOf(trimmed),
+                                            items = trimmed,
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    if (err is CancellationException) throw err
+                                    errorsByIndex[idx] = "${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         val result = HomeAddonResult(
             installedCount = addons.size,
             rails = railsByIndex.entries.sortedBy { it.key }.map { it.value },
-            errors = errors.toList(),
+            errors = errorsByIndex.entries.sortedBy { it.key }.map { it.value },
             railSources = railSources.toMap(),
         )
         if ((result.rails.isNotEmpty() || result.errors.isEmpty()) && cacheEpoch.get() == startEpoch) {
@@ -1752,6 +1801,7 @@ class InstalledAddonRepository @Inject constructor(
         private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val HOME_CATALOG_CONCURRENCY = 5
+        private const val HOME_RECOVERY_RETRY_DELAY_MS = 600L
         private const val DISCOVER_CATALOG_CONCURRENCY = 5
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
         private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS
