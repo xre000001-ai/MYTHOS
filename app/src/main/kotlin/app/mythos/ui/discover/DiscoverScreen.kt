@@ -731,7 +731,7 @@ fun DiscoverScreen(
         val forceRefresh = retryTick != handledRetryTick
         handledRetryTick = retryTick
         if (!forceRefresh && trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
-            delay(320L)
+            delay(600L)
         }
         viewModel.load(
             query = trimmedQuery,
@@ -928,12 +928,8 @@ fun DiscoverScreen(
             keyboardActions = KeyboardActions(
                 onSearch = {
                     keyboardController?.hide()
-                    if (trimmedQuery.isNotEmpty()) {
-                        if (forcedShortQuery == trimmedQuery) {
-                            retryTick++
-                        } else {
-                            viewModel.setForcedShortQuery(trimmedQuery)
-                        }
+                    if (trimmedQuery.isNotEmpty() && forcedShortQuery != trimmedQuery) {
+                        viewModel.setForcedShortQuery(trimmedQuery)
                     }
                 },
             ),

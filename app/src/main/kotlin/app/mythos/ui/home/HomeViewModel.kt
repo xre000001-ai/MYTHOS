@@ -277,15 +277,15 @@ class HomeViewModel @Inject constructor(
             )
 
             // Non-blocking background `/meta/` refresh strictly from user-installed addons
-            // so Hero items receive full addon metadata without app-side merging or TMDB calls.
-            val needsHeroMeta = heroes.filter { hero ->
-                !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
-                    hero.logoUrl.isNullOrBlank() ||
-                    hero.overview.isBlank() ||
-                    hero.rating <= 0f ||
-                    hero.year <= 0 ||
-                    hero.runtimeMinutes == null
-            }
+            // only for the top 3 heroes missing visible hero fields (backdrop/logo/overview),
+            // so catalog fields like missing runtime never burn 6 extra /meta/ calls per tab switch.
+            val needsHeroMeta = heroes
+                .filter { hero ->
+                    !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
+                        hero.logoUrl.isNullOrBlank() ||
+                        hero.overview.isBlank()
+                }
+                .take(3)
             if (needsHeroMeta.isNotEmpty()) {
                 heroMetaJob = viewModelScope.launch {
                     val permits = Semaphore(2)

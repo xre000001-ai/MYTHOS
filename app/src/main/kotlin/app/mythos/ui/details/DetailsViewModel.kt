@@ -131,6 +131,7 @@ class DetailsViewModel @Inject constructor(
     private val streamCache = mutableMapOf<String, CachedStreamBundle>()
     private val episodeSubtitleCache = mutableMapOf<String, List<AddonSubtitleDto>>()
     private var rootSubtitles: List<AddonSubtitleDto> = emptyList()
+    private var rootSubtitlesFetchedForId: String? = null
     private var loadedRootMediaId: String? = null
     private var loadedMediaType: String = "movie"
     private var loadedSourceAddonId: String = ""
@@ -173,6 +174,7 @@ class DetailsViewModel @Inject constructor(
             streamCache.clear()
             episodeSubtitleCache.clear()
             rootSubtitles = emptyList()
+            rootSubtitlesFetchedForId = null
             loadedRootMediaId = mediaId
         }
 
@@ -425,25 +427,30 @@ class DetailsViewModel @Inject constructor(
                     resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
                     mediaId.takeIf { it.isNotBlank() },
                 ).distinct()
-                launch {
-                    var finalSubs = emptyList<app.mythos.core.sources.remote.AddonSubtitleDto>()
-                    for (sid in subLookupIds) {
-                        val found = suspendOrNull { addonRepo.fetchSubtitles(effectiveSubType, sid) }.orEmpty()
-                        if (found.isNotEmpty()) {
-                            finalSubs = found
-                            break
-                        }
-                    }
-                    if (loadedMediaKey != mediaKey) return@launch
-                    if (finalSubs.isNotEmpty() || !isSameMedia) {
-                        rootSubtitles = finalSubs
-                        _state.update { cur ->
-                            cur.copy(
-                                subtitles = mergeAddonSubtitles(
-                                    episodeSubtitleCache[cur.activeStreamId].orEmpty(),
-                                    rootSubtitles,
-                                ),
+                if (subLookupIds.isNotEmpty() && (forceRefresh || rootSubtitlesFetchedForId != mediaId)) {
+                    launch {
+                        // Single query passing altIds so each subtitle addon is hit at most once
+                        // with its best-supported ID prefix instead of looping 3x sequentially.
+                        val finalSubs = suspendOrNull {
+                            addonRepo.fetchSubtitles(
+                                type = effectiveSubType,
+                                id = subLookupIds.first(),
+                                altIds = subLookupIds.drop(1),
+                                forceRefresh = forceRefresh,
                             )
+                        }.orEmpty()
+                        if (loadedMediaKey != mediaKey) return@launch
+                        rootSubtitlesFetchedForId = mediaId
+                        if (finalSubs.isNotEmpty() || !isSameMedia) {
+                            rootSubtitles = finalSubs
+                            _state.update { cur ->
+                                cur.copy(
+                                    subtitles = mergeAddonSubtitles(
+                                        episodeSubtitleCache[cur.activeStreamId].orEmpty(),
+                                        rootSubtitles,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -621,9 +628,11 @@ class DetailsViewModel @Inject constructor(
                         stillLoading = true,
                     )
                 }
+                val alreadyCheckedMovieRootSubs = streamId == loadedRootMediaId && rootSubtitlesFetchedForId == loadedRootMediaId
                 val needEpisodeSubs = streamId.isNotBlank() &&
-                    (streamId != loadedRootMediaId || rootSubtitles.isEmpty()) &&
-                    (forceRefresh || streamId !in episodeSubtitleCache)
+                    (forceRefresh || (!alreadyCheckedMovieRootSubs &&
+                        (streamId != loadedRootMediaId || rootSubtitles.isEmpty()) &&
+                        streamId !in episodeSubtitleCache))
                 val episodeSubsJob = if (needEpisodeSubs) {
                     async {
                         suspendOrNull {
