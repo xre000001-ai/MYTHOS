@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -217,7 +218,8 @@ fun DetailsScreen(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .widthIn(max = 460.dp)
-                    .padding(horizontal = layout.edgePadding),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = layout.edgePadding, vertical = 64.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
