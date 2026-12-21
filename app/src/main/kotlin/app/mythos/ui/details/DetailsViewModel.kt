@@ -134,6 +134,18 @@ class DetailsViewModel @Inject constructor(
     private var loadedRootMediaId: String? = null
     private var loadedMediaType: String = "movie"
     private var loadedSourceAddonId: String = ""
+    private data class DetailsDbSnapshot(
+        val savedRow: LibraryItemEntity?,
+        val lastUrl: String?,
+        val pinned: Set<String>,
+        val logos: Map<String, String>,
+        val history: List<WatchProgressEntity>,
+        val latest: WatchProgressEntity?,
+        val progressMap: Map<String, Float>,
+        val positionMsMap: Map<String, Long>,
+        val lastUrlMap: Map<String, String>,
+    )
+
     @Volatile private var loadedMediaKey: String? = null
     private var loadJob: Job? = null
     private var streamFetchJob: Job? = null
@@ -227,45 +239,73 @@ class DetailsViewModel @Inject constructor(
                 return@launch
             }
 
-            val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
-            val lastUrl = suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) }
-            val pinned = suspendOrNull {
-                sourceDao.observeSources().first().filter { it.isPinned }.map { it.id }.toSet()
-            }.orEmpty()
-            val logos = suspendOrNull {
-                addonRepo.installedAddons.first()
-                    .mapNotNull { addon -> addon.manifest.logo?.takeIf { it.isNotBlank() }?.let { addon.id to it } }
+            // Run local Room/DataStore reads in parallel with the hedged addon /meta/ request so opening Details
+            // never waits on a serial DB waterfall before the network call even starts.
+            val dbDeferred = async {
+                val savedDeferred = async { suspendOrNull { libraryDao.getItem(profileId, mediaId) } }
+                val lastUrlDeferred = async { suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) } }
+                val pinnedDeferred = async {
+                    suspendOrNull {
+                        sourceDao.observeSources().first().filter { it.isPinned }.map { it.id }.toSet()
+                    }.orEmpty()
+                }
+                val logosDeferred = async {
+                    suspendOrNull {
+                        addonRepo.installedAddons.first()
+                            .mapNotNull { addon -> addon.manifest.logo?.takeIf { it.isNotBlank() }?.let { addon.id to it } }
+                            .toMap()
+                    }.orEmpty()
+                }
+                val historyDeferred = async {
+                    suspendOrNull {
+                        watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
+                    }.orEmpty()
+                }
+                val savedRowLocal = savedDeferred.await()
+                val lastUrlLocal = lastUrlDeferred.await()
+                val pinnedLocal = pinnedDeferred.await()
+                val logosLocal = logosDeferred.await()
+                val historyLocal = historyDeferred.await()
+                val latestLocal = historyLocal.maxByOrNull { it.updatedAtEpochMs }
+                val progressMapLocal = historyLocal.associate { rec ->
+                    val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    rec.episodeKey to pct
+                }
+                val positionMsMapLocal = historyLocal
+                    .filter { !it.isWatched && it.positionMs > 15_000L }
+                    .associate { it.episodeKey to it.positionMs }
+                val lastUrlMapLocal = historyLocal
+                    .mapNotNull { rec -> rec.lastStreamUrl?.takeIf { it.isNotBlank() }?.let { rec.episodeKey to it } }
                     .toMap()
-            }.orEmpty()
-            val history = suspendOrNull {
-                watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
-            }.orEmpty()
-            val latest = history.maxByOrNull { it.updatedAtEpochMs }
-            val progressMap = history.associate { rec ->
-                val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                rec.episodeKey to pct
+                if (loadedMediaKey == mediaKey) {
+                    _state.update { cur ->
+                        cur.copy(
+                            isSaved = savedRowLocal != null,
+                            userRating = savedRowLocal?.userRating ?: 0,
+                            pinnedSourceIds = pinnedLocal,
+                            addonLogos = logosLocal,
+                            lastStreamUrl = lastUrlLocal,
+                            lastEpisodeKey = latestLocal?.episodeKey,
+                            resumePositionMs = if (latestLocal?.isWatched == false) latestLocal.positionMs else 0L,
+                            watchedEpisodeKeys = historyLocal.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                            episodeProgressMap = progressMapLocal,
+                            episodePositionMsMap = positionMsMapLocal,
+                            episodeLastStreamUrlMap = lastUrlMapLocal,
+                        )
+                    }
+                }
+                DetailsDbSnapshot(
+                    savedRow = savedRowLocal,
+                    lastUrl = lastUrlLocal,
+                    pinned = pinnedLocal,
+                    logos = logosLocal,
+                    history = historyLocal,
+                    latest = latestLocal,
+                    progressMap = progressMapLocal,
+                    positionMsMap = positionMsMapLocal,
+                    lastUrlMap = lastUrlMapLocal,
+                )
             }
-            val positionMsMap = history
-                .filter { !it.isWatched && it.positionMs > 15_000L }
-                .associate { it.episodeKey to it.positionMs }
-            val lastUrlMap = history
-                .mapNotNull { rec -> rec.lastStreamUrl?.takeIf { it.isNotBlank() }?.let { rec.episodeKey to it } }
-                .toMap()
-
-            // Apply DB state right away so Play/Resume/Saved reflect immediately
-            _state.value = _state.value.copy(
-                isSaved = savedRow != null,
-                userRating = savedRow?.userRating ?: 0,
-                pinnedSourceIds = pinned,
-                addonLogos = logos,
-                lastStreamUrl = lastUrl,
-                lastEpisodeKey = latest?.episodeKey,
-                resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
-                watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
-                episodeProgressMap = progressMap,
-                episodePositionMsMap = positionMsMap,
-                episodeLastStreamUrlMap = lastUrlMap,
-            )
 
             // Strict addon-only metadata across movie, series, and anime — APP ZERO:
             // - Zero TMDB API calls, zero app-generated metadata, zero catalog-stub patching.
@@ -293,23 +333,71 @@ class DetailsViewModel @Inject constructor(
                 }
             }
 
+            val dbSnapshot = dbDeferred.await()
+            val savedRow = dbSnapshot.savedRow
+            val lastUrl = dbSnapshot.lastUrl
+            val pinned = dbSnapshot.pinned
+            val logos = dbSnapshot.logos
+            val history = dbSnapshot.history
+            val latest = dbSnapshot.latest
+            val progressMap = dbSnapshot.progressMap
+            val positionMsMap = dbSnapshot.positionMsMap
+            val lastUrlMap = dbSnapshot.lastUrlMap
+
             if (loadedMediaKey != mediaKey) return@launch
             if (meta == null) {
                 val errText = when {
                     metaAddonErrors.isNotEmpty() -> metaAddonErrors.joinToString(" · ")
                     else -> "No installed metadata addon returned data for this title ($mediaType / $mediaId)."
                 }
-                _state.value = _state.value.copy(
+                _state.update { cur ->
+                    cur.copy(
+                        loading = false,
+                        metaFinalized = true,
+                        metaError = errText,
+                        metaAddonErrors = metaAddonErrors.toList(),
+                        item = null,
+                        recommendations = emptyList(),
+                        collectionTitle = "",
+                        collectionItems = emptyList(),
+                        isSaved = savedRow != null,
+                        userRating = savedRow?.userRating ?: 0,
+                        pinnedSourceIds = pinned,
+                        addonLogos = logos,
+                        lastStreamUrl = lastUrl,
+                        lastEpisodeKey = latest?.episodeKey,
+                        resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
+                        watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                        episodeProgressMap = progressMap,
+                        episodePositionMsMap = positionMsMap,
+                        episodeLastStreamUrlMap = lastUrlMap,
+                    )
+                }
+                return@launch
+            }
+
+            val resolvedMeta = if (mediaType.equals("anime", true) && meta.kind == MediaKind.SERIES) {
+                meta.copy(kind = MediaKind.ANIME)
+            } else {
+                meta
+            }
+
+            _state.update { cur ->
+                cur.copy(
                     loading = false,
                     metaFinalized = true,
-                    metaError = errText,
+                    metaError = null,
                     metaAddonErrors = metaAddonErrors.toList(),
-                    item = null,
+                    item = resolvedMeta,
                     recommendations = emptyList(),
                     collectionTitle = "",
                     collectionItems = emptyList(),
                     isSaved = savedRow != null,
                     userRating = savedRow?.userRating ?: 0,
+                    subtitles = mergeAddonSubtitles(
+                        episodeSubtitleCache[cur.activeStreamId].orEmpty(),
+                        if (isSameMedia) rootSubtitles else emptyList(),
+                    ),
                     pinnedSourceIds = pinned,
                     addonLogos = logos,
                     lastStreamUrl = lastUrl,
@@ -320,40 +408,7 @@ class DetailsViewModel @Inject constructor(
                     episodePositionMsMap = positionMsMap,
                     episodeLastStreamUrlMap = lastUrlMap,
                 )
-                return@launch
             }
-
-            val resolvedMeta = if (mediaType.equals("anime", true) && meta.kind == MediaKind.SERIES) {
-                meta.copy(kind = MediaKind.ANIME)
-            } else {
-                meta
-            }
-
-            _state.value = _state.value.copy(
-                loading = false,
-                metaFinalized = true,
-                metaError = null,
-                metaAddonErrors = metaAddonErrors.toList(),
-                item = resolvedMeta,
-                recommendations = emptyList(),
-                collectionTitle = "",
-                collectionItems = emptyList(),
-                isSaved = savedRow != null,
-                userRating = savedRow?.userRating ?: 0,
-                subtitles = mergeAddonSubtitles(
-                    episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
-                    if (isSameMedia) rootSubtitles else emptyList(),
-                ),
-                pinnedSourceIds = pinned,
-                addonLogos = logos,
-                lastStreamUrl = lastUrl,
-                lastEpisodeKey = latest?.episodeKey,
-                resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
-                watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
-                episodeProgressMap = progressMap,
-                episodePositionMsMap = positionMsMap,
-                episodeLastStreamUrlMap = lastUrlMap,
-            )
 
             // Non-blocking subtitle resolution STRICTLY for movie-like titles so episode 1 subs
             // never contaminate later episodes of a series/anime (episodes fetch their own subs in loadStreams).
@@ -382,12 +437,14 @@ class DetailsViewModel @Inject constructor(
                     if (loadedMediaKey != mediaKey) return@launch
                     if (finalSubs.isNotEmpty() || !isSameMedia) {
                         rootSubtitles = finalSubs
-                        _state.value = _state.value.copy(
-                            subtitles = mergeAddonSubtitles(
-                                episodeSubtitleCache[_state.value.activeStreamId].orEmpty(),
-                                rootSubtitles,
-                            ),
-                        )
+                        _state.update { cur ->
+                            cur.copy(
+                                subtitles = mergeAddonSubtitles(
+                                    episodeSubtitleCache[cur.activeStreamId].orEmpty(),
+                                    rootSubtitles,
+                                ),
+                            )
+                        }
                     }
                 }
             }

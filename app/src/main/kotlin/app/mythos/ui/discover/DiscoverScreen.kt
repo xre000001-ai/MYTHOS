@@ -515,6 +515,14 @@ class DiscoverViewModel @Inject constructor(
                         typeFilter = typeFilter,
                         catalogConfig = catalogConfig,
                         forceRefresh = forceRefresh,
+                        onPartial = { partial ->
+                            if (gen == loadGeneration) {
+                                partial.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
+                                _sections.value = partial.sections
+                                _loading.value = false
+                                _hasLoadedOnce.value = true
+                            }
+                        },
                     )
                     if (gen != loadGeneration) return@launch
                     grouped.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
@@ -547,6 +555,14 @@ class DiscoverViewModel @Inject constructor(
                         genre = genre,
                         catalogConfig = catalogConfig,
                         forceRefresh = forceRefresh,
+                        onPartial = { partial ->
+                            if (gen == loadGeneration) {
+                                partial.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
+                                _sections.value = partial.sections
+                                _loading.value = false
+                                _hasLoadedOnce.value = true
+                            }
+                        },
                     )
                     if (gen != loadGeneration) return@launch
                     grouped.sections.forEach { rawSectionOffsets[it.id] = it.items.size }

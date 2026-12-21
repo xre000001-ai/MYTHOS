@@ -105,16 +105,22 @@ object DynamicDohResolver : Dns {
         }
         val now = System.nanoTime()
         val key = cleanHost.lowercase()
-        dnsCache[key]?.let { hit ->
-            if (hit.expiresAtNs > now && hit.addresses.isNotEmpty()) return hit.addresses
+        val cachedEntry = dnsCache[key]
+        if (cachedEntry != null && cachedEntry.expiresAtNs > now && cachedEntry.addresses.isNotEmpty()) {
+            return cachedEntry.addresses
         }
+        val staleAddresses = cachedEntry?.addresses?.takeIf { it.isNotEmpty() }
         val delegate = activeDelegate
         val resolved = if (delegate === Dns.SYSTEM || now < dohBypassUntilNs) {
-            Dns.SYSTEM.lookup(cleanHost)
+            runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
+                staleAddresses ?: throw err
+            }
         } else {
             runCatching { delegate.lookup(cleanHost) }.getOrElse {
                 dohBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
-                Dns.SYSTEM.lookup(cleanHost)
+                runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
+                    staleAddresses ?: throw err
+                }
             }
         }.preferIpv4First()
         if (resolved.isNotEmpty()) {
@@ -154,7 +160,7 @@ object NetworkModule {
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(35, TimeUnit.SECONDS)
@@ -172,7 +178,7 @@ object NetworkModule {
             preconfigured = okHttpClient
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 15_000L
+            connectTimeoutMillis = 10_000L
             socketTimeoutMillis = 30_000L
             requestTimeoutMillis = 30_000L
         }

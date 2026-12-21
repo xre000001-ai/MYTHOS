@@ -501,17 +501,16 @@ class AddonManifestClient(
     companion object {
         const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 1
-        private const val TRANSIENT_IO_RETRY_DELAY_MS = 400L
-        private const val MAX_INLINE_RETRY_DELAY_MS = 3_000L
+        private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
+        private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
         private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
 
         // Aligned with NuvioMobile-Enhanced (`ApiHttpClient.android.kt`): cold AIOStreams / MediaFusion / Comet
         // scrapes routinely take 12-28s before returning results.
-        private const val MANIFEST_TIMEOUT_MS = 15_000L
-        private const val CATALOG_TIMEOUT_MS = 15_000L
-        // Slightly above 10s so cold-starting metadata addons + 1 transient retry succeed cleanly
-        // before failing over to the next enabled user addon.
-        private const val META_TIMEOUT_MS = 12_000L
+        private const val MANIFEST_TIMEOUT_MS = 12_000L
+        private const val CATALOG_TIMEOUT_MS = 10_000L
+        // Tight metadata timeout paired with hedged fallback so a hanging addon never stalls Details.
+        private const val META_TIMEOUT_MS = 9_000L
         private const val STREAM_TIMEOUT_MS = 30_000L
         private const val SUBTITLES_TIMEOUT_MS = 10_000L
 

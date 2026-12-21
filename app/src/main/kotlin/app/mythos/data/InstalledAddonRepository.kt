@@ -15,6 +15,7 @@ import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonHealthTracker
 import app.mythos.core.sources.remote.AddonManifestClient
+import app.mythos.core.sources.remote.HedgedMetaResolver
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonStreamBundle
@@ -339,6 +340,7 @@ class InstalledAddonRepository @Inject constructor(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         forceRefresh: Boolean = false,
+        onPartial: (suspend (HomeAddonResult) -> Unit)? = null,
     ): HomeAddonResult {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
@@ -373,54 +375,78 @@ class InstalledAddonRepository @Inject constructor(
         val maxItems = CatalogOrganizer.clampMaxItems(catalogConfig.maxItemsPerRail)
         val errors = ConcurrentHashMap.newKeySet<String>()
         val railSources = ConcurrentHashMap<String, CatalogRef>()
+        val railsByIndex = ConcurrentHashMap<Int, CatalogRail>()
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
         val railPermits = Semaphore(HOME_CATALOG_CONCURRENCY)
-        val rails = coroutineScope {
-            orderedRefs.map { ref ->
-                async {
+        val doneChannel = Channel<Int>(capacity = orderedRefs.size)
+        var emittedFirst = false
+        var lastEmitNs = 0L
+
+        coroutineScope {
+            orderedRefs.forEachIndexed { idx, ref ->
+                launch {
                     railPermits.withPermit {
-                        val addon = addonsById[ref.addonId] ?: return@withPermit null
-                        val client = clientsByAddon[ref.addonId] ?: return@withPermit null
-                        val res = client.fetchCatalog(
-                            type = ref.type,
-                            catalogId = ref.catalogId,
-                            sourceId = addon.id,
-                            sourceName = addon.manifest.name,
-                            forceRefresh = forceRefresh,
-                        )
-                        res.fold(
-                            onSuccess = { items ->
-                                healthTracker.recordSuccess(addon.id)
-                                val trimmed = if (maxItems > 0) items.take(maxItems) else items
-                                if (trimmed.isEmpty()) null
-                                else {
-                                    trimmed.forEach { cacheItem(it, fromCatalog = true) }
-                                    val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
-                                    val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
-                                    railSources[railId] = ref
-                                    CatalogRail(
-                                        id = railId,
-                                        title = displayTitle,
-                                        subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
-                                        posterShape = dominantPosterShapeOf(trimmed),
-                                        items = trimmed,
-                                    )
-                                }
-                            },
-                            onFailure = { err ->
-                                if (err is CancellationException) throw err
-                                healthTracker.recordFailure(addon.id, err)
-                                errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
-                                null
-                            },
+                        val addon = addonsById[ref.addonId]
+                        val client = clientsByAddon[ref.addonId]
+                        if (addon != null && client != null) {
+                            client.fetchCatalog(
+                                type = ref.type,
+                                catalogId = ref.catalogId,
+                                sourceId = addon.id,
+                                sourceName = addon.manifest.name,
+                                forceRefresh = forceRefresh,
+                            ).fold(
+                                onSuccess = { items ->
+                                    healthTracker.recordSuccess(addon.id)
+                                    val trimmed = if (maxItems > 0) items.take(maxItems) else items
+                                    if (trimmed.isNotEmpty()) {
+                                        trimmed.forEach { cacheItem(it, fromCatalog = true) }
+                                        val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
+                                        val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
+                                        railSources[railId] = ref
+                                        railsByIndex[idx] = CatalogRail(
+                                            id = railId,
+                                            title = displayTitle,
+                                            subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
+                                            posterShape = dominantPosterShapeOf(trimmed),
+                                            items = trimmed,
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    if (err is CancellationException) throw err
+                                    healthTracker.recordFailure(addon.id, err)
+                                    errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                                },
+                            )
+                        }
+                    }
+                    doneChannel.trySend(idx)
+                }
+            }
+            repeat(orderedRefs.size) { completed ->
+                doneChannel.receive()
+                if (onPartial != null && railsByIndex.isNotEmpty() && completed < orderedRefs.size - 1) {
+                    val now = System.nanoTime()
+                    if (!emittedFirst || now - lastEmitNs >= PROGRESSIVE_EMIT_INTERVAL_NS) {
+                        emittedFirst = true
+                        lastEmitNs = now
+                        onPartial(
+                            HomeAddonResult(
+                                installedCount = addons.size,
+                                rails = railsByIndex.entries.sortedBy { it.key }.map { it.value },
+                                errors = errors.toList(),
+                                railSources = railSources.toMap(),
+                            ),
                         )
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }
         }
+        doneChannel.close()
         val result = HomeAddonResult(
             installedCount = addons.size,
-            rails = rails,
+            rails = railsByIndex.entries.sortedBy { it.key }.map { it.value },
             errors = errors.toList(),
             railSources = railSources.toMap(),
         )
@@ -559,6 +585,7 @@ class InstalledAddonRepository @Inject constructor(
         genre: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         forceRefresh: Boolean = false,
+        onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
     ): AddonGroupedResult {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
@@ -607,50 +634,76 @@ class InstalledAddonRepository @Inject constructor(
         val exactGenreByKey = matchedPairs.associate { it.first.key to it.second }
         val orderedRefs = CatalogOrganizer.sortAndFilter(matchedPairs.map { it.first }, catalogConfig, includeHidden = false).take(60)
         val errors = ConcurrentHashMap.newKeySet<String>()
+        val sectionsByIndex = ConcurrentHashMap<Int, AddonSearchSection>()
         val browsePermits = Semaphore(DISCOVER_CATALOG_CONCURRENCY)
-        val sections = coroutineScope {
-            orderedRefs.map { ref ->
-                async {
+        val doneChannel = Channel<Int>(capacity = orderedRefs.size.coerceAtLeast(1))
+        var emittedFirst = false
+        var lastEmitNs = 0L
+
+        coroutineScope {
+            orderedRefs.forEachIndexed { idx, ref ->
+                launch {
                     browsePermits.withPermit {
-                        val addon = addonsById[ref.addonId] ?: return@withPermit null
-                        val client = clientsByAddon[ref.addonId] ?: return@withPermit null
-                        client.fetchCatalog(
-                            type = ref.type,
-                            catalogId = ref.catalogId,
-                            genre = exactGenreByKey[ref.key],
-                            sourceId = addon.id,
-                            sourceName = addon.manifest.name,
-                        ).fold(
-                            onSuccess = { rawItems ->
-                                healthTracker.recordSuccess(addon.id)
-                                val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
-                                if (unique.isEmpty()) null
-                                else {
-                                    unique.forEach { cacheItem(it, fromCatalog = true) }
-                                    AddonSearchSection(
-                                        id = ref.key,
-                                        addonId = addon.id,
-                                        addonName = addon.manifest.name,
-                                        catalogId = ref.catalogId,
-                                        catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
-                                        mediaType = ref.type,
-                                        items = unique,
-                                        posterShape = dominantPosterShapeOf(unique),
-                                    )
-                                }
-                            },
-                            onFailure = { err ->
-                                if (err is CancellationException) throw err
-                                healthTracker.recordFailure(addon.id, err)
-                                errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
-                                null
-                            },
+                        val addon = addonsById[ref.addonId]
+                        val client = clientsByAddon[ref.addonId]
+                        if (addon != null && client != null) {
+                            client.fetchCatalog(
+                                type = ref.type,
+                                catalogId = ref.catalogId,
+                                genre = exactGenreByKey[ref.key],
+                                sourceId = addon.id,
+                                sourceName = addon.manifest.name,
+                            ).fold(
+                                onSuccess = { rawItems ->
+                                    healthTracker.recordSuccess(addon.id)
+                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                    if (unique.isNotEmpty()) {
+                                        unique.forEach { cacheItem(it, fromCatalog = true) }
+                                        sectionsByIndex[idx] = AddonSearchSection(
+                                            id = ref.key,
+                                            addonId = addon.id,
+                                            addonName = addon.manifest.name,
+                                            catalogId = ref.catalogId,
+                                            catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                            mediaType = ref.type,
+                                            items = unique,
+                                            posterShape = dominantPosterShapeOf(unique),
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    if (err is CancellationException) throw err
+                                    healthTracker.recordFailure(addon.id, err)
+                                    errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                                },
+                            )
+                        }
+                    }
+                    doneChannel.trySend(idx)
+                }
+            }
+            repeat(orderedRefs.size) { completed ->
+                doneChannel.receive()
+                if (onPartial != null && sectionsByIndex.isNotEmpty() && completed < orderedRefs.size - 1) {
+                    val now = System.nanoTime()
+                    if (!emittedFirst || now - lastEmitNs >= PROGRESSIVE_EMIT_INTERVAL_NS) {
+                        emittedFirst = true
+                        lastEmitNs = now
+                        onPartial(
+                            AddonGroupedResult(
+                                sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
+                                errors = errors.toList(),
+                            ),
                         )
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }
         }
-        val result = AddonGroupedResult(sections = sections, errors = errors.toList())
+        doneChannel.close()
+        val result = AddonGroupedResult(
+            sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
+            errors = errors.toList(),
+        )
         if (result.sections.isNotEmpty() || result.errors.isEmpty()) {
             putTimed(browseCache, cacheKey, result, CATALOG_TTL_NS, maxEntries = 24)
         }
@@ -667,6 +720,7 @@ class InstalledAddonRepository @Inject constructor(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         forceRefresh: Boolean = false,
+        onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
     ): AddonGroupedResult {
         val clean = query.trim()
         if (clean.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
@@ -698,51 +752,76 @@ class InstalledAddonRepository @Inject constructor(
         // Sort & rename search catalogs, but never silently drop search results for catalogs hidden on Home.
         val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = true)
         val errors = ConcurrentHashMap.newKeySet<String>()
+        val sectionsByIndex = ConcurrentHashMap<Int, AddonSearchSection>()
         val searchPermits = Semaphore(DISCOVER_CATALOG_CONCURRENCY)
+        val doneChannel = Channel<Int>(capacity = orderedRefs.size.coerceAtLeast(1))
+        var emittedFirst = false
+        var lastEmitNs = 0L
 
-        val sections = coroutineScope {
-            orderedRefs.map { ref ->
-                async {
+        coroutineScope {
+            orderedRefs.forEachIndexed { idx, ref ->
+                launch {
                     searchPermits.withPermit {
-                        val addon = addonsById[ref.addonId] ?: return@withPermit null
-                        val client = clientsByAddon[ref.addonId] ?: return@withPermit null
-                        client.fetchCatalog(
-                            type = ref.type,
-                            catalogId = ref.catalogId,
-                            searchQuery = clean,
-                            sourceId = addon.id,
-                            sourceName = addon.manifest.name,
-                        ).fold(
-                            onSuccess = { rawItems ->
-                                healthTracker.recordSuccess(addon.id)
-                                val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
-                                if (unique.isEmpty()) null
-                                else {
-                                    unique.forEach { cacheItem(it, fromCatalog = true) }
-                                    AddonSearchSection(
-                                        id = ref.key,
-                                        addonId = addon.id,
-                                        addonName = addon.manifest.name,
-                                        catalogId = ref.catalogId,
-                                        catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
-                                        mediaType = ref.type,
-                                        items = unique,
-                                        posterShape = dominantPosterShapeOf(unique),
-                                    )
-                                }
-                            },
-                            onFailure = { err ->
-                                if (err is CancellationException) throw err
-                                healthTracker.recordFailure(addon.id, err)
-                                errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}")
-                                null
-                            },
+                        val addon = addonsById[ref.addonId]
+                        val client = clientsByAddon[ref.addonId]
+                        if (addon != null && client != null) {
+                            client.fetchCatalog(
+                                type = ref.type,
+                                catalogId = ref.catalogId,
+                                searchQuery = clean,
+                                sourceId = addon.id,
+                                sourceName = addon.manifest.name,
+                            ).fold(
+                                onSuccess = { rawItems ->
+                                    healthTracker.recordSuccess(addon.id)
+                                    val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                    if (unique.isNotEmpty()) {
+                                        unique.forEach { cacheItem(it, fromCatalog = true) }
+                                        sectionsByIndex[idx] = AddonSearchSection(
+                                            id = ref.key,
+                                            addonId = addon.id,
+                                            addonName = addon.manifest.name,
+                                            catalogId = ref.catalogId,
+                                            catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                            mediaType = ref.type,
+                                            items = unique,
+                                            posterShape = dominantPosterShapeOf(unique),
+                                        )
+                                    }
+                                },
+                                onFailure = { err ->
+                                    if (err is CancellationException) throw err
+                                    healthTracker.recordFailure(addon.id, err)
+                                    errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}")
+                                },
+                            )
+                        }
+                    }
+                    doneChannel.trySend(idx)
+                }
+            }
+            repeat(orderedRefs.size) { completed ->
+                doneChannel.receive()
+                if (onPartial != null && sectionsByIndex.isNotEmpty() && completed < orderedRefs.size - 1) {
+                    val now = System.nanoTime()
+                    if (!emittedFirst || now - lastEmitNs >= PROGRESSIVE_EMIT_INTERVAL_NS) {
+                        emittedFirst = true
+                        lastEmitNs = now
+                        onPartial(
+                            AddonGroupedResult(
+                                sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
+                                errors = errors.toList(),
+                            ),
                         )
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }
         }
-        val result = AddonGroupedResult(sections = sections, errors = errors.toList())
+        doneChannel.close()
+        val result = AddonGroupedResult(
+            sections = sectionsByIndex.entries.sortedBy { it.key }.map { it.value },
+            errors = errors.toList(),
+        )
         if (result.sections.isNotEmpty() || result.errors.isEmpty()) {
             putTimed(searchCache, cacheKey, result, SEARCH_TTL_NS, maxEntries = 32)
         }
@@ -773,6 +852,7 @@ class InstalledAddonRepository @Inject constructor(
         id: String,
         forceRefresh: Boolean = false,
         preferredAddonId: String? = null,
+        hedgeDelayMs: Long = HedgedMetaResolver.DEFAULT_HEDGE_DELAY_MS,
         onErrors: (List<String>) -> Unit = {},
         onPartial: suspend (MediaItem) -> Unit,
     ): MediaItem? {
@@ -868,6 +948,7 @@ class InstalledAddonRepository @Inject constructor(
                         metaKey = metaKey,
                         targets = targets,
                         forceRefresh = false,
+                        hedgeDelayMs = hedgeDelayMs,
                         onPartial = onPartial,
                     )
                     created.complete(outcome)
@@ -895,6 +976,7 @@ class InstalledAddonRepository @Inject constructor(
             metaKey = metaKey,
             targets = targets,
             forceRefresh = true,
+            hedgeDelayMs = hedgeDelayMs,
             onPartial = onPartial,
         )
         if (outcome.item == null && outcome.errors.isNotEmpty()) {
@@ -909,70 +991,58 @@ class InstalledAddonRepository @Inject constructor(
         metaKey: String,
         targets: List<Triple<InstalledAddon, String, Boolean>>,
         forceRefresh: Boolean,
+        hedgeDelayMs: Long,
         onPartial: suspend (MediaItem) -> Unit,
     ): MetaFetchOutcome {
         val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
-        var bestMeta: MediaItem? = null
         var emittedItem: MediaItem? = null
-        var fallbackEnrichAttempts = 0
-        val metaErrors = mutableListOf<String>()
 
-        for ((addon, effectiveType, _) in targets) {
-            val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-            val result = client.fetchMeta(
-                type = effectiveType,
-                id = id,
-                sourceId = addon.id,
-                sourceName = addon.manifest.name,
-                forceRefresh = forceRefresh,
-            )
-            val item = result.fold(
-                onSuccess = {
-                    healthTracker.recordSuccess(addon.id)
-                    it
-                },
-                onFailure = { err ->
-                    if (err is CancellationException) throw err
-                    healthTracker.recordFailure(addon.id, err)
-                    metaErrors += "${addon.manifest.name}: ${err.message ?: "failed"}"
-                    null
-                },
-            ) ?: continue
-
-            val current = bestMeta
-            if (current == null) {
-                bestMeta = item
+        val (resolvedWinner, metaErrors) = HedgedMetaResolver.resolve(
+            targets = targets,
+            hedgeDelayMs = hedgeDelayMs,
+            enrichTimeoutMs = HedgedMetaResolver.DEFAULT_ENRICH_TIMEOUT_MS,
+            maxActive = HedgedMetaResolver.DEFAULT_MAX_ACTIVE,
+            maxEnrichFallbacks = MAX_META_ENRICH_FALLBACKS,
+            isRich = { item ->
                 val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
                 val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
-                val isRich = hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
-                if (isRich) break
-                // Emit sparse metadata right away so UI renders immediately while at most 1 fallback enriches it.
-                val partial = normalizeAnimeKind(type, item)
+                hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
+            },
+            hasEpisodes = { item ->
+                !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+            },
+            mergeEnrich = { primary, secondary -> MetaMerger.mergePreservePrimary(primary, secondary) },
+            mergeEpisodes = { primary, episodesSource -> MetaMerger.mergeSeriesFallbackLikeNuvio(primary, episodesSource) },
+            onPartial = { sparse ->
+                val partial = normalizeAnimeKind(type, sparse)
                 cacheItem(partial)
                 emittedItem = partial
                 onPartial(partial)
-                continue
-            }
+            },
+            fetch = { (addon, effectiveType, _) ->
+                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+                client.fetchMeta(
+                    type = effectiveType,
+                    id = id,
+                    sourceId = addon.id,
+                    sourceName = addon.manifest.name,
+                    forceRefresh = forceRefresh,
+                ).fold(
+                    onSuccess = {
+                        healthTracker.recordSuccess(addon.id)
+                        it to null
+                    },
+                    onFailure = { err ->
+                        if (err is CancellationException) throw err
+                        healthTracker.recordFailure(addon.id, err)
+                        null to "${addon.manifest.name}: ${err.message ?: "failed"}"
+                    },
+                )
+            },
+        )
 
-            val currentHasEps = !isSeriesLike || current.kind == MediaKind.MOVIE || current.seasons.any { it.episodes.isNotEmpty() }
-            val candidateHasEps = item.seasons.any { it.episodes.isNotEmpty() }
-            if (!currentHasEps && candidateHasEps) {
-                bestMeta = MetaMerger.mergeSeriesFallbackLikeNuvio(current, item)
-                break
-            }
-
-            if (fallbackEnrichAttempts < MAX_META_ENRICH_FALLBACKS) {
-                fallbackEnrichAttempts++
-                val merged = MetaMerger.mergePreservePrimary(current, item)
-                bestMeta = merged
-                val mergedHasEps = !isSeriesLike || merged.kind == MediaKind.MOVIE || merged.seasons.any { it.episodes.isNotEmpty() }
-                // Once episodes are present, stop after 1 enrichment pass so sparse obscure titles never hammer all addons.
-                if (mergedHasEps) break
-            }
-        }
-
-        val resolvedWinner = bestMeta ?: return MetaFetchOutcome(null, metaErrors.toList())
-        val finalMeta = normalizeAnimeKind(type, resolvedWinner)
+        val winner = resolvedWinner ?: return MetaFetchOutcome(null, metaErrors)
+        val finalMeta = normalizeAnimeKind(type, winner)
         cacheItem(finalMeta)
         if (emittedItem == null || finalMeta != emittedItem) {
             onPartial(finalMeta)
@@ -981,7 +1051,7 @@ class InstalledAddonRepository @Inject constructor(
         val hasEps = !isSeriesLike || finalMeta.kind == MediaKind.MOVIE || finalMeta.seasons.any { it.episodes.isNotEmpty() }
         val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
         putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
-        return MetaFetchOutcome(finalMeta, metaErrors.toList())
+        return MetaFetchOutcome(finalMeta, metaErrors)
     }
 
     private fun normalizeAnimeKind(type: String, item: MediaItem): MediaItem =
@@ -1221,8 +1291,9 @@ class InstalledAddonRepository @Inject constructor(
         private const val MAX_CACHE_ITEMS = 400
         private const val MAX_STREAM_SESSIONS = 12
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
-        private const val HOME_CATALOG_CONCURRENCY = 4
-        private const val DISCOVER_CATALOG_CONCURRENCY = 5
+        private const val HOME_CATALOG_CONCURRENCY = 8
+        private const val DISCOVER_CATALOG_CONCURRENCY = 8
+        private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
         private const val MAX_META_ENRICH_FALLBACKS = 1
         private const val CATALOG_TTL_NS = 10L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 3L * 60L * 1_000_000_000L

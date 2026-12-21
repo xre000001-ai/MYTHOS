@@ -695,8 +695,9 @@ class AddonManifestClientTest {
         assertThat(AddonManifestClient.computeRetryDelayMs(429, null)).isEqualTo(800L)
         assertThat(AddonManifestClient.computeRetryDelayMs(429, 0L)).isEqualTo(300L)
         assertThat(AddonManifestClient.computeRetryDelayMs(429, 1_500L)).isEqualTo(1_500L)
+        assertThat(AddonManifestClient.computeRetryDelayMs(429, 2_000L)).isNull()
         assertThat(AddonManifestClient.computeRetryDelayMs(429, 20_000L)).isNull()
-        assertThat(AddonManifestClient.computeRetryDelayMs(503, null)).isEqualTo(400L)
+        assertThat(AddonManifestClient.computeRetryDelayMs(503, null)).isEqualTo(250L)
         assertThat(AddonManifestClient.computeRetryDelayMs(404, null)).isNull()
         assertThat(AddonManifestClient.computeRetryDelayMs(403, null)).isNull()
 

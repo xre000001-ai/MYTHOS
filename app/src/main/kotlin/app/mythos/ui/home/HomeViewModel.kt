@@ -12,6 +12,7 @@ import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.sources.remote.HedgedMetaResolver
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -198,6 +199,31 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private fun selectHeroes(rails: List<CatalogRail>): List<MediaItem> {
+        val heroSourceItems = rails.flatMap { it.items }
+            .distinctBy { it.id }
+            .distinctBy {
+                (it.backdropUrl?.takeIf { u -> ArtworkPolicy.hasRealBackdrop(u, it.posterUrl) } ?: it.posterUrl)
+                    ?.takeIf { u -> u.isNotBlank() } ?: it.id
+            }
+        val backdropItems = heroSourceItems.filter { item ->
+            ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+        }
+        // Prefer real widescreen backdrops from installed addon catalogs for the Hero billboard.
+        val heroPool = if (backdropItems.isNotEmpty()) backdropItems else heroSourceItems
+        return heroPool
+            .sortedByDescending { item ->
+                var score = 0
+                if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 6
+                if (!item.logoUrl.isNullOrBlank()) score += 2
+                if (item.overview.isNotBlank()) score += 1
+                if (item.tagline.isNotBlank()) score += 1
+                if (item.genres.isNotEmpty()) score += 1
+                score
+            }
+            .take(6)
+    }
+
     fun refresh(forceRefresh: Boolean = false) {
         refreshJob?.cancel()
         heroMetaJob?.cancel()
@@ -213,6 +239,21 @@ class HomeViewModel @Inject constructor(
                 typeFilter = f.typeArg,
                 catalogConfig = cfg,
                 forceRefresh = forceRefresh,
+                onPartial = { partial ->
+                    if (gen == refreshGeneration) {
+                        railSources = partial.railSources
+                        partial.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
+                        _state.value = HomeUiState(
+                            loading = false,
+                            installedAddonCount = partial.installedCount,
+                            allCatalogsHidden = false,
+                            filter = f,
+                            heroes = selectHeroes(partial.rails),
+                            rails = partial.rails,
+                            errorMessage = null,
+                        )
+                    }
+                },
             )
             if (gen != refreshGeneration) return@launch
             railSources = result.railSources
@@ -223,28 +264,7 @@ class HomeViewModel @Inject constructor(
             // Strict addon-only Home (APP ZERO): rails come 100% from user-installed addon catalogs.
             // Zero app-curated "Top" rail and zero TMDB metadata injection.
             val styledRails = result.rails
-            val heroSourceItems = result.rails.flatMap { it.items }
-                .distinctBy { it.id }
-                .distinctBy {
-                    (it.backdropUrl?.takeIf { u -> ArtworkPolicy.hasRealBackdrop(u, it.posterUrl) } ?: it.posterUrl)
-                        ?.takeIf { u -> u.isNotBlank() } ?: it.id
-                }
-            val backdropItems = heroSourceItems.filter { item ->
-                ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-            }
-            // Prefer real widescreen backdrops from installed addon catalogs for the Hero billboard.
-            val heroPool = if (backdropItems.isNotEmpty()) backdropItems else heroSourceItems
-            val heroes = heroPool
-                .sortedByDescending { item ->
-                    var score = 0
-                    if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 6
-                    if (!item.logoUrl.isNullOrBlank()) score += 2
-                    if (item.overview.isNotBlank()) score += 1
-                    if (item.tagline.isNotBlank()) score += 1
-                    if (item.genres.isNotEmpty()) score += 1
-                    score
-                }
-                .take(6)
+            val heroes = selectHeroes(styledRails)
 
             _state.value = HomeUiState(
                 loading = false,
@@ -281,6 +301,7 @@ class HomeViewModel @Inject constructor(
                                     type = heroType,
                                     id = hero.id,
                                     preferredAddonId = hero.sourceId.takeIf { it.isNotBlank() && it != "local" },
+                                    hedgeDelayMs = HedgedMetaResolver.BACKGROUND_HEDGE_DELAY_MS,
                                 ) {} ?: return@withPermit
                                 if (gen != refreshGeneration) return@withPermit
                                 val cur = _state.value
