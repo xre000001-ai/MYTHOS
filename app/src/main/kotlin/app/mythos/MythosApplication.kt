@@ -66,7 +66,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                             )
                         },
                         // Official NuvioTV checker: treats VPNs as online while avoiding offline hangs.
-                        connectivityChecker = { imageConnectivityChecker(this) },
+                        connectivityChecker = { imageConnectivityChecker(context) },
                     ),
                 )
             }
