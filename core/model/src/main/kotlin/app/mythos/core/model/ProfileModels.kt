@@ -155,6 +155,15 @@ data class AddonCatalogSpec(
     fun requiresExtra(): Boolean = extra.any { it.isRequired }
     fun requiresNonGenreExtra(): Boolean = extra.any { it.isRequired && !it.name.equals("genre", true) }
     fun requiresGenreOnly(): Boolean = requiresExtra() && !requiresNonGenreExtra()
+    /** Matches official NuvioTV `isSearchOnlyCatalog()`: search-required catalogs never appear on Home. */
+    fun isSearchOnlyCatalog(): Boolean = extra.any { it.name.trim().equals("search", true) && it.isRequired }
+    /** Matches official NuvioTV `hasRequiredExtraWithoutDefault()`. */
+    fun hasRequiredExtraWithoutDefault(): Boolean = extra.any { ex ->
+        if (!ex.isRequired) return@any false
+        val name = ex.name.trim().lowercase()
+        if (name == "search" || name == "skip") return@any true
+        ex.defaultValue.isNullOrBlank()
+    }
     /** Matches official NuvioMobile `requiredGenreDefault()`: allows required-genre catalogs with a manifest default onto Home. */
     fun requiredGenreDefault(): String? {
         if (!requiresGenreOnly()) return null
@@ -166,7 +175,22 @@ data class AddonCatalogSpec(
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
     }
-    fun canShowInHome(): Boolean = showInHome != false && (!requiresExtra() || requiredGenreDefault() != null)
+    /** Matches official NuvioTV `requiredExtraDefaults()`: returns manifest defaults for all required extras except `search`/`skip`. */
+    fun requiredExtraDefaults(): Map<String, String> = extra
+        .filter { ex ->
+            ex.isRequired &&
+                !ex.name.trim().equals("search", true) &&
+                !ex.name.trim().equals("skip", true) &&
+                !ex.defaultValue.isNullOrBlank()
+        }
+        .associate { it.name.trim() to it.defaultValue!!.trim() }
+    /** Matches official NuvioTV `isHomeRequestEligible()`. */
+    fun canShowInHome(): Boolean {
+        if (isSearchOnlyCatalog()) return false
+        if (showInHome == true) return true
+        if (showInHome == false) return false
+        return !hasRequiredExtraWithoutDefault()
+    }
     fun supportsSearch(): Boolean = extra.any { it.name.equals("search", true) }
     fun genreExtra(): AddonCatalogExtra? = extra.firstOrNull { it.name.equals("genre", true) }
     fun supportsGenre(): Boolean = genreExtra() != null

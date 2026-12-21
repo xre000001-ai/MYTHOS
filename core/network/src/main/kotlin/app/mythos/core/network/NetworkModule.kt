@@ -26,6 +26,7 @@ import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
@@ -163,6 +164,17 @@ object NetworkModule {
         coerceInputValues = true
     }
 
+    private fun buildAcceptLanguageHeader(): String {
+        val tag = Locale.getDefault().toLanguageTag()
+            .takeIf { it.isNotBlank() && it != "und" }
+            ?: "en"
+        return if (tag.equals("en", ignoreCase = true) || tag.startsWith("en-", ignoreCase = true)) {
+            tag
+        } else {
+            "$tag,en;q=0.7"
+        }
+    }
+
     @Provides
     @Singleton
     fun provideOkHttpClient(@ApplicationContext context: Context): OkHttpClient {
@@ -170,18 +182,39 @@ object NetworkModule {
             maxRequests = 96
             maxRequestsPerHost = 24
         }
-        val httpCache = Cache(File(context.cacheDir, "mythos_http_cache"), 40L * 1024L * 1024L)
+        // Aligned with official NuvioTV NetworkModule: 50MB disk cache + 30s/60s timeouts + block caching 4xx/5xx.
+        val httpCache = Cache(File(context.cacheDir, "mythos_http_cache"), 50L * 1024L * 1024L)
         return OkHttpClient.Builder()
             .cache(httpCache)
             .dns(DynamicDohResolver)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val updated = if (req.header("Accept-Language") == null) {
+                    req.newBuilder().header("Accept-Language", buildAcceptLanguageHeader()).build()
+                } else {
+                    req
+                }
+                chain.proceed(updated)
+            }
             .addInterceptor(NetworkErrorInterceptor())
+            // Official NuvioTV guard: never persist 4xx/5xx error bodies into OkHttp's disk cache.
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                if (response.code in 400..599) {
+                    response.newBuilder()
+                        .header("Cache-Control", "no-store")
+                        .build()
+                } else {
+                    response
+                }
+            }
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(35, TimeUnit.SECONDS)
+            .callTimeout(65, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -196,9 +229,9 @@ object NetworkModule {
             preconfigured = okHttpClient
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 10_000L
-            socketTimeoutMillis = 30_000L
-            requestTimeoutMillis = 30_000L
+            connectTimeoutMillis = 30_000L
+            socketTimeoutMillis = 60_000L
+            requestTimeoutMillis = 65_000L
         }
         install(ContentNegotiation) {
             json(json)

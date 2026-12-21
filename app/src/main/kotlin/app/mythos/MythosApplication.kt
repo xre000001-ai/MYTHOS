@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import app.mythos.image.ArtworkFallbackInterceptor
 import app.mythos.image.StaleWhileRevalidateCacheStrategy
+import app.mythos.image.imageConnectivityChecker
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -12,7 +13,6 @@ import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
-import coil3.network.ConnectivityChecker
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowHardware
 import coil3.request.allowRgb565
@@ -41,8 +41,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             .cache(null)
             .dispatcher(
                 Dispatcher().apply {
-                    maxRequests = 24
-                    maxRequestsPerHost = 8
+                    maxRequests = 32
+                    maxRequestsPerHost = 16
                 },
             )
             .build()
@@ -65,8 +65,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                                 imageLoaderProvider = imageLoaderRef,
                             )
                         },
-                        // Prevent phantom HTTP 504 only-if-cached misses during brief OS connectivity flaps / VPNs.
-                        connectivityChecker = { ConnectivityChecker.ONLINE },
+                        // Official NuvioTV checker: treats VPNs as online while avoiding offline hangs.
+                        connectivityChecker = { imageConnectivityChecker(this) },
                     ),
                 )
             }
@@ -79,7 +79,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(context.cacheDir, "mythos_image_cache").toOkioPath())
-                    .maxSizeBytes(150L * 1024L * 1024L)
+                    // Match official NuvioTV 200 MB image disk cache.
+                    .maxSizeBytes(200L * 1024L * 1024L)
                     .build()
             }
             // Keep hardware bitmaps enabled (v1.8.15 OOM-safe baseline) and 32-bit ARGB_8888 quality.

@@ -46,9 +46,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.CacheControl
+import okhttp3.Headers
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -225,11 +228,13 @@ class InstalledAddonRepository @Inject constructor(
         genre: String? = null,
         skip: Int = 0,
         forceRefresh: Boolean = false,
+        extraArgs: Map<String, String> = emptyMap(),
     ): Result<List<MediaItem>> {
         val cleanSearch = searchQuery?.trim()?.takeIf { it.isNotEmpty() }
         val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() }
         val safeSkip = skip.coerceAtLeast(0)
-        val key = "${addon.manifestUrl}|${type.lowercase(Locale.ROOT)}|$catalogId|${cleanGenre.orEmpty()}|${cleanSearch.orEmpty().lowercase(Locale.ROOT)}|$safeSkip"
+        val extraKey = if (extraArgs.isEmpty()) "" else extraArgs.entries.sortedBy { it.key.lowercase(Locale.ROOT) }.joinToString("&") { "${it.key}=${it.value}" }
+        val key = "${addon.manifestUrl}|${type.lowercase(Locale.ROOT)}|$catalogId|${cleanGenre.orEmpty()}|${cleanSearch.orEmpty().lowercase(Locale.ROOT)}|$safeSkip|$extraKey"
         if (!forceRefresh) {
             catalogItemCache.get(key)?.let { return Result.success(it) }
             val created = CompletableDeferred<Result<List<MediaItem>>>()
@@ -255,6 +260,7 @@ class InstalledAddonRepository @Inject constructor(
                         sourceId = addon.id,
                         sourceName = addon.manifest.name,
                         forceRefresh = false,
+                        extraArgs = extraArgs,
                     )
                     res.fold(
                         onSuccess = { items ->
@@ -299,6 +305,7 @@ class InstalledAddonRepository @Inject constructor(
                 sourceId = addon.id,
                 sourceName = addon.manifest.name,
                 forceRefresh = true,
+                extraArgs = extraArgs,
             )
         }
         res.fold(
@@ -501,7 +508,8 @@ class InstalledAddonRepository @Inject constructor(
                     supportsGenre = cat.supportsGenre(),
                     requiresGenreOnly = cat.requiresGenreOnly(),
                     genres = cat.genreOptions(),
-                    defaultGenre = cat.requiredGenreDefault(),
+                    defaultGenre = cat.requiredGenreDefault() ?: cat.requiredExtraDefaults().entries
+                        .firstOrNull { it.key.equals("genre", true) }?.value,
                 )
             }
         }
@@ -584,7 +592,7 @@ class InstalledAddonRepository @Inject constructor(
         onPartial: (suspend (HomeAddonResult) -> Unit)? = null,
     ): HomeAddonResult = withContext(Dispatchers.IO) {
         val startEpoch = cacheEpoch.get()
-        val addons = installedAddons.first().filter { it.enabled }
+        val addons = waitForInstalledAddons().filter { it.enabled }
         if (addons.isEmpty()) {
             return@withContext HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
         }
@@ -593,14 +601,21 @@ class InstalledAddonRepository @Inject constructor(
             homeCache.get(cacheKey)?.let { return@withContext it }
         }
         val addonsById = addons.associateBy { it.id }
+        val extraDefaultsByKey = mutableMapOf<String, Map<String, String>>()
         val rawRefs = addons.flatMap { addon ->
             addon.manifest.catalogs
                 .filter { it.canShowInHome() }
                 .filter { typeFilter == null || it.type.equals(typeFilter, true) }
                 .map { cat ->
-                    val defGenre = cat.requiredGenreDefault()
+                    val refKey = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id)
+                    val requiredDefaults = cat.requiredExtraDefaults()
+                    if (requiredDefaults.isNotEmpty()) {
+                        extraDefaultsByKey[refKey] = requiredDefaults
+                    }
+                    val defGenre = cat.requiredGenreDefault() ?: requiredDefaults.entries
+                        .firstOrNull { it.key.equals("genre", true) }?.value
                     CatalogRef(
-                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        key = refKey,
                         addonId = addon.id,
                         addonName = addon.manifest.name,
                         catalogId = cat.id,
@@ -643,6 +658,7 @@ class InstalledAddonRepository @Inject constructor(
                                 catalogId = ref.catalogId,
                                 genre = ref.defaultGenre,
                                 forceRefresh = forceRefresh,
+                                extraArgs = extraDefaultsByKey[ref.key].orEmpty(),
                             ).fold(
                                 onSuccess = { items ->
                                     val trimmed = if (maxItems > 0) items.take(maxItems) else items
@@ -802,6 +818,7 @@ class InstalledAddonRepository @Inject constructor(
             catalogId = ref.catalogId,
             genre = effectiveGenre,
             forceRefresh = forceRefresh,
+            extraArgs = spec?.requiredExtraDefaults().orEmpty(),
         ).map { rawItems ->
             val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
             if (unique.isEmpty()) null
@@ -1098,16 +1115,49 @@ class InstalledAddonRepository @Inject constructor(
     suspend fun fetchMeta(type: String, id: String, preferredAddonId: String? = null): MediaItem? =
         fetchMetaProgressive(type = type, id = id, preferredAddonId = preferredAddonId, onPartial = {})
 
+    /** Matches official NuvioTV `INSTALLED_ADDONS_WAIT_MS = 750L`: avoids false empty-addon races on cold start. */
+    private suspend fun waitForInstalledAddons(): List<InstalledAddon> =
+        withTimeoutOrNull(INSTALLED_ADDONS_WAIT_MS) {
+            installedAddons.first { it.isNotEmpty() }
+        } ?: installedAddons.first()
+
+    /** Matches official NuvioTV `metaLookupCacheKey`: canonicalizes `tv` -> `series` so Hero/Details share one entry. */
+    private fun metaLookupCacheKey(addons: List<InstalledAddon>, type: String, id: String): String {
+        val canonicalType = when (val lower = type.trim().lowercase(Locale.ROOT)) {
+            "tv" -> "series"
+            else -> lower
+        }
+        return "${addonSignature(addons)}::$canonicalType::${id.trim()}"
+    }
+
     /**
-     * Strict addon-only metadata resolution across movies, series, and anime:
+     * Exact official NuvioTV `MetaRepositoryImpl.parseMaxAgeMs`:
+     * Honors addon `Cache-Control` headers with a 6h default and 5m floor (even on `no-cache`/`no-store`/`max-age=0`)
+     * so opening Details or Hero never burns addon metadata quota repeatedly.
+     */
+    private fun parseMetaCacheTtlNs(cacheControl: String?): Long {
+        if (cacheControl.isNullOrBlank()) return META_TTL_NS
+        val parsed = runCatching {
+            CacheControl.parse(Headers.headersOf("Cache-Control", cacheControl))
+        }.getOrNull() ?: return META_TTL_NS
+        if (parsed.noStore || parsed.noCache) return META_MIN_TTL_NS
+        val maxAgeSec = parsed.maxAgeSeconds
+        val ttlNs = if (maxAgeSec >= 0) maxAgeSec.toLong() * 1_000_000_000L else META_TTL_NS
+        return ttlNs.coerceIn(META_MIN_TTL_NS, META_MAX_TTL_NS)
+    }
+
+    private fun normalizeAddonKey(manifestUrl: String): String =
+        AddonManifestClient.normalizeManifestUrl(manifestUrl).trimEnd('/').lowercase(Locale.ROOT)
+
+    /**
+     * Official NuvioTV `MetaRepositoryImpl`-aligned sequential addon metadata resolution:
      * - App supplies ZERO metadata (never falls back to catalog stubs or TMDB).
      * - Healthy addons sort ahead of addons currently in HTTP 429 / transient-outage cooldown.
-     * - Priority #0 is the addon whose catalog the item came from ([preferredAddonId]),
-     *   followed by pinned addons, explicit `idPrefixes` matches, and direct type matches.
-     * - Sequential quota-safe resolution: stops immediately on a rich `/meta/` response (saving 2x-4x
-     *   addon quota vs firing every metadata addon in parallel). On sparse meta, emits partial data
-     *   immediately and checks at most 1 fallback addon (plus additional addons if a series has 0 episodes).
-     * - Deduplicates concurrent in-flight lookups for the same key across Home Hero and Details.
+     * - Priority: [preferredAddonId], pinned addons, explicit `idPrefixes` matches, direct type matches.
+     * - Strictly sequential: stops immediately on the first valid response (or first series response
+     *   with numbered episodes), saving 2x-4x addon quota vs parallel hedging.
+     * - Shares one canonical cache key (`tv` -> `series`) across Home Hero and Details, honoring
+     *   `Cache-Control` (6h default, 5m floor, 24h cap), and deduplicates concurrent in-flight lookups.
      */
     suspend fun fetchMetaProgressive(
         type: String,
@@ -1115,11 +1165,12 @@ class InstalledAddonRepository @Inject constructor(
         altIds: List<String> = emptyList(),
         forceRefresh: Boolean = false,
         preferredAddonId: String? = null,
+        @Suppress("UNUSED_PARAMETER")
         hedgeDelayMs: Long = HedgedMetaResolver.DEFAULT_HEDGE_DELAY_MS,
         onErrors: (List<String>) -> Unit = {},
         onPartial: suspend (MediaItem) -> Unit,
     ): MediaItem? = withContext(Dispatchers.IO) {
-        val addons = installedAddons.first().filter { it.enabled }
+        val addons = waitForInstalledAddons().filter { it.enabled }
         val cached = getCachedItem(id)
         val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
             ?: catalogOriginAddonIds[id]?.takeIf { it.isNotBlank() }
@@ -1128,7 +1179,7 @@ class InstalledAddonRepository @Inject constructor(
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.equals(id, ignoreCase = true) }
             .distinct()
-        val metaKey = "${addonSignature(addons)}::$type::$id::${effectivePreferredAddonId.orEmpty()}"
+        val metaKey = metaLookupCacheKey(addons, type, id)
         if (!forceRefresh) {
             metaCache.get(metaKey)?.let { hit ->
                 val hitItem = hit.item
@@ -1288,18 +1339,20 @@ class InstalledAddonRepository @Inject constructor(
         effectiveType: String,
         queryId: String,
         forceRefresh: Boolean,
-    ): Pair<MediaItem?, String?> {
+    ): Triple<MediaItem?, Long, String?> {
         val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+        var capturedCacheControl: String? = null
         val primaryRes = client.fetchMeta(
             type = effectiveType,
             id = queryId,
             sourceId = addon.id,
             sourceName = addon.manifest.name,
             forceRefresh = forceRefresh,
+            onCacheControl = { capturedCacheControl = it },
         )
         primaryRes.onSuccess {
             healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_META)
-            return it to null
+            return Triple(it, parseMetaCacheTtlNs(capturedCacheControl), null)
         }
         val err = primaryRes.exceptionOrNull()
         if (err is CancellationException) throw err
@@ -1308,29 +1361,38 @@ class InstalledAddonRepository @Inject constructor(
             ((err is AddonHttpException && (err.statusCode == 404 || err.statusCode == 400)) || err?.message?.startsWith("No metadata returned") == true) &&
             addon.manifest.supportsResource("meta", "series", queryId)
         if (isAnimeNotFound) {
+            var retryCacheControl: String? = null
             val retryRes = client.fetchMeta(
                 type = "series",
                 id = queryId,
                 sourceId = addon.id,
                 sourceName = addon.manifest.name,
                 forceRefresh = forceRefresh,
+                onCacheControl = { retryCacheControl = it },
             )
             retryRes.fold(
                 onSuccess = {
                     healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_META)
-                    return it to null
+                    return Triple(it, parseMetaCacheTtlNs(retryCacheControl), null)
                 },
                 onFailure = { retryErr ->
                     if (retryErr is CancellationException) throw retryErr
                     healthTracker.recordFailure(addon.id, retryErr, resource = AddonHealthTracker.RESOURCE_META)
-                    return null to "${addon.manifest.name}: ${retryErr.message ?: "failed"}"
+                    return Triple(null, 0L, "${addon.manifest.name}: ${retryErr.message ?: "failed"}")
                 },
             )
         }
         if (err != null) healthTracker.recordFailure(addon.id, err, resource = AddonHealthTracker.RESOURCE_META)
-        return null to "${addon.manifest.name}: ${err?.message ?: "failed"}"
+        return Triple(null, 0L, "${addon.manifest.name}: ${err?.message ?: "failed"}")
     }
 
+    /**
+     * Exact official NuvioTV `MetaRepositoryImpl` sequential candidate loop:
+     * - Never races multiple metadata addons in parallel (saves 2x-4x addon quota).
+     * - Stops immediately on the first valid response (or for series, first response with numbered episodes).
+     * - Keeps first artwork/meta in `metaWithoutEpisodes` and merges episodes from the next addon when missing.
+     * - Only runs IMDb/altId pivot if pass 1 returned nothing or a series still lacks numbered episodes.
+     */
     private suspend fun resolveMetaSequential(
         addons: List<InstalledAddon>,
         type: String,
@@ -1339,6 +1401,7 @@ class InstalledAddonRepository @Inject constructor(
         metaKey: String,
         targets: List<Triple<InstalledAddon, String, Boolean>>,
         forceRefresh: Boolean,
+        @Suppress("UNUSED_PARAMETER")
         hedgeDelayMs: Long,
         onPartial: suspend (MediaItem) -> Unit,
     ): MetaFetchOutcome {
@@ -1347,51 +1410,74 @@ class InstalledAddonRepository @Inject constructor(
         var emittedItem: MediaItem? = null
         val allErrors = mutableListOf<String>()
 
-        fun isMetaRich(item: MediaItem): Boolean {
-            val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-            val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
-            return hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
-        }
-
         fun hasRequiredEpisodes(item: MediaItem): Boolean =
             !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
 
-        val (pass1Winner, pass1Errors) = HedgedMetaResolver.resolve(
-            targets = targets,
-            hedgeDelayMs = hedgeDelayMs,
-            enrichTimeoutMs = HedgedMetaResolver.DEFAULT_ENRICH_TIMEOUT_MS,
-            maxActive = HedgedMetaResolver.DEFAULT_MAX_ACTIVE,
-            maxEnrichFallbacks = MAX_META_ENRICH_FALLBACKS,
-            isRich = ::isMetaRich,
-            hasEpisodes = ::hasRequiredEpisodes,
-            mergeEnrich = { primary, secondary -> MetaMerger.mergePreservePrimary(primary, secondary) },
-            mergeEpisodes = { primary, episodesSource -> MetaMerger.mergeSeriesFallbackLikeNuvio(primary, episodesSource) },
-            onPartial = { sparse ->
-                val partial = normalizeAnimeKind(type, sparse)
-                cacheItem(partial)
-                emittedItem = partial
-                onPartial(partial)
-            },
-            fetch = { (addon, effectiveType, _) ->
-                fetchMetaWithAnimeSeriesFallback(addon, effectiveType, id, forceRefresh)
-            },
+        suspend fun runSequentialPass(
+            candidates: List<Triple<InstalledAddon, String, Boolean>>,
+            queryId: String,
+            existingBase: MediaItem?,
+            existingTtlNs: Long,
+        ): Pair<MediaItem?, Long> {
+            var metaWithoutEpisodes: MediaItem? = existingBase
+            var metaWithoutEpisodesTtlNs: Long = existingTtlNs
+            val addonsWithoutEpisodes = mutableSetOf<String>()
+
+            for ((addon, effectiveType, _) in candidates) {
+                val addonKey = normalizeAddonKey(addon.manifestUrl)
+                if (addonKey in addonsWithoutEpisodes) continue
+                val (meta, ttlNs, errorMsg) = fetchMetaWithAnimeSeriesFallback(
+                    addon = addon,
+                    effectiveType = effectiveType,
+                    queryId = queryId,
+                    forceRefresh = forceRefresh,
+                )
+                if (meta != null) {
+                    if (isSeriesLike && !hasRequiredEpisodes(meta)) {
+                        if (metaWithoutEpisodes == null) {
+                            metaWithoutEpisodes = meta
+                            metaWithoutEpisodesTtlNs = ttlNs
+                            val partial = normalizeAnimeKind(type, meta)
+                            cacheItem(partial)
+                            emittedItem = partial
+                            onPartial(partial)
+                        }
+                        addonsWithoutEpisodes += addonKey
+                        continue
+                    }
+                    val resolved = metaWithoutEpisodes?.let { preferred ->
+                        MetaMerger.mergeSeriesFallbackLikeNuvio(preferred, meta)
+                    } ?: meta
+                    val resolvedTtlNs = if (metaWithoutEpisodes != null && metaWithoutEpisodesTtlNs > 0L) {
+                        minOf(metaWithoutEpisodesTtlNs, ttlNs)
+                    } else {
+                        ttlNs
+                    }
+                    return resolved to resolvedTtlNs
+                }
+                if (!errorMsg.isNullOrBlank()) {
+                    allErrors += errorMsg
+                }
+            }
+            return metaWithoutEpisodes to metaWithoutEpisodesTtlNs
+        }
+
+        var (bestWinner, bestTtlNs) = runSequentialPass(
+            candidates = targets,
+            queryId = id,
+            existingBase = null,
+            existingTtlNs = 0L,
         )
-        allErrors += pass1Errors
 
-        var bestWinner = pass1Winner
-
-        // Nuvio-faithful altId / IMDb pivot: if Pass 1 failed or returned sparse meta (e.g. missing real backdrop
-        // from a `tmdb:` / `kitsu:` addon) and we know an IMDb id (either from catalog or discovered inside Pass 1),
-        // run Pass 2 against IMDb-capable addons (e.g. Cinemeta / AIOMetadata) and fill ONLY missing fields.
-        if (bestWinner == null || !isMetaRich(bestWinner)) {
+        // Official NuvioTV IMDb/altId fallback: only run if Pass 1 failed completely or a series still has 0 episodes.
+        if (bestWinner == null || !hasRequiredEpisodes(bestWinner)) {
             val pivotIds = (listOfNotNull(bestWinner?.imdbId) + altIds)
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.equals(id, ignoreCase = true) }
                 .distinct()
             val queriedPass1Ids = targets.mapTo(HashSet()) { it.first.id }
             for (pivotId in pivotIds) {
-                val currentBase = bestWinner
-                if (currentBase != null && isMetaRich(currentBase)) break
+                if (bestWinner != null && hasRequiredEpisodes(bestWinner)) break
                 val pivotTargets = buildMetaTargets(
                     addons = addons,
                     type = type,
@@ -1401,40 +1487,15 @@ class InstalledAddonRepository @Inject constructor(
                     addon.id !in queriedPass1Ids || addon.manifest.hasExplicitPrefixMatch("meta", effectiveType, pivotId)
                 }
                 if (pivotTargets.isEmpty()) continue
-                val (pass2Winner, pass2Errors) = HedgedMetaResolver.resolve(
-                    targets = pivotTargets,
-                    hedgeDelayMs = hedgeDelayMs,
-                    enrichTimeoutMs = HedgedMetaResolver.DEFAULT_ENRICH_TIMEOUT_MS,
-                    maxActive = HedgedMetaResolver.DEFAULT_MAX_ACTIVE,
-                    maxEnrichFallbacks = MAX_META_ENRICH_FALLBACKS,
-                    isRich = ::isMetaRich,
-                    hasEpisodes = ::hasRequiredEpisodes,
-                    mergeEnrich = { primary, secondary -> MetaMerger.mergePreservePrimary(primary, secondary) },
-                    mergeEpisodes = { primary, episodesSource -> MetaMerger.mergeSeriesFallbackLikeNuvio(primary, episodesSource) },
-                    onPartial = { sparse ->
-                        val merged = if (currentBase != null) {
-                            MetaMerger.mergePreservePrimary(currentBase, sparse)
-                        } else {
-                            sparse
-                        }
-                        val partial = normalizeAnimeKind(type, merged)
-                        cacheItem(partial)
-                        emittedItem = partial
-                        onPartial(partial)
-                    },
-                    fetch = { (addon, effectiveType, _) ->
-                        fetchMetaWithAnimeSeriesFallback(addon, effectiveType, pivotId, forceRefresh)
-                    },
+                val (pivotWinner, pivotTtlNs) = runSequentialPass(
+                    candidates = pivotTargets,
+                    queryId = pivotId,
+                    existingBase = bestWinner,
+                    existingTtlNs = bestTtlNs,
                 )
-                allErrors += pass2Errors
-                if (pass2Winner != null) {
-                    bestWinner = if (currentBase == null) {
-                        pass2Winner
-                    } else if (!hasRequiredEpisodes(currentBase) && hasRequiredEpisodes(pass2Winner)) {
-                        MetaMerger.mergeSeriesFallbackLikeNuvio(currentBase, pass2Winner)
-                    } else {
-                        MetaMerger.mergePreservePrimary(currentBase, pass2Winner)
-                    }
+                if (pivotWinner != null) {
+                    bestWinner = pivotWinner
+                    bestTtlNs = pivotTtlNs
                 }
             }
         }
@@ -1466,9 +1527,9 @@ class InstalledAddonRepository @Inject constructor(
         }
         val outcome = MetaFetchOutcome(finalMeta, allErrors.toList())
         val ttl = when {
-            hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps -> META_TTL_NS
-            allErrors.isNotEmpty() -> SHORT_META_ERROR_TTL_NS
-            else -> SPARSE_META_TTL_NS
+            !hasEps && allErrors.isNotEmpty() -> SHORT_META_ERROR_TTL_NS
+            bestTtlNs > 0L -> bestTtlNs
+            else -> META_TTL_NS
         }
         if (cacheEpoch.get() == startEpoch) {
             metaCache.put(metaKey, outcome, ttl)
@@ -1741,11 +1802,13 @@ class InstalledAddonRepository @Inject constructor(
         private const val HOME_CATALOG_CONCURRENCY = 8
         private const val DISCOVER_CATALOG_CONCURRENCY = 8
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
-        private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS
+        private const val INSTALLED_ADDONS_WAIT_MS = 750L
         private const val CATALOG_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 10L * 60L * 1_000_000_000L
-        private const val META_TTL_NS = 30L * 60L * 1_000_000_000L
-        private const val SPARSE_META_TTL_NS = 10L * 60L * 1_000_000_000L
+        // Exact official NuvioTV MetaRepositoryImpl TTLs: 6h default, 5m floor (even on no-cache/no-store), 24h cap.
+        private const val META_TTL_NS = 6L * 60L * 60L * 1_000_000_000L
+        private const val META_MIN_TTL_NS = 5L * 60L * 1_000_000_000L
+        private const val META_MAX_TTL_NS = 24L * 60L * 60L * 1_000_000_000L
         private const val NEGATIVE_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val SHORT_ERROR_CACHE_TTL_NS = 60L * 1_000_000_000L
         private const val SHORT_HOME_ERROR_TTL_NS = 20L * 1_000_000_000L

@@ -279,6 +279,7 @@ class AddonManifestClient(
         url: String,
         label: String,
         forceRefresh: Boolean = false,
+        onCacheControl: ((String?) -> Unit)? = null,
     ): String {
         var attempt = 0
         while (true) {
@@ -305,6 +306,7 @@ class AddonManifestClient(
                 }
                 val body = resp.bodyAsText()
                 ensureJsonResponseBody(body, resp.contentType(), label)
+                onCacheControl?.invoke(resp.headers[HttpHeaders.CacheControl])
                 return body
             } catch (ce: CancellationException) {
                 throw ce
@@ -349,6 +351,7 @@ class AddonManifestClient(
         sourceId: String = rootUrl,
         sourceName: String = "",
         forceRefresh: Boolean = false,
+        extraArgs: Map<String, String> = emptyMap(),
     ): Result<List<MediaItem>> = suspendCatching {
         val extras = buildList {
             if (!searchQuery.isNullOrBlank()) {
@@ -356,6 +359,15 @@ class AddonManifestClient(
             }
             if (!genre.isNullOrBlank()) {
                 add("genre=${encodeAddonPathSegment(genre.trim())}")
+            }
+            extraArgs.forEach { (k, v) ->
+                val cleanKey = k.trim()
+                val cleanVal = v.trim()
+                if (cleanKey.isEmpty() || cleanVal.isEmpty()) return@forEach
+                if (cleanKey.equals("search", true) && !searchQuery.isNullOrBlank()) return@forEach
+                if (cleanKey.equals("genre", true) && !genre.isNullOrBlank()) return@forEach
+                if (cleanKey.equals("skip", true)) return@forEach
+                add("${encodeAddonPathSegment(cleanKey)}=${encodeAddonPathSegment(cleanVal)}")
             }
             if (skip > 0) {
                 add("skip=$skip")
@@ -377,6 +389,7 @@ class AddonManifestClient(
         sourceId: String = rootUrl,
         sourceName: String = "",
         forceRefresh: Boolean = false,
+        onCacheControl: ((String?) -> Unit)? = null,
     ): Result<MediaItem> = suspendCatching {
         val encodedType = encodeAddonPathSegment(type)
         val encodedId = encodeAddonPathSegment(id)
@@ -385,6 +398,7 @@ class AddonManifestClient(
                 buildUrl("meta/$encodedType/$encodedId.json"),
                 label = "Meta",
                 forceRefresh = forceRefresh,
+                onCacheControl = onCacheControl,
             )
             parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
                 ?: throw IllegalStateException("No metadata returned for $id")
@@ -499,20 +513,18 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.15 (Stremio-Addon-Client)"
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.26 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
         private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
 
-        // Aligned with NuvioMobile-Enhanced (`ApiHttpClient.android.kt`): cold AIOStreams / MediaFusion / Comet
-        // scrapes routinely take 12-28s before returning results.
-        private const val MANIFEST_TIMEOUT_MS = 12_000L
-        private const val CATALOG_TIMEOUT_MS = 10_000L
-        // >= OkHttp connectTimeout (10s) so slow DNS/TLS handshakes never abort /meta/ before retry/hedge.
-        private const val META_TIMEOUT_MS = 12_000L
-        private const val STREAM_TIMEOUT_MS = 30_000L
-        private const val SUBTITLES_TIMEOUT_MS = 10_000L
+        // Aligned with official NuvioTV timeouts so slow cold catalogs/meta addons don't abort prematurely.
+        private const val MANIFEST_TIMEOUT_MS = 20_000L
+        private const val CATALOG_TIMEOUT_MS = 25_000L
+        private const val META_TIMEOUT_MS = 25_000L
+        private const val STREAM_TIMEOUT_MS = 35_000L
+        private const val SUBTITLES_TIMEOUT_MS = 15_000L
 
         fun parseRetryAfterMs(headerValue: String?): Long? {
             val clean = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -1523,6 +1535,21 @@ class AddonManifestClient(
                 val extraRequiredList = c.strList("extraRequired")
                 val extraSupportedList = c.strList("extraSupported")
                 (c["extra"] as? JsonArray)?.forEach { eEl ->
+                    // Match official NuvioTV `CatalogDescriptorDto.extra: List<Any>?`: accept both object and string entries.
+                    if (eEl is JsonPrimitive) {
+                        val rawName = eEl.contentOrNull?.trim().orEmpty()
+                        val key = rawName.lowercase(Locale.ROOT)
+                        if (key.isEmpty()) return@forEach
+                        val isReq = extraRequiredList.any { it.equals(rawName, true) }
+                        if (key !in extraByName) {
+                            extraByName[key] = AddonCatalogExtra(
+                                name = rawName,
+                                isRequired = isReq,
+                                options = if (key == "genre") topLevelGenres else emptyList(),
+                            )
+                        }
+                        return@forEach
+                    }
                     val e = eEl as? JsonObject ?: return@forEach
                     val rawName = e["name"].asTrimmedString() ?: return@forEach
                     val key = rawName.lowercase(Locale.ROOT)
