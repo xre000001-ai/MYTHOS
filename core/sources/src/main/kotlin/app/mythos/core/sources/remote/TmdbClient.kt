@@ -565,10 +565,10 @@ class TmdbClient @Inject constructor(
         path: String,
         apiKey: String,
         params: Map<String, String> = emptyMap(),
-    ): JsonFetchResult = withTimeoutOrNull(9_000L) {
+    ): JsonFetchResult = withTimeoutOrNull(15_000L) {
         val useBearer = TmdbParser.isBearerToken(apiKey)
-        val backoffMs = longArrayOf(250L, 650L)
-        repeat(3) { attempt ->
+        val backoffMs = longArrayOf(250L, 650L, 1_400L)
+        repeat(4) { attempt ->
             try {
                 val response = httpClient.get("$baseUrl$path") {
                     header("Accept", "application/json")
@@ -591,15 +591,15 @@ class TmdbClient @Inject constructor(
                         JsonFetchResult.Transient
                     }
                 }
-                if (attempt == 2) return@withTimeoutOrNull JsonFetchResult.Transient
+                if (attempt == 3) return@withTimeoutOrNull JsonFetchResult.Transient
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (attempt == 2 || !isTransientTransportFailure(t)) {
+                if (attempt == 3 || !isTransientTransportFailure(t)) {
                     return@withTimeoutOrNull JsonFetchResult.Transient
                 }
             }
-            delay(backoffMs[attempt])
+            delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
         }
         JsonFetchResult.Transient
     } ?: JsonFetchResult.Transient

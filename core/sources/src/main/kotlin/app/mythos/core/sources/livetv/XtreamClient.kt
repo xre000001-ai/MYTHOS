@@ -5,6 +5,7 @@ import app.mythos.core.model.LiveChannel
 import app.mythos.core.model.LiveSourceConfig
 import app.mythos.core.network.isRetryableHttpStatus
 import app.mythos.core.network.isTransientTransportFailure
+import app.mythos.core.sources.remote.RetryPolicy
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -112,8 +113,8 @@ class XtreamClient @Inject constructor(
         action: String,
         allowEmpty: Boolean,
     ): String? {
-        val backoffMs = longArrayOf(300L, 700L, 1_400L)
-        repeat(4) { attempt ->
+        val backoffMs = longArrayOf(300L, 700L, 1_400L, 2_400L, 3_800L)
+        repeat(6) { attempt ->
             try {
                 val resp = httpClient.get("$base/player_api.php") {
                     parameter("username", username)
@@ -124,19 +125,19 @@ class XtreamClient @Inject constructor(
                     return resp.bodyAsText()
                 }
                 val code = resp.status.value
-                if (!isRetryableHttpStatus(code) || attempt == 3) {
+                if (!isRetryableHttpStatus(code) || attempt == 5) {
                     if (allowEmpty) return null
                     error("Xtream HTTP $code")
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (attempt == 3 || !isTransientTransportFailure(t)) {
+                if (attempt == 5 || !isTransientTransportFailure(t)) {
                     if (allowEmpty) return null
                     throw t
                 }
             }
-            delay(backoffMs[attempt])
+            delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
         }
         return null
     }

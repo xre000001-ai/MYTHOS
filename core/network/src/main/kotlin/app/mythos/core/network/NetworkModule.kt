@@ -365,10 +365,10 @@ object NetworkModule {
             .connectionPool(apiPool)
             .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(50, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -383,7 +383,7 @@ object NetworkModule {
             preconfigured = okHttpClient
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 10_000L
+            connectTimeoutMillis = 12_000L
             socketTimeoutMillis = 30_000L
             requestTimeoutMillis = 30_000L
         }

@@ -31,6 +31,7 @@ import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonSubtitleDto
+import app.mythos.core.sources.remote.MetaCachePolicy
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.FallbackStreamCandidate
 import app.mythos.data.InstalledAddonRepository
@@ -175,12 +176,14 @@ class DetailsViewModel @Inject constructor(
         sourceAddonId: String = "",
     ) {
         val profileId = prefs.activeProfileId.ifBlank { "default" }
+        val cleanId = mediaId.trim()
+        val cleanType = MetaCachePolicy.normalizeRouteMediaType(mediaType, cleanId)
         val cleanSourceAddon = sourceAddonId.trim()
-        val mediaKey = "$mediaType::$mediaId::$cleanSourceAddon"
+        val mediaKey = "$cleanType::$cleanId::$cleanSourceAddon"
         val cacheCleared = syncCacheRevisionIfChanged()
         val isSameMedia = loadedMediaKey == mediaKey
         loadedMediaKey = mediaKey
-        loadedMediaType = mediaType
+        loadedMediaType = cleanType
         loadedSourceAddonId = cleanSourceAddon
         loadJob?.cancel()
         if (!isSameMedia || cacheCleared) {
@@ -191,7 +194,7 @@ class DetailsViewModel @Inject constructor(
             episodeSubtitleCache.clear()
             rootSubtitles = emptyList()
             rootSubtitlesFetchedForId = null
-            loadedRootMediaId = mediaId
+            loadedRootMediaId = cleanId
         }
 
         loadJob = viewModelScope.launch {
@@ -331,8 +334,8 @@ class DetailsViewModel @Inject constructor(
             // - If no enabled addon returns `/meta/`, exposes an honest error state instead of fabricating metadata.
             val metaAddonErrors = Collections.synchronizedList(mutableListOf<String>())
             val meta = addonRepo.fetchMetaProgressive(
-                type = mediaType,
-                id = mediaId,
+                type = cleanType,
+                id = cleanId,
                 forceRefresh = forceRefresh || cacheCleared,
                 preferredAddonId = cleanSourceAddon.takeIf { it.isNotEmpty() },
                 onErrors = { errs ->
@@ -408,13 +411,14 @@ class DetailsViewModel @Inject constructor(
                 mediaType.equals("series", true) || mediaType.equals("anime", true)
             val currentEpisodesMissing = isSeriesLikeResolved && resolvedMeta.kind != MediaKind.MOVIE &&
                 resolvedMeta.seasons.none { it.episodes.isNotEmpty() }
+            val metaIncompleteResolved = MetaCachePolicy.isIncomplete(cleanType, resolvedMeta)
             val errorsSnapshot = synchronized(metaAddonErrors) { metaAddonErrors.toList() }
             _state.update { cur ->
                 cur.copy(
                     loading = false,
                     metaFinalized = true,
                     metaError = null,
-                    metaAddonErrors = if (currentBgMissing || currentEpisodesMissing) errorsSnapshot else emptyList(),
+                    metaAddonErrors = if (metaIncompleteResolved || currentBgMissing || currentEpisodesMissing) errorsSnapshot else emptyList(),
                     item = resolvedMeta,
                     recommendations = emptyList(),
                     collectionTitle = "",
@@ -486,8 +490,7 @@ class DetailsViewModel @Inject constructor(
     private fun resolveEffectiveType(mediaType: String, item: MediaItem?): String = when {
         item?.kind == MediaKind.MOVIE -> "movie"
         item?.kind == MediaKind.SERIES -> "series"
-        mediaType.equals("tv", true) -> "series"
-        else -> mediaType
+        else -> MetaCachePolicy.normalizeRouteMediaType(mediaType, item?.id.orEmpty())
     }
 
     fun hasCachedStreams(streamId: String, mediaType: String): Boolean {
@@ -701,7 +704,9 @@ class DetailsViewModel @Inject constructor(
                 }
                 if (episodeSubsJob != null) {
                     val fetchedEpSubs = suspendOrNull { episodeSubsJob.await() }.orEmpty()
-                    episodeSubtitleCache[streamId] = fetchedEpSubs
+                    if (fetchedEpSubs.isNotEmpty()) {
+                        episodeSubtitleCache[streamId] = fetchedEpSubs
+                    }
                 }
                 val cachedBundle = CachedStreamBundle(
                     directPlayable = (embeddedStreams + res.bundle.directPlayable).distinctBy { it.providerId to it.url },

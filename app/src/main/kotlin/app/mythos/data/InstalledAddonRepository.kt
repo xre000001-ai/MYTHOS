@@ -26,6 +26,7 @@ import app.mythos.core.model.StreamCandidate
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
+import app.mythos.core.sources.remote.MetaCachePolicy
 import app.mythos.core.sources.remote.MetaMerger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
@@ -58,6 +59,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.Locale
@@ -169,8 +171,68 @@ class InstalledAddonRepository @Inject constructor(
             size > MAX_CACHE_ITEMS
     }
     // Remembers the FIRST catalog addon that provided each mediaId (never overwritten by meta fallbacks
-    // or unrelated concurrent rails) so Continue Watching / Library / Collection still respect origin priority.
+    // or unrelated concurrent rails) so Continue Watching / Library / Collection still respect origin priority,
+    // even across full app restarts (persisted asynchronously to `mythos_origin_addons.json`).
     private val catalogOriginAddonIds = ConcurrentHashMap<String, String>()
+    private val originAddonsLoaded = AtomicBoolean(false)
+    private val originPersistScheduled = AtomicBoolean(false)
+    private val originAddonsMutex = Mutex()
+    private val originAddonsFile: File by lazy { File(context.filesDir, "mythos_origin_addons.json") }
+
+    private suspend fun ensureOriginAddonsLoaded() {
+        if (originAddonsLoaded.get()) return
+        originAddonsMutex.withLock {
+            if (originAddonsLoaded.get()) return
+            val startVersion = snapshotVersion.get()
+            val loaded = runCatching {
+                if (originAddonsFile.exists()) {
+                    json.decodeFromString<Map<String, String>>(originAddonsFile.readText())
+                } else {
+                    emptyMap()
+                }
+            }.getOrDefault(emptyMap())
+            if (snapshotVersion.get() == startVersion) {
+                loaded.forEach { (id, addonId) ->
+                    val cleanId = id.trim()
+                    val cleanAddon = addonId.trim()
+                    if (cleanId.isNotEmpty() && cleanAddon.isNotEmpty() && cleanAddon != "local") {
+                        catalogOriginAddonIds.putIfAbsent(cleanId, cleanAddon)
+                    }
+                }
+                originAddonsLoaded.set(true)
+            }
+        }
+    }
+
+    private fun scheduleOriginAddonsPersist() {
+        if (!originPersistScheduled.compareAndSet(false, true)) return
+        val version = snapshotVersion.get()
+        repoScope.launch {
+            try {
+                delay(ORIGIN_PERSIST_DEBOUNCE_MS)
+                originAddonsMutex.withLock {
+                    if (snapshotVersion.get() != version) return@withLock
+                    val snapshot: Map<String, String> = LinkedHashMap<String, String>().apply {
+                        for ((k, v) in catalogOriginAddonIds) {
+                            if (size >= MAX_CACHE_ITEMS) break
+                            put(k, v)
+                        }
+                    }
+                    runCatching {
+                        val encoded = json.encodeToString(snapshot)
+                        val tmp = File(context.filesDir, "${originAddonsFile.name}.tmp")
+                        tmp.writeText(encoded)
+                        if (!tmp.renameTo(originAddonsFile)) {
+                            originAddonsFile.writeText(encoded)
+                            tmp.delete()
+                        }
+                    }
+                }
+            } finally {
+                originPersistScheduled.set(false)
+            }
+        }
+    }
     private val homeCache = TimedCache<String, HomeAddonResult>(maxEntries = 16)
     private val browseCache = TimedCache<String, AddonGroupedResult>(maxEntries = 32)
     private val singleCatalogCache = TimedCache<String, AddonSearchSection>(maxEntries = 32)
@@ -182,15 +244,17 @@ class InstalledAddonRepository @Inject constructor(
 
     private data class MetaFetchOutcome(val item: MediaItem?, val errors: List<String>)
 
-    private fun isMetaIncomplete(type: String, item: MediaItem): Boolean {
-        val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
-        val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-        val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
-        return !hasDistinctBg || !hasEps
-    }
+    private class InFlightMetaCall(
+        val deferred: CompletableDeferred<MetaFetchOutcome> = CompletableDeferred(),
+        val listeners: CopyOnWriteArrayList<suspend (MediaItem) -> Unit> = CopyOnWriteArrayList(),
+        @Volatile var lastPartial: MediaItem? = null,
+    )
+
+    private fun isMetaIncomplete(type: String, item: MediaItem): Boolean =
+        MetaCachePolicy.isIncomplete(type, item)
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightMetaMutex = Mutex()
-    private val inFlightMeta = mutableMapOf<String, CompletableDeferred<MetaFetchOutcome>>()
+    private val inFlightMeta = mutableMapOf<String, InFlightMetaCall>()
     private val inFlightCatalogMutex = Mutex()
     private val inFlightCatalog = mutableMapOf<String, CompletableDeferred<Result<List<MediaItem>>>>()
 
@@ -362,7 +426,9 @@ class InstalledAddonRepository @Inject constructor(
         synchronized(streamSessions) { streamSessions.clear() }
         synchronized(itemCacheLock) { itemCache.clear() }
         catalogOriginAddonIds.clear()
+        originAddonsLoaded.set(true)
         healthTracker.reset()
+        runCatching { okHttpClient.cache?.evictAll() }
         resetNetworkConnections(force = true)
         _cacheRevision.value = nextEpoch
         repoScope.launch {
@@ -372,6 +438,12 @@ class InstalledAddonRepository @Inject constructor(
                         file.name.startsWith("mythos_home_snapshot") &&
                             (file.name.endsWith(".json") || file.name.endsWith(".json.tmp"))
                     }?.forEach { it.delete() }
+                }
+            }
+            originAddonsMutex.withLock {
+                runCatching {
+                    originAddonsFile.delete()
+                    File(context.filesDir, "${originAddonsFile.name}.tmp").delete()
                 }
             }
         }
@@ -402,18 +474,21 @@ class InstalledAddonRepository @Inject constructor(
         .flowOn(Dispatchers.Default)
 
     fun cacheItem(item: MediaItem, fromCatalog: Boolean = false) {
+        if (MetaCachePolicy.isEmptyStub(item)) return
         if (fromCatalog && item.sourceId.isNotBlank() && item.sourceId != "local") {
-            catalogOriginAddonIds.putIfAbsent(item.id, item.sourceId)
+            val prevOrigin = catalogOriginAddonIds.putIfAbsent(item.id, item.sourceId)
+            if (prevOrigin == null) {
+                scheduleOriginAddonsPersist()
+            }
         }
         synchronized(itemCacheLock) {
             val existing = itemCache[item.id]
             // Strict addon-only isolation: never blend items across different addons in memory!
-            // Only upgrade the cached entry if the newer copy comes from the SAME addon and is richer,
-            // or if nothing is cached yet.
+            // Only upgrade the cached entry if the newer copy is richer (or nothing is cached yet).
             itemCache[item.id] = when {
                 existing == null -> item
                 existing.sourceId == item.sourceId && MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> item
-                existing.sourceId != item.sourceId && !fromCatalog -> item
+                existing.sourceId != item.sourceId && !fromCatalog && MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> item
                 else -> existing
             }
         }
@@ -540,6 +615,7 @@ class InstalledAddonRepository @Inject constructor(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
     ): Pair<HomeAddonResult, Boolean>? = withContext(Dispatchers.IO) {
+        ensureOriginAddonsLoaded()
         val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return@withContext null
@@ -562,9 +638,10 @@ class InstalledAddonRepository @Inject constructor(
             railSources = snap.railSources,
         )
         val ageMs = System.currentTimeMillis() - snap.savedAtEpochMs
-        val isFresh = !snap.isPartial && ageMs in 0L until (CATALOG_TTL_NS / 1_000_000L)
+        val hasAllPopulatedRails = snap.rails.all { it.items.isNotEmpty() }
+        val isFresh = !snap.isPartial && hasAllPopulatedRails && ageMs in 0L until HOME_SNAPSHOT_FRESH_MS
         if (isFresh && cacheEpoch.get() == startEpoch) {
-            homeCache.put(expectedKey, result, CATALOG_TTL_NS)
+            homeCache.put(expectedKey, result, HOME_SNAPSHOT_FRESH_MS * 1_000_000L)
         }
         result to isFresh
     }
@@ -614,6 +691,7 @@ class InstalledAddonRepository @Inject constructor(
         onPartial: (suspend (HomeAddonResult) -> Unit)? = null,
     ): HomeAddonResult = withContext(Dispatchers.IO) {
         if (forceRefresh) resetNetworkConnections()
+        ensureOriginAddonsLoaded()
         val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
@@ -1326,60 +1404,73 @@ class InstalledAddonRepository @Inject constructor(
         onPartial: suspend (MediaItem) -> Unit,
     ): MediaItem? = withContext(Dispatchers.IO) {
         if (forceRefresh) resetNetworkConnections()
+        ensureOriginAddonsLoaded()
+        val cleanId = id.trim()
+        val cleanType = MetaCachePolicy.normalizeRouteMediaType(type, cleanId)
         val addons = installedAddons.first().filter { it.enabled }
-        val cached = getCachedItem(id)
+        val cached = getCachedItem(cleanId)
         val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
-            ?: catalogOriginAddonIds[id]?.takeIf { it.isNotBlank() }
+            ?: catalogOriginAddonIds[cleanId]?.takeIf { it.isNotBlank() }
             ?: cached?.sourceId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
         val cleanAltIds = (altIds + listOfNotNull(cached?.imdbId))
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.equals(id, ignoreCase = true) }
+            .filter { it.isNotEmpty() && !it.equals(cleanId, ignoreCase = true) }
             .distinct()
-        val metaKey = "${addonSignature(addons)}::$type::$id::${effectivePreferredAddonId.orEmpty()}"
+        val metaKey = "${addonSignature(addons)}::$cleanType::$cleanId::${effectivePreferredAddonId.orEmpty()}"
         if (!forceRefresh) {
             metaCache.get(metaKey)?.let { hit ->
                 val hitItem = hit.item
-                if (hitItem != null) {
-                    if (isMetaIncomplete(type, hitItem) && hit.errors.isNotEmpty()) {
+                if (hitItem != null && MetaCachePolicy.shouldServeCached(cleanType, hitItem, hit.errors.size)) {
+                    if (isMetaIncomplete(cleanType, hitItem) && hit.errors.isNotEmpty()) {
                         onErrors(hit.errors)
                     }
                     onPartial(hitItem)
                     return@withContext hitItem
+                } else {
+                    metaCache.remove(metaKey)
                 }
             }
         }
 
         val targets = buildMetaTargets(
             addons = addons,
-            type = type,
-            queryId = id,
+            type = cleanType,
+            queryId = cleanId,
             effectivePreferredAddonId = effectivePreferredAddonId,
         )
         if (targets.isEmpty() && cleanAltIds.isEmpty()) {
-            val msg = "No enabled metadata addon supports $type / $id."
+            val msg = "No enabled metadata addon supports $cleanType / $cleanId."
             Log.w("MythosMeta", msg)
             onErrors(listOf(msg))
             return@withContext null
         }
 
         if (!forceRefresh) {
-            val created = CompletableDeferred<MetaFetchOutcome>()
-            val (shared, isOwner) = inFlightMetaMutex.withLock {
+            val created = InFlightMetaCall().apply { listeners += onPartial }
+            val (shared, isOwner, priorPartial) = inFlightMetaMutex.withLock {
                 val existing = inFlightMeta[metaKey]
-                if (existing != null && !existing.isCompleted) {
-                    existing to false
+                if (existing != null && !existing.deferred.isCompleted) {
+                    existing.listeners += onPartial
+                    Triple(existing, false, existing.lastPartial)
                 } else {
                     inFlightMeta[metaKey] = created
-                    created to true
+                    Triple(created, true, null)
                 }
             }
             if (!isOwner) {
-                val outcome = shared.await()
-                val incomplete = outcome.item != null && isMetaIncomplete(type, outcome.item)
+                if (priorPartial != null) {
+                    onPartial(priorPartial)
+                }
+                val outcome = try {
+                    shared.deferred.await()
+                } finally {
+                    shared.listeners.remove(onPartial)
+                }
+                val incomplete = outcome.item != null && isMetaIncomplete(cleanType, outcome.item)
                 if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
                     onErrors(outcome.errors)
                 }
-                if (outcome.item != null) {
+                if (outcome.item != null && outcome.item != priorPartial) {
                     onPartial(outcome.item)
                 }
                 return@withContext outcome.item
@@ -1388,29 +1479,43 @@ class InstalledAddonRepository @Inject constructor(
                 try {
                     val outcome = resolveMetaSequential(
                         addons = addons,
-                        type = type,
-                        id = id,
+                        type = cleanType,
+                        id = cleanId,
                         altIds = cleanAltIds,
                         metaKey = metaKey,
                         targets = targets,
                         forceRefresh = false,
                         hedgeDelayMs = hedgeDelayMs,
-                        onPartial = onPartial,
+                        onPartial = { partial ->
+                            created.lastPartial = partial
+                            created.listeners.forEach { listener ->
+                                try {
+                                    listener(partial)
+                                } catch (ce: CancellationException) {
+                                    // A single departing UI listener must not abort shared metadata resolution.
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        },
                     )
-                    created.complete(outcome)
+                    created.deferred.complete(outcome)
                 } catch (ce: CancellationException) {
-                    created.complete(MetaFetchOutcome(null, emptyList()))
+                    created.deferred.complete(MetaFetchOutcome(null, emptyList()))
                     throw ce
                 } catch (t: Throwable) {
-                    created.complete(MetaFetchOutcome(null, listOf(t.message ?: "Metadata fetch failed")))
+                    created.deferred.complete(MetaFetchOutcome(null, listOf(t.message ?: "Metadata fetch failed")))
                 } finally {
                     inFlightMetaMutex.withLock {
                         if (inFlightMeta[metaKey] === created) inFlightMeta.remove(metaKey)
                     }
                 }
             }
-            val outcome = created.await()
-            val incomplete = outcome.item != null && isMetaIncomplete(type, outcome.item)
+            val outcome = try {
+                created.deferred.await()
+            } finally {
+                created.listeners.remove(onPartial)
+            }
+            val incomplete = outcome.item != null && isMetaIncomplete(cleanType, outcome.item)
             if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
                 onErrors(outcome.errors)
             }
@@ -1419,8 +1524,8 @@ class InstalledAddonRepository @Inject constructor(
 
         val outcome = resolveMetaSequential(
             addons = addons,
-            type = type,
-            id = id,
+            type = cleanType,
+            id = cleanId,
             altIds = cleanAltIds,
             metaKey = metaKey,
             targets = targets,
@@ -1428,7 +1533,7 @@ class InstalledAddonRepository @Inject constructor(
             hedgeDelayMs = hedgeDelayMs,
             onPartial = onPartial,
         )
-        val incomplete = outcome.item != null && isMetaIncomplete(type, outcome.item)
+        val incomplete = outcome.item != null && isMetaIncomplete(cleanType, outcome.item)
         if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
             onErrors(outcome.errors)
         }
@@ -1441,10 +1546,11 @@ class InstalledAddonRepository @Inject constructor(
         queryId: String,
         effectivePreferredAddonId: String?,
     ): List<Triple<InstalledAddon, String, Boolean>> {
-        val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val cleanType = MetaCachePolicy.normalizeRouteMediaType(type, queryId)
+        val normalizedSeriesType = if (cleanType == "anime" || cleanType == "tv") "series" else null
         val directTargets = addons
-            .filter { it.manifest.supportsResource("meta", type, queryId) }
-            .map { Triple(it, type, true) }
+            .filter { it.manifest.supportsResource("meta", cleanType, queryId) }
+            .map { Triple(it, cleanType, true) }
         val directAddonIds = directTargets.mapTo(HashSet()) { it.first.id }
         val seriesFallbackTargets = if (normalizedSeriesType != null) {
             addons
@@ -1453,18 +1559,24 @@ class InstalledAddonRepository @Inject constructor(
         } else {
             emptyList()
         }
-        val unsortedTargets = (directTargets + seriesFallbackTargets).ifEmpty {
-            // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
+        val combined = directTargets + seriesFallbackTargets
+        val combinedIds = combined.mapTo(HashSet()) { it.first.id }
+        // Always retain the item's own origin catalog addon when it exposes `meta` even if its
+        // manifest omitted or narrowed `idPrefixes` for its own custom catalog IDs.
+        val originAddonFallback = if (effectivePreferredAddonId != null && effectivePreferredAddonId !in combinedIds) {
             addons.filter { it.id == effectivePreferredAddonId && it.manifest.supportsResource("meta") }
                 .map { addon ->
                     val fallbackType = when {
-                        normalizedSeriesType != null && !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", normalizedSeriesType) ->
-                            normalizedSeriesType
-                        else -> type
+                        addon.manifest.supportsResource("meta", cleanType) -> cleanType
+                        normalizedSeriesType != null && addon.manifest.supportsResource("meta", normalizedSeriesType) -> normalizedSeriesType
+                        else -> cleanType
                     }
-                    Triple(addon, fallbackType, fallbackType == type)
+                    Triple(addon, fallbackType, fallbackType == cleanType)
                 }
+        } else {
+            emptyList()
         }
+        val unsortedTargets = combined + originAddonFallback
         // Strict addon metadata priority:
         // 0) Healthy addons ahead of addons currently in 429 / repeated-transient cooldown.
         // 1) The catalog addon the user actually selected (`effectivePreferredAddonId`).
@@ -1546,18 +1658,12 @@ class InstalledAddonRepository @Inject constructor(
         onPartial: suspend (MediaItem) -> Unit,
     ): MetaFetchOutcome {
         val startEpoch = cacheEpoch.get()
-        val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
         var emittedItem: MediaItem? = null
         val allErrors = mutableListOf<String>()
 
-        fun isMetaRich(item: MediaItem): Boolean {
-            val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-            val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
-            return hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
-        }
+        fun isMetaRich(item: MediaItem): Boolean = MetaCachePolicy.isRich(type, item)
 
-        fun hasRequiredEpisodes(item: MediaItem): Boolean =
-            !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+        fun hasRequiredEpisodes(item: MediaItem): Boolean = MetaCachePolicy.hasRequiredEpisodes(type, item)
 
         val (pass1Winner, pass1Errors) = HedgedMetaResolver.resolve(
             targets = targets,
@@ -1591,7 +1697,7 @@ class InstalledAddonRepository @Inject constructor(
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.equals(id, ignoreCase = true) }
                 .distinct()
-            val queriedPass1Ids = targets.mapTo(HashSet()) { it.first.id }
+            val queriedPairs = targets.mapTo(HashSet()) { Triple(it.first.id, it.second, id) }
             for (pivotId in pivotIds) {
                 val currentBase = bestWinner
                 if (currentBase != null && isMetaRich(currentBase)) break
@@ -1601,9 +1707,12 @@ class InstalledAddonRepository @Inject constructor(
                     queryId = pivotId,
                     effectivePreferredAddonId = null,
                 ).filter { (addon, effectiveType, _) ->
-                    addon.id !in queriedPass1Ids || addon.manifest.hasExplicitPrefixMatch("meta", effectiveType, pivotId)
+                    Triple(addon.id, effectiveType, pivotId) !in queriedPairs
                 }
                 if (pivotTargets.isEmpty()) continue
+                pivotTargets.forEach { (addon, effectiveType, _) ->
+                    queriedPairs += Triple(addon.id, effectiveType, pivotId)
+                }
                 val (pass2Winner, pass2Errors) = HedgedMetaResolver.resolve(
                     targets = pivotTargets,
                     hedgeDelayMs = hedgeDelayMs,
@@ -1664,12 +1773,8 @@ class InstalledAddonRepository @Inject constructor(
             )
         }
         val outcome = MetaFetchOutcome(finalMeta, allErrors.toList())
-        val ttl = when {
-            hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps -> META_TTL_NS
-            allErrors.isNotEmpty() -> SHORT_META_ERROR_TTL_NS
-            else -> SPARSE_META_TTL_NS
-        }
-        if (cacheEpoch.get() == startEpoch) {
+        val ttl = MetaCachePolicy.classifyCacheTtlNs(type, finalMeta, allErrors.size)
+        if (ttl != null && cacheEpoch.get() == startEpoch) {
             metaCache.put(metaKey, outcome, ttl)
         }
         return outcome
@@ -1699,15 +1804,16 @@ class InstalledAddonRepository @Inject constructor(
     ): List<AddonQueryTarget> {
         val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (cleanIds.isEmpty()) return emptyList()
-        val seriesFallback = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val cleanType = AddonManifestClient.normalizeAddonType(type, cleanIds.first())
+        val seriesFallback = if (cleanType == "anime" || cleanType == "tv") "series" else null
         val seenAddonIds = HashSet<String>()
         val targets = mutableListOf<AddonQueryTarget>()
         for (candidateId in cleanIds) {
             for (addon in addons) {
                 if (addon.id in seenAddonIds) continue
-                if (addon.manifest.supportsResource(resourceName, type, candidateId)) {
+                if (addon.manifest.supportsResource(resourceName, cleanType, candidateId)) {
                     seenAddonIds += addon.id
-                    targets += AddonQueryTarget(addon, type, candidateId)
+                    targets += AddonQueryTarget(addon, cleanType, candidateId)
                 }
             }
             if (seriesFallback != null) {
@@ -1738,9 +1844,12 @@ class InstalledAddonRepository @Inject constructor(
         onPartial: suspend (AddonStreamsFetchResult) -> Unit,
     ): AddonStreamsFetchResult = withContext(Dispatchers.IO) {
         if (forceRefresh) resetNetworkConnections()
+        val cleanId = id.trim()
+        val cleanType = AddonManifestClient.normalizeAddonType(type, cleanId)
+        val cleanAltIds = altIds.map { it.trim() }.filter { it.isNotEmpty() && it != cleanId }.distinct()
         val addons = installedAddons.first().filter { it.enabled }
         val enabledStreamAddons = addons.count { it.manifest.supportsResource("stream") }
-        val targets = resolveAddonTargets(addons, "stream", type, listOf(id) + altIds)
+        val targets = resolveAddonTargets(addons, "stream", cleanType, listOf(cleanId) + cleanAltIds)
         if (targets.isEmpty()) {
             return@withContext AddonStreamsFetchResult(
                 bundle = AddonStreamBundle(),
@@ -1751,9 +1860,9 @@ class InstalledAddonRepository @Inject constructor(
         }
         val sessionKey = StreamSessionKey(
             profileId = profileId.ifBlank { "default" },
-            type = type,
-            videoId = id,
-            altIdsKey = altIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(","),
+            type = cleanType,
+            videoId = cleanId,
+            altIdsKey = cleanAltIds.joinToString(","),
             sourceConfig = targets.joinToString("|") { "${it.addon.id}@${it.addon.manifestUrl}:${it.effectiveType}:${it.effectiveId}" },
         )
         if (forceRefresh) {
@@ -1890,12 +1999,14 @@ class InstalledAddonRepository @Inject constructor(
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return@withContext emptyList()
         val allIds = (listOf(id) + altIds).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        val subKey = "${addonSignature(addons)}::$type::${allIds.joinToString(",")}"
+        if (allIds.isEmpty()) return@withContext emptyList()
+        val cleanType = AddonManifestClient.normalizeAddonType(type, allIds.first())
+        val subKey = "${addonSignature(addons)}::$cleanType::${allIds.joinToString(",")}"
         if (!forceRefresh) {
             subtitleCache.get(subKey)?.let { return@withContext it }
         }
 
-        val targets = resolveAddonTargets(addons, "subtitles", type, allIds)
+        val targets = resolveAddonTargets(addons, "subtitles", cleanType, allIds)
         if (targets.isEmpty()) return@withContext emptyList()
         val hadFailure = AtomicBoolean(false)
         val subs = coroutineScope {
@@ -1921,7 +2032,7 @@ class InstalledAddonRepository @Inject constructor(
             if (subs.isNotEmpty()) {
                 subtitleCache.put(subKey, subs, CATALOG_TTL_NS)
             } else if (!hadFailure.get()) {
-                subtitleCache.put(subKey, emptyList(), NEGATIVE_CACHE_TTL_NS)
+                subtitleCache.put(subKey, emptyList(), SHORT_ERROR_CACHE_TTL_NS)
             }
         }
         subs
@@ -1940,18 +2051,17 @@ class InstalledAddonRepository @Inject constructor(
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val NETWORK_RESET_MIN_INTERVAL_NS = 2L * 1_000_000_000L
         private const val HOME_CATALOG_CONCURRENCY = 5
-        private val RECOVERY_PASS_DELAYS_MS = longArrayOf(700L, 1_500L)
-        private val RECOVERY_PASS_CONCURRENCY = intArrayOf(2, 1)
+        private const val HOME_SNAPSHOT_FRESH_MS = 3L * 60L * 1_000L
+        private const val ORIGIN_PERSIST_DEBOUNCE_MS = 2_000L
+        private val RECOVERY_PASS_DELAYS_MS = longArrayOf(1_000L, 2_200L, 3_500L)
+        private val RECOVERY_PASS_CONCURRENCY = intArrayOf(2, 1, 1)
         private const val DISCOVER_CATALOG_CONCURRENCY = 5
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
         private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS
         private const val CATALOG_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 10L * 60L * 1_000_000_000L
-        private const val META_TTL_NS = 30L * 60L * 1_000_000_000L
-        private const val SPARSE_META_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val NEGATIVE_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val SHORT_ERROR_CACHE_TTL_NS = 60L * 1_000_000_000L
         private const val SHORT_HOME_ERROR_TTL_NS = 20L * 1_000_000_000L
-        private const val SHORT_META_ERROR_TTL_NS = 15L * 1_000_000_000L
     }
 }

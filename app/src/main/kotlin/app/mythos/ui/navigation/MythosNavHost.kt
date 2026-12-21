@@ -54,6 +54,7 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.sources.remote.MetaCachePolicy
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
 import app.mythos.ui.addons.AddonsScreen
@@ -196,9 +197,13 @@ fun MythosNavHost(
         episodeId: String = "",
         sourceAddonId: String = "",
     ) {
-        val epParam = if (episodeId.isNotBlank()) "&episode=${Uri.encode(episodeId)}" else ""
-        val srcParam = if (sourceAddonId.isNotBlank()) "&sourceAddon=${Uri.encode(sourceAddonId)}" else ""
-        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources$epParam$srcParam")
+        val cleanId = id.trim()
+        val cleanEpisodeId = episodeId.trim()
+        val cleanType = MetaCachePolicy.normalizeRouteMediaType(type, cleanId, cleanEpisodeId)
+        val cleanSourceAddon = sourceAddonId.trim()
+        val epParam = if (cleanEpisodeId.isNotBlank()) "&episode=${Uri.encode(cleanEpisodeId)}" else ""
+        val srcParam = if (cleanSourceAddon.isNotBlank()) "&sourceAddon=${Uri.encode(cleanSourceAddon)}" else ""
+        navController.navigate("details/${Uri.encode(cleanType)}/${Uri.encode(cleanId)}?autoSources=$autoSources$epParam$srcParam")
     }
 
     fun openStreams(
@@ -211,8 +216,11 @@ fun MythosNavHost(
         restart: Boolean = false,
         autoPlay: Boolean = false,
     ) {
-        val routeUrl = "streams/${Uri.encode(type)}/${Uri.encode(mediaId)}" +
-            "?streamId=${Uri.encode(streamId)}" +
+        val cleanId = mediaId.trim()
+        val cleanStreamId = streamId.trim()
+        val cleanType = MetaCachePolicy.normalizeRouteMediaType(type, cleanId, cleanStreamId)
+        val routeUrl = "streams/${Uri.encode(cleanType)}/${Uri.encode(cleanId)}" +
+            "?streamId=${Uri.encode(cleanStreamId)}" +
             "&label=${Uri.encode(label)}" +
             "&season=$seasonNumber" +
             "&episodeNum=$episodeNumber" +
@@ -449,11 +457,14 @@ fun MythosNavHost(
                         onBack = { navController.popBackStack() },
                         onEnterPip = onEnterPip,
                         onPlayNextEpisode = { nextMediaId, nextMediaType, nextEpisodeVideoId ->
-                            val originAddon = navSessionViewModel.currentSourceAddonId()
+                            val cleanNextId = nextMediaId.trim()
+                            val cleanNextEp = nextEpisodeVideoId.trim()
+                            val cleanNextType = MetaCachePolicy.normalizeRouteMediaType(nextMediaType, cleanNextId, cleanNextEp)
+                            val originAddon = navSessionViewModel.currentSourceAddonId().trim()
                             val srcParam = if (originAddon.isNotBlank()) "&sourceAddon=${Uri.encode(originAddon)}" else ""
                             navController.popBackStack(MythosRoutes.PLAYER, inclusive = true)
                             navController.navigate(
-                                "details/${Uri.encode(nextMediaType)}/${Uri.encode(nextMediaId)}?autoSources=true&episode=${Uri.encode(nextEpisodeVideoId)}$srcParam",
+                                "details/${Uri.encode(cleanNextType)}/${Uri.encode(cleanNextId)}?autoSources=true&episode=${Uri.encode(cleanNextEp)}$srcParam",
                             ) {
                                 popUpTo(MythosRoutes.DETAILS) { inclusive = true }
                                 launchSingleTop = true

@@ -87,8 +87,8 @@ class TraktSyncClient @Inject constructor(
         progressPercent: Float,
     ): Result<Unit> = try {
         require(clientId.isNotBlank() && accessToken.isNotBlank())
-        val backoffMs = longArrayOf(300L, 800L)
-        repeat(3) { attempt ->
+        val backoffMs = longArrayOf(300L, 800L, 1_600L, 2_800L)
+        repeat(5) { attempt ->
             try {
                 val resp = httpClient.post("$baseUrl/scrobble/pause") {
                     contentType(ContentType.Application.Json)
@@ -104,15 +104,15 @@ class TraktSyncClient @Inject constructor(
                 }
                 if (resp.status.isSuccess()) return Result.success(Unit)
                 val code = resp.status.value
-                if (!isRetryableHttpStatus(code) || attempt == 2) {
+                if (!isRetryableHttpStatus(code) || attempt == 4) {
                     error("Trakt HTTP $code")
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (attempt == 2 || !isTransientTransportFailure(t)) throw t
+                if (attempt == 4 || !isTransientTransportFailure(t)) throw t
             }
-            delay(backoffMs[attempt])
+            delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
         }
         Result.failure(IllegalStateException("Trakt scrobble failed"))
     } catch (ce: CancellationException) {

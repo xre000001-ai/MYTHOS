@@ -41,6 +41,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 private class TransientEmptyBodyException(message: String) : IllegalStateException(message)
+private class TransientEnvelopeException(message: String) : IllegalStateException(message)
 
 /**
  * Typed HTTP error carrying exact status code and optional parsed `Retry-After` delay
@@ -286,7 +287,7 @@ class AddonManifestClient(
         val resp = httpClient.get(url) {
             header(HttpHeaders.Accept, "application/json")
             header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
-            if (forceRefresh || isRetry) {
+            if (forceRefresh || isRetry || label == "Meta") {
                 header(HttpHeaders.CacheControl, "no-cache")
             }
         }
@@ -301,13 +302,21 @@ class AddonManifestClient(
         }
         val body = resp.bodyAsText()
         ensureJsonResponseBody(body, resp.contentType(), label)
+        RetryPolicy.detectHttp200ErrorMessage(body, json)?.let { envError ->
+            if (RetryPolicy.isTransientErrorMessage(envError)) {
+                throw TransientEnvelopeException("$label transient error: $envError")
+            }
+            throw IllegalStateException("$label error: $envError")
+        }
         return body to null
     }
 
-    private fun backoffDelayForAttempt(retryNumber: Int, serverRetryAfterMs: Long? = null): Long {
-        val base = RETRY_BACKOFF_MS.getOrElse((retryNumber - 1).coerceAtLeast(0)) { RETRY_BACKOFF_MS.last() }
-        return if (serverRetryAfterMs != null) maxOf(serverRetryAfterMs, base) else base
-    }
+    private fun backoffDelayForAttempt(retryNumber: Int, serverRetryAfterMs: Long? = null): Long =
+        RetryPolicy.computeBackoffMs(
+            retryNumber = retryNumber,
+            scheduleMs = RETRY_BACKOFF_MS,
+            serverRetryAfterMs = serverRetryAfterMs,
+        )
 
     private fun hasBudgetForRetry(startMs: Long, delayMs: Long, totalTimeoutMs: Long): Boolean {
         if (totalTimeoutMs <= 0L) return true
@@ -388,13 +397,25 @@ class AddonManifestClient(
             } catch (empty: TransientEmptyBodyException) {
                 val nextRetry = attempt + 1
                 val delayMs = backoffDelayForAttempt(nextRetry)
-                if (emptyBodyRetries < 2 && attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                if (emptyBodyRetries < 3 && attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
                     emptyBodyRetries += 1
                     attempt = nextRetry
                     delay(delayMs)
                     continue
                 }
                 throw empty
+            } catch (env: TransientEnvelopeException) {
+                val nextRetry = attempt + 1
+                val delayMs = backoffDelayForAttempt(nextRetry)
+                if (attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                    attempt = nextRetry
+                    if (attempt >= SOCKET_EVICT_AFTER_ATTEMPT) {
+                        MythosConnectionPools.evictApiIfAllowed()
+                    }
+                    delay(delayMs)
+                    continue
+                }
+                throw env
             } catch (t: Throwable) {
                 val nextRetry = attempt + 1
                 val delayMs = backoffDelayForAttempt(nextRetry)
@@ -459,8 +480,10 @@ class AddonManifestClient(
             }
         }
         val extraPath = if (extras.isNotEmpty()) "/${extras.joinToString("&")}" else ""
-        val encodedType = encodeAddonPathSegment(type)
-        val encodedCatalogId = encodeAddonPathSegment(catalogId)
+        val cleanType = normalizeAddonType(type)
+        val cleanCatalogId = catalogId.trim()
+        val encodedType = encodeAddonPathSegment(cleanType)
+        val encodedCatalogId = encodeAddonPathSegment(cleanCatalogId)
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
         // Per-attempt timeout lets retries switch to a fresh socket if an earlier keep-alive stalls.
         val raw = fetchJsonText(
@@ -480,8 +503,10 @@ class AddonManifestClient(
         sourceName: String = "",
         forceRefresh: Boolean = false,
     ): Result<MediaItem> = suspendCatching {
-        val encodedType = encodeAddonPathSegment(type)
-        val encodedId = encodeAddonPathSegment(id)
+        val cleanId = id.trim()
+        val cleanType = normalizeAddonType(type, cleanId)
+        val encodedType = encodeAddonPathSegment(cleanType)
+        val encodedId = encodeAddonPathSegment(cleanId)
         val raw = fetchJsonText(
             buildUrl("meta/$encodedType/$encodedId.json"),
             label = "Meta",
@@ -490,7 +515,7 @@ class AddonManifestClient(
             totalTimeoutMs = META_TOTAL_TIMEOUT_MS,
         )
         parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
-            ?: throw IllegalStateException("No metadata returned for $id")
+            ?: throw IllegalStateException("No metadata returned for $cleanId")
     }
 
     suspend fun fetchStreamBundle(
@@ -500,8 +525,10 @@ class AddonManifestClient(
         providerId: String = rootUrl,
         forceRefresh: Boolean = false,
     ): Result<AddonStreamBundle> = suspendCatching {
-        val encodedType = encodeAddonPathSegment(type)
-        val encodedId = encodeAddonPathSegment(id)
+        val cleanId = id.trim()
+        val cleanType = normalizeAddonType(type, cleanId)
+        val encodedType = encodeAddonPathSegment(cleanType)
+        val encodedId = encodeAddonPathSegment(cleanId)
         val raw = fetchJsonText(
             buildUrl("stream/$encodedType/$encodedId.json"),
             label = "Stream",
@@ -528,8 +555,10 @@ class AddonManifestClient(
         videoSize: Long? = null,
         forceRefresh: Boolean = false,
     ): Result<List<AddonSubtitleDto>> = suspendCatching {
-        val encodedType = encodeAddonPathSegment(type)
-        val encodedId = encodeAddonPathSegment(id)
+        val cleanId = id.trim()
+        val cleanType = normalizeAddonType(type, cleanId)
+        val encodedType = encodeAddonPathSegment(cleanType)
+        val encodedId = encodeAddonPathSegment(cleanId)
         val extras = buildList {
             videoSize?.takeIf { it > 0L }?.let { add("videoSize=$it") }
             filename?.trim()?.takeIf { it.isNotEmpty() }?.let { add("filename=${encodeAddonPathSegment(it)}") }
@@ -605,27 +634,36 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.17 (Stremio-Addon-Client)"
-        private const val MAX_TRANSIENT_RETRIES = 6
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.18 (Stremio-Addon-Client)"
+        private const val MAX_TRANSIENT_RETRIES = 10
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
-        private val RETRY_BACKOFF_MS = longArrayOf(250L, 500L, 900L, 1_400L, 2_000L, 2_800L)
+        private val RETRY_BACKOFF_MS = longArrayOf(250L, 650L, 1_200L, 2_000L, 3_000L, 4_200L, 5_500L, 7_000L, 8_500L, 10_000L)
         private const val SOCKET_EVICT_AFTER_ATTEMPT = 2
-        private const val MIN_RETRY_REMAINING_BUDGET_MS = 1_500L
+        private const val MIN_RETRY_REMAINING_BUDGET_MS = 3_000L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
         private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
 
-        // Per-attempt + total budgets so dead keep-alive sockets never starve 7 attempts (6 retries)
-        // while cold AIOStreams / MediaFusion / Comet scrapes still get 38-60s overall.
-        private const val MANIFEST_ATTEMPT_TIMEOUT_MS = 8_000L
-        private const val MANIFEST_TOTAL_TIMEOUT_MS = 42_000L
-        private const val CATALOG_TIMEOUT_MS = 8_000L
-        private const val CATALOG_TOTAL_TIMEOUT_MS = 42_000L
-        private const val META_TIMEOUT_MS = 9_000L
-        private const val META_TOTAL_TIMEOUT_MS = 45_000L
-        private const val STREAM_ATTEMPT_TIMEOUT_MS = 20_000L
-        private const val STREAM_TOTAL_TIMEOUT_MS = 60_000L
-        private const val SUBTITLES_ATTEMPT_TIMEOUT_MS = 8_000L
-        private const val SUBTITLES_TOTAL_TIMEOUT_MS = 38_000L
+        // Per-attempt + total budgets so dead keep-alive sockets never starve 11 attempts (10 retries)
+        // while cold AIOStreams / MediaFusion / Comet / Xperience scrapes get generous 70-105s overall.
+        private const val MANIFEST_ATTEMPT_TIMEOUT_MS = 10_000L
+        private const val MANIFEST_TOTAL_TIMEOUT_MS = 75_000L
+        private const val CATALOG_TIMEOUT_MS = 10_000L
+        private const val CATALOG_TOTAL_TIMEOUT_MS = 85_000L
+        private const val META_TIMEOUT_MS = 12_000L
+        private const val META_TOTAL_TIMEOUT_MS = 95_000L
+        private const val STREAM_ATTEMPT_TIMEOUT_MS = 22_000L
+        private const val STREAM_TOTAL_TIMEOUT_MS = 105_000L
+        private const val SUBTITLES_ATTEMPT_TIMEOUT_MS = 10_000L
+        private const val SUBTITLES_TOTAL_TIMEOUT_MS = 70_000L
+
+        /**
+         * Preserves valid lowercase Stremio resource types (including `tv`, `movie`, `series`, `anime`)
+         * while repairing uppercase/whitespace inputs before encoding into URL paths.
+         */
+        fun normalizeAddonType(rawType: String, mediaId: String = ""): String {
+            val clean = rawType.trim().lowercase(Locale.ROOT)
+            return if (clean.isNotEmpty()) clean else MetaCachePolicy.normalizeRouteMediaType("", mediaId)
+        }
 
         fun parseRetryAfterMs(headerValue: String?): Long? {
             val clean = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -903,8 +941,11 @@ class AddonManifestClient(
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed meta JSON")
             val metaObj = extractMetaObject(root) ?: return null
-            // Reject empty shell stubs returned with HTTP 200 by Cinemeta (e.g. `{"meta":{"id":"tt99999999","type":"movie"}}`).
-            val hasName = metaObj["name"].asTrimmedString() != null || metaObj["title"].asTrimmedString() != null
+            // Reject empty shell stubs returned with HTTP 200 (e.g. `{"meta":{"id":"tt99999999","type":"movie"}}`
+            // or `{"meta":{"id":"tt99999999","type":"movie","name":"tt99999999"}}` with no body/artwork/videos).
+            val parsedId = metaObj["id"].asTrimmedString()
+            val rawName = metaObj["name"].asTrimmedString() ?: metaObj["title"].asTrimmedString()
+            val hasName = !rawName.isNullOrBlank() && !rawName.equals(parsedId, ignoreCase = true)
             val hasBody = metaObj["poster"].asTrimmedString() != null ||
                 metaObj["poster_path"].asTrimmedString() != null ||
                 metaObj["background"].asTrimmedString() != null ||

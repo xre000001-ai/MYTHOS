@@ -129,7 +129,7 @@ class SkipSegmentsClient @Inject constructor(
         season: Int?,
         episode: Int?,
         durationMs: Long,
-    ): List<SkipInterval> = withTimeoutOrNull(4_500L) {
+    ): List<SkipInterval> = withTimeoutOrNull(8_000L) {
         val params = buildList {
             if (imdbId != null) add("imdb_id=$imdbId")
             else if (tmdbId != null) add("tmdb_id=$tmdbId")
@@ -148,7 +148,7 @@ class SkipSegmentsClient @Inject constructor(
         isMovie: Boolean,
         season: Int?,
         episode: Int?,
-    ): List<SkipInterval> = withTimeoutOrNull(4_500L) {
+    ): List<SkipInterval> = withTimeoutOrNull(8_000L) {
         val url = if (isMovie) {
             "https://api.introdb.app/segments?imdb_id=$imdbId&is_movie=true"
         } else {
@@ -160,7 +160,7 @@ class SkipSegmentsClient @Inject constructor(
     private suspend fun fetchFromAniSkip(
         malId: String,
         episode: Int,
-    ): List<SkipInterval> = withTimeoutOrNull(3_500L) {
+    ): List<SkipInterval> = withTimeoutOrNull(7_000L) {
         val url = "https://api.aniskip.com/v2/skip-times/$malId/$episode?types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed&episodeLength=0"
         fetchJsonText(url)?.let { parseAniSkipResponse(it, json) }
     }.orEmpty()
@@ -169,7 +169,7 @@ class SkipSegmentsClient @Inject constructor(
         val key = "imdb:$imdbId"
         malIdCache[key]?.let { return it.takeUnless { v -> v == NONE_MARKER } }
         var transientFailure = false
-        val resolved = withTimeoutOrNull(5_500L) {
+        val resolved = withTimeoutOrNull(9_000L) {
             when (val res = fetchJsonOutcome("https://arm.haglund.dev/api/v2/imdb?id=$imdbId&include=myanimelist")) {
                 is FetchOutcome.Ok -> runCatching {
                     json.decodeFromString<List<ArmIdEntry>>(res.text).firstOrNull()?.myanimelist?.toString()
@@ -198,7 +198,7 @@ class SkipSegmentsClient @Inject constructor(
         val key = "kitsu:$kitsuId"
         malIdCache[key]?.let { return it.takeUnless { v -> v == NONE_MARKER } }
         var transientFailure = false
-        val resolved = withTimeoutOrNull(5_500L) {
+        val resolved = withTimeoutOrNull(9_000L) {
             when (val res = fetchJsonOutcome("https://arm.haglund.dev/api/v2/ids?source=kitsu&id=$kitsuId&include=myanimelist")) {
                 is FetchOutcome.Ok -> runCatching {
                     json.decodeFromString<ArmIdEntry>(res.text).myanimelist?.toString()
@@ -233,8 +233,8 @@ class SkipSegmentsClient @Inject constructor(
         (fetchJsonOutcome(url) as? FetchOutcome.Ok)?.text
 
     private suspend fun fetchJsonOutcome(url: String): FetchOutcome {
-        val backoffMs = longArrayOf(250L, 650L)
-        repeat(3) { attempt ->
+        val backoffMs = longArrayOf(250L, 650L, 1_400L)
+        repeat(4) { attempt ->
             try {
                 val resp = httpClient.get(url)
                 if (resp.status.isSuccess()) {
@@ -248,15 +248,15 @@ class SkipSegmentsClient @Inject constructor(
                         FetchOutcome.TransientFailure
                     }
                 }
-                if (attempt == 2) return FetchOutcome.TransientFailure
+                if (attempt == 3) return FetchOutcome.TransientFailure
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (attempt == 2 || !isTransientTransportFailure(t)) {
+                if (attempt == 3 || !isTransientTransportFailure(t)) {
                     return FetchOutcome.TransientFailure
                 }
             }
-            delay(backoffMs[attempt])
+            delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
         }
         return FetchOutcome.TransientFailure
     }

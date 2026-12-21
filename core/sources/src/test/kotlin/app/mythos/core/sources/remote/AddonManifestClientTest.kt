@@ -1107,4 +1107,135 @@ class AddonManifestClientTest {
         val parsedPosterDup = AddonManifestClient.parseMetaEnvelopeJson(rawPosterDup, "srv", "Srv", json)
         assertThat(parsedPosterDup?.backdropUrl).isNull()
     }
+
+    @Test
+    fun fetchMeta_recoversOnNinthAttemptAfterEightTransient503s() {
+        val attempts = AtomicInteger(0)
+        withMiniHttpServer(
+            handler = { _, _ ->
+                if (attempts.incrementAndGet() <= 8) {
+                    MiniHttpResponse(503, "Service Unavailable", "temporarily unavailable")
+                } else {
+                    MiniHttpResponse(
+                        statusCode = 200,
+                        reason = "OK",
+                        body = """{"meta":{"id":"ttretry9","type":"movie","name":"Recovered On 9th"}}""",
+                        headers = mapOf("Content-Type" to "application/json"),
+                    )
+                }
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp)
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val res = client.fetchMeta("movie", "ttretry9")
+                assertThat(res.isSuccess).isTrue()
+                assertThat(res.getOrThrow().title).isEqualTo("Recovered On 9th")
+                assertThat(attempts.get()).isEqualTo(9)
+            } finally {
+                http.close()
+            }
+        }
+    }
+
+    @Test
+    fun fetchMeta_normalizesUppercaseTypeTrimsIdAndSendsNoCache() {
+        val capturedPath = AtomicReference("")
+        val capturedCacheControl = AtomicReference<String?>()
+        withMiniHttpServer(
+            handler = { path, headers ->
+                capturedPath.set(path)
+                capturedCacheControl.set(headers["cache-control"])
+                MiniHttpResponse(
+                    statusCode = 200,
+                    reason = "OK",
+                    body = """{"meta":{"id":"tt12345","type":"series","name":"Normalized Series"}}""",
+                    headers = mapOf("Content-Type" to "application/json"),
+                )
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp)
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val res = client.fetchMeta("SERIES", "  tt12345  ", forceRefresh = false)
+                assertThat(res.isSuccess).isTrue()
+                assertThat(capturedPath.get()).isEqualTo("/meta/series/tt12345.json")
+                assertThat(capturedCacheControl.get()).isEqualTo("no-cache")
+            } finally {
+                http.close()
+            }
+        }
+    }
+
+    @Test
+    fun parseMetaEnvelopeJson_rejectsShellStubWhereNameEqualsId() {
+        val raw = """{"meta":{"id":"tt99999999","type":"movie","name":"tt99999999"}}"""
+        assertThat(AddonManifestClient.parseMetaEnvelopeJson(raw, "srv", "Srv", json)).isNull()
+
+        val rawBlankName = """{"meta":{"id":"tt88888888","type":"series","title":"   "}}"""
+        assertThat(AddonManifestClient.parseMetaEnvelopeJson(rawBlankName, "srv", "Srv", json)).isNull()
+    }
+
+    @Test
+    fun fetchMeta_retriesTransientHttp200ErrorEnvelopeAndFailsFastOnPermanentErrorEnvelope() {
+        val transientAttempts = AtomicInteger(0)
+        val permanentAttempts = AtomicInteger(0)
+        withMiniHttpServer(
+            handler = { path, _ ->
+                if (path.contains("ttenvok")) {
+                    if (transientAttempts.incrementAndGet() <= 2) {
+                        MiniHttpResponse(
+                            statusCode = 200,
+                            reason = "OK",
+                            body = """{"error":"upstream timeout, try again"}""",
+                            headers = mapOf("Content-Type" to "application/json"),
+                        )
+                    } else {
+                        MiniHttpResponse(
+                            statusCode = 200,
+                            reason = "OK",
+                            body = """{"meta":{"id":"ttenvok","type":"movie","name":"Recovered From Envelope"}}""",
+                            headers = mapOf("Content-Type" to "application/json"),
+                        )
+                    }
+                } else {
+                    permanentAttempts.incrementAndGet()
+                    MiniHttpResponse(
+                        statusCode = 200,
+                        reason = "OK",
+                        body = """{"error":"invalid license key"}""",
+                        headers = mapOf("Content-Type" to "application/json"),
+                    )
+                }
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp)
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val recovered = client.fetchMeta("movie", "ttenvok")
+                assertThat(recovered.isSuccess).isTrue()
+                assertThat(recovered.getOrThrow().title).isEqualTo("Recovered From Envelope")
+                assertThat(transientAttempts.get()).isEqualTo(3)
+
+                val permanent = client.fetchMeta("movie", "ttenvbad")
+                assertThat(permanent.isFailure).isTrue()
+                assertThat(permanent.exceptionOrNull()?.message).contains("invalid license key")
+                assertThat(permanentAttempts.get()).isEqualTo(1)
+            } finally {
+                http.close()
+            }
+        }
+    }
 }

@@ -61,9 +61,9 @@ class WebDavClient(
             if (authHeader != null) reqBuilder.header("Authorization", authHeader)
 
             val req = reqBuilder.build()
-            val backoffMs = longArrayOf(300L, 700L, 1_400L)
+            val backoffMs = longArrayOf(300L, 700L, 1_400L, 2_400L, 3_800L)
             var xmlBody: String? = null
-            repeat(4) { attempt ->
+            repeat(6) { attempt ->
                 if (xmlBody != null) return@repeat
                 var shouldRetry = false
                 try {
@@ -72,7 +72,7 @@ class WebDavClient(
                             xmlBody = response.body?.string().orEmpty()
                         } else {
                             val code = response.code
-                            if (!isRetryableHttpStatus(code) || attempt == 3) {
+                            if (!isRetryableHttpStatus(code) || attempt == 5) {
                                 error("WebDAV HTTP $code")
                             }
                             shouldRetry = true
@@ -81,11 +81,11 @@ class WebDavClient(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    if (attempt == 3 || !isTransientTransportFailure(t)) throw t
+                    if (attempt == 5 || !isTransientTransportFailure(t)) throw t
                     shouldRetry = true
                 }
                 if (shouldRetry) {
-                    delay(backoffMs[attempt])
+                    delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
                 }
             }
             Result.success(parseMultiStatus(xmlBody.orEmpty(), baseUri, authHeader))

@@ -54,9 +54,9 @@ class JellyfinClient(
 
     suspend fun fetchLibrary(searchTerm: String? = null, limit: Int = 60): Result<List<MediaItem>> = try {
         val encUserId = URLEncoder.encode(userId, "UTF-8").replace("+", "%20")
-        val backoffMs = longArrayOf(300L, 700L, 1_400L)
+        val backoffMs = longArrayOf(300L, 700L, 1_400L, 2_400L, 3_800L)
         var rawText: String? = null
-        repeat(4) { attempt ->
+        repeat(6) { attempt ->
             if (rawText != null) return@repeat
             try {
                 val resp = httpClient.get("$base/Users/$encUserId/Items") {
@@ -71,16 +71,16 @@ class JellyfinClient(
                     rawText = resp.bodyAsText()
                 } else {
                     val code = resp.status.value
-                    if (!isRetryableHttpStatus(code) || attempt == 3) {
+                    if (!isRetryableHttpStatus(code) || attempt == 5) {
                         error("Jellyfin HTTP $code")
                     }
-                    delay(backoffMs[attempt])
+                    delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (attempt == 3 || !isTransientTransportFailure(t)) throw t
-                delay(backoffMs[attempt])
+                if (attempt == 5 || !isTransientTransportFailure(t)) throw t
+                delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
             }
         }
         val parsed = json.decodeFromString<JellyfinItemsResponse>(rawText ?: error("Jellyfin returned empty response"))
