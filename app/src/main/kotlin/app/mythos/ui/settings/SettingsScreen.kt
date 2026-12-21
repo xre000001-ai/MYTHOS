@@ -1615,7 +1615,6 @@ fun SettingsScreen(
                                     ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) }
                                     ToggleRow("Show Download Button on Details", prefs.showDownloadButton) { viewModel.toggleShowDownloadButton(it) }
                                     ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) }
-                                    ToggleRow("Search Bar in Stream Sheet", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
                                     ToggleRow("Hide CAM / TS Low Quality", prefs.hideLowQualityStreams) { viewModel.toggleHideLowQuality(it) }
                                     SegmentedSettingBlock("Default Stream Sort", StreamSortMode.entries, prefs.defaultStreamSortMode, { it.name.replace("_", " ") }) { viewModel.setDefaultStreamSort(it) }
                                     SegmentedSettingBlock("Max Resolution Cap", MaxResolutionCap.entries, prefs.maxResolutionCap, { it.label }) { viewModel.setMaxResCap(it) }

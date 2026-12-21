@@ -87,6 +87,8 @@ data class AddonStreamsFetchResult(
     val errors: List<String>,
     val queriedAddonCount: Int,
     val enabledStreamAddonCount: Int = 0,
+    val queriedAddons: List<Pair<String, String>> = emptyList(),
+    val loadingAddonIds: Set<String> = emptySet(),
 )
 
 /**
@@ -902,11 +904,25 @@ class InstalledAddonRepository @Inject constructor(
                 enabledStreamAddonCount = enabledStreamAddons,
             )
         }
+        val queriedAddons = targets.map { it.addon.id to it.addon.manifest.name }
+        val remainingAddonIds = targets.mapTo(linkedSetOf()) { it.addon.id }
         val channel = Channel<Triple<String, AddonStreamBundle, String?>>(capacity = targets.size)
         val accumulatedPlayable = mutableListOf<StreamCandidate>()
         val accumulatedExternal = mutableListOf<AddonExternalLink>()
         val accumulatedSkipped = mutableListOf<String>()
         val accumulatedErrors = mutableListOf<String>()
+
+        // Emit initial roster immediately so addon filter tabs appear while addons are still loading (Nuvio StreamsRepository parity).
+        onPartial(
+            AddonStreamsFetchResult(
+                bundle = AddonStreamBundle(),
+                errors = emptyList(),
+                queriedAddonCount = targets.size,
+                enabledStreamAddonCount = enabledStreamAddons,
+                queriedAddons = queriedAddons,
+                loadingAddonIds = remainingAddonIds.toSet(),
+            ),
+        )
 
         coroutineScope {
             targets.forEach { target ->
@@ -929,7 +945,8 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }
             repeat(targets.size) {
-                val (_, bundle, error) = channel.receive()
+                val (addonId, bundle, error) = channel.receive()
+                remainingAddonIds.remove(addonId)
                 accumulatedPlayable += bundle.directPlayable
                 accumulatedExternal += bundle.externalLinks
                 accumulatedSkipped += bundle.skippedP2pHashes
@@ -944,6 +961,8 @@ class InstalledAddonRepository @Inject constructor(
                         errors = accumulatedErrors.toList(),
                         queriedAddonCount = targets.size,
                         enabledStreamAddonCount = enabledStreamAddons,
+                        queriedAddons = queriedAddons,
+                        loadingAddonIds = remainingAddonIds.toSet(),
                     ),
                 )
             }
@@ -958,6 +977,8 @@ class InstalledAddonRepository @Inject constructor(
             errors = accumulatedErrors.toList(),
             queriedAddonCount = targets.size,
             enabledStreamAddonCount = enabledStreamAddons,
+            queriedAddons = queriedAddons,
+            loadingAddonIds = emptySet(),
         )
     }
 

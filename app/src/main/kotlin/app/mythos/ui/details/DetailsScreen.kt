@@ -113,7 +113,6 @@ import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
-import app.mythos.core.designsystem.surface.StreamGlassSearchField
 import app.mythos.core.designsystem.surface.StreamGlassSheetContainer
 import app.mythos.core.designsystem.surface.StreamGlassTokens
 import app.mythos.core.designsystem.surface.nuvioStreamGlass
@@ -128,7 +127,6 @@ import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.VideoCodec
-import app.mythos.core.model.VideoResolution
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
@@ -360,8 +358,11 @@ fun DetailsScreen(
     }
     val isDefaultWatched = defaultLabel in ui.watchedEpisodeKeys || "main" in ui.watchedEpisodeKeys
 
-    val distinctProviders = remember(ui.allRawStreams) {
-        ui.allRawStreams.map { it.providerId to it.providerName }.distinctBy { it.first }
+    val distinctProviders = remember(ui.queriedAddons, ui.allRawStreams) {
+        val map = LinkedHashMap<String, String>()
+        ui.queriedAddons.forEach { (id, name) -> if (id.isNotBlank()) map[id] = name }
+        ui.allRawStreams.forEach { s -> if (s.providerId.isNotBlank() && s.providerId !in map) map[s.providerId] = s.providerName }
+        map.entries.map { it.key to it.value }
     }
 
     if (showDeviceCapsDialog) {
@@ -911,7 +912,47 @@ fun DetailsScreen(
             item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
                 ?: item.posterUrl?.takeIf { it.isNotBlank() }
         }
+        LaunchedEffect(
+            prefs.hideLowQualityStreams,
+            prefs.defaultStreamSortMode,
+            prefs.smartSortingEnabled,
+            prefs.maxResolutionCap,
+            prefs.saveDataOnCellular,
+        ) {
+            viewModel.syncStreamPreferences(prefs)
+        }
         val streamsListState = rememberLazyListState()
+        // Exact Nuvio StreamsScreen behavior: switching addon tab scrolls back to the top.
+        var lastShownAddonFilter by remember(targetIdForRefresh) { mutableStateOf(ui.selectedProviderId) }
+        LaunchedEffect(ui.selectedProviderId) {
+            if (ui.selectedProviderId != lastShownAddonFilter) {
+                lastShownAddonFilter = ui.selectedProviderId
+                streamsListState.scrollToItem(0)
+            }
+        }
+        val streamCountsByProvider = remember(ui.rankedStreams) {
+            ui.rankedStreams.groupingBy { it.candidate.providerId }.eachCount()
+        }
+        val rawCountsByProvider = remember(ui.allRawStreams) {
+            ui.allRawStreams.groupingBy { it.providerId }.eachCount()
+        }
+        val visibleAddonTabs = remember(distinctProviders, ui.loadingAddonIds, rawCountsByProvider) {
+            distinctProviders.filter { (id, _) ->
+                id in ui.loadingAddonIds || (rawCountsByProvider[id] ?: 0) > 0
+            }
+        }
+        val groupedStreams = remember(ui.rankedStreams, distinctProviders, ui.selectedProviderId) {
+            val providerNames = distinctProviders.toMap()
+            val byAddon = ui.rankedStreams.groupBy { it.candidate.providerId }
+            val orderedIds = buildList {
+                distinctProviders.forEach { (id, _) -> if (id in byAddon) add(id) }
+                byAddon.keys.forEach { id -> if (id !in this) add(id) }
+            }
+            orderedIds.map { id ->
+                Triple(id, providerNames[id] ?: byAddon[id]?.firstOrNull()?.candidate?.providerName ?: id, byAddon[id].orEmpty())
+            }
+        }
+        val showAddonSectionHeaders = ui.selectedProviderId == null && groupedStreams.size > 1
         val keyedStreams = remember(ui.rankedStreams) {
             val seen = mutableMapOf<String, Int>()
             ui.rankedStreams.map { ranked ->
@@ -922,12 +963,6 @@ fun DetailsScreen(
                 key to ranked
             }
         }
-        val hasActiveFilters = ui.streamQuery.isNotBlank() ||
-            ui.selectedResolution != null ||
-            ui.selectedHdr != null ||
-            ui.selectedCodec != null ||
-            ui.instantOnly ||
-            ui.selectedProviderId != null
 
         AnimatedVisibility(
             visible = showSourcesSheet,
@@ -1068,44 +1103,36 @@ fun DetailsScreen(
                             )
                         }
 
-                        if (!ui.streamsLoading && ui.allRawStreams.isNotEmpty()) {
-                            if (prefs.showStreamSearchBar) {
-                                StreamGlassSearchField(
-                                    value = ui.streamQuery,
-                                    onValueChange = { viewModel.updateStreamQuery(it, prefs) },
-                                    placeholder = "Filter (1080 hevc dv eng...)",
-                                    accent = tokens.accent,
-                                )
-                            }
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                item { FilterChipPill("All", ui.selectedResolution == null, tokens.accent, glassPill = true) { viewModel.setResolutionFilter(null, prefs) } }
-                                items(listOf(VideoResolution.UHD_4K, VideoResolution.FHD_1080, VideoResolution.HD_720, VideoResolution.SD_480), key = { "res_${it.name}" }) { r ->
-                                    FilterChipPill(r.label, ui.selectedResolution == r, tokens.accent, glassPill = true) { viewModel.setResolutionFilter(r, prefs) }
-                                }
-                                item(key = "instant_only") { FilterChipPill("Instant Only", ui.instantOnly, tokens.accent, glassPill = true) { viewModel.toggleInstantOnly(prefs) } }
-                                item(key = "hide_low_q") { FilterChipPill(if (ui.hideLowQuality) "CAM/TS Hidden" else "CAM/TS Shown", ui.hideLowQuality, tokens.accent, glassPill = true) { viewModel.toggleHideLowQuality(prefs) } }
-                                items(listOf(HdrFormat.DOLBY_VISION, HdrFormat.HDR10), key = { "hdr_${it.name}" }) { hdr ->
-                                    FilterChipPill(hdr.label, ui.selectedHdr == hdr, tokens.accent, glassPill = true) {
-                                        viewModel.setHdrFilter(if (ui.selectedHdr == hdr) null else hdr, prefs)
+                        // Zero filter/search/sort chips inside Stream Glass (all filters live in Settings).
+                        // Exact Nuvio/Stremio addon tab bar: All + one tab per installed stream addon.
+                        if (visibleAddonTabs.size > 1) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item(key = "all_addons") {
+                                    FilterChipPill(
+                                        label = "All (${ui.rankedStreams.size})",
+                                        selected = ui.selectedProviderId == null,
+                                        accent = tokens.accent,
+                                        glassPill = true,
+                                    ) {
+                                        viewModel.setProviderFilter(null, prefs)
                                     }
                                 }
-                                items(listOf(VideoCodec.HEVC, VideoCodec.AV1, VideoCodec.H264), key = { "codec_${it.name}" }) { codec ->
-                                    FilterChipPill(codec.label, ui.selectedCodec == codec, tokens.accent, glassPill = true) {
-                                        viewModel.setCodecFilter(if (ui.selectedCodec == codec) null else codec, prefs)
+                                items(visibleAddonTabs, key = { "prov_${it.first}" }) { (pId, pName) ->
+                                    val isStillLoading = pId in ui.loadingAddonIds
+                                    val count = streamCountsByProvider[pId] ?: rawCountsByProvider[pId] ?: 0
+                                    val label = when {
+                                        isStillLoading && count == 0 -> "$pName · …"
+                                        isStillLoading -> "$pName ($count)…"
+                                        else -> "$pName ($count)"
                                     }
-                                }
-                            }
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (distinctProviders.size > 1) {
-                                    item(key = "all_addons") { FilterChipPill("All Addons", ui.selectedProviderId == null, tokens.accent, glassPill = true) { viewModel.setProviderFilter(null, prefs) } }
-                                    items(distinctProviders, key = { "prov_${it.first}" }) { (pId, pName) ->
-                                        FilterChipPill(pName, ui.selectedProviderId == pId, tokens.accent, glassPill = true) { viewModel.setProviderFilter(pId, prefs) }
+                                    FilterChipPill(
+                                        label = label,
+                                        selected = ui.selectedProviderId == pId,
+                                        accent = tokens.accent,
+                                        glassPill = true,
+                                    ) {
+                                        viewModel.setProviderFilter(pId, prefs)
                                     }
-                                }
-                                items(StreamSortMode.entries, key = { "sort_${it.name}" }) { mode ->
-                                    FilterChipPill(mode.name.replace("_", " "), ui.sortMode == mode, Color.White, glassPill = true) { viewModel.setSortMode(mode, prefs) }
                                 }
                             }
                         }
@@ -1128,7 +1155,7 @@ fun DetailsScreen(
                         contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (ui.streamsLoading) {
+                        if (ui.streamsLoading && ui.allRawStreams.isEmpty()) {
                             item(key = "streams_loading") {
                                 Column(
                                     Modifier.fillMaxWidth().padding(vertical = 48.dp),
@@ -1212,55 +1239,154 @@ fun DetailsScreen(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
                                     ) {
                                         Text(
-                                            "No streams match your current filters.",
+                                            if (ui.selectedProviderId != null) {
+                                                "No streams from this addon match your Settings."
+                                            } else {
+                                                "No streams match your Settings preferences."
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MythosColors.TextSecondary,
                                             textAlign = TextAlign.Center,
                                         )
-                                        if (hasActiveFilters || ui.hideLowQuality) {
+                                        if (ui.selectedProviderId != null) {
+                                            Button(
+                                                onClick = { viewModel.setProviderFilter(null, prefs) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                                                shape = RoundedCornerShape(8.dp),
+                                            ) {
+                                                Text("Show All Addons")
+                                            }
+                                        } else if (ui.hideLowQuality) {
                                             Button(
                                                 onClick = { viewModel.clearStreamFilters(prefs) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
                                                 shape = RoundedCornerShape(8.dp),
                                             ) {
-                                                Text("Clear Filters")
+                                                Text("Show All (incl. CAM/TS)")
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            items(
-                                items = keyedStreams,
-                                key = { it.first },
-                                contentType = { "stream_card" },
-                            ) { (_, ranked) ->
-                                val s = ranked.candidate
-                                val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
-                                StreamGlassCardItem(
-                                    header = s.addonDisplayName.ifBlank { s.providerName },
-                                    body = s.rawDescription.ifBlank { s.title },
-                                    providerName = s.providerName,
-                                    subtitlesCount = s.subtitles.size,
-                                    totalScore = ranked.totalScore,
-                                    smartSortingEnabled = prefs.smartSortingEnabled,
-                                    isBest = isBest,
-                                    isPinned = ranked.isPinned,
-                                    isLastUsed = s.isLastUsed,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        showSourcesSheet = false
-                                        val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
-                                        val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
-                                        viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
-                                        onOpenPlayer()
-                                    },
-                                    onLongClick = { showDeviceCapsDialog = true },
-                                    onPinClick = { viewModel.togglePinSource(s.providerId, prefs) },
-                                    onDownloadClick = {
-                                        viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
-                                    },
-                                )
+                            if (showAddonSectionHeaders) {
+                                val overallBest = if (ui.rankedStreams.size > 1) ui.rankedStreams.firstOrNull() else null
+                                groupedStreams.forEach { (addonId, addonName, addonStreams) ->
+                                    item(key = "addon_hdr_$addonId", contentType = "addon_header") {
+                                        val isAddonLoading = addonId in ui.loadingAddonIds
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "$addonName · ${addonStreams.size}",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White.copy(alpha = 0.92f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (isAddonLoading) {
+                                                Text(
+                                                    text = "Loading…",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = tokens.accent,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    items(
+                                        items = addonStreams.mapIndexed { idx, r ->
+                                            "${addonId}|${r.candidate.id}|${r.candidate.url.hashCode()}#$idx" to r
+                                        },
+                                        key = { it.first },
+                                        contentType = { "stream_card" },
+                                    ) { (_, ranked) ->
+                                        val s = ranked.candidate
+                                        val isBest = overallBest === ranked
+                                        StreamGlassCardItem(
+                                            header = s.addonDisplayName.ifBlank { s.providerName },
+                                            body = s.rawDescription.ifBlank { s.title },
+                                            providerName = s.providerName,
+                                            subtitlesCount = s.subtitles.size,
+                                            totalScore = ranked.totalScore,
+                                            smartSortingEnabled = prefs.smartSortingEnabled,
+                                            isBest = isBest,
+                                            isPinned = ranked.isPinned,
+                                            isLastUsed = s.isLastUsed,
+                                            accent = tokens.accent,
+                                            onClick = {
+                                                showSourcesSheet = false
+                                                val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
+                                                val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
+                                                onOpenPlayer()
+                                            },
+                                            onLongClick = { showDeviceCapsDialog = true },
+                                            onPinClick = { viewModel.togglePinSource(s.providerId, prefs) },
+                                            onDownloadClick = {
+                                                viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(
+                                    items = keyedStreams,
+                                    key = { it.first },
+                                    contentType = { "stream_card" },
+                                ) { (_, ranked) ->
+                                    val s = ranked.candidate
+                                    val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
+                                    StreamGlassCardItem(
+                                        header = s.addonDisplayName.ifBlank { s.providerName },
+                                        body = s.rawDescription.ifBlank { s.title },
+                                        providerName = s.providerName,
+                                        subtitlesCount = s.subtitles.size,
+                                        totalScore = ranked.totalScore,
+                                        smartSortingEnabled = prefs.smartSortingEnabled,
+                                        isBest = isBest,
+                                        isPinned = ranked.isPinned,
+                                        isLastUsed = s.isLastUsed,
+                                        accent = tokens.accent,
+                                        onClick = {
+                                            showSourcesSheet = false
+                                            val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
+                                            val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
+                                            viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
+                                            onOpenPlayer()
+                                        },
+                                        onLongClick = { showDeviceCapsDialog = true },
+                                        onPinClick = { viewModel.togglePinSource(s.providerId, prefs) },
+                                        onDownloadClick = {
+                                            viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
+                                        },
+                                    )
+                                }
+                            }
+
+                            if (ui.streamsLoading && ui.loadingAddonIds.isNotEmpty() && ui.allRawStreams.isNotEmpty()) {
+                                item(key = "checking_more_addons") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = tokens.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Checking ${ui.loadingAddonIds.size} more addon${if (ui.loadingAddonIds.size == 1) "" else "s"}…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MythosColors.TextSecondary,
+                                        )
+                                    }
+                                }
                             }
 
                             if (ui.legalLinks.isNotEmpty()) {

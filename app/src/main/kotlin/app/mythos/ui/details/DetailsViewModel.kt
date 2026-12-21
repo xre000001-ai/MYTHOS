@@ -55,6 +55,8 @@ data class CachedStreamBundle(
     val fetchedAtEpochMs: Long,
     val queriedAddonCount: Int = 0,
     val enabledStreamAddonCount: Int = 0,
+    val queriedAddons: List<Pair<String, String>> = emptyList(),
+    val loadingAddonIds: Set<String> = emptySet(),
 )
 
 data class DetailsUiState(
@@ -69,6 +71,8 @@ data class DetailsUiState(
     val addonStreamErrors: List<String> = emptyList(),
     val queriedStreamAddonCount: Int = 0,
     val enabledStreamAddonCount: Int = 0,
+    val queriedAddons: List<Pair<String, String>> = emptyList(),
+    val loadingAddonIds: Set<String> = emptySet(),
     val item: MediaItem? = null,
     val recommendations: List<MediaItem> = emptyList(),
     val collectionTitle: String = "",
@@ -465,9 +469,12 @@ class DetailsViewModel @Inject constructor(
                 addonStreamErrors = emptyList(),
                 downloadNotice = null,
                 smartAutoPlayTriggered = false,
-                allRawStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.allRawStreams,
+                    allRawStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.allRawStreams,
                 rankedStreams = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.rankedStreams,
                 legalLinks = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.legalLinks,
+                queriedAddons = if (forceRefresh || _state.value.activeStreamId != streamId) emptyList() else _state.value.queriedAddons,
+                loadingAddonIds = if (forceRefresh || _state.value.activeStreamId != streamId) emptySet() else _state.value.loadingAddonIds,
+                selectedProviderId = if (forceRefresh || _state.value.activeStreamId != streamId) null else _state.value.selectedProviderId,
             )
             try {
                 if (embeddedStreams.isNotEmpty()) {
@@ -500,7 +507,7 @@ class DetailsViewModel @Inject constructor(
                     forceRefresh = forceRefresh,
                 ) { partial ->
                     if (inFlightStreamKey == cacheKey) {
-                        val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.url }
+                        val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.providerId to it.url }
                         val partialBundle = CachedStreamBundle(
                             directPlayable = combined,
                             externalLinks = partial.bundle.externalLinks,
@@ -509,13 +516,15 @@ class DetailsViewModel @Inject constructor(
                             fetchedAtEpochMs = System.currentTimeMillis(),
                             queriedAddonCount = partial.queriedAddonCount,
                             enabledStreamAddonCount = partial.enabledStreamAddonCount,
+                            queriedAddons = partial.queriedAddons,
+                            loadingAddonIds = partial.loadingAddonIds,
                         )
                         applyStreamBundle(
                             streamId = streamId,
                             bundle = partialBundle,
                             prefs = prefs,
                             fromCache = false,
-                            stillLoading = true,
+                            stillLoading = partial.loadingAddonIds.isNotEmpty(),
                         )
                     }
                 }
@@ -524,13 +533,15 @@ class DetailsViewModel @Inject constructor(
                     episodeSubtitleCache[streamId] = fetchedEpSubs
                 }
                 val cachedBundle = CachedStreamBundle(
-                    directPlayable = (embeddedStreams + res.bundle.directPlayable).distinctBy { it.url },
+                    directPlayable = (embeddedStreams + res.bundle.directPlayable).distinctBy { it.providerId to it.url },
                     externalLinks = res.bundle.externalLinks,
                     skippedP2pCount = res.bundle.skippedP2pHashes.size,
                     addonErrors = res.errors,
                     fetchedAtEpochMs = System.currentTimeMillis(),
                     queriedAddonCount = res.queriedAddonCount,
                     enabledStreamAddonCount = res.enabledStreamAddonCount,
+                    queriedAddons = res.queriedAddons,
+                    loadingAddonIds = emptySet(),
                 )
                 // Never cache an empty result when ANY addon failed (transient timeout / HTTP error / rate limit).
                 val hasContent = cachedBundle.directPlayable.isNotEmpty() || cachedBundle.externalLinks.isNotEmpty()
@@ -565,6 +576,8 @@ class DetailsViewModel @Inject constructor(
         val marked = bundle.directPlayable.map { cand ->
             cand.copy(isLastUsed = cand.url == _state.value.lastStreamUrl)
         }
+        val validProviderIds = (bundle.queriedAddons.map { it.first } + marked.map { it.providerId }).toSet()
+        val preservedProvider = _state.value.selectedProviderId?.takeIf { it in validProviderIds }
         _state.value = _state.value.copy(
             activeStreamId = streamId,
             streamsLoading = stillLoading,
@@ -573,6 +586,9 @@ class DetailsViewModel @Inject constructor(
             addonStreamErrors = bundle.addonErrors,
             queriedStreamAddonCount = bundle.queriedAddonCount,
             enabledStreamAddonCount = bundle.enabledStreamAddonCount,
+            queriedAddons = bundle.queriedAddons,
+            loadingAddonIds = if (stillLoading) bundle.loadingAddonIds else emptySet(),
+            selectedProviderId = preservedProvider,
             allRawStreams = marked,
             legalLinks = bundle.externalLinks,
             skippedP2pCount = bundle.skippedP2pCount,
@@ -632,6 +648,17 @@ class DetailsViewModel @Inject constructor(
     fun toggleHideLowQuality(prefs: MythosAppPreferences) {
         _state.value = _state.value.copy(hideLowQuality = !_state.value.hideLowQuality)
         reRank(prefs)
+    }
+
+    fun syncStreamPreferences(prefs: MythosAppPreferences) {
+        val s = _state.value
+        _state.value = s.copy(
+            hideLowQuality = prefs.hideLowQualityStreams,
+            sortMode = prefs.defaultStreamSortMode,
+        )
+        if (s.allRawStreams.isNotEmpty()) {
+            reRank(prefs)
+        }
     }
 
     fun setProviderFilter(providerId: String?, prefs: MythosAppPreferences) {
@@ -725,16 +752,12 @@ class DetailsViewModel @Inject constructor(
     private fun reRank(prefs: MythosAppPreferences) {
         val s = _state.value
         val byProvider = if (s.selectedProviderId == null) s.allRawStreams else s.allRawStreams.filter { it.providerId == s.selectedProviderId }
+        // Keep filtering/sorting strictly controlled by Settings (zero hidden/stale sheet filters).
         val filter = StreamFilter(
-            resolutions = s.selectedResolution?.let { setOf(it) } ?: emptySet(),
-            hdrFormats = s.selectedHdr?.let { setOf(it) } ?: emptySet(),
-            codecs = s.selectedCodec?.let { setOf(it) } ?: emptySet(),
-            instantOnly = s.instantOnly,
             hideLowQuality = s.hideLowQuality,
-            query = s.streamQuery,
             pinnedProviderIds = s.pinnedSourceIds,
         )
-        val effectiveSort = if (prefs.smartSortingEnabled) s.sortMode else StreamSortMode.PROVIDER_ORDER
+        val effectiveSort = if (prefs.smartSortingEnabled) prefs.defaultStreamSortMode else StreamSortMode.PROVIDER_ORDER
         val langs = listOfNotNull(
             prefs.preferredAudioLanguage.takeIf { it.isNotBlank() },
             prefs.secondaryAudioLanguage.takeIf { it.isNotBlank() },
