@@ -16,7 +16,6 @@ import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
-import app.mythos.core.network.MythosConnectionPools
 import app.mythos.core.network.isTransientTransportFailure
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -277,13 +276,15 @@ class AddonManifestClient(
         return if (manifestQuery.isNotBlank()) "$base?$manifestQuery" else base
     }
 
+    private data class ParsedJsonResponse(val raw: String, val rootObject: JsonObject?)
+
     private suspend fun executeJsonGetOnce(
         url: String,
         label: String,
         forceRefresh: Boolean,
         isRetry: Boolean,
         canRetry: Boolean,
-    ): Pair<String?, Long?> {
+    ): Pair<ParsedJsonResponse?, Long?> {
         val resp = httpClient.get(url) {
             header(HttpHeaders.Accept, "application/json")
             header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
@@ -302,13 +303,25 @@ class AddonManifestClient(
         }
         val body = resp.bodyAsText()
         ensureJsonResponseBody(body, resp.contentType(), label)
-        RetryPolicy.detectHttp200ErrorMessage(body, json)?.let { envError ->
+        // Parse the JSON object once and reuse it for both error-envelope detection and payload parsing.
+        val trimmed = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        val rootObj = if (trimmed.startsWith("{")) {
+            runCatching { json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+        } else {
+            null
+        }
+        val envError = if (rootObj != null) {
+            RetryPolicy.detectHttp200ErrorMessage(rootObj)
+        } else {
+            null
+        }
+        if (envError != null) {
             if (RetryPolicy.isTransientErrorMessage(envError)) {
                 throw TransientEnvelopeException("$label transient error: $envError")
             }
             throw IllegalStateException("$label error: $envError")
         }
-        return body to null
+        return ParsedJsonResponse(body, rootObj) to null
     }
 
     private fun backoffDelayForAttempt(retryNumber: Int, serverRetryAfterMs: Long? = null): Long =
@@ -324,13 +337,13 @@ class AddonManifestClient(
         return elapsedMs + delayMs + MIN_RETRY_REMAINING_BUDGET_MS <= totalTimeoutMs
     }
 
-    private suspend fun fetchJsonText(
+    private suspend fun fetchJsonResponse(
         url: String,
         label: String,
         forceRefresh: Boolean = false,
         attemptTimeoutMs: Long = 0L,
         totalTimeoutMs: Long = 0L,
-    ): String {
+    ): ParsedJsonResponse {
         val startNs = System.nanoTime()
         var attempt = 0
         var emptyBodyRetries = 0
@@ -348,7 +361,7 @@ class AddonManifestClient(
                     totalTimeoutMs > 0L -> remainingMs
                     else -> 0L
                 }
-                val (body, retryDelayMs) = if (effectiveTimeoutMs > 0L) {
+                val (parsed, retryDelayMs) = if (effectiveTimeoutMs > 0L) {
                     withTimeout(effectiveTimeoutMs) {
                         executeJsonGetOnce(
                             url = url,
@@ -367,7 +380,7 @@ class AddonManifestClient(
                         canRetry = attempt < MAX_TRANSIENT_RETRIES,
                     )
                 }
-                if (body != null) return body
+                if (parsed != null) return parsed
                 val nextRetry = attempt + 1
                 val delayMs = backoffDelayForAttempt(nextRetry, retryDelayMs)
                 if (attempt >= MAX_TRANSIENT_RETRIES || !hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
@@ -391,7 +404,7 @@ class AddonManifestClient(
             } catch (empty: TransientEmptyBodyException) {
                 val nextRetry = attempt + 1
                 val delayMs = backoffDelayForAttempt(nextRetry)
-                if (emptyBodyRetries < 3 && attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
+                if (emptyBodyRetries < 2 && attempt < MAX_TRANSIENT_RETRIES && hasBudgetForRetry(startNs, delayMs, totalTimeoutMs)) {
                     emptyBodyRetries += 1
                     attempt = nextRetry
                     delay(delayMs)
@@ -436,14 +449,15 @@ class AddonManifestClient(
     suspend fun fetchManifest(forceRefresh: Boolean = false): Result<AddonManifest> = suspendCatching {
         val clean = normalizeManifestUrl(manifestUrl)
         require(isSupportedAddonScheme(clean)) { "Addon manifest URL must start with http:// or https://" }
-        val raw = fetchJsonText(
+        val resp = fetchJsonResponse(
             clean,
             label = "Manifest",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = MANIFEST_ATTEMPT_TIMEOUT_MS,
             totalTimeoutMs = MANIFEST_TOTAL_TIMEOUT_MS,
         )
-        parseManifestJson(raw, json, manifestUrl = clean)
+        val root = resp.rootObject ?: throw IllegalArgumentException("Manifest must be a JSON object")
+        parseManifestObject(root, manifestUrl = clean)
     }
 
     suspend fun fetchCatalog(
@@ -474,14 +488,15 @@ class AddonManifestClient(
         val encodedCatalogId = encodeAddonPathSegment(cleanCatalogId)
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
         // Per-attempt timeout lets retries switch to a fresh socket if an earlier keep-alive stalls.
-        val raw = fetchJsonText(
+        val resp = fetchJsonResponse(
             url,
             label = "Catalog",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = CATALOG_TIMEOUT_MS,
             totalTimeoutMs = CATALOG_TOTAL_TIMEOUT_MS,
         )
-        parseCatalogJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
+        val root = resp.rootObject ?: throw IllegalStateException("Malformed catalog JSON")
+        parseCatalogObject(root, sourceId, sourceName, manifestUrl = manifestUrl)
     }
 
     suspend fun fetchMeta(
@@ -495,14 +510,15 @@ class AddonManifestClient(
         val cleanType = normalizeAddonType(type, cleanId)
         val encodedType = encodeAddonPathSegment(cleanType)
         val encodedId = encodeAddonPathSegment(cleanId)
-        val raw = fetchJsonText(
+        val resp = fetchJsonResponse(
             buildUrl("meta/$encodedType/$encodedId.json"),
             label = "Meta",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = META_TIMEOUT_MS,
             totalTimeoutMs = META_TOTAL_TIMEOUT_MS,
         )
-        parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
+        val root = resp.rootObject ?: throw IllegalStateException("Malformed meta JSON")
+        parseMetaEnvelopeObject(root, sourceId, sourceName, manifestUrl = manifestUrl)
             ?: throw IllegalStateException("No metadata returned for $cleanId")
     }
 
@@ -517,14 +533,15 @@ class AddonManifestClient(
         val cleanType = normalizeAddonType(type, cleanId)
         val encodedType = encodeAddonPathSegment(cleanType)
         val encodedId = encodeAddonPathSegment(cleanId)
-        val raw = fetchJsonText(
+        val resp = fetchJsonResponse(
             buildUrl("stream/$encodedType/$encodedId.json"),
             label = "Stream",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = STREAM_ATTEMPT_TIMEOUT_MS,
             totalTimeoutMs = STREAM_TOTAL_TIMEOUT_MS,
         )
-        parseStreamsJson(raw, providerId, addonName, json, manifestUrl = manifestUrl)
+        val root = resp.rootObject ?: throw IllegalStateException("Malformed stream JSON")
+        parseStreamsObject(root, providerId, addonName, manifestUrl = manifestUrl)
     }
 
     suspend fun fetchStreams(
@@ -556,14 +573,15 @@ class AddonManifestClient(
         } else {
             "subtitles/$encodedType/$encodedId/${extras.joinToString("&")}.json"
         }
-        val raw = fetchJsonText(
+        val resp = fetchJsonResponse(
             buildUrl(path),
             label = "Subtitles",
             forceRefresh = forceRefresh,
             attemptTimeoutMs = SUBTITLES_ATTEMPT_TIMEOUT_MS,
             totalTimeoutMs = SUBTITLES_TOTAL_TIMEOUT_MS,
         )
-        parseSubtitlesJson(raw, json, manifestUrl = manifestUrl)
+        val root = resp.rootObject ?: throw IllegalStateException("Malformed subtitles JSON")
+        parseSubtitleListFromElement(root["subtitles"], manifestUrl = manifestUrl)
     }
 
     suspend fun runDiagnostics(): List<AddonDiagnosticStep> {
@@ -622,27 +640,25 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.22 (Stremio-Addon-Client)"
-        private const val MAX_TRANSIENT_RETRIES = 10
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.23 (Stremio-Addon-Client)"
+        private const val MAX_TRANSIENT_RETRIES = 2
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
-        private val RETRY_BACKOFF_MS = longArrayOf(250L, 650L, 1_200L, 2_000L, 3_000L, 4_200L, 5_500L, 7_000L, 8_500L, 10_000L)
-        private const val SOCKET_EVICT_AFTER_ATTEMPT = 2
-        private const val MIN_RETRY_REMAINING_BUDGET_MS = 3_000L
+        private val RETRY_BACKOFF_MS = longArrayOf(250L, 650L)
+        private const val MIN_RETRY_REMAINING_BUDGET_MS = 2_000L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
         private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
 
-        // Per-attempt + total budgets so dead keep-alive sockets never starve 11 attempts (10 retries)
-        // while cold AIOStreams / MediaFusion / Comet / Xperience scrapes get generous 70-105s overall.
-        private const val MANIFEST_ATTEMPT_TIMEOUT_MS = 10_000L
-        private const val MANIFEST_TOTAL_TIMEOUT_MS = 75_000L
-        private const val CATALOG_TIMEOUT_MS = 10_000L
-        private const val CATALOG_TOTAL_TIMEOUT_MS = 85_000L
-        private const val META_TIMEOUT_MS = 12_000L
-        private const val META_TOTAL_TIMEOUT_MS = 95_000L
-        private const val STREAM_ATTEMPT_TIMEOUT_MS = 22_000L
-        private const val STREAM_TOTAL_TIMEOUT_MS = 105_000L
-        private const val SUBTITLES_ATTEMPT_TIMEOUT_MS = 10_000L
-        private const val SUBTITLES_TOTAL_TIMEOUT_MS = 70_000L
+        // Bounded per-attempt + total budgets (balanced between v1.8.15 snappiness and transient retries).
+        private const val MANIFEST_ATTEMPT_TIMEOUT_MS = 8_000L
+        private const val MANIFEST_TOTAL_TIMEOUT_MS = 18_000L
+        private const val CATALOG_TIMEOUT_MS = 8_000L
+        private const val CATALOG_TOTAL_TIMEOUT_MS = 20_000L
+        private const val META_TIMEOUT_MS = 9_000L
+        private const val META_TOTAL_TIMEOUT_MS = 22_000L
+        private const val STREAM_ATTEMPT_TIMEOUT_MS = 14_000L
+        private const val STREAM_TOTAL_TIMEOUT_MS = 28_000L
+        private const val SUBTITLES_ATTEMPT_TIMEOUT_MS = 7_000L
+        private const val SUBTITLES_TOTAL_TIMEOUT_MS = 15_000L
 
         /**
          * Preserves valid lowercase Stremio resource types (including `tv`, `movie`, `series`, `anime`)
@@ -906,6 +922,15 @@ class AddonManifestClient(
             ensureJsonResponseBody(rawJson, contentType = null, label = "Catalog")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed catalog JSON")
+            return parseCatalogObject(root, sourceId, sourceName, manifestUrl = manifestUrl)
+        }
+
+        private fun parseCatalogObject(
+            root: JsonObject,
+            sourceId: String,
+            sourceName: String = "",
+            manifestUrl: String = "",
+        ): List<MediaItem> {
             val metas = root["metas"] as? JsonArray ?: return emptyList()
             return metas.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
@@ -928,6 +953,15 @@ class AddonManifestClient(
             ensureJsonResponseBody(rawJson, contentType = null, label = "Meta")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed meta JSON")
+            return parseMetaEnvelopeObject(root, sourceId, sourceName, manifestUrl = manifestUrl)
+        }
+
+        private fun parseMetaEnvelopeObject(
+            root: JsonObject,
+            sourceId: String,
+            sourceName: String = "",
+            manifestUrl: String = "",
+        ): MediaItem? {
             val metaObj = extractMetaObject(root) ?: return null
             // Reject empty shell stubs returned with HTTP 200 (e.g. `{"meta":{"id":"tt99999999","type":"movie"}}`
             // or `{"meta":{"id":"tt99999999","type":"movie","name":"tt99999999"}}` with no body/artwork/videos).
@@ -1210,6 +1244,15 @@ class AddonManifestClient(
             ensureJsonResponseBody(rawJson, contentType = null, label = "Stream")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed stream JSON")
+            return parseStreamsObject(root, providerId, addonName, manifestUrl = manifestUrl)
+        }
+
+        private fun parseStreamsObject(
+            root: JsonObject,
+            providerId: String,
+            addonName: String,
+            manifestUrl: String = "",
+        ): AddonStreamBundle {
             val streamsArr = root["streams"] as? JsonArray ?: return AddonStreamBundle()
             val dtos = streamsArr.mapNotNull { entry ->
                 val obj = entry as? JsonObject ?: return@mapNotNull null
@@ -1632,6 +1675,13 @@ class AddonManifestClient(
             ensureJsonResponseBody(rawJson, contentType = null, label = "Manifest")
             val root = json.parseToJsonElement(rawJson) as? JsonObject
                 ?: throw IllegalArgumentException("Manifest must be a JSON object")
+            return parseManifestObject(root, manifestUrl = manifestUrl)
+        }
+
+        private fun parseManifestObject(
+            root: JsonObject,
+            manifestUrl: String = "",
+        ): AddonManifest {
             fun JsonObject.strList(key: String): List<String> =
                 (this[key] as? JsonArray)
                     ?.mapNotNull { el -> (el as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) } }

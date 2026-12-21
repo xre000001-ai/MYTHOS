@@ -606,7 +606,7 @@ fun PlayerScreen(
         if (
             errorMsg != null &&
             prefs.fallbackToNextSource &&
-            autoFallbackAttempts < 6 &&
+            autoFallbackAttempts < 3 &&
             viewModel.hasNextFallbackSource()
         ) {
             autoFallbackAttempts++

@@ -104,6 +104,13 @@ object RetryPolicy {
         val trimmed = rawJson.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         if (!trimmed.startsWith("{")) return null
         val obj = runCatching { json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull() ?: return null
+        return detectHttp200ErrorMessage(obj)
+    }
+
+    /**
+     * Zero-reparse overload for callers that already parsed the response body into a [JsonObject].
+     */
+    fun detectHttp200ErrorMessage(obj: JsonObject): String? {
         if (obj.keys.any { it.lowercase(Locale.ROOT) in validEnvelopeKeys }) return null
         val errText = listOf("error", "err", "message")
             .firstNotNullOfOrNull { key ->

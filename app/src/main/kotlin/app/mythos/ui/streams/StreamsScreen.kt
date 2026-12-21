@@ -253,8 +253,9 @@ fun StreamsScreen(
     }
 
     // Smart auto-play guard when launched with autoPlay=true (e.g. Next Episode / Continue Watching).
-    LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, prefs.smartAutoPlay, ui.streamsLoading, ui.rankedStreams, ui.smartAutoPlayTriggered, item) {
-        if (autoPlay && !autoPlayCancelled && !returnedFromPlayer && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && item != null) {
+    // Fires as soon as streams arrive rather than waiting on subtitle fetches or slower addons.
+    LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, prefs.smartAutoPlay, ui.rankedStreams, ui.smartAutoPlayTriggered, item) {
+        if (autoPlay && !autoPlayCancelled && !returnedFromPlayer && prefs.smartAutoPlay && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && item != null) {
             val best = ui.rankedStreams.first()
             viewModel.markSmartAutoPlayDone()
             returnedFromPlayer = true
@@ -403,15 +404,10 @@ fun StreamsScreen(
     var bgPendingRetry by remember(bgCandidatesKey, bgCandidateIdx) { mutableStateOf(false) }
     var bgLastLoadedKey by remember(bgCandidatesKey) { mutableStateOf<String?>(null) }
     val activeBgUrl = bgCandidates.getOrNull(bgCandidateIdx)
-    val bgMemoryKey = activeBgUrl?.let { "streams_bg:$it" }
+    val bgMemoryKey = activeBgUrl?.let { "img:1280x720:$it" }
     LaunchedEffect(bgPendingRetry, bgRetry, bgCandidateIdx, bgCandidatesKey) {
         if (!bgPendingRetry) return@LaunchedEffect
-        val waitMs = when (bgRetry) {
-            0 -> 700L
-            1 -> 1_500L
-            else -> 2_800L
-        }
-        delay(waitMs)
+        delay(800L)
         bgPendingRetry = false
         bgRetry += 1
     }
@@ -545,7 +541,7 @@ fun StreamsScreen(
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
-        // Full-screen blurred backdrop (matches Nuvio StreamsScreen; gracefully falls back to dark scrim on API < 31).
+        // Full-screen obsidian-scrimmed backdrop (avoids full-screen RenderEffect blur over LazyColumn).
         if (backdropBgRequest != null) {
             androidx.compose.runtime.key(activeBgUrl) {
                 AsyncImage(
@@ -563,22 +559,20 @@ fun StreamsScreen(
                             msg.startsWith("HTTP 403", true) ||
                             msg.startsWith("HTTP 404", true) ||
                             msg.startsWith("HTTP 410", true)
-                        if (!permanent && bgRetry < 3 && !bgPendingRetry) {
+                        if (!permanent && bgRetry < 1 && !bgPendingRetry) {
                             bgPendingRetry = true
                         } else if (bgCandidateIdx < bgCandidates.lastIndex) {
                             bgPendingRetry = false
                             bgCandidateIdx += 1
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(24.dp),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (isEpisode) 0.88f else 0.80f)),
+                    .background(Color.Black.copy(alpha = if (isEpisode) 0.90f else 0.84f)),
             )
         }
 

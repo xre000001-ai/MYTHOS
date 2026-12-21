@@ -23,6 +23,7 @@ kotlin {
 
 dependencies {
     api(project(":core:model"))
+    implementation(project(":core:network"))
     api(libs.bundles.media3)
     implementation(libs.androidx.core.ktx)
     implementation(libs.okhttp)

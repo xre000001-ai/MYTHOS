@@ -46,15 +46,22 @@ import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.TransportMode
+import app.mythos.core.network.DynamicDohResolver
+import app.mythos.core.network.MythosConnectionPools
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -68,6 +75,7 @@ import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -113,7 +121,7 @@ data class ExternalSubtitleInput(
  * - DefaultDataSource wrapper supporting HTTP(S), RTSP, SmoothStreaming, file://, content://
  * - Configurable DecoderMode, SeekPrecision (FAST/KEY/EXACT), BufferProfile with Back-Buffer
  *   (instant zero-network rewinds!), TransportMode, and live Skip Silence
- * - Smart MIME hinting, header sanitization, 6-retry LoadErrorHandlingPolicy & 2-step seek recovery
+ * - Smart MIME hinting, header sanitization, 4-retry LoadErrorHandlingPolicy & 2-step seek recovery
  * - Fresh DefaultTrackSelector per rebuild (preserves API 32+ Spatializer) and deferred release
  * - Real Audio DSP (LoudnessEnhancer >100% + DynamicsProcessing Night Mode)
  */
@@ -187,23 +195,41 @@ class MythosPlayerController @Inject constructor(
         }
     }
 
-    // Streaming-tuned OkHttpClient (shares DynamicDohResolver & TLS):
+    // Standalone streaming-tuned OkHttpClient:
+    // - Shares DynamicDohResolver & registers its ConnectionPool with MythosConnectionPools.
+    // - Does NOT inherit API client's MetaNoCache* interceptors, disk cache, or H2 pingInterval.
     // - HTTP/1.1 eliminates HTTP/2 RST_STREAM / CANCEL seek errors on Debrid, CDN, nginx, and IPTV hosts.
-    // - cache(null) keeps video segments out of the 40MB JSON API disk cache.
-    // - callTimeout(0) overrides okHttpClient's 35s API callTimeout so long MP4/MKV streams are NEVER killed mid-play!
-    private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
+    // - callTimeout(0) ensures long MP4/MKV streams are NEVER killed mid-play.
+    private val streamingPool: ConnectionPool =
+        MythosConnectionPools.registerPlayerPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
+
+    private val streamingOkHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cache(null)
+        .dns(DynamicDohResolver)
         .protocols(listOf(Protocol.HTTP_1_1))
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            },
+        )
         .addInterceptor(streamingNetworkInterceptor)
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .connectionPool(streamingPool)
         .build()
+
+    // Never close sockets synchronously on the Android Main thread (avoids NetworkOnMainThreadException / ANR).
+    private fun evictStreamingPoolAsync() {
+        probeExecutor.execute {
+            runCatching { streamingPool.evictAll() }
+        }
+    }
 
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
@@ -212,7 +238,7 @@ class MythosPlayerController @Inject constructor(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
         )
 
-    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(10) {
+    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val ex = loadErrorInfo.exception
             if (ex is FileNotFoundException || ex is ParserException) return C.TIME_UNSET
@@ -228,9 +254,10 @@ class MythosPlayerController @Inject constructor(
     private var exoPlayer: ExoPlayer? = null
     private var pendingFallbackRunnable: Runnable? = null
     private var pendingIoRecoveryRunnable: Runnable? = null
-    private val probeExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "mythos-manifest-probe").apply { isDaemon = true }
+    private val probeExecutor = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "mythos-player-io").apply { isDaemon = true }
     }
+    private val activeProbeCall = AtomicReference<Call?>(null)
     @Volatile private var streamGeneration: Long = 0L
     private var builtForMode: DecoderMode = DecoderMode.AUTO
     private var builtForBufferProfile: BufferProfile = BufferProfile.BALANCED
@@ -462,29 +489,21 @@ class MythosPlayerController @Inject constructor(
             .callTimeout(timeoutSec, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
             .build()
-        val req = reqBuilder.build()
-        repeat(3) { attempt ->
-            val outcome = runCatching {
-                client.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) {
-                        val retryable = StreamPlaybackPolicy.shouldRetryHttpStatus(r.code)
-                        return@use (null to retryable)
-                    }
-                    val ct = r.header("Content-Type")
-                    val finalUrl = r.request.url.toString()
-                    val bodyStream = r.body?.byteStream()
-                        ?: return@use (StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl) to false)
-                    val head = readHeadUtf8(bodyStream, 2048)
-                    StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl) to false
-                }
+        val call = client.newCall(reqBuilder.build())
+        activeProbeCall.getAndSet(call)?.cancel()
+        try {
+            call.execute().use { r ->
+                if (!r.isSuccessful) return@use null
+                val ct = r.header("Content-Type")
+                val finalUrl = r.request.url.toString()
+                val bodyStream = r.body?.byteStream()
+                    ?: return@use StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl)
+                val head = readHeadUtf8(bodyStream, 2048)
+                StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
             }
-            outcome.getOrNull()?.let { (mime, retryable) ->
-                if (mime != null || !retryable || attempt == 2) return mime
-            }
-            if (outcome.isFailure && attempt == 2) return null
-            if (attempt < 2) Thread.sleep(if (attempt == 0) 250L else 600L)
+        } finally {
+            activeProbeCall.compareAndSet(call, null)
         }
-        null
     }.getOrNull()
 
     private fun prepareWithCurrentSource(
@@ -546,7 +565,7 @@ class MythosPlayerController @Inject constructor(
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 )
         }.getOrDefault(true)
-        val initialEstimateBps = if (isUnmeteredFastNet) 24_000_000L else 8_000_000L
+        val initialEstimateBps = if (isUnmeteredFastNet) 8_000_000L else 4_000_000L
         val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
             .setInitialBitrateEstimate(initialEstimateBps)
             .build()
@@ -567,8 +586,8 @@ class MythosPlayerController @Inject constructor(
             am?.getMemoryInfo(mem)
             mem.totalMem in 1L..(4_600L * 1024L * 1024L)
         }.getOrDefault(false)
-        // Prioritize time over byte cap so retained back-buffer never starves 4K/HDR remux forward buffering.
-        val targetBufferBytes = if (isLowRamDevice) 128 * 1024 * 1024 else 256 * 1024 * 1024
+        // Right-size buffer bytes to avoid OOM alongside Hero/Opening artwork while keeping smooth 4K playback.
+        val targetBufferBytes = if (isLowRamDevice) 64 * 1024 * 1024 else 128 * 1024 * 1024
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(buf.minBufferMs, buf.maxBufferMs, buf.startPlaybackMs, buf.rebufferMs)
             .setBackBuffer(buf.backBufferMs, true) // Instant zero-network rewinds inside cached window!
@@ -666,7 +685,7 @@ class MythosPlayerController @Inject constructor(
 
                 val httpStatus = findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
                 val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO
-                val maxIoAttempts = if (canAutoSwitchTransport) 6 else 3
+                val maxIoAttempts = if (canAutoSwitchTransport) 2 else 1
 
                 // Automatic seek/stream IO recovery:
                 // Handle HTTP 403/428 User-Agent challenge on Android DefaultHttpDataSource path
@@ -724,7 +743,7 @@ class MythosPlayerController @Inject constructor(
                         pendingIoRecoveryRunnable = null
                         if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
                         if (attempt >= 2) {
-                            runCatching { streamingOkHttpClient.connectionPool.evictAll() }
+                            evictStreamingPoolAsync()
                         }
                         if (!canAutoSwitchTransport || attempt % 2 == 1) {
                             _decoderNotice.value = "Reconnecting (${activeTransportLabel()}, try $attempt/$maxIoAttempts)..."
@@ -740,14 +759,7 @@ class MythosPlayerController @Inject constructor(
                         }
                     }
                     pendingIoRecoveryRunnable = ioRunnable
-                    val delayMs = when (attempt) {
-                        1 -> 350L
-                        2 -> 700L
-                        3 -> 1_200L
-                        4 -> 1_900L
-                        5 -> 2_800L
-                        else -> 3_800L
-                    }
+                    val delayMs = if (attempt == 1) 300L else 500L
                     mainHandler.postDelayed(ioRunnable, delayMs)
                     return
                 }
@@ -1009,7 +1021,7 @@ class MythosPlayerController @Inject constructor(
 
     fun forceSwitchHttpTransport() {
         if (lastUrl.isBlank()) return
-        runCatching { streamingOkHttpClient.connectionPool.evictAll() }
+        evictStreamingPoolAsync()
         useFallbackHttp = !useFallbackHttp
         ioRecoveryAttempts = 0
         val curPos = currentResumePosition(exoPlayer)
@@ -1152,69 +1164,70 @@ class MythosPlayerController @Inject constructor(
                 if (f.lastModified() < cutoffMs) runCatching { f.delete() }
             }
             val urlHash = snapshotUrl.hashCode().toUInt().toString(16)
-            val updated = mutableListOf<ExternalSubtitleInput>()
-            var shiftedCount = 0
-            for ((idx, sub) in originalSubtitles.withIndex()) {
-                val lowerUrl = sub.url.substringBefore('?').lowercase()
-                if (!CatalogOrganizer.isHttpUrl(sub.url) || lowerUrl.endsWith(".ass") || lowerUrl.endsWith(".ssa")) {
-                    updated += sub
-                    continue
-                }
-                val result = runCatching {
-                    val reqBuilder = Request.Builder().url(sub.url)
-                    val sameHost = runCatching {
-                        val subHost = sub.url.toUri().host?.lowercase(Locale.ROOT).orEmpty()
-                        val vidHost = snapshotUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty()
-                        subHost.isNotBlank() && subHost == vidHost
-                    }.getOrDefault(false)
-                    if (sameHost) {
-                        val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
-                        sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-                        reqBuilder.header("User-Agent", userAgentForHost(sub.url, sanitized))
-                    } else {
-                        reqBuilder.header("User-Agent", StreamPlaybackPolicy.BROWSER_USER_AGENT)
-                    }
-                    val subClient = streamingOkHttpClient.newBuilder()
-                        .connectTimeout(5, TimeUnit.SECONDS)
-                        .readTimeout(8, TimeUnit.SECONDS)
-                        .callTimeout(10, TimeUnit.SECONDS)
-                        .build()
-                    val subReq = reqBuilder.build()
-                    var fetchedSub: String? = null
-                    repeat(3) { subAttempt ->
-                        if (fetchedSub != null) return@repeat
-                        var shouldRetry = false
-                        try {
-                            subClient.newCall(subReq).execute().use { r ->
-                                if (r.isSuccessful) {
-                                    fetchedSub = r.body?.string().orEmpty()
-                                } else {
-                                    val code = r.code
-                                    if (!StreamPlaybackPolicy.shouldRetryHttpStatus(code) || subAttempt == 2) {
-                                        error("HTTP $code")
+            val subClient = streamingOkHttpClient.newBuilder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .callTimeout(8, TimeUnit.SECONDS)
+                .build()
+            val results = coroutineScope {
+                originalSubtitles.mapIndexed { idx, sub ->
+                    async(Dispatchers.IO) {
+                        val lowerUrl = sub.url.substringBefore('?').lowercase()
+                        if (!CatalogOrganizer.isHttpUrl(sub.url) || lowerUrl.endsWith(".ass") || lowerUrl.endsWith(".ssa")) {
+                            return@async sub to false
+                        }
+                        runCatching {
+                            val reqBuilder = Request.Builder().url(sub.url)
+                            val sameHost = runCatching {
+                                val subHost = sub.url.toUri().host?.lowercase(Locale.ROOT).orEmpty()
+                                val vidHost = snapshotUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty()
+                                subHost.isNotBlank() && subHost == vidHost
+                            }.getOrDefault(false)
+                            if (sameHost) {
+                                val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
+                                sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                                reqBuilder.header("User-Agent", userAgentForHost(sub.url, sanitized))
+                            } else {
+                                reqBuilder.header("User-Agent", StreamPlaybackPolicy.BROWSER_USER_AGENT)
+                            }
+                            val subReq = reqBuilder.build()
+                            var fetchedSub: String? = null
+                            repeat(2) { subAttempt ->
+                                if (fetchedSub != null) return@repeat
+                                var shouldRetry = false
+                                try {
+                                    subClient.newCall(subReq).execute().use { r ->
+                                        if (r.isSuccessful) {
+                                            fetchedSub = r.body?.string().orEmpty()
+                                        } else {
+                                            val code = r.code
+                                            if (!StreamPlaybackPolicy.shouldRetryHttpStatus(code) || subAttempt == 1) {
+                                                error("HTTP $code")
+                                            }
+                                            shouldRetry = true
+                                        }
                                     }
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    if (subAttempt == 1 || t !is java.io.IOException || t is java.net.UnknownHostException) throw t
                                     shouldRetry = true
                                 }
+                                if (shouldRetry) kotlinx.coroutines.delay(250L)
                             }
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            if (subAttempt == 2 || t !is java.io.IOException || t is java.net.UnknownHostException) throw t
-                            shouldRetry = true
-                        }
-                        if (shouldRetry) kotlinx.coroutines.delay(if (subAttempt == 0) 250L else 650L)
+                            val body = fetchedSub.orEmpty()
+                            val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
+                            val isVttContent = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("WEBVTT", ignoreCase = true)
+                            val ext = if (isVttContent || sub.url.contains(".vtt", true)) "vtt" else "srt"
+                            val out = File(cacheDir, "sub_${urlHash}_${idx}_${offsetMs}.$ext")
+                            out.writeText(shifted)
+                            sub.copy(url = Uri.fromFile(out).toString()) to true
+                        }.getOrElse { sub to false }
                     }
-                    val body = fetchedSub.orEmpty()
-                    val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
-                    val isVttContent = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("WEBVTT", ignoreCase = true)
-                    val ext = if (isVttContent || sub.url.contains(".vtt", true)) "vtt" else "srt"
-                    val out = File(cacheDir, "sub_${urlHash}_${idx}_${offsetMs}.$ext")
-                    out.writeText(shifted)
-                    shiftedCount++
-                    sub.copy(url = Uri.fromFile(out).toString())
-                }.getOrElse { sub }
-                updated += result
+                }.awaitAll()
             }
+            val updated = results.map { it.first }
+            val shiftedCount = results.count { it.second }
             if (shiftedCount == 0) return@withContext 0
             if (gen != streamGeneration) return@withContext 0
             activeSubtitles = updated
@@ -1251,7 +1264,7 @@ class MythosPlayerController @Inject constructor(
 
     fun retry() {
         if (lastUrl.isBlank()) return
-        runCatching { streamingOkHttpClient.connectionPool.evictAll() }
+        evictStreamingPoolAsync()
         val pos = if (exoPlayer?.isCurrentMediaItemLive == true) 0L else exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         loadStream(
             url = lastUrl,
@@ -1516,6 +1529,7 @@ class MythosPlayerController @Inject constructor(
 
     fun stopPlayback() {
         streamGeneration++
+        activeProbeCall.getAndSet(null)?.cancel()
         cancelPendingCallbacks()
         dsp.release()
         exoPlayer?.apply {

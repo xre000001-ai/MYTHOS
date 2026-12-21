@@ -140,6 +140,9 @@ class DetailsViewModel @Inject constructor(
     private var loadedMediaType: String = "movie"
     private var loadedSourceAddonId: String = ""
     private var lastObservedCacheRevision: Long = addonRepo.cacheRevision.value
+    private var cachedCapsKey: String? = null
+    private var cachedCapsExpiresAtMs: Long = 0L
+    private var cachedCapsValue: DeviceCapabilities? = null
 
     private fun syncCacheRevisionIfChanged(): Boolean {
         val currentRev = addonRepo.cacheRevision.value
@@ -227,7 +230,12 @@ class DetailsViewModel @Inject constructor(
                         ?: if (canonicalId != mediaId) watchProgressDao.getLastStreamUrl(profileId, mediaId) else null
                 }
                 val history = suspendOrNull {
-                    watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == canonicalId || it.mediaId == mediaId }
+                    val primary = watchProgressDao.getHistoryForMedia(profileId, canonicalId)
+                    if (canonicalId != mediaId) {
+                        (primary + watchProgressDao.getHistoryForMedia(profileId, mediaId)).distinctBy { it.episodeKey }
+                    } else {
+                        primary
+                    }
                 }.orEmpty()
                 val logos = suspendOrNull {
                     addonRepo.installedAddons.first()
@@ -279,7 +287,7 @@ class DetailsViewModel @Inject constructor(
                 }
                 val historyDeferred = async {
                     suspendOrNull {
-                        watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
+                        watchProgressDao.getHistoryForMedia(profileId, mediaId)
                     }.orEmpty()
                 }
                 val savedRowLocal = savedDeferred.await()
@@ -662,14 +670,17 @@ class DetailsViewModel @Inject constructor(
                     (effectiveForceRefresh || (!alreadyCheckedMovieRootSubs &&
                         (streamId != loadedRootMediaId || rootSubtitles.isEmpty()) &&
                         streamId !in episodeSubtitleCache))
-                val episodeSubsJob = if (needEpisodeSubs) {
-                    async {
-                        suspendOrNull {
+                // Fetch episode subtitles asynchronously without blocking streamsLoading or smartAutoPlay.
+                if (needEpisodeSubs) {
+                    val subsRev = addonRepo.cacheRevision.value
+                    viewModelScope.launch {
+                        val fetchedEpSubs = suspendOrNull {
                             addonRepo.fetchSubtitles(effectiveType, streamId, altIds, forceRefresh = effectiveForceRefresh)
                         }.orEmpty()
+                        if (fetchedEpSubs.isNotEmpty() && addonRepo.cacheRevision.value == subsRev) {
+                            episodeSubtitleCache[streamId] = fetchedEpSubs
+                        }
                     }
-                } else {
-                    null
                 }
                 val res = addonRepo.fetchStreamsProgressive(
                     type = effectiveType,
@@ -700,12 +711,6 @@ class DetailsViewModel @Inject constructor(
                                 stillLoading = partial.loadingAddonIds.isNotEmpty(),
                             )
                         }
-                    }
-                }
-                if (episodeSubsJob != null) {
-                    val fetchedEpSubs = suspendOrNull { episodeSubsJob.await() }.orEmpty()
-                    if (fetchedEpSubs.isNotEmpty()) {
-                        episodeSubtitleCache[streamId] = fetchedEpSubs
                     }
                 }
                 val cachedBundle = CachedStreamBundle(
@@ -767,7 +772,12 @@ class DetailsViewModel @Inject constructor(
                     ?: if (canonicalId != mediaId) watchProgressDao.getLastStreamUrl(pId, mediaId) else null
             }
             val history = suspendOrNull {
-                watchProgressDao.observeHistory(pId).first().filter { it.mediaId == canonicalId || it.mediaId == mediaId }
+                val primary = watchProgressDao.getHistoryForMedia(pId, canonicalId)
+                if (canonicalId != mediaId) {
+                    (primary + watchProgressDao.getHistoryForMedia(pId, mediaId)).distinctBy { it.episodeKey }
+                } else {
+                    primary
+                }
             }.orEmpty()
             val latest = history.maxByOrNull { it.updatedAtEpochMs }
             val progressMap = history.associate { rec ->
@@ -1002,11 +1012,18 @@ class DetailsViewModel @Inject constructor(
             prefs.preferredAudioLanguage.takeIf { it.isNotBlank() },
             prefs.secondaryAudioLanguage.takeIf { it.isNotBlank() },
         )
-        val caps = capabilityProbe.probe(
-            preferredLanguages = langs,
-            maxResolutionCap = prefs.maxResolutionCap.resolution,
-            saveDataOnCellular = prefs.saveDataOnCellular,
-        )
+        val capsKey = "${langs.joinToString(",")}|${prefs.maxResolutionCap.name}|${prefs.saveDataOnCellular}"
+        val nowMs = System.currentTimeMillis()
+        val caps = cachedCapsValue?.takeIf { cachedCapsKey == capsKey && nowMs < cachedCapsExpiresAtMs }
+            ?: capabilityProbe.probe(
+                preferredLanguages = langs,
+                maxResolutionCap = prefs.maxResolutionCap.resolution,
+                saveDataOnCellular = prefs.saveDataOnCellular,
+            ).also { probed ->
+                cachedCapsKey = capsKey
+                cachedCapsExpiresAtMs = nowMs + 30_000L
+                cachedCapsValue = probed
+            }
         val ranked = ranker.filterAndRank(
             candidates = byProvider,
             capabilities = caps,

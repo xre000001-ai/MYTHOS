@@ -24,8 +24,10 @@ import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.data.InstalledAddonRepository
 import app.mythos.ui.navigation.MythosNavHost
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface PlayerKeyCommand {
@@ -49,7 +51,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
-        val splashDeadlineMs = android.os.SystemClock.elapsedRealtime() + 600L
+        val splashDeadlineMs = android.os.SystemClock.elapsedRealtime() + 250L
         splashScreen.setKeepOnScreenCondition {
             !prefsLoaded && android.os.SystemClock.elapsedRealtime() < splashDeadlineMs
         }
@@ -59,16 +61,16 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        val prefsFlow = preferencesRepository.preferences.onEach { loaded ->
-            // Apply DoH provider BEFORE Home fires its first catalog burst to avoid mid-flight dnsCache.clear().
-            DynamicDohResolver.setProvider(loaded.dohProvider)
+        val prefsFlow = preferencesRepository.preferences.onEach {
             prefsLoaded = true
         }
         setContent {
             val prefs by prefsFlow.collectAsStateWithLifecycle(initialValue = MythosAppPreferences())
             val inPipMode by inPipModeState
             LaunchedEffect(prefs.dohProvider) {
-                DynamicDohResolver.setProvider(prefs.dohProvider)
+                withContext(Dispatchers.IO) {
+                    DynamicDohResolver.setProvider(prefs.dohProvider)
+                }
             }
             LaunchedEffect(prefs.player.autoPipOnMinimize) {
                 autoPipEnabled = prefs.player.autoPipOnMinimize

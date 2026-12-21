@@ -28,51 +28,18 @@ import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Singleton
-import javax.net.SocketFactory
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
 import java.security.cert.CertificateException
-
-/**
- * Turns off Nagle's algorithm (`TCP_NODELAY`) for API, Coil, and Media3 OkHttp clients so new TLS
- * connections do not stall an extra round trip waiting for socket ACKs (NuvioTV parity).
- */
-object MythosNoDelaySocketFactory : SocketFactory() {
-    private val delegate: SocketFactory = getDefault()
-
-    override fun createSocket(): Socket = delegate.createSocket().noDelay()
-
-    override fun createSocket(host: String?, port: Int): Socket =
-        delegate.createSocket(host, port).noDelay()
-
-    override fun createSocket(
-        host: String?,
-        port: Int,
-        localHost: InetAddress?,
-        localPort: Int,
-    ): Socket = delegate.createSocket(host, port, localHost, localPort).noDelay()
-
-    override fun createSocket(host: InetAddress?, port: Int): Socket =
-        delegate.createSocket(host, port).noDelay()
-
-    override fun createSocket(
-        address: InetAddress?,
-        port: Int,
-        localAddress: InetAddress?,
-        localPort: Int,
-    ): Socket = delegate.createSocket(address, port, localAddress, localPort).noDelay()
-
-    private fun Socket.noDelay(): Socket = apply { runCatching { tcpNoDelay = true } }
-}
 
 /** HTTP status codes that indicate a transient server/CDN/rate-limit hiccup worth retrying. */
 fun isRetryableHttpStatus(code: Int): Boolean =
@@ -135,9 +102,28 @@ object MythosConnectionPools {
         return pool
     }
 
+    fun registerPlayerPool(pool: ConnectionPool): ConnectionPool {
+        playerPool = pool
+        if (pool !in pools) pools += pool
+        return pool
+    }
+
     @Volatile
     private var imagePool: ConnectionPool? = null
+    @Volatile
+    private var playerPool: ConnectionPool? = null
     private val lastImageEvictNs = AtomicLong(0L)
+    private val lastPlayerEvictNs = AtomicLong(0L)
+
+    fun evictPlayerIfAllowed() {
+        val pool = playerPool ?: return
+        val now = System.nanoTime()
+        val prev = lastPlayerEvictNs.get()
+        if (prev != 0L && now - prev < MIN_EVICT_INTERVAL_NS) return
+        if (lastPlayerEvictNs.compareAndSet(prev, now)) {
+            runCatching { pool.evictAll() }
+        }
+    }
 
     fun evictImageIfAllowed() {
         val pool = imagePool ?: return
@@ -165,122 +151,11 @@ object MythosConnectionPools {
         if (!force && prev != 0L && now - prev < MIN_EVICT_INTERVAL_NS) return
         lastAllEvictNs.set(now)
         lastApiEvictNs.set(now)
+        lastImageEvictNs.set(now)
+        lastPlayerEvictNs.set(now)
         pools.forEach { pool ->
             runCatching { pool.evictAll() }
         }
-    }
-}
-
-/**
- * Transparent OkHttp retry interceptor for Coil image downloads.
- * Retries transient HTTP codes (408, 429, 502-504, Cloudflare 520-524) and transient socket/TLS
- * drops with slice-sleeping so fast scrolling cancels in-flight retries within 50ms.
- * Never retries 400/401/403/404/410, cert errors, or NXDOMAIN.
- */
-class TransientRetryInterceptor(
-    private val maxRetries: Int = 2,
-) : Interceptor {
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val baseRequest = chain.request()
-        val call = chain.call()
-        var attempt = 0
-        while (true) {
-            val req = if (attempt > 0) {
-                baseRequest.newBuilder()
-                    .cacheControl(CacheControl.FORCE_NETWORK)
-                    .build()
-            } else {
-                baseRequest
-            }
-            var response: Response? = null
-            try {
-                response = chain.proceed(req)
-                val code = response.code
-                val retryAfterMs = parseRetryAfterMs(response.header("Retry-After"))
-                val badImageBody = code == 200 && isInvalidImageResponse(response)
-                val delayMs = if (attempt < maxRetries && !call.isCanceled()) {
-                    if (badImageBody) {
-                        jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() })
-                    } else {
-                        computeRetryDelay(code, attempt, retryAfterMs)?.let(::jitteredDelay)
-                    }
-                } else {
-                    null
-                }
-                if (delayMs == null) return response
-                response.close()
-                if (!sleepInterruptibly(call, delayMs)) {
-                    throw IOException("Canceled during retry")
-                }
-                attempt++
-            } catch (e: IOException) {
-                response?.close()
-                if (call.isCanceled() || attempt >= maxRetries || !isTransientTransportFailure(e)) {
-                    throw e
-                }
-                val delayMs = jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() })
-                if (!sleepInterruptibly(call, delayMs)) {
-                    throw e
-                }
-                attempt++
-            }
-        }
-    }
-
-    private fun isInvalidImageResponse(response: Response): Boolean {
-        val contentType = response.header("Content-Type")?.trim()?.lowercase().orEmpty()
-        if (contentType.startsWith("text/html") ||
-            contentType.startsWith("text/plain") ||
-            contentType.startsWith("application/json") ||
-            contentType.startsWith("application/xml") ||
-            contentType.startsWith("text/xml")
-        ) {
-            return true
-        }
-        val contentLength = response.header("Content-Length")?.trim()?.toLongOrNull()
-        return contentLength == 0L
-    }
-
-    private fun jitteredDelay(baseMs: Long): Long {
-        if (baseMs <= 0L) return 0L
-        val factor = 0.85 + Math.random() * 0.30
-        return (baseMs * factor).toLong().coerceAtLeast(150L)
-    }
-
-    private fun sleepInterruptibly(call: okhttp3.Call, delayMs: Long): Boolean {
-        var remaining = delayMs
-        while (remaining > 0L) {
-            if (call.isCanceled()) return false
-            val slice = minOf(remaining, 50L)
-            try {
-                Thread.sleep(slice)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return false
-            }
-            remaining -= slice
-        }
-        return !call.isCanceled()
-    }
-
-    private fun parseRetryAfterMs(value: String?): Long? {
-        val seconds = value?.trim()?.takeIf { it.isNotEmpty() }?.toLongOrNull() ?: return null
-        if (seconds < 0L) return null
-        return (seconds * 1_000L).coerceAtMost(60_000L)
-    }
-
-    private fun computeRetryDelay(code: Int, attempt: Int, retryAfterMs: Long?): Long? = when {
-        code == 429 -> {
-            if (retryAfterMs != null && retryAfterMs > 1_500L) null
-            else (retryAfterMs ?: 650L).coerceIn(300L, 1_500L)
-        }
-        isRetryableHttpStatus(code) ->
-            RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() }
-        else -> null
-    }
-
-    companion object {
-        private val RETRY_DELAYS_MS = longArrayOf(250L, 600L, 1_200L, 2_200L, 3_500L)
     }
 }
 
@@ -290,12 +165,14 @@ class TransientRetryInterceptor(
  * - Bypasses DoH for IP literals and `localhost` so LAN/self-hosted addons resolve immediately.
  * - 5-minute thread-safe DNS TTL cache eliminates redundant lookups across rapid poster/API bursts.
  * - Hard-coded bootstrap IPs avoid chicken-and-egg DNS stalls when connecting to DoH providers.
- * - 60-second failure circuit breaker auto-falls back to system DNS when DoH is blocked or slow.
+ * - 5-minute failure circuit breaker stops blocked DoH from stalling every lookup repeatedly.
+ * - If System DNS fails outright with no stale entry, falls back once to Cloudflare DoH (also circuit-broken).
  */
 @Singleton
 object DynamicDohResolver : Dns {
     private const val DNS_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
-    private const val DOH_COOLDOWN_NS = 60L * 1_000_000_000L
+    private const val STALE_DNS_MAX_AGE_NS = 30L * 60L * 1_000_000_000L
+    private const val DOH_COOLDOWN_NS = 5L * 60L * 1_000_000_000L
     private const val MAX_CACHE_ENTRIES = 256
     private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
@@ -310,7 +187,22 @@ object DynamicDohResolver : Dns {
     @Volatile
     private var dohBypassUntilNs: Long = 0L
 
+    @Volatile
+    private var systemFallbackBypassUntilNs: Long = 0L
+
+    private val systemFallbackDelegate: Dns? by lazy {
+        runCatching {
+            val hosts = bootstrapHostsFor(DohProvider.CLOUDFLARE)
+            DnsOverHttps.Builder()
+                .client(bootstrapClient)
+                .url(DohProvider.CLOUDFLARE.endpointUrl.toHttpUrl())
+                .apply { if (hosts.isNotEmpty()) bootstrapDnsHosts(hosts) }
+                .build()
+        }.getOrNull()
+    }
+
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private val inFlightLookups = ConcurrentHashMap<String, CompletableFuture<List<InetAddress>>>()
 
     private fun String.isIpLiteral(): Boolean = contains(':') || ipv4LiteralRegex.matches(this)
 
@@ -319,7 +211,6 @@ object DynamicDohResolver : Dns {
 
     private val bootstrapClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
-        .socketFactory(MythosNoDelaySocketFactory)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .callTimeout(3, TimeUnit.SECONDS)
@@ -337,13 +228,21 @@ object DynamicDohResolver : Dns {
 
     fun clearCache() {
         dohBypassUntilNs = 0L
+        systemFallbackBypassUntilNs = 0L
         dnsCache.clear()
     }
 
+    /** Clears cached IPs without resetting an active DoH failure cooldown across brief blips. */
+    fun clearCachePreserveCooldown() {
+        dnsCache.clear()
+    }
+
+    @Synchronized
     fun setProvider(provider: DohProvider) {
         if (provider == activeProvider) return
         activeProvider = provider
         dohBypassUntilNs = 0L
+        systemFallbackBypassUntilNs = 0L
         dnsCache.clear()
         activeDelegate = if (provider == DohProvider.SYSTEM || provider.endpointUrl.isBlank()) {
             Dns.SYSTEM
@@ -372,28 +271,63 @@ object DynamicDohResolver : Dns {
         if (cachedEntry != null && cachedEntry.expiresAtNs > now && cachedEntry.addresses.isNotEmpty()) {
             return cachedEntry.addresses
         }
-        val staleAddresses = cachedEntry?.addresses?.takeIf { it.isNotEmpty() }
-        val delegate = activeDelegate
-        val resolved = if (delegate === Dns.SYSTEM || now < dohBypassUntilNs) {
-            runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
-                staleAddresses ?: throw err
-            }
-        } else {
-            runCatching { delegate.lookup(cleanHost) }.getOrElse {
-                dohBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
-                runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
-                    staleAddresses ?: throw err
-                }
-            }
-        }.preferIpv4First()
-        if (resolved.isNotEmpty()) {
-            if (dnsCache.size > MAX_CACHE_ENTRIES) {
-                dnsCache.entries.removeIf { it.value.expiresAtNs <= now }
-                if (dnsCache.size > MAX_CACHE_ENTRIES) dnsCache.clear()
-            }
-            dnsCache[key] = CachedDnsEntry(resolved, System.nanoTime() + DNS_CACHE_TTL_NS)
+        val staleAddresses = cachedEntry?.addresses?.takeIf {
+            it.isNotEmpty() && now - cachedEntry.expiresAtNs <= STALE_DNS_MAX_AGE_NS
         }
-        return resolved
+
+        // Per-host singleflight prevents 20 concurrent calls to one CDN/addon host from firing 20 DoH lookups.
+        val created = CompletableFuture<List<InetAddress>>()
+        val existing = inFlightLookups.putIfAbsent(key, created)
+        if (existing != null) {
+            return try {
+                existing.get(5L, TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                staleAddresses ?: throw UnknownHostException(cleanHost).apply { initCause(e) }
+            }
+        }
+        try {
+            val delegate = activeDelegate
+            val resolved = if (delegate === Dns.SYSTEM || now < dohBypassUntilNs) {
+                runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { sysErr ->
+                    staleAddresses ?: run {
+                        val fb = if (delegate === Dns.SYSTEM && now >= systemFallbackBypassUntilNs) {
+                            systemFallbackDelegate
+                        } else {
+                            null
+                        }
+                        if (fb != null) {
+                            runCatching { fb.lookup(cleanHost) }.getOrElse {
+                                systemFallbackBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
+                                throw sysErr
+                            }
+                        } else {
+                            throw sysErr
+                        }
+                    }
+                }
+            } else {
+                runCatching { delegate.lookup(cleanHost) }.getOrElse {
+                    dohBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
+                    runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
+                        staleAddresses ?: throw err
+                    }
+                }
+            }.preferIpv4First()
+            if (resolved.isNotEmpty()) {
+                if (dnsCache.size > MAX_CACHE_ENTRIES) {
+                    dnsCache.entries.removeIf { now - it.value.expiresAtNs > STALE_DNS_MAX_AGE_NS }
+                    if (dnsCache.size > MAX_CACHE_ENTRIES) dnsCache.clear()
+                }
+                dnsCache[key] = CachedDnsEntry(resolved, System.nanoTime() + DNS_CACHE_TTL_NS)
+            }
+            created.complete(resolved)
+            return resolved
+        } catch (t: Throwable) {
+            created.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightLookups.remove(key, created)
+        }
     }
 }
 
@@ -466,18 +400,16 @@ object NetworkModule {
         return OkHttpClient.Builder()
             .cache(httpCache)
             .dns(DynamicDohResolver)
-            .socketFactory(MythosNoDelaySocketFactory)
             .addInterceptor(MetaNoCacheRequestInterceptor())
             .addInterceptor(NetworkErrorInterceptor())
             .addNetworkInterceptor(MetaNoCacheResponseInterceptor())
             .dispatcher(dispatcher)
             .connectionPool(apiPool)
-            .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(50, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(32, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -492,9 +424,9 @@ object NetworkModule {
             preconfigured = okHttpClient
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 12_000L
-            socketTimeoutMillis = 30_000L
-            requestTimeoutMillis = 30_000L
+            connectTimeoutMillis = 10_000L
+            socketTimeoutMillis = 20_000L
+            requestTimeoutMillis = 22_000L
         }
         install(ContentNegotiation) {
             json(json)

@@ -431,7 +431,7 @@ class HomeViewModel @Inject constructor(
     }
 
     companion object {
-        private const val HERO_META_DEBOUNCE_MS = 400L
+        private const val HERO_META_DEBOUNCE_MS = 120L
         private const val HERO_META_MAX_ITEMS = 4
     }
 }

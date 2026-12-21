@@ -437,13 +437,13 @@ fun ObsidianSectionCard(
 }
 
 internal val PERMANENT_IMAGE_HTTP_REGEX = Regex("""^HTTP\s+(400|401|403|404|410)\b""", RegexOption.IGNORE_CASE)
-private val LANDSCAPE_UI_RETRY_DELAYS_MS = longArrayOf(1_200L, 3_000L)
-private val CARD_UI_RETRY_DELAYS_MS = longArrayOf(1_200L, 2_800L)
-private val LOGO_UI_RETRY_DELAYS_MS = longArrayOf(1_000L, 2_500L)
-private const val FALLBACK_UI_RETRY_DELAY_MS = 1_200L
+private val LANDSCAPE_UI_RETRY_DELAYS_MS = longArrayOf(800L)
+private val CARD_UI_RETRY_DELAYS_MS = longArrayOf(800L)
+private val LOGO_UI_RETRY_DELAYS_MS = longArrayOf(800L)
+private const val FALLBACK_UI_RETRY_DELAY_MS = 800L
 private const val ARTWORK_AUTO_RECOVERY_DELAY_MS = 8_000L
-private const val MAX_HERO_AUTO_RECOVERY_CYCLES = 1
-private const val MAX_CARD_AUTO_RECOVERY_CYCLES = 1
+private const val MAX_HERO_AUTO_RECOVERY_CYCLES = 0
+private const val MAX_CARD_AUTO_RECOVERY_CYCLES = 0
 
 internal fun isPermanentImageHttpError(throwable: Throwable?): Boolean {
     val msg = throwable?.message?.trim() ?: return false
@@ -656,7 +656,7 @@ fun MythosHeroArtwork(
     }
     val decodeW = if (isWideViewport) 1600 else 1280
     val decodeH = if (isWideViewport) 900 else 720
-    val memoryKey = resolvedUrl?.let { "hero:${decodeW}x${decodeH}:$it" }
+    val memoryKey = resolvedUrl?.let { "img:${decodeW}x${decodeH}:$it" }
     val request = remember(resolvedUrl, decodeW, decodeH, memoryKey, lastLoadedKey, backdropRetryAttempt, recoveryCycle) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
@@ -812,7 +812,7 @@ fun PortraitSafeLandscapeArtwork(
             sawTransientError = false
         }
     }
-    val memoryKey = resolvedUrl?.let { "land:$it" }
+    val memoryKey = resolvedUrl?.let { "img:1280x720:$it" }
     val request = remember(resolvedUrl, memoryKey, lastLoadedKey, retryAttempt, recoveryCycle) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)

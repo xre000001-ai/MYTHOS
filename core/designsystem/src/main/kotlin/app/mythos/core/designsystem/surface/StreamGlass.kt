@@ -292,22 +292,12 @@ fun StreamGlassSheetContainer(
 
     LaunchedEffect(pendingRetry, candidateIdx, retryAttempt, candidatesKey, recoveryCycle) {
         if (!pendingRetry) return@LaunchedEffect
-        val waitMs = if (activeCandidate?.second == false) {
-            when (retryAttempt) {
-                0 -> 700L
-                1 -> 1_500L
-                2 -> 2_800L
-                else -> 4_200L
-            }
-        } else {
-            if (retryAttempt == 0) 900L else 1_800L
-        }
-        delay(waitMs)
+        delay(800L)
         pendingRetry = false
         retryAttempt += 1
     }
     LaunchedEffect(hideArtwork, sawTransientError, candidatesKey, recoveryCycle) {
-        if (hideArtwork && sawTransientError && recoveryCycle < 2) {
+        if (hideArtwork && sawTransientError && recoveryCycle < 0) {
             delay(7_500L)
             recoveryCycle += 1
             candidateIdx = 0
@@ -316,7 +306,7 @@ fun StreamGlassSheetContainer(
         }
     }
 
-    val memoryKey = effectiveUrl?.let { "glass:$it" }
+    val memoryKey = effectiveUrl?.let { "img:1280x720:$it" }
     val backdropRequest = remember(effectiveUrl, memoryKey, lastLoadedKey, retryAttempt, recoveryCycle) {
         effectiveUrl?.let {
             ImageRequest.Builder(context)

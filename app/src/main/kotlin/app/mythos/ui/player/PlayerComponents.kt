@@ -230,15 +230,12 @@ internal fun NuvioOpeningOverlay(
         }
         val candidatesKey = remember(backdropCandidates) { backdropCandidates.joinToString("|") { "${it.first}:${it.second}" } }
         var backdropIdx by remember(candidatesKey) { mutableIntStateOf(0) }
-        var backdropRecovery by remember(candidatesKey) { mutableIntStateOf(0) }
-        var backdropExhaustedTransient by remember(candidatesKey) { mutableStateOf(false) }
-        var backdropSawTransient by remember(candidatesKey, backdropRecovery) { mutableStateOf(false) }
         var backdropLastLoadedKey by remember(candidatesKey) { mutableStateOf<String?>(null) }
-        var backdropRetry by remember(candidatesKey, backdropIdx, backdropRecovery) { mutableIntStateOf(0) }
-        var pendingBackdropRetry by remember(candidatesKey, backdropIdx, backdropRecovery) { mutableStateOf(false) }
+        var backdropRetry by remember(candidatesKey, backdropIdx) { mutableIntStateOf(0) }
+        var pendingBackdropRetry by remember(candidatesKey, backdropIdx) { mutableStateOf(false) }
         val activeBg = backdropCandidates.getOrNull(backdropIdx)
-        val activeBgMemoryKey = activeBg?.first?.let { "player_bg:$it" }
-        val backdropReq = remember(activeBg?.first, activeBgMemoryKey, backdropLastLoadedKey, backdropRetry, backdropRecovery) {
+        val activeBgMemoryKey = activeBg?.first?.let { "img:1280x720:$it" }
+        val backdropReq = remember(activeBg?.first, activeBgMemoryKey, backdropLastLoadedKey, backdropRetry) {
             activeBg?.first?.let {
                 ImageRequest.Builder(context)
                     .data(it)
@@ -246,33 +243,19 @@ internal fun NuvioOpeningOverlay(
                     .placeholderMemoryCacheKey(backdropLastLoadedKey)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(1920, 1080)
+                    .size(1280, 720)
                     .precision(Precision.INEXACT)
                     .apply {
-                        extras[MythosImageExtras.retryAttemptKey] = backdropRetry + backdropRecovery * 10
+                        extras[MythosImageExtras.retryAttemptKey] = backdropRetry
                     }
                     .build()
             }
         }
-        LaunchedEffect(pendingBackdropRetry, backdropIdx, backdropRetry, candidatesKey, backdropRecovery) {
+        LaunchedEffect(pendingBackdropRetry, backdropIdx, backdropRetry, candidatesKey) {
             if (!pendingBackdropRetry) return@LaunchedEffect
-            val waitMs = when (backdropRetry) {
-                0 -> 700L
-                1 -> 1_400L
-                else -> 2_600L
-            }
-            delay(waitMs)
+            delay(800L)
             pendingBackdropRetry = false
             backdropRetry += 1
-        }
-        LaunchedEffect(backdropExhaustedTransient, backdropSawTransient, candidatesKey, backdropRecovery) {
-            if (backdropExhaustedTransient && backdropSawTransient && backdropRecovery < 2) {
-                delay(7_500L)
-                backdropRecovery += 1
-                backdropIdx = 0
-                backdropExhaustedTransient = false
-                backdropSawTransient = false
-            }
         }
         var logoRetry by remember(cleanLogo) { mutableIntStateOf(0) }
         var logoPendingRetry by remember(cleanLogo) { mutableStateOf(false) }
@@ -318,8 +301,6 @@ internal fun NuvioOpeningOverlay(
                         alignment = Alignment.TopCenter,
                         onSuccess = { state ->
                             pendingBackdropRetry = false
-                            backdropExhaustedTransient = false
-                            backdropSawTransient = false
                             backdropLastLoadedKey = activeBgMemoryKey
                             val im = state.result.image
                             val hasLaterBg = (backdropIdx + 1 until backdropCandidates.size).any { !backdropCandidates[it].second }
@@ -334,15 +315,12 @@ internal fun NuvioOpeningOverlay(
                                 msg.startsWith("HTTP 403", true) ||
                                 msg.startsWith("HTTP 404", true) ||
                                 msg.startsWith("HTTP 410", true)
-                            if (!permanent) backdropSawTransient = true
-                            if (!permanent && backdropRetry < 3) {
+                            if (!permanent && backdropRetry < 1) {
                                 pendingBackdropRetry = true
                             } else {
                                 pendingBackdropRetry = false
                                 if (backdropIdx < backdropCandidates.lastIndex) {
                                     backdropIdx += 1
-                                } else if (backdropSawTransient) {
-                                    backdropExhaustedTransient = true
                                 }
                             }
                         },

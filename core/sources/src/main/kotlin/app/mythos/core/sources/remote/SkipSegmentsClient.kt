@@ -72,12 +72,20 @@ class SkipSegmentsClient @Inject constructor(
         }
 
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
-        val cacheKey = if (isMovie) {
-            "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:$durBucket"
+        val baseKey = if (isMovie) {
+            "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}"
         } else {
-            "tv:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:S${seasonNumber ?: 0}E${episodeNumber ?: 0}:$durBucket"
+            "tv:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:S${seasonNumber ?: 0}E${episodeNumber ?: 0}"
         }
+        val cacheKey = "$baseKey:$durBucket"
         cache[cacheKey]?.let { return@coroutineScope it }
+        // Reuse non-empty segments fetched before player duration resolved (`durBucket = 0`) to avoid double-fetching.
+        if (durBucket > 0L) {
+            cache["$baseKey:0"]?.takeIf { it.isNotEmpty() }?.let { cached ->
+                cache[cacheKey] = cached
+                return@coroutineScope cached
+            }
+        }
 
         val theIntroDbJob = async {
             if ((imdbId != null || tmdbId != null) && (isMovie || (seasonNumber != null && episodeNumber != null))) {

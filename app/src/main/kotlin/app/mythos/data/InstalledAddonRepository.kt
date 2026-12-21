@@ -34,6 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,11 +43,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -61,6 +64,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.Locale
 import javax.inject.Inject
@@ -163,7 +167,13 @@ class InstalledAddonRepository @Inject constructor(
         return File(context.cacheDir, "mythos_home_snapshot_$suffix.json")
     }
 
-    private val manifestJsonCache = ConcurrentHashMap<String, AddonManifest>()
+    private val manifestCacheLock = Any()
+    private val manifestJsonCache = object : LinkedHashMap<String, AddonManifest>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AddonManifest>?): Boolean =
+            size > MAX_MANIFEST_CACHE_ENTRIES
+    }
+    // Remembers addons that reject `anime`/`tv` with HTTP 400/404 and succeed on `series`.
+    private val animeFallbackOnlyAddons = ConcurrentHashMap.newKeySet<String>()
 
     private val itemCacheLock = Any()
     private val itemCache = object : LinkedHashMap<String, MediaItem>(64, 0.75f, true) {
@@ -198,10 +208,18 @@ class InstalledAddonRepository @Inject constructor(
 
     private data class MetaFetchOutcome(val item: MediaItem?, val errors: List<String>)
 
+    private class InFlightCatalogCall(
+        val deferred: CompletableDeferred<Result<List<MediaItem>>> = CompletableDeferred(),
+        val waiters: AtomicInteger = AtomicInteger(1),
+        @Volatile var job: Job? = null,
+    )
+
     private class InFlightMetaCall(
         val deferred: CompletableDeferred<MetaFetchOutcome> = CompletableDeferred(),
         val listeners: CopyOnWriteArrayList<suspend (MediaItem) -> Unit> = CopyOnWriteArrayList(),
+        val waiters: AtomicInteger = AtomicInteger(1),
         @Volatile var lastPartial: MediaItem? = null,
+        @Volatile var job: Job? = null,
     )
 
     private fun isMetaIncomplete(type: String, item: MediaItem): Boolean =
@@ -210,7 +228,7 @@ class InstalledAddonRepository @Inject constructor(
     private val inFlightMetaMutex = Mutex()
     private val inFlightMeta = mutableMapOf<String, InFlightMetaCall>()
     private val inFlightCatalogMutex = Mutex()
-    private val inFlightCatalog = mutableMapOf<String, CompletableDeferred<Result<List<MediaItem>>>>()
+    private val inFlightCatalog = mutableMapOf<String, InFlightCatalogCall>()
 
     // Exact Nuvio `StreamSearchSessions` memory cache (15 min TTL, max 12 sessions):
     // keeps finished stream results alive across Details <-> Search/Home/Player so reopening
@@ -261,61 +279,74 @@ class InstalledAddonRepository @Inject constructor(
         val key = "${addon.manifestUrl}|${type.lowercase(Locale.ROOT)}|$catalogId|${cleanGenre.orEmpty()}|${cleanSearch.orEmpty().lowercase(Locale.ROOT)}|$safeSkip"
         if (!forceRefresh) {
             catalogItemCache.get(key)?.let { return Result.success(it) }
-            val created = CompletableDeferred<Result<List<MediaItem>>>()
+            val created = InFlightCatalogCall()
             val (shared, isOwner) = inFlightCatalogMutex.withLock {
                 val existing = inFlightCatalog[key]
-                if (existing != null && !existing.isCompleted) {
+                if (existing != null && !existing.deferred.isCompleted) {
+                    existing.waiters.incrementAndGet()
                     existing to false
                 } else {
                     inFlightCatalog[key] = created
                     created to true
                 }
             }
-            if (!isOwner) return shared.await()
-            val startEpoch = cacheEpoch.get()
-            repoScope.launch {
-                try {
-                    val res = client.fetchCatalog(
-                        type = type,
-                        catalogId = catalogId,
-                        searchQuery = cleanSearch,
-                        genre = cleanGenre,
-                        skip = safeSkip,
-                        sourceId = addon.id,
-                        sourceName = addon.manifest.name,
-                        forceRefresh = false,
-                    )
-                    res.fold(
-                        onSuccess = { items ->
-                            healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_CATALOG)
-                            items.forEach { cacheItem(it, fromCatalog = true) }
-                            val ttl = when {
-                                items.isEmpty() -> NEGATIVE_CACHE_TTL_NS
-                                cleanSearch != null -> SEARCH_TTL_NS
-                                else -> CATALOG_TTL_NS
-                            }
-                            if (cacheEpoch.get() == startEpoch) {
-                                catalogItemCache.put(key, items, ttl)
-                            }
-                        },
-                        onFailure = { err ->
-                            if (err is CancellationException) throw err
-                            healthTracker.recordFailure(addon.id, err, resource = AddonHealthTracker.RESOURCE_CATALOG)
-                        },
-                    )
-                    created.complete(res)
-                } catch (ce: CancellationException) {
-                    created.complete(Result.failure(ce))
-                    throw ce
-                } catch (t: Throwable) {
-                    created.complete(Result.failure(t))
-                } finally {
-                    inFlightCatalogMutex.withLock {
-                        if (inFlightCatalog[key] === created) inFlightCatalog.remove(key)
+            if (isOwner) {
+                val startEpoch = cacheEpoch.get()
+                created.job = repoScope.launch {
+                    try {
+                        val res = client.fetchCatalog(
+                            type = type,
+                            catalogId = catalogId,
+                            searchQuery = cleanSearch,
+                            genre = cleanGenre,
+                            skip = safeSkip,
+                            sourceId = addon.id,
+                            sourceName = addon.manifest.name,
+                            forceRefresh = false,
+                        )
+                        res.fold(
+                            onSuccess = { items ->
+                                healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_CATALOG)
+                                items.forEach { cacheItem(it, fromCatalog = true) }
+                                val ttl = when {
+                                    items.isEmpty() -> NEGATIVE_CACHE_TTL_NS
+                                    cleanSearch != null -> SEARCH_TTL_NS
+                                    else -> CATALOG_TTL_NS
+                                }
+                                if (cacheEpoch.get() == startEpoch) {
+                                    catalogItemCache.put(key, items, ttl)
+                                }
+                            },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                healthTracker.recordFailure(addon.id, err, resource = AddonHealthTracker.RESOURCE_CATALOG)
+                            },
+                        )
+                        created.deferred.complete(res)
+                    } catch (ce: CancellationException) {
+                        created.deferred.complete(Result.failure(ce))
+                        throw ce
+                    } catch (t: Throwable) {
+                        created.deferred.complete(Result.failure(t))
+                    } finally {
+                        inFlightCatalogMutex.withLock {
+                            if (inFlightCatalog[key] === created) inFlightCatalog.remove(key)
+                        }
                     }
                 }
             }
-            return created.await()
+            return try {
+                shared.deferred.await()
+            } catch (ce: CancellationException) {
+                // Cancel the detached network call when the last active waiter leaves.
+                if (shared.waiters.decrementAndGet() <= 0) {
+                    inFlightCatalogMutex.withLock {
+                        if (inFlightCatalog[key] === shared) inFlightCatalog.remove(key)
+                    }
+                    shared.job?.cancel()
+                }
+                throw ce
+            }
         }
         val startEpoch = cacheEpoch.get()
         val res = withContext(Dispatchers.IO) {
@@ -363,8 +394,10 @@ class InstalledAddonRepository @Inject constructor(
         lastNetworkResetNs.set(nowNs)
         runCatching { DynamicDohResolver.clearCache() }
         if (force) {
-            runCatching { okHttpClient.connectionPool.evictAll() }
-            runCatching { MythosConnectionPools.evictAll(force = true) }
+            repoScope.launch {
+                runCatching { okHttpClient.connectionPool.evictAll() }
+                runCatching { MythosConnectionPools.evictAll(force = true) }
+            }
         }
     }
 
@@ -409,16 +442,17 @@ class InstalledAddonRepository @Inject constructor(
         catalogItemCache.clear()
         metaCache.clear()
         subtitleCache.clear()
-        manifestJsonCache.clear()
+        synchronized(manifestCacheLock) { manifestJsonCache.clear() }
+        animeFallbackOnlyAddons.clear()
         synchronized(streamSessions) { streamSessions.clear() }
         synchronized(itemCacheLock) { itemCache.clear() }
         catalogOriginAddonIds.clear()
         originAddonsLoaded.set(true)
         healthTracker.reset()
-        runCatching { okHttpClient.cache?.evictAll() }
-        resetNetworkConnections(force = true)
         _cacheRevision.value = nextEpoch
         repoScope.launch {
+            runCatching { okHttpClient.cache?.evictAll() }
+            resetNetworkConnections(force = true)
             snapshotMutex.withLock {
                 runCatching {
                     context.cacheDir.listFiles { file ->
@@ -441,13 +475,12 @@ class InstalledAddonRepository @Inject constructor(
             rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
                 .mapNotNull { row ->
                     val raw = row.authTokenRef ?: return@mapNotNull null
-                    val manifest = manifestJsonCache[raw] ?: runCatching {
+                    val manifest = synchronized(manifestCacheLock) { manifestJsonCache[raw] } ?: runCatching {
                         json.decodeFromString<AddonManifest>(raw)
                     }.getOrNull()?.also { decoded ->
-                        if (manifestJsonCache.size > MAX_MANIFEST_CACHE_ENTRIES) {
-                            manifestJsonCache.clear()
+                        synchronized(manifestCacheLock) {
+                            manifestJsonCache[raw] = decoded
                         }
-                        manifestJsonCache[raw] = decoded
                     } ?: return@mapNotNull null
                     InstalledAddon(
                         id = row.id,
@@ -459,6 +492,7 @@ class InstalledAddonRepository @Inject constructor(
                 }
         }
         .flowOn(Dispatchers.Default)
+        .shareIn(repoScope, SharingStarted.Eagerly, replay = 1)
 
     fun cacheItem(item: MediaItem, fromCatalog: Boolean = false) {
         if (MetaCachePolicy.isEmptyStub(item)) return
@@ -728,8 +762,7 @@ class InstalledAddonRepository @Inject constructor(
         }
         doneChannel.close()
 
-        // Two quiet automatic recovery passes for catalogs that hiccupped during the cold-start burst.
-        // Pass 1 waits 700ms with concurrency 2; Pass 2 waits 1.5s with concurrency 1.
+        // One quiet automatic recovery pass for catalogs that hiccupped during the cold-start burst.
         var remainingFailed = failedRefs.toMap()
         for (passIdx in RECOVERY_PASS_DELAYS_MS.indices) {
             if (remainingFailed.isEmpty() || cacheEpoch.get() != startEpoch) break
@@ -1378,73 +1411,71 @@ class InstalledAddonRepository @Inject constructor(
                 val existing = inFlightMeta[metaKey]
                 if (existing != null && !existing.deferred.isCompleted) {
                     existing.listeners += onPartial
+                    existing.waiters.incrementAndGet()
                     Triple(existing, false, existing.lastPartial)
                 } else {
                     inFlightMeta[metaKey] = created
                     Triple(created, true, null)
                 }
             }
-            if (!isOwner) {
-                if (priorPartial != null) {
-                    onPartial(priorPartial)
-                }
-                val outcome = try {
-                    shared.deferred.await()
-                } finally {
-                    shared.listeners.remove(onPartial)
-                }
-                val incomplete = outcome.item != null && isMetaIncomplete(cleanType, outcome.item)
-                if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
-                    onErrors(outcome.errors)
-                }
-                if (outcome.item != null && outcome.item != priorPartial) {
-                    onPartial(outcome.item)
-                }
-                return@withContext outcome.item
-            }
-            repoScope.launch {
-                try {
-                    val outcome = resolveMetaSequential(
-                        addons = addons,
-                        type = cleanType,
-                        id = cleanId,
-                        altIds = cleanAltIds,
-                        metaKey = metaKey,
-                        targets = targets,
-                        forceRefresh = false,
-                        hedgeDelayMs = hedgeDelayMs,
-                        onPartial = { partial ->
-                            created.lastPartial = partial
-                            created.listeners.forEach { listener ->
-                                try {
-                                    listener(partial)
-                                } catch (ce: CancellationException) {
-                                    // A single departing UI listener must not abort shared metadata resolution.
-                                } catch (_: Throwable) {
+            if (isOwner) {
+                created.job = repoScope.launch {
+                    try {
+                        val outcome = resolveMetaSequential(
+                            addons = addons,
+                            type = cleanType,
+                            id = cleanId,
+                            altIds = cleanAltIds,
+                            metaKey = metaKey,
+                            targets = targets,
+                            forceRefresh = false,
+                            hedgeDelayMs = hedgeDelayMs,
+                            onPartial = { partial ->
+                                created.lastPartial = partial
+                                created.listeners.forEach { listener ->
+                                    try {
+                                        listener(partial)
+                                    } catch (ce: CancellationException) {
+                                        // A single departing UI listener must not abort shared metadata resolution.
+                                    } catch (_: Throwable) {
+                                    }
                                 }
-                            }
-                        },
-                    )
-                    created.deferred.complete(outcome)
-                } catch (ce: CancellationException) {
-                    created.deferred.complete(MetaFetchOutcome(null, emptyList()))
-                    throw ce
-                } catch (t: Throwable) {
-                    created.deferred.complete(MetaFetchOutcome(null, listOf(t.message ?: "Metadata fetch failed")))
-                } finally {
-                    inFlightMetaMutex.withLock {
-                        if (inFlightMeta[metaKey] === created) inFlightMeta.remove(metaKey)
+                            },
+                        )
+                        created.deferred.complete(outcome)
+                    } catch (ce: CancellationException) {
+                        created.deferred.complete(MetaFetchOutcome(null, emptyList()))
+                        throw ce
+                    } catch (t: Throwable) {
+                        created.deferred.complete(MetaFetchOutcome(null, listOf(t.message ?: "Metadata fetch failed")))
+                    } finally {
+                        inFlightMetaMutex.withLock {
+                            if (inFlightMeta[metaKey] === created) inFlightMeta.remove(metaKey)
+                        }
                     }
                 }
+            } else if (priorPartial != null) {
+                onPartial(priorPartial)
             }
             val outcome = try {
-                created.deferred.await()
+                shared.deferred.await()
+            } catch (ce: CancellationException) {
+                if (shared.waiters.decrementAndGet() <= 0) {
+                    inFlightMetaMutex.withLock {
+                        if (inFlightMeta[metaKey] === shared) inFlightMeta.remove(metaKey)
+                    }
+                    shared.job?.cancel()
+                }
+                throw ce
             } finally {
-                created.listeners.remove(onPartial)
+                shared.listeners.remove(onPartial)
             }
             val incomplete = outcome.item != null && isMetaIncomplete(cleanType, outcome.item)
             if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
                 onErrors(outcome.errors)
+            }
+            if (!isOwner && outcome.item != null && outcome.item != priorPartial) {
+                onPartial(outcome.item)
             }
             return@withContext outcome.item
         }
@@ -1532,8 +1563,13 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean,
     ): Pair<MediaItem?, String?> {
         val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+        val skipAnimeType = !forceRefresh &&
+            (effectiveType.equals("anime", true) || effectiveType.equals("tv", true)) &&
+            addon.id in animeFallbackOnlyAddons &&
+            addon.manifest.supportsResource("meta", "series", queryId)
+        val primaryType = if (skipAnimeType) "series" else effectiveType
         val primaryRes = client.fetchMeta(
-            type = effectiveType,
+            type = primaryType,
             id = queryId,
             sourceId = addon.id,
             sourceName = addon.manifest.name,
@@ -1546,7 +1582,8 @@ class InstalledAddonRepository @Inject constructor(
         val err = primaryRes.exceptionOrNull()
         if (err is CancellationException) throw err
         // Common Stremio addon quirk: addon serves `series` instead of `anime` and returns 404 or 400 ("bad params" on Xperience).
-        val isAnimeNotFound = (effectiveType.equals("anime", true) || effectiveType.equals("tv", true)) &&
+        val isAnimeNotFound = primaryType != "series" &&
+            (effectiveType.equals("anime", true) || effectiveType.equals("tv", true)) &&
             ((err is AddonHttpException && (err.statusCode == 404 || err.statusCode == 400)) || err?.message?.startsWith("No metadata returned") == true) &&
             addon.manifest.supportsResource("meta", "series", queryId)
         if (isAnimeNotFound) {
@@ -1559,6 +1596,7 @@ class InstalledAddonRepository @Inject constructor(
             )
             retryRes.fold(
                 onSuccess = {
+                    animeFallbackOnlyAddons.add(addon.id)
                     healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_META)
                     return it to null
                 },
@@ -1977,12 +2015,12 @@ class InstalledAddonRepository @Inject constructor(
         private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val NETWORK_RESET_MIN_INTERVAL_NS = 2L * 1_000_000_000L
-        private const val HOME_CATALOG_CONCURRENCY = 5
+        private const val HOME_CATALOG_CONCURRENCY = 10
         private const val HOME_SNAPSHOT_FRESH_MS = 3L * 60L * 1_000L
         private const val ORIGIN_PERSIST_DEBOUNCE_MS = 2_000L
-        private val RECOVERY_PASS_DELAYS_MS = longArrayOf(1_000L, 2_200L, 3_500L)
-        private val RECOVERY_PASS_CONCURRENCY = intArrayOf(2, 1, 1)
-        private const val DISCOVER_CATALOG_CONCURRENCY = 5
+        private val RECOVERY_PASS_DELAYS_MS = longArrayOf(800L)
+        private val RECOVERY_PASS_CONCURRENCY = intArrayOf(3)
+        private const val DISCOVER_CATALOG_CONCURRENCY = 10
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
         private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS
         private const val CATALOG_TTL_NS = 15L * 60L * 1_000_000_000L

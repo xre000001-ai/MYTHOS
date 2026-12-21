@@ -19,7 +19,7 @@ class ArtworkFallbackInterceptor : Interceptor {
 
     companion object {
         private const val TRIED_URLS_KEY = "mythos_artwork_tried"
-        private const val MAX_FALLBACK_HOPS = 4
+        private const val MAX_FALLBACK_HOPS = 2
 
         private val metahubLargeRegex = Regex(
             """(https?://(?:images|live)\.metahub\.space/(?:poster|background|logo)/)large/""",
