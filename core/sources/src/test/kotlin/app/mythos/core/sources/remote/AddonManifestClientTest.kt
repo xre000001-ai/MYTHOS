@@ -11,15 +11,18 @@ class AddonManifestClientTest {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
     @Test
-    fun rejectsInsecureHttpManifestInDiagnostics() = runTest {
-        val client = AddonManifestClient(
+    fun allowsHttpManifestAndRejectsNonHttpSchemeInDiagnostics() = runTest {
+        val rejected = AddonManifestClient(
             httpClient = HttpClient(),
-            manifestUrl = "http://insecure.example/manifest.json",
-        )
-        val steps = client.runDiagnostics()
-        assertThat(steps).hasSize(1)
-        assertThat(steps.first().step).isEqualTo("HTTPS & Sandbox Gate")
-        assertThat(steps.first().passed).isFalse()
+            manifestUrl = "ftp://bad.example/manifest.json",
+        ).runDiagnostics()
+        assertThat(rejected).hasSize(1)
+        assertThat(rejected.first().step).isEqualTo("HTTP(S) & Sandbox Gate")
+        assertThat(rejected.first().passed).isFalse()
+
+        assertThat(AddonManifestClient.isSupportedAddonScheme("http://192.168.1.5:7000/manifest.json")).isTrue()
+        assertThat(AddonManifestClient.isSupportedAddonScheme("https://addon.example/manifest.json")).isTrue()
+        assertThat(AddonManifestClient.isSupportedAddonScheme("ftp://addon.example/manifest.json")).isFalse()
     }
 
     @Test
@@ -406,5 +409,82 @@ class AddonManifestClientTest {
             .isEqualTo("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         assertThat(AddonManifestClient.parseMetaEnvelopeJson(withUrl, "s", json = json)?.trailerUrl)
             .isEqualTo("https://youtu.be/abc123")
+    }
+
+    @Test
+    fun normalizeManifestUrl_preservesHttpEncodesPipesAndUpgradesBareHost() {
+        assertThat(AddonManifestClient.normalizeManifestUrl("http://192.168.1.5:7000/manifest.json"))
+            .isEqualTo("http://192.168.1.5:7000/manifest.json")
+        assertThat(AddonManifestClient.normalizeManifestUrl("https://torrentio.strem.fun/sort=qualitysize|qualityfilter=480p/manifest.json"))
+            .isEqualTo("https://torrentio.strem.fun/sort=qualitysize%7Cqualityfilter=480p/manifest.json")
+        assertThat(AddonManifestClient.normalizeManifestUrl("addon.example/config"))
+            .isEqualTo("https://addon.example/config/manifest.json")
+        assertThat(AddonManifestClient.normalizeManifestUrl("ftp://addon.example/manifest.json"))
+            .isEqualTo("ftp://addon.example/manifest.json")
+    }
+
+    @Test
+    fun resolveAddonInstanceId_keepsFirstIdAndDisambiguatesDuplicateManifestIds() {
+        val urlA = "https://comet.example/cfgA/manifest.json"
+        val urlB = "https://comet.example/cfgB/manifest.json"
+        val first = AddonManifestClient.resolveAddonInstanceId(
+            manifestId = "comet.addon",
+            manifestUrl = urlA,
+            existingIdByUrl = emptyMap(),
+            takenIds = emptySet(),
+        )
+        assertThat(first).isEqualTo("comet.addon")
+
+        val refreshSame = AddonManifestClient.resolveAddonInstanceId(
+            manifestId = "comet.addon",
+            manifestUrl = urlA,
+            existingIdByUrl = mapOf(urlA to first),
+            takenIds = setOf(first),
+        )
+        assertThat(refreshSame).isEqualTo(first)
+
+        val second = AddonManifestClient.resolveAddonInstanceId(
+            manifestId = "comet.addon",
+            manifestUrl = urlB,
+            existingIdByUrl = mapOf(urlA to first),
+            takenIds = setOf(first),
+        )
+        assertThat(second).startsWith("comet.addon::")
+        assertThat(second).isNotEqualTo(first)
+    }
+
+    @Test
+    fun htmlAndPwaResponsesFailWithClearErrors() {
+        val html = "<!doctype html><html><head><title>Deprecated</title></head></html>"
+        val manifestErr = runCatching { AddonManifestClient.parseManifestJson(html, json) }.exceptionOrNull()
+        assertThat(manifestErr?.message).contains("HTML instead of JSON")
+
+        val streamErr = runCatching { AddonManifestClient.parseStreamsJson(html, "ex", "Ex", json) }.exceptionOrNull()
+        assertThat(streamErr?.message).contains("HTML instead of JSON")
+
+        val metaErr = runCatching { AddonManifestClient.parseMetaEnvelopeJson(html, "ex", json = json) }.exceptionOrNull()
+        assertThat(metaErr?.message).contains("HTML instead of JSON")
+
+        val pwa = """{"name":"AIOStreams","short_name":"AIO","start_url":".","icons":[]}"""
+        val pwaErr = runCatching { AddonManifestClient.parseManifestJson(pwa, json) }.exceptionOrNull()
+        assertThat(pwaErr?.message).contains("PWA manifest")
+    }
+
+    @Test
+    fun parseStreamBundle_resolvesProtocolRelativeUrls() {
+        val raw = """
+            {
+              "streams": [
+                {
+                  "name": "Direct",
+                  "url": "//cdn.example.invalid/movie.mp4",
+                  "subtitles": [{ "url": "//subs.example.invalid/en.vtt", "lang": "eng" }]
+                }
+              ]
+            }
+        """.trimIndent()
+        val bundle = AddonManifestClient.parseStreamsJson(raw, "ex", "Example", json)
+        assertThat(bundle.directPlayable.single().url).isEqualTo("https://cdn.example.invalid/movie.mp4")
+        assertThat(bundle.directPlayable.single().subtitles.single().url).isEqualTo("https://subs.example.invalid/en.vtt")
     }
 }

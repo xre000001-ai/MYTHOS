@@ -122,10 +122,6 @@ fun HomeScreen(
         viewModel.setCatalogConfig(prefs.catalogConfig)
     }
 
-    LaunchedEffect(prefs.tmdbApiKey) {
-        viewModel.setTmdbApiKey(prefs.tmdbApiKey)
-    }
-
     LaunchedEffect(homeReselectTick) {
         if (homeReselectTick > 0 && listState.layoutInfo.totalItemsCount > 0) {
             listState.animateScrollToItem(0)
@@ -156,7 +152,7 @@ fun HomeScreen(
                 Text("No addons installed", style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Install your own Stremio v3 HTTPS addon manifest to populate Home, Search, Details, and playback. Nothing is pre-installed.",
+                    "Install your own Stremio v3 addon manifest (HTTP or HTTPS) to populate Home, Search, Details, and playback. Nothing is pre-installed and metadata comes strictly from your addons.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MythosColors.TextSecondary,
                     textAlign = TextAlign.Center,

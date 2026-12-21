@@ -17,6 +17,7 @@ import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.dnsoverhttps.DnsOverHttps
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -24,6 +25,8 @@ import javax.inject.Singleton
 
 /**
  * Runtime-switchable DNS-over-HTTPS router shared by Ktor, Coil, and Media3 ExoPlayer.
+ * - Matches NuvioMobile-Enhanced `IPv4FirstDns` so broken dual-stack IPv6 routes never stall connects.
+ * - Bypasses DoH for IP literals and `localhost` so LAN/self-hosted addons resolve immediately.
  * - 5-minute thread-safe DNS TTL cache eliminates redundant lookups across rapid poster/API bursts.
  * - Hard-coded bootstrap IPs avoid chicken-and-egg DNS stalls when connecting to DoH providers.
  * - 60-second failure circuit breaker auto-falls back to system DNS when DoH is blocked or slow.
@@ -33,6 +36,7 @@ object DynamicDohResolver : Dns {
     private const val DNS_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
     private const val DOH_COOLDOWN_NS = 60L * 1_000_000_000L
     private const val MAX_CACHE_ENTRIES = 256
+    private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val expiresAtNs: Long)
 
@@ -47,11 +51,16 @@ object DynamicDohResolver : Dns {
 
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
 
+    private fun String.isIpLiteral(): Boolean = contains(':') || ipv4LiteralRegex.matches(this)
+
+    private fun List<InetAddress>.preferIpv4First(): List<InetAddress> =
+        if (size <= 1) this else sortedBy { if (it is Inet4Address) 0 else 1 }
+
     private val bootstrapClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
-        .callTimeout(3, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 
@@ -86,20 +95,24 @@ object DynamicDohResolver : Dns {
     }
 
     override fun lookup(hostname: String): List<InetAddress> {
+        val cleanHost = hostname.trim()
+        if (cleanHost.isIpLiteral() || cleanHost.equals("localhost", ignoreCase = true)) {
+            return Dns.SYSTEM.lookup(cleanHost).preferIpv4First()
+        }
         val now = System.nanoTime()
-        val key = hostname.lowercase()
+        val key = cleanHost.lowercase()
         dnsCache[key]?.let { hit ->
             if (hit.expiresAtNs > now && hit.addresses.isNotEmpty()) return hit.addresses
         }
         val delegate = activeDelegate
         val resolved = if (delegate === Dns.SYSTEM || now < dohBypassUntilNs) {
-            Dns.SYSTEM.lookup(hostname)
+            Dns.SYSTEM.lookup(cleanHost)
         } else {
-            runCatching { delegate.lookup(hostname) }.getOrElse {
+            runCatching { delegate.lookup(cleanHost) }.getOrElse {
                 dohBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
-                Dns.SYSTEM.lookup(hostname)
+                Dns.SYSTEM.lookup(cleanHost)
             }
-        }
+        }.preferIpv4First()
         if (resolved.isNotEmpty()) {
             if (dnsCache.size > MAX_CACHE_ENTRIES) dnsCache.clear()
             dnsCache[key] = CachedDnsEntry(resolved, System.nanoTime() + DNS_CACHE_TTL_NS)
@@ -132,24 +145,27 @@ object NetworkModule {
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(18, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
     @Provides
     @Singleton
     fun provideHttpClient(okHttpClient: OkHttpClient, json: Json): HttpClient = HttpClient(OkHttp) {
+        expectSuccess = false
+        followRedirects = true
         engine {
             preconfigured = okHttpClient
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 7_000L
-            socketTimeoutMillis = 12_000L
-            requestTimeoutMillis = 15_000L
+            connectTimeoutMillis = 15_000L
+            socketTimeoutMillis = 30_000L
+            requestTimeoutMillis = 30_000L
         }
         install(ContentNegotiation) {
             json(json)

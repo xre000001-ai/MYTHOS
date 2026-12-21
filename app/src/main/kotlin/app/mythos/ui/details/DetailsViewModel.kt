@@ -11,7 +11,6 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
-import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.EpisodeSortOrder
@@ -31,7 +30,6 @@ import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonSubtitleDto
-import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.FallbackStreamCandidate
 import app.mythos.data.InstalledAddonRepository
@@ -54,16 +52,22 @@ data class CachedStreamBundle(
     val skippedP2pCount: Int,
     val addonErrors: List<String>,
     val fetchedAtEpochMs: Long,
+    val queriedAddonCount: Int = 0,
+    val enabledStreamAddonCount: Int = 0,
 )
 
 data class DetailsUiState(
     val loading: Boolean = true,
     val metaFinalized: Boolean = false,
+    val metaError: String? = null,
+    val metaAddonErrors: List<String> = emptyList(),
     val streamsLoading: Boolean = false,
     val activeStreamId: String? = null,
     val isStreamsFromCache: Boolean = false,
     val streamsFetchedAtEpochMs: Long? = null,
     val addonStreamErrors: List<String> = emptyList(),
+    val queriedStreamAddonCount: Int = 0,
+    val enabledStreamAddonCount: Int = 0,
     val item: MediaItem? = null,
     val recommendations: List<MediaItem> = emptyList(),
     val collectionTitle: String = "",
@@ -101,7 +105,6 @@ data class DetailsUiState(
 class DetailsViewModel @Inject constructor(
     @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val addonRepo: InstalledAddonRepository,
-    private val tmdbClient: TmdbClient,
     private val ranker: SmartStreamRanker,
     private val capabilityProbe: DeviceCapabilityProbe,
     private val libraryDao: LibraryDao,
@@ -143,7 +146,6 @@ class DetailsViewModel @Inject constructor(
         }
 
         loadJob = viewModelScope.launch {
-            val cached = addonRepo.getCachedItem(mediaId)
             val prev = _state.value
             val fastReturnFromPlayer = isSameMedia && prev.item != null && !prev.loading
             _state.value = if (fastReturnFromPlayer) {
@@ -154,7 +156,7 @@ class DetailsViewModel @Inject constructor(
                     sortMode = prefs.defaultStreamSortMode,
                 )
             } else {
-                // Wait for full metadata (overview, cast, seasons/episodes) before revealing the Details screen
+                // Wait strictly for addon /meta/ response before revealing the Details screen (app zero metadata).
                 DetailsUiState(
                     loading = true,
                     metaFinalized = false,
@@ -214,89 +216,70 @@ class DetailsViewModel @Inject constructor(
                 episodeProgressMap = progressMap,
             )
 
-            // Exact Nuvio `MetaDetailsRepository` + `TmdbMetadataService` flow:
-            // 1. If ID is `tmdb:` and user configured a TMDB key, resolve `tmdb:` -> `imdb_id` FIRST
-            //    so `tt`-only installed addons (Cinemeta, AIOMetadata, etc.) stay primary.
-            // 2. Query user's enabled addons strictly in priority order (`isPinned DESC, name ASC`).
-            // 3. When NO TMDB key is configured: ZERO TMDB calls — 100% pure installed addon metadata.
-            // 4. When user DID configure a TMDB key: enrich non-destructively (`mergePreservePrimary`) —
-            //    keeping every valid addon field while filling missing artwork/details, upgrading cast
-            //    headshots/roles, and attaching More Like This + Collections.
-            val tmdbKey = prefs.tmdbApiKey.trim()
-            var preloadedTmdb: app.mythos.core.sources.remote.TmdbEnrichment? = null
-            var lookupId = mediaId
-            if (mediaId.startsWith("tmdb:", ignoreCase = true) && tmdbKey.isNotBlank()) {
-                preloadedTmdb = tmdbClient.fetchEnrichment(
-                    rawId = mediaId,
-                    mediaType = mediaType,
-                    title = cached?.title.orEmpty(),
-                    year = cached?.year ?: 0,
-                    apiKey = tmdbKey,
-                )
-                preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() }?.let { lookupId = it }
-            }
-
-            var addonMetaReceived = false
-            var meta = addonRepo.fetchMetaProgressive(mediaType, lookupId) { partial ->
+            // Strict addon-only metadata across movie, series, and anime — APP ZERO:
+            // - Zero TMDB API calls, zero app-generated metadata, zero catalog-stub patching.
+            // - Queries the user's enabled addons strictly in priority order (`isPinned DESC, name ASC`).
+            // - If no enabled addon returns `/meta/`, exposes an honest error state instead of fabricating metadata.
+            val metaAddonErrors = mutableListOf<String>()
+            val meta = addonRepo.fetchMetaProgressive(
+                type = mediaType,
+                id = mediaId,
+                onErrors = { errs ->
+                    metaAddonErrors.clear()
+                    metaAddonErrors += errs
+                },
+            ) { partial ->
                 if (loadedMediaKey == mediaKey) {
-                    addonMetaReceived = true
                     _state.value = _state.value.copy(
                         loading = false,
-                        item = preserveRealBackdrop(partial, cached),
+                        metaError = null,
+                        item = partial,
                     )
                 }
             }
 
-            // If `lookupId` was translated from `tmdb:` -> `tt...` and no addon served `tt...`, retry raw `mediaId`.
-            if (!addonMetaReceived && lookupId != mediaId) {
-                meta = addonRepo.fetchMetaProgressive(mediaType, mediaId) { partial ->
-                    if (loadedMediaKey == mediaKey) {
-                        addonMetaReceived = true
-                        _state.value = _state.value.copy(
-                            loading = false,
-                            item = preserveRealBackdrop(partial, cached),
-                        )
-                    }
-                }
-            }
-
-            if (meta == null) {
-                meta = preloadedTmdb?.meta?.let { preserveRealBackdrop(it, cached) }
-                    ?: cached
-                    ?: if (isSameMedia) prev.item else null
-            } else {
-                val base = preserveRealBackdrop(meta, cached)
-                val tmdbMeta = preloadedTmdb?.meta
-                meta = if (tmdbMeta != null) {
-                    app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(base, tmdbMeta)
-                } else {
-                    base
-                }
-            }
-
             if (loadedMediaKey != mediaKey) return@launch
-            val rawResolvedMeta = meta ?: MediaItem(
-                id = mediaId,
-                title = mediaId,
-                kind = when {
-                    mediaType.equals("anime", true) -> MediaKind.ANIME
-                    mediaType.equals("series", true) || mediaType.equals("tv", true) -> MediaKind.SERIES
-                    else -> MediaKind.MOVIE
-                },
-            )
-            val resolvedMeta = if (mediaType.equals("anime", true) && rawResolvedMeta.kind == MediaKind.SERIES) {
-                rawResolvedMeta.copy(kind = MediaKind.ANIME)
+            if (meta == null) {
+                val errText = when {
+                    metaAddonErrors.isNotEmpty() -> metaAddonErrors.joinToString(" · ")
+                    else -> "No installed metadata addon returned data for this title ($mediaType / $mediaId)."
+                }
+                _state.value = _state.value.copy(
+                    loading = false,
+                    metaFinalized = true,
+                    metaError = errText,
+                    metaAddonErrors = metaAddonErrors.toList(),
+                    item = null,
+                    recommendations = emptyList(),
+                    collectionTitle = "",
+                    collectionItems = emptyList(),
+                    isSaved = savedRow != null,
+                    userRating = savedRow?.userRating ?: 0,
+                    pinnedSourceIds = pinned,
+                    lastStreamUrl = lastUrl,
+                    lastEpisodeKey = latest?.episodeKey,
+                    resumePositionMs = latest?.positionMs ?: 0L,
+                    watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                    episodeProgressMap = progressMap,
+                )
+                return@launch
+            }
+
+            val resolvedMeta = if (mediaType.equals("anime", true) && meta.kind == MediaKind.SERIES) {
+                meta.copy(kind = MediaKind.ANIME)
             } else {
-                rawResolvedMeta
+                meta
             }
 
             _state.value = _state.value.copy(
                 loading = false,
                 metaFinalized = true,
+                metaError = null,
+                metaAddonErrors = metaAddonErrors.toList(),
                 item = resolvedMeta,
-                recommendations = preloadedTmdb?.recommendations ?: _state.value.recommendations,
-                collectionTitle = preloadedTmdb?.collectionTitle ?: _state.value.collectionTitle,
-                collectionItems = preloadedTmdb?.collectionItems ?: _state.value.collectionItems,
+                recommendations = emptyList(),
+                collectionTitle = "",
+                collectionItems = emptyList(),
                 isSaved = savedRow != null,
                 userRating = savedRow?.userRating ?: 0,
                 subtitles = mergeAddonSubtitles(
@@ -323,7 +306,6 @@ class DetailsViewModel @Inject constructor(
             if (!isSeriesLike) {
                 val subLookupIds = listOfNotNull(
                     resolvedMeta.imdbId?.takeIf { it.isNotBlank() },
-                    preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() },
                     resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
                     mediaId.takeIf { it.isNotBlank() },
                 ).distinct()
@@ -348,52 +330,11 @@ class DetailsViewModel @Inject constructor(
                     }
                 }
             }
-
-            // Optional Nuvio-style TMDB enrichment when user explicitly entered a TMDB key in Settings.
-            // Uses `mergePreservePrimary` so valid addon fields always win; TMDB fills gaps (cast photos,
-            // tagline, runtime, directors, writers, missing backdrop/logo) plus More Like This & Collections.
-            if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
-                launch {
-                    val enriched = tmdbClient.fetchEnrichment(
-                        rawId = resolvedMeta.imdbId?.takeIf { it.isNotBlank() } ?: resolvedMeta.id,
-                        mediaType = mediaType,
-                        title = resolvedMeta.title,
-                        year = resolvedMeta.year,
-                        apiKey = tmdbKey,
-                    ) ?: return@launch
-                    if (loadedMediaKey != mediaKey) return@launch
-                    val curItem = _state.value.item
-                    val updatedItem = if (curItem == null) {
-                        enriched.meta
-                    } else {
-                        app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(curItem, enriched.meta)
-                    }
-                    _state.value = _state.value.copy(
-                        item = updatedItem,
-                        recommendations = enriched.recommendations,
-                        collectionTitle = enriched.collectionTitle,
-                        collectionItems = enriched.collectionItems,
-                    )
-                }
-            }
         }
     }
 
     fun hasCachedStreams(streamId: String, mediaType: String): Boolean =
         "$mediaType::$streamId" in streamCache
-
-    private fun preserveRealBackdrop(primary: MediaItem, fallback: MediaItem?): MediaItem {
-        if (fallback == null) return primary
-        if (ArtworkPolicy.hasRealBackdrop(primary.backdropUrl, primary.posterUrl)) return primary
-        val fbBg = fallback.backdropUrl?.takeIf {
-            ArtworkPolicy.hasRealBackdrop(it, fallback.posterUrl) &&
-                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
-        } ?: return primary
-        return primary.copy(
-            backdropUrl = fbBg,
-            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: fallback.logoUrl,
-        )
-    }
 
     fun cancelStreamFetch() {
         streamFetchJob?.cancel()
@@ -550,7 +491,12 @@ class DetailsViewModel @Inject constructor(
                 } else {
                     null
                 }
-                val res = addonRepo.fetchStreamsProgressive(effectiveType, streamId, altIds) { partial ->
+                val res = addonRepo.fetchStreamsProgressive(
+                    type = effectiveType,
+                    id = streamId,
+                    altIds = altIds,
+                    forceRefresh = forceRefresh,
+                ) { partial ->
                     if (inFlightStreamKey == cacheKey) {
                         val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.url }
                         val partialBundle = CachedStreamBundle(
@@ -559,6 +505,8 @@ class DetailsViewModel @Inject constructor(
                             skippedP2pCount = partial.bundle.skippedP2pHashes.size,
                             addonErrors = partial.errors,
                             fetchedAtEpochMs = System.currentTimeMillis(),
+                            queriedAddonCount = partial.queriedAddonCount,
+                            enabledStreamAddonCount = partial.enabledStreamAddonCount,
                         )
                         applyStreamBundle(
                             streamId = streamId,
@@ -579,13 +527,13 @@ class DetailsViewModel @Inject constructor(
                     skippedP2pCount = res.bundle.skippedP2pHashes.size,
                     addonErrors = res.errors,
                     fetchedAtEpochMs = System.currentTimeMillis(),
+                    queriedAddonCount = res.queriedAddonCount,
+                    enabledStreamAddonCount = res.enabledStreamAddonCount,
                 )
-                // Only cache when we received results OR at least one addon succeeded cleanly without all failing
-                val allFailed = res.queriedAddonCount > 0 &&
-                    cachedBundle.addonErrors.size >= res.queriedAddonCount &&
-                    cachedBundle.directPlayable.isEmpty() &&
-                    cachedBundle.externalLinks.isEmpty()
-                if (!allFailed) {
+                // Never cache an empty result when ANY addon failed (transient timeout / HTTP error / rate limit).
+                val hasContent = cachedBundle.directPlayable.isNotEmpty() || cachedBundle.externalLinks.isNotEmpty()
+                val shouldCache = hasContent || (cachedBundle.addonErrors.isEmpty() && res.queriedAddonCount > 0)
+                if (shouldCache) {
                     streamCache[cacheKey] = cachedBundle
                 }
                 applyStreamBundle(
@@ -621,6 +569,8 @@ class DetailsViewModel @Inject constructor(
             isStreamsFromCache = fromCache,
             streamsFetchedAtEpochMs = bundle.fetchedAtEpochMs,
             addonStreamErrors = bundle.addonErrors,
+            queriedStreamAddonCount = bundle.queriedAddonCount,
+            enabledStreamAddonCount = bundle.enabledStreamAddonCount,
             allRawStreams = marked,
             legalLinks = bundle.externalLinks,
             skippedP2pCount = bundle.skippedP2pCount,
@@ -636,10 +586,14 @@ class DetailsViewModel @Inject constructor(
             null
         } else {
             when {
-                s.rankedStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
-                    "Installed addons returned ${s.skippedP2pCount} P2P/torrent source(s) only. Direct HTTP/HLS playback is required."
+                s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.skippedP2pCount > 0 ->
+                    "Installed addons returned ${s.skippedP2pCount} P2P/torrent source(s) only. Direct HTTP/HLS playback is required (configure debrid in your addon)."
                 s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.addonStreamErrors.isNotEmpty() ->
                     "Addon error: ${s.addonStreamErrors.first()}"
+                s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.enabledStreamAddonCount == 0 ->
+                    "No enabled stream addon installed. Add a stream addon in Addons."
+                s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() && s.queriedStreamAddonCount == 0 ->
+                    "None of your enabled stream addons support this title ($streamId)."
                 s.allRawStreams.isEmpty() && s.legalLinks.isEmpty() ->
                     "No streams returned by your installed addons for this title."
                 else -> null

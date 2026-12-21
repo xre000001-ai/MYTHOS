@@ -501,7 +501,7 @@ fun SettingsScreen(
             else {
                 val hidden = orderedCatalogs.count { it.key in prefs.catalogConfig.hiddenKeys }
                 val shown = orderedCatalogs.size - hidden
-                "$shown shown · $hidden hidden${if (prefs.catalogConfig.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in prefs.catalogConfig.hiddenKeys) " · Top" else ""}"
+                "$shown shown · $hidden hidden"
             }
         }
         SettingsCategory.SEARCH -> "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}${if (prefs.recentSearchesEnabled) " · ${prefs.recentSearches.size} recent" else " · History off"}"
@@ -512,8 +512,8 @@ fun SettingsScreen(
         SettingsCategory.DOWNLOADS -> "${if (prefs.wifiOnlyDownloads) "Wi-Fi only" else "Any network"} · ${prefs.downloadSubfolder}"
         SettingsCategory.LIVETV_NETWORK -> "DNS: ${prefs.dohProvider.label} · EPG ${if (prefs.epgAutoDetect) "Auto" else "Manual"}"
         SettingsCategory.INTEGRATIONS -> {
-            val connected = listOf(prefs.webDavUrl, prefs.jellyfinUrl, prefs.tmdbApiKey, prefs.traktClientId, prefs.anilistToken, prefs.wetrakrKey, prefs.publicMetaDbKey).count { it.isNotBlank() }
-            if (connected == 0) "WebDAV, Jellyfin, TMDB, Trakt, AniList & more" else "$connected service(s) configured"
+            val connected = listOf(prefs.webDavUrl, prefs.jellyfinUrl, prefs.traktClientId, prefs.anilistToken, prefs.wetrakrKey, prefs.publicMetaDbKey).count { it.isNotBlank() }
+            if (connected == 0) "WebDAV, Jellyfin, Trakt, AniList & more" else "$connected service(s) configured"
         }
         SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · Cache $cacheSizeLabel · Media3 + FFmpeg"
     }
@@ -1022,17 +1022,6 @@ fun SettingsScreen(
                             item {
                                 SettingSectionLabel("Home & Hero Behavior")
                                 ObsidianSectionCard {
-                                    val topIsEnabled = prefs.catalogConfig.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in prefs.catalogConfig.hiddenKeys
-                                    ToggleRow("Show Curated Top Catalog", topIsEnabled) { enabled ->
-                                        val nextHidden = if (enabled) {
-                                            prefs.catalogConfig.hiddenKeys - CatalogOrganizer.MYTHOS_TOP_KEY
-                                        } else {
-                                            prefs.catalogConfig.hiddenKeys + CatalogOrganizer.MYTHOS_TOP_KEY
-                                        }
-                                        viewModel.saveCatalogConfig(
-                                            prefs.catalogConfig.copy(showTopTenRail = enabled, hiddenKeys = nextHidden),
-                                        )
-                                    }
                                     ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly) { enabled ->
                                         viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroBackdropsOnly = enabled))
                                     }
@@ -1311,10 +1300,7 @@ fun SettingsScreen(
                                                                 )
                                                                 .clickable {
                                                                     val toggled = CatalogOrganizer.toggleVisible(ref.key, prefs.catalogConfig)
-                                                                    val synced = if (ref.key == CatalogOrganizer.MYTHOS_TOP_KEY) {
-                                                                        toggled.copy(showTopTenRail = ref.key !in toggled.hiddenKeys)
-                                                                    } else toggled
-                                                                    viewModel.saveCatalogConfig(synced)
+                                                                    viewModel.saveCatalogConfig(toggled)
                                                                 },
                                                             contentAlignment = Alignment.Center,
                                                         ) {
@@ -1750,15 +1736,15 @@ fun SettingsScreen(
                                 SettingSectionLabel("BYO API Keys & Tracking")
                                 ObsidianSectionCard {
                                     ByoKeyField(
-                                        label = "TMDB API Key",
+                                        label = "TMDB API Key (Disabled)",
                                         value = tmdbDraft,
                                         storedValue = prefs.tmdbApiKey,
-                                        placeholder = "Paste TMDB v3 key or v4 read token",
+                                        placeholder = "Not used — strict addon-only metadata",
                                         onValueChange = { tmdbDraft = it },
-                                        helperText = "Active: unlocks More Like This, cast photos & metadata enrichment (themoviedb.org).",
+                                        helperText = "Disabled by policy: metadata comes strictly from installed addons only (app zero). Any saved key is ignored.",
                                     ) { cleaned ->
                                         viewModel.saveTmdbKey(cleaned)
-                                        cacheNotice = if (cleaned.isBlank()) "TMDB API key cleared." else "TMDB API key saved."
+                                        cacheNotice = if (cleaned.isBlank()) "TMDB API key cleared." else "Saved locally (ignored — addon-only metadata active)."
                                     }
                                     ByoKeyField(
                                         label = "Trakt Client ID",
@@ -1842,7 +1828,7 @@ fun SettingsScreen(
                                     SettingRow("Catalogs", "${orderedCatalogs.count { it.key !in prefs.catalogConfig.hiddenKeys }} visible / ${orderedCatalogs.size} total")
                                     SettingRow("Search & Discover", "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}")
                                     SettingRow("Decoder / Buffer / DNS", "${prefs.player.decoderMode.shortLabel} · ${prefs.player.bufferProfile.shortLabel} · ${prefs.dohProvider.label.substringBefore(" ")}")
-                                    SettingRow("TMDB Enrichment", if (prefs.tmdbApiKey.isNotBlank()) "Configured" else "Not set")
+                                    SettingRow("Metadata Source", "Installed addons only (App Zero · TMDB off)")
                                     SettingRow("Self-Hosted Cloud", "${listOf(prefs.webDavUrl, prefs.jellyfinUrl).count { it.isNotBlank() }} / 2 configured", showDivider = false)
                                 }
                             }
@@ -1852,7 +1838,7 @@ fun SettingsScreen(
                                     SettingRow("Version", "${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})")
                                     SettingRow("Playback Stack", "Media3 1.11.1 + NextLib 0.19 (FFmpeg, AV1, libass)")
                                     SettingRow("Licenses", "App: MIT · FFmpeg: GPL-3.0")
-                                    SettingRow("Catalog Source", "User-installed Stremio v3 HTTPS addons only", showDivider = false)
+                                    SettingRow("Catalog Source", "User-installed HTTP/HTTPS Stremio v3 addons only", showDivider = false)
                                 }
                             }
                         }

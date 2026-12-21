@@ -18,7 +18,11 @@ import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -30,6 +34,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.security.MessageDigest
 import java.util.Locale
 
 @Serializable
@@ -232,7 +237,7 @@ data class AddonDiagnosticStep(
 )
 
 /**
- * Strictly sandboxed HTTPS JSON Stremio v3 addon client.
+ * Stremio v3 HTTP(S) JSON addon client aligned with NuvioMobile-Enhanced.
  * Handles polymorphic `resources` (strings and `{name, types, idPrefixes}` objects),
  * `extra` definitions, `meta` + `videos` episodes, `stream` + `proxyHeaders`, and `subtitles`.
  */
@@ -256,6 +261,23 @@ class AddonManifestClient(
         return if (manifestQuery.isNotBlank()) "$base?$manifestQuery" else base
     }
 
+    private suspend fun fetchJsonText(
+        url: String,
+        label: String,
+        forceRefresh: Boolean = false,
+    ): String {
+        val resp = httpClient.get(url) {
+            header(HttpHeaders.Accept, "application/json")
+            if (forceRefresh) {
+                header(HttpHeaders.CacheControl, "no-cache")
+            }
+        }
+        check(resp.status.isSuccess()) { "$label HTTP ${resp.status.value}" }
+        val body = resp.bodyAsText()
+        ensureJsonResponseBody(body, resp.contentType(), label)
+        return body
+    }
+
     private inline fun <T> suspendCatching(block: () -> T): Result<T> = try {
         Result.success(block())
     } catch (te: TimeoutCancellationException) {
@@ -266,13 +288,12 @@ class AddonManifestClient(
         Result.failure(t)
     }
 
-    suspend fun fetchManifest(): Result<AddonManifest> = suspendCatching {
+    suspend fun fetchManifest(forceRefresh: Boolean = false): Result<AddonManifest> = suspendCatching {
         val clean = normalizeManifestUrl(manifestUrl)
-        require(clean.startsWith("https://", ignoreCase = true)) { "Addon manifest URL must start with https://" }
+        require(isSupportedAddonScheme(clean)) { "Addon manifest URL must start with http:// or https://" }
         withTimeout(MANIFEST_TIMEOUT_MS) {
-            val resp = httpClient.get(clean)
-            check(resp.status.isSuccess()) { "Manifest HTTP ${resp.status.value}" }
-            parseManifestJson(resp.bodyAsText(), json, manifestUrl = clean)
+            val raw = fetchJsonText(clean, label = "Manifest", forceRefresh = forceRefresh)
+            parseManifestJson(raw, json, manifestUrl = clean)
         }
     }
 
@@ -284,6 +305,7 @@ class AddonManifestClient(
         skip: Int = 0,
         sourceId: String = rootUrl,
         sourceName: String = "",
+        forceRefresh: Boolean = false,
     ): Result<List<MediaItem>> = suspendCatching {
         val extras = buildList {
             if (!searchQuery.isNullOrBlank()) {
@@ -301,9 +323,8 @@ class AddonManifestClient(
         val encodedCatalogId = encodeAddonPathSegment(catalogId)
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
         withTimeout(CATALOG_TIMEOUT_MS) {
-            val httpResp = httpClient.get(url)
-            check(httpResp.status.isSuccess()) { "Catalog HTTP ${httpResp.status.value}" }
-            parseCatalogJson(httpResp.bodyAsText(), sourceId, sourceName, json)
+            val raw = fetchJsonText(url, label = "Catalog", forceRefresh = forceRefresh)
+            parseCatalogJson(raw, sourceId, sourceName, json)
         }
     }
 
@@ -312,13 +333,17 @@ class AddonManifestClient(
         id: String,
         sourceId: String = rootUrl,
         sourceName: String = "",
+        forceRefresh: Boolean = false,
     ): Result<MediaItem> = suspendCatching {
         val encodedType = encodeAddonPathSegment(type)
         val encodedId = encodeAddonPathSegment(id)
         withTimeout(META_TIMEOUT_MS) {
-            val httpResp = httpClient.get(buildUrl("meta/$encodedType/$encodedId.json"))
-            check(httpResp.status.isSuccess()) { "Meta HTTP ${httpResp.status.value}" }
-            parseMetaEnvelopeJson(httpResp.bodyAsText(), sourceId, sourceName, json)
+            val raw = fetchJsonText(
+                buildUrl("meta/$encodedType/$encodedId.json"),
+                label = "Meta",
+                forceRefresh = forceRefresh,
+            )
+            parseMetaEnvelopeJson(raw, sourceId, sourceName, json)
                 ?: throw IllegalStateException("No metadata returned for $id")
         }
     }
@@ -328,13 +353,17 @@ class AddonManifestClient(
         id: String,
         addonName: String,
         providerId: String = rootUrl,
+        forceRefresh: Boolean = false,
     ): Result<AddonStreamBundle> = suspendCatching {
         val encodedType = encodeAddonPathSegment(type)
         val encodedId = encodeAddonPathSegment(id)
         withTimeout(STREAM_TIMEOUT_MS) {
-            val httpResp = httpClient.get(buildUrl("stream/$encodedType/$encodedId.json"))
-            check(httpResp.status.isSuccess()) { "Stream HTTP ${httpResp.status.value}" }
-            parseStreamsJson(httpResp.bodyAsText(), providerId, addonName, json)
+            val raw = fetchJsonText(
+                buildUrl("stream/$encodedType/$encodedId.json"),
+                label = "Stream",
+                forceRefresh = forceRefresh,
+            )
+            parseStreamsJson(raw, providerId, addonName, json)
         }
     }
 
@@ -343,14 +372,16 @@ class AddonManifestClient(
         id: String,
         addonName: String,
         providerId: String = rootUrl,
+        forceRefresh: Boolean = false,
     ): Result<List<StreamCandidate>> =
-        fetchStreamBundle(type, id, addonName, providerId).map { it.directPlayable }
+        fetchStreamBundle(type, id, addonName, providerId, forceRefresh).map { it.directPlayable }
 
     suspend fun fetchSubtitles(
         type: String,
         id: String,
         filename: String? = null,
         videoSize: Long? = null,
+        forceRefresh: Boolean = false,
     ): Result<List<AddonSubtitleDto>> = suspendCatching {
         val encodedType = encodeAddonPathSegment(type)
         val encodedId = encodeAddonPathSegment(id)
@@ -364,23 +395,28 @@ class AddonManifestClient(
             "subtitles/$encodedType/$encodedId/${extras.joinToString("&")}.json"
         }
         withTimeout(SUBTITLES_TIMEOUT_MS) {
-            val httpResp = httpClient.get(buildUrl(path))
-            check(httpResp.status.isSuccess()) { "Subtitles HTTP ${httpResp.status.value}" }
-            parseSubtitlesJson(httpResp.bodyAsText(), json)
+            val raw = fetchJsonText(buildUrl(path), label = "Subtitles", forceRefresh = forceRefresh)
+            parseSubtitlesJson(raw, json)
         }
     }
 
     suspend fun runDiagnostics(): List<AddonDiagnosticStep> {
         val steps = mutableListOf<AddonDiagnosticStep>()
-        val isHttps = manifestUrl.trim().startsWith("https://", ignoreCase = true)
+        val normalized = normalizeManifestUrl(manifestUrl)
+        val isSupported = isSupportedAddonScheme(normalized)
+        val isHttps = normalized.startsWith("https://", ignoreCase = true)
         steps += AddonDiagnosticStep(
-            step = "HTTPS & Sandbox Gate",
-            passed = isHttps,
-            detail = if (isHttps) "HTTPS verified; JSON-only parser active" else "Blocked: manifest must start with https://",
+            step = "HTTP(S) & Sandbox Gate",
+            passed = isSupported,
+            detail = when {
+                isHttps -> "HTTPS verified; JSON-only parser active"
+                isSupported -> "HTTP LAN/custom endpoint allowed; JSON-only parser active"
+                else -> "Blocked: manifest URL must start with http:// or https://"
+            },
         )
-        if (!isHttps) return steps
+        if (!isSupported) return steps
 
-        val manifest = fetchManifest().getOrElse { err ->
+        val manifest = fetchManifest(forceRefresh = true).getOrElse { err ->
             steps += AddonDiagnosticStep("Manifest Fetch", false, err.message ?: "Request failed")
             return steps
         }
@@ -390,9 +426,22 @@ class AddonManifestClient(
             detail = "${manifest.name} v${manifest.version} (${manifest.catalogs.size} catalog(s), resources: ${manifest.resources.joinToString(", ")})",
         )
 
+        val streamSpec = manifest.resourceSpecs.firstOrNull { it.name.equals("stream", ignoreCase = true) }
+        if (streamSpec != null) {
+            val prefixes = streamSpec.idPrefixes.ifEmpty { manifest.idPrefixes }
+            val types = streamSpec.types.ifEmpty { manifest.types }
+            val cfgNote = if (manifest.configurationRequired) " · Configuration required before streams return" else ""
+            val p2pNote = if (manifest.isP2p) " · P2P/torrent addon (needs debrid or direct HTTP URLs)" else ""
+            steps += AddonDiagnosticStep(
+                step = "Stream Capability",
+                passed = !manifest.configurationRequired,
+                detail = "types=${types.ifEmpty { listOf("any") }.joinToString("/")} · prefixes=${prefixes.ifEmpty { listOf("any") }.joinToString("/")}$cfgNote$p2pNote",
+            )
+        }
+
         val firstCatalog = manifest.catalogs.firstOrNull { !it.requiresExtra() }
         if (firstCatalog != null) {
-            val catalogResult = fetchCatalog(firstCatalog.type, firstCatalog.id)
+            val catalogResult = fetchCatalog(firstCatalog.type, firstCatalog.id, forceRefresh = true)
             steps += if (catalogResult.isSuccess) {
                 val items = catalogResult.getOrDefault(emptyList())
                 AddonDiagnosticStep("Catalog Probe", true, "Loaded ${items.size} items from ${firstCatalog.name}")
@@ -407,13 +456,49 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        private const val MANIFEST_TIMEOUT_MS = 10_000L
-        private const val CATALOG_TIMEOUT_MS = 10_000L
-        private const val META_TIMEOUT_MS = 15_000L
-        private const val STREAM_TIMEOUT_MS = 12_000L
-        private const val SUBTITLES_TIMEOUT_MS = 6_000L
+        // Aligned with NuvioMobile-Enhanced (`ApiHttpClient.android.kt`): cold AIOStreams / MediaFusion / Comet
+        // scrapes routinely take 12-28s before returning results.
+        private const val MANIFEST_TIMEOUT_MS = 15_000L
+        private const val CATALOG_TIMEOUT_MS = 15_000L
+        private const val META_TIMEOUT_MS = 20_000L
+        private const val STREAM_TIMEOUT_MS = 30_000L
+        private const val SUBTITLES_TIMEOUT_MS = 10_000L
         private val idEpisodeRegex = Regex("""^.+?:(\d+):(\d+)$""")
         private val idSingleEpisodeRegex = Regex("""^(?:kitsu|mal|anilist|anidb):[^:]+:(\d+)$""", RegexOption.IGNORE_CASE)
+        private val schemeRegex = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""")
+
+        fun isSupportedAddonScheme(url: String): Boolean {
+            val clean = url.trim()
+            return clean.startsWith("https://", ignoreCase = true) ||
+                clean.startsWith("http://", ignoreCase = true)
+        }
+
+        /**
+         * Stable short hash used strictly to disambiguate multiple installed configs that share
+         * the same `manifest.id` (e.g. two AIOStreams / Comet / Torrentio URLs).
+         */
+        fun resolveAddonInstanceId(
+            manifestId: String,
+            manifestUrl: String,
+            existingIdByUrl: Map<String, String>,
+            takenIds: Set<String>,
+        ): String {
+            existingIdByUrl[manifestUrl]?.let { return it }
+            if (manifestId !in takenIds) return manifestId
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(manifestUrl.toByteArray(Charsets.UTF_8))
+            val suffix = buildString(10) {
+                for (i in 0 until 5) {
+                    val b = digest[i].toInt() and 0xFF
+                    append(ADDON_URL_HEX[b shr 4])
+                    append(ADDON_URL_HEX[b and 0x0F])
+                }
+            }.lowercase(Locale.ROOT)
+            return "$manifestId::$suffix"
+        }
+
+        private fun encodeUnsafePathChars(path: String): String =
+            path.replace("|", "%7C").replace(" ", "%20")
 
         fun normalizeManifestUrl(input: String): String {
             val withoutFrag = input.trim().substringBefore('#')
@@ -421,9 +506,12 @@ class AddonManifestClient(
                 withoutFrag.startsWith("stremio://", ignoreCase = true) ||
                     withoutFrag.startsWith("nuvio://", ignoreCase = true) ->
                     "https://" + withoutFrag.substringAfter("://")
+                withoutFrag.isNotEmpty() && !schemeRegex.containsMatchIn(withoutFrag) ->
+                    "https://$withoutFrag"
                 else -> withoutFrag
             }
-            val pathPart = upgraded.substringBefore('?').trimEnd('/')
+            val rawPathPart = upgraded.substringBefore('?').trimEnd('/')
+            val pathPart = encodeUnsafePathChars(rawPathPart)
             val queryPart = if ('?' in upgraded) upgraded.substringAfter('?') else ""
             val manifestPath = if (pathPart.endsWith("/manifest.json", ignoreCase = true)) {
                 pathPart
@@ -431,6 +519,29 @@ class AddonManifestClient(
                 "$pathPart/manifest.json"
             }
             return if (queryPart.isNotBlank()) "$manifestPath?$queryPart" else manifestPath
+        }
+
+        private fun ensureJsonResponseBody(rawBody: String, contentType: ContentType?, label: String) {
+            val head = rawBody.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            if (head.isEmpty()) {
+                throw IllegalStateException("$label returned an empty response")
+            }
+            val isHtmlType = contentType?.let {
+                it.contentType.equals("text", ignoreCase = true) && it.contentSubtype.equals("html", ignoreCase = true)
+            } == true
+            val headLower = head.take(160).lowercase(Locale.ROOT)
+            if (
+                isHtmlType ||
+                headLower.startsWith("<!doctype html") ||
+                headLower.startsWith("<html") ||
+                headLower.startsWith("<head") ||
+                headLower.startsWith("<?xml")
+            ) {
+                throw IllegalStateException("$label returned HTML instead of JSON (endpoint may be deprecated, blocked, or need /configure)")
+            }
+            if (!head.startsWith("{") && !head.startsWith("[")) {
+                throw IllegalStateException("$label returned non-JSON content")
+            }
         }
 
         private const val ADDON_URL_HEX = "0123456789ABCDEF"
@@ -490,16 +601,8 @@ class AddonManifestClient(
             }
         }
 
-        private fun String?.cleanImageUrl(tmdbSize: String): String? {
-            val direct = cleanHttpUrl()
-            if (direct != null) return direct
-            val trimmed = this?.trim() ?: return null
-            return if (trimmed.startsWith("/") && !trimmed.startsWith("//") && trimmed.length > 4) {
-                "https://image.tmdb.org/t/p/$tmdbSize$trimmed"
-            } else {
-                null
-            }
-        }
+        private fun String?.cleanImageUrl(@Suppress("UNUSED_PARAMETER") unusedSize: String): String? =
+            cleanHttpUrl()
 
         private fun JsonElement?.asTrimmedString(): String? = when (this) {
             is JsonPrimitive -> {
@@ -551,7 +654,9 @@ class AddonManifestClient(
             sourceName: String = "",
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
         ): List<MediaItem> {
-            val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+            ensureJsonResponseBody(rawJson, contentType = null, label = "Catalog")
+            val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+                ?: throw IllegalStateException("Malformed catalog JSON")
             val metas = root["metas"] as? JsonArray ?: return emptyList()
             return metas.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
@@ -570,7 +675,9 @@ class AddonManifestClient(
             sourceName: String = "",
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
         ): MediaItem? {
-            val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+            ensureJsonResponseBody(rawJson, contentType = null, label = "Meta")
+            val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+                ?: throw IllegalStateException("Malformed meta JSON")
             val metaObj = extractMetaObject(root) ?: return null
             return runCatching { parseMetaObject(metaObj, sourceId, sourceName) }.getOrNull()
         }
@@ -766,7 +873,9 @@ class AddonManifestClient(
             rawJson: String,
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
         ): List<AddonSubtitleDto> {
-            val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+            ensureJsonResponseBody(rawJson, contentType = null, label = "Subtitles")
+            val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+                ?: throw IllegalStateException("Malformed subtitles JSON")
             return parseSubtitleListFromElement(root["subtitles"])
         }
 
@@ -828,6 +937,7 @@ class AddonManifestClient(
             addonName: String,
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
         ): AddonStreamBundle {
+            ensureJsonResponseBody(rawJson, contentType = null, label = "Stream")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed stream JSON")
             val streamsArr = root["streams"] as? JsonArray ?: return AddonStreamBundle()
@@ -1032,9 +1142,7 @@ class AddonManifestClient(
                         avatar = obj["photo"].asTrimmedString()
                             ?: obj["image"].asTrimmedString()
                             ?: obj["avatar"].asTrimmedString()
-                            ?: obj["profile_path"].asTrimmedString()?.let { p ->
-                                if (p.startsWith("/")) "https://image.tmdb.org/t/p/w342$p" else p
-                            },
+                            ?: obj["profile_path"].asTrimmedString().cleanHttpUrl(),
                     )
                 }
             }
@@ -1215,6 +1323,7 @@ class AddonManifestClient(
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
             manifestUrl: String = "",
         ): AddonManifest {
+            ensureJsonResponseBody(rawJson, contentType = null, label = "Manifest")
             val root = json.parseToJsonElement(rawJson) as? JsonObject
                 ?: throw IllegalArgumentException("Manifest must be a JSON object")
             fun JsonObject.strList(key: String): List<String> =
@@ -1223,7 +1332,11 @@ class AddonManifestClient(
                     .orEmpty()
 
             val manifestId = root["id"].asTrimmedString()
-                ?: throw IllegalArgumentException("Manifest missing required field: id")
+                ?: if (root["short_name"] != null || root["start_url"] != null) {
+                    throw IllegalArgumentException("URL points to a website PWA manifest, not a Stremio addon manifest (configure the addon first)")
+                } else {
+                    throw IllegalArgumentException("Manifest missing required field: id")
+                }
             val manifestName = root["name"].asTrimmedString()
                 ?: throw IllegalArgumentException("Manifest missing required field: name")
             val manifestVersion = root["version"].asTrimmedString() ?: "1.0.0"
@@ -1331,18 +1444,15 @@ class AddonManifestClient(
                     rawName.takeIf { it.isNotEmpty() },
                     rawDesc.takeIf { it.isNotEmpty() },
                 ).joinToString(" · ").ifBlank { "Stream ${idx + 1}" }
-                val streamUrl = dto.url?.trim()
-                val extUrl = dto.externalUrl?.trim()
+                val streamUrl = dto.url.cleanHttpUrl()
+                val extUrl = dto.externalUrl.cleanHttpUrl()
                 when {
-                    !streamUrl.isNullOrBlank() && (streamUrl.startsWith("https://", ignoreCase = true) || streamUrl.startsWith("http://", ignoreCase = true)) -> {
+                    !streamUrl.isNullOrBlank() -> {
                         val reqHeaders = dto.headers + dto.behaviorHints?.proxyHeaders?.request.orEmpty()
                         val filename = dto.behaviorHints?.filename.orEmpty()
                         val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
                         val streamSubs = dto.subtitles.mapNotNull { sub ->
-                            val subUrl = sub.url.trim()
-                            if (!subUrl.startsWith("https://", ignoreCase = true) && !subUrl.startsWith("http://", ignoreCase = true)) {
-                                return@mapNotNull null
-                            }
+                            val subUrl = sub.url.cleanHttpUrl() ?: return@mapNotNull null
                             val resolvedLang = sub.lang.trim()
                                 .takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
                                 ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
@@ -1379,7 +1489,7 @@ class AddonManifestClient(
                             subtitles = streamSubs,
                         )
                     }
-                    !extUrl.isNullOrBlank() && (extUrl.startsWith("https://", ignoreCase = true) || extUrl.startsWith("http://", ignoreCase = true)) -> {
+                    !extUrl.isNullOrBlank() -> {
                         external += AddonExternalLink(
                             name = dto.name ?: addonName,
                             label = dto.description ?: dto.title ?: extUrl,

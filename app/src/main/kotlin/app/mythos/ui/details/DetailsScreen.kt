@@ -238,7 +238,7 @@ fun DetailsScreen(
     }
 
     val item = ui.item
-    if (ui.loading || item == null) {
+    if (ui.loading) {
         Box(Modifier.fillMaxSize().background(MythosColors.Void)) {
             DetailsLoadingSkeleton()
             Box(
@@ -252,6 +252,61 @@ fun DetailsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+        return
+    }
+    if (item == null) {
+        Box(Modifier.fillMaxSize().background(MythosColors.Void)) {
+            Box(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = layout.edgePadding, vertical = 14.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 420.dp)
+                    .padding(horizontal = layout.edgePadding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "No metadata returned",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    ui.metaError ?: "Metadata is strictly provided by your installed addons. No installed addon returned details for this title.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MythosColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { viewModel.load(mediaId, mediaType, prefs) },
+                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry")
+                    }
+                    TextButton(
+                        onClick = onBack,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Back", color = Color.White)
+                    }
+                }
             }
         }
         return

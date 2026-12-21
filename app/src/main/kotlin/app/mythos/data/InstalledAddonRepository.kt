@@ -86,6 +86,7 @@ data class AddonStreamsFetchResult(
     val bundle: AddonStreamBundle,
     val errors: List<String>,
     val queriedAddonCount: Int,
+    val enabledStreamAddonCount: Int = 0,
 )
 
 /**
@@ -166,10 +167,14 @@ class InstalledAddonRepository @Inject constructor(
     fun cacheItem(item: MediaItem) {
         synchronized(itemCacheLock) {
             val existing = itemCache[item.id]
+            // Strict addon-only isolation: never blend items across different addons in memory!
+            // Only upgrade the cached entry if the newer copy comes from the SAME addon and is richer,
+            // or if nothing is cached yet.
             itemCache[item.id] = when {
                 existing == null -> item
-                MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> MetaMerger.merge(item, existing)
-                else -> MetaMerger.merge(existing, item)
+                existing.sourceId == item.sourceId && MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> item
+                existing.sourceId != item.sourceId -> item
+                else -> existing
             }
         }
     }
@@ -178,15 +183,24 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun installAddon(inputUrl: String): Result<InstalledAddon> = try {
         val cleanUrl = normalizeManifestUrl(inputUrl)
-        require(cleanUrl.startsWith("https://", ignoreCase = true)) { "Manifest URL must start with https://" }
+        require(AddonManifestClient.isSupportedAddonScheme(cleanUrl)) {
+            "Manifest URL must start with http:// or https://"
+        }
         val client = AddonManifestClient(httpClient, cleanUrl, json)
-        val manifest = client.fetchManifest().getOrThrow()
+        val manifest = client.fetchManifest(forceRefresh = true).getOrThrow()
         val encodedManifest = json.encodeToString(manifest)
-        val existingRow = runCatching {
-            sourceDao.observeSources().first().firstOrNull { it.id == manifest.id }
-        }.getOrNull()
+        val allExisting = runCatching { sourceDao.observeSources().first() }.getOrDefault(emptyList())
+        val existingByUrl = allExisting.associate { it.baseUrl to it.id }
+        val takenIds = allExisting.mapTo(HashSet()) { it.id }
+        val instanceId = AddonManifestClient.resolveAddonInstanceId(
+            manifestId = manifest.id,
+            manifestUrl = cleanUrl,
+            existingIdByUrl = existingByUrl,
+            takenIds = takenIds,
+        )
+        val existingRow = allExisting.firstOrNull { it.id == instanceId }
         val entity = SourceProviderEntity(
-            id = manifest.id,
+            id = instanceId,
             type = SourceProviderType.ADDON_MANIFEST.name,
             name = manifest.name,
             baseUrl = cleanUrl,
@@ -199,7 +213,7 @@ class InstalledAddonRepository @Inject constructor(
         clearResponseCaches()
         Result.success(
             InstalledAddon(
-                id = manifest.id,
+                id = instanceId,
                 manifestUrl = cleanUrl,
                 enabled = entity.enabled,
                 isPinned = entity.isPinned,
@@ -251,24 +265,23 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     suspend fun getAllCatalogRefs(): List<CatalogRef> =
-        listOf(CatalogOrganizer.topCatalogRef()) +
-            installedAddons.first().filter { it.enabled }.flatMap { addon ->
-                addon.manifest.catalogs.map { cat ->
-                    CatalogRef(
-                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
-                        addonId = addon.id,
-                        addonName = addon.manifest.name,
-                        catalogId = cat.id,
-                        type = cat.type,
-                        originalName = cat.name,
-                        requiresExtra = cat.requiresExtra(),
-                        supportsSearch = cat.supportsSearch(),
-                        supportsGenre = cat.supportsGenre(),
-                        requiresGenreOnly = cat.requiresGenreOnly(),
-                        genres = cat.genreOptions(),
-                    )
-                }
+        installedAddons.first().filter { it.enabled }.flatMap { addon ->
+            addon.manifest.catalogs.map { cat ->
+                CatalogRef(
+                    key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                    addonId = addon.id,
+                    addonName = addon.manifest.name,
+                    catalogId = cat.id,
+                    type = cat.type,
+                    originalName = cat.name,
+                    requiresExtra = cat.requiresExtra(),
+                    supportsSearch = cat.supportsSearch(),
+                    supportsGenre = cat.supportsGenre(),
+                    requiresGenreOnly = cat.requiresGenreOnly(),
+                    genres = cat.genreOptions(),
+                )
             }
+        }
 
     suspend fun fetchHomeRails(
         typeFilter: String? = null,
@@ -319,6 +332,7 @@ class InstalledAddonRepository @Inject constructor(
                         catalogId = ref.catalogId,
                         sourceId = addon.id,
                         sourceName = addon.manifest.name,
+                        forceRefresh = forceRefresh,
                     )
                     res.fold(
                         onSuccess = { items ->
@@ -677,21 +691,27 @@ class InstalledAddonRepository @Inject constructor(
         fetchMetaProgressive(type = type, id = id, onPartial = {})
 
     /**
-     * Streams metadata as soon as the FIRST healthy addon responds (typically ~150ms),
-     * then progressively merges slower secondary meta addons without blocking the UI.
+     * Strict addon-only metadata resolution across movies, series, and anime:
+     * - App supplies ZERO metadata (never falls back to catalog stubs or TMDB).
+     * - Queries matching enabled addons concurrently in user priority order (`isPinned DESC, name ASC`).
+     * - Preserves the #1 addon's `/meta/` response untouched. For series/anime, if the #1 addon returned
+     *   0 episodes, fills missing episodes strictly from the next enabled user addon that provides them.
      */
     suspend fun fetchMetaProgressive(
         type: String,
         id: String,
+        forceRefresh: Boolean = false,
+        onErrors: (List<String>) -> Unit = {},
         onPartial: suspend (MediaItem) -> Unit,
     ): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
         val metaKey = "${addonSignature(addons)}::$type::$id"
         val cached = getCachedItem(id)
-        getValid(metaCache, metaKey)?.let { hit ->
-            val enrichedHit = preserveCachedBackdrop(hit, cached)
-            onPartial(enrichedHit)
-            return enrichedHit
+        if (!forceRefresh) {
+            getValid(metaCache, metaKey)?.let { hit ->
+                onPartial(hit)
+                return hit
+            }
         }
         // Build (addon, effectiveType) targets: match exact type first, AND for "anime"/"tv" items also match
         // installed addons that advertise `series` meta (e.g. Cinemeta/TMDB/AIOMetadata) like NuvioMobile-Enhanced.
@@ -720,36 +740,36 @@ class InstalledAddonRepository @Inject constructor(
                 }
         }
         if (targets.isEmpty()) {
-            return cached
+            onErrors(listOf("No enabled metadata addon supports $type / $id."))
+            return null
         }
-        // Exact Nuvio `MetaDetailsRepository.resolveMetaFromManifests()` pattern:
-        // Fire enabled matching addon /meta/ requests concurrently (pinned addons first, then user order),
-        // then resolve STRICTLY in priority order so a faster lower-priority addon never hijacks your #1 addon!
-        // For series/anime, if the #1 addon has 0 episodes, keep it as `preferred` and fill missing episodes/fields
-        // from the next addon in priority order.
         val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
         var winningMeta: MediaItem? = null
         var preferred: MediaItem? = null
+        val metaErrors = mutableListOf<String>()
         coroutineScope {
             val attempts = targets.map { (addon, effectiveType) ->
-                async {
+                addon to async {
                     val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
                     client.fetchMeta(
                         type = effectiveType,
                         id = id,
                         sourceId = addon.id,
                         sourceName = addon.manifest.name,
+                        forceRefresh = forceRefresh,
                     ).fold(
-                        onSuccess = { it },
+                        onSuccess = { it to null },
                         onFailure = { err ->
                             if (err is CancellationException) throw err
-                            null
+                            null to "${addon.manifest.name}: ${err.message ?: "failed"}"
                         },
                     )
                 }
             }
-            for (attempt in attempts) {
-                val item = attempt.await() ?: continue
+            for ((_, attempt) in attempts) {
+                val (item, error) = attempt.await()
+                if (error != null) metaErrors += error
+                if (item == null) continue
                 if (!isSeriesLike || item.kind == MediaKind.MOVIE) {
                     winningMeta = item
                     break
@@ -757,9 +777,8 @@ class InstalledAddonRepository @Inject constructor(
                 if (item.seasons.none { it.episodes.isNotEmpty() }) {
                     if (preferred == null) {
                         preferred = item
-                        val preserved = preserveCachedBackdrop(item, cached)
-                        cacheItem(preserved)
-                        onPartial(preserved)
+                        cacheItem(item)
+                        onPartial(item)
                     }
                     continue
                 }
@@ -767,21 +786,24 @@ class InstalledAddonRepository @Inject constructor(
                 winningMeta = if (currentPreferred == null) {
                     item
                 } else {
+                    // Combine strictly between two user-installed addons when #1 lacked episodes.
                     MetaMerger.mergePreservePrimary(currentPreferred, item)
                 }
                 break
             }
             if (winningMeta == null) winningMeta = preferred
-            attempts.forEach { it.cancel() }
+            attempts.forEach { it.second.cancel() }
+        }
+        if (metaErrors.isNotEmpty()) {
+            onErrors(metaErrors.toList())
         }
         val resolvedWinner = winningMeta
         if (resolvedWinner != null) {
-            val normalizedKindMeta = if (type.equals("anime", true) && resolvedWinner.kind == MediaKind.SERIES) {
+            val finalMeta = if (type.equals("anime", true) && resolvedWinner.kind == MediaKind.SERIES) {
                 resolvedWinner.copy(kind = MediaKind.ANIME)
             } else {
                 resolvedWinner
             }
-            val finalMeta = preserveCachedBackdrop(normalizedKindMeta, cached)
             cacheItem(finalMeta)
             if (resolvedWinner !== preferred) {
                 onPartial(finalMeta)
@@ -792,20 +814,7 @@ class InstalledAddonRepository @Inject constructor(
             putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
             return finalMeta
         }
-        return cached
-    }
-
-    private fun preserveCachedBackdrop(primary: MediaItem, cached: MediaItem?): MediaItem {
-        if (cached == null) return primary
-        if (ArtworkPolicy.hasRealBackdrop(primary.backdropUrl, primary.posterUrl)) return primary
-        val cachedBg = cached.backdropUrl?.takeIf {
-            ArtworkPolicy.hasRealBackdrop(it, cached.posterUrl) &&
-                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
-        } ?: return primary
-        return primary.copy(
-            backdropUrl = cachedBg,
-            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: cached.logoUrl,
-        )
+        return null
     }
 
     private data class AddonQueryTarget(
@@ -863,12 +872,19 @@ class InstalledAddonRepository @Inject constructor(
         type: String,
         id: String,
         altIds: List<String> = emptyList(),
+        forceRefresh: Boolean = false,
         onPartial: suspend (AddonStreamsFetchResult) -> Unit,
     ): AddonStreamsFetchResult {
         val addons = installedAddons.first().filter { it.enabled }
+        val enabledStreamAddons = addons.count { it.manifest.supportsResource("stream") }
         val targets = resolveAddonTargets(addons, "stream", type, listOf(id) + altIds)
         if (targets.isEmpty()) {
-            return AddonStreamsFetchResult(AddonStreamBundle(), emptyList(), queriedAddonCount = 0)
+            return AddonStreamsFetchResult(
+                bundle = AddonStreamBundle(),
+                errors = emptyList(),
+                queriedAddonCount = 0,
+                enabledStreamAddonCount = enabledStreamAddons,
+            )
         }
         val channel = Channel<Triple<String, AddonStreamBundle, String?>>(capacity = targets.size)
         val accumulatedPlayable = mutableListOf<StreamCandidate>()
@@ -885,6 +901,7 @@ class InstalledAddonRepository @Inject constructor(
                         id = target.effectiveId,
                         addonName = target.addon.manifest.name,
                         providerId = target.addon.id,
+                        forceRefresh = forceRefresh,
                     ).fold(
                         onSuccess = { it to null },
                         onFailure = { err ->
@@ -910,6 +927,7 @@ class InstalledAddonRepository @Inject constructor(
                         ),
                         errors = accumulatedErrors.toList(),
                         queriedAddonCount = targets.size,
+                        enabledStreamAddonCount = enabledStreamAddons,
                     ),
                 )
             }
@@ -923,6 +941,7 @@ class InstalledAddonRepository @Inject constructor(
             ),
             errors = accumulatedErrors.toList(),
             queriedAddonCount = targets.size,
+            enabledStreamAddonCount = enabledStreamAddons,
         )
     }
 
@@ -955,7 +974,7 @@ class InstalledAddonRepository @Inject constructor(
             targets.map { target ->
                 async {
                     val client = AddonManifestClient(httpClient, target.addon.manifestUrl, json)
-                    client.fetchSubtitles(target.effectiveType, target.effectiveId).fold(
+                    client.fetchSubtitles(target.effectiveType, target.effectiveId, forceRefresh = forceRefresh).fold(
                         onSuccess = { it },
                         onFailure = { err ->
                             if (err is CancellationException) throw err

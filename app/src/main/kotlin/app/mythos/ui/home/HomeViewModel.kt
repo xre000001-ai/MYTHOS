@@ -8,14 +8,10 @@ import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
-import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
-import app.mythos.core.model.PosterShape
-import app.mythos.core.model.RailStyle
-import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -46,6 +42,7 @@ enum class HomeFilter(val label: String, val typeArg: String?) {
     ALL("All", null),
     MOVIES("Movies", "movie"),
     SERIES("Series", "series"),
+    ANIME("Anime", "anime"),
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -54,7 +51,6 @@ class HomeViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
     private val watchProgressDao: WatchProgressDao,
     private val libraryDao: LibraryDao,
-    private val tmdbClient: TmdbClient,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
@@ -62,7 +58,6 @@ class HomeViewModel @Inject constructor(
 
     private val _activeProfileId = MutableStateFlow("default")
     private val _catalogConfig = MutableStateFlow(CatalogOrganizationConfig())
-    private val _tmdbApiKey = MutableStateFlow("")
 
     val continueWatching: StateFlow<List<WatchProgressEntity>> = _activeProfileId
         .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
@@ -91,13 +86,6 @@ class HomeViewModel @Inject constructor(
         if (_catalogConfig.value != config) {
             _catalogConfig.value = config
             refresh()
-        }
-    }
-
-    fun setTmdbApiKey(apiKey: String) {
-        val clean = apiKey.trim()
-        if (_tmdbApiKey.value != clean) {
-            _tmdbApiKey.value = clean
         }
     }
 
@@ -147,7 +135,6 @@ class HomeViewModel @Inject constructor(
     }
 
     fun loadMoreForRail(railId: String) {
-        if (railId == CatalogOrganizer.MYTHOS_TOP_KEY) return
         if (_catalogConfig.value.maxItemsPerRail > 0) return
         val ref = railSources[railId] ?: return
         if (railId in _loadingMoreRails.value || railId in _exhaustedRails.value) return
@@ -218,39 +205,10 @@ class HomeViewModel @Inject constructor(
             if (cfg.maxItemsPerRail > 0) {
                 _exhaustedRails.value = result.rails.map { it.id }.toSet()
             }
-            // Build optional curated "Top" rail strictly from the user's installed addon catalogs
-            // (exact Nuvio model: Home rails & Hero never silently inject TMDB items over user addons).
-            val topEnabled = cfg.showTopTenRail && CatalogOrganizer.MYTHOS_TOP_KEY !in cfg.hiddenKeys
-            val topItems: List<MediaItem> = if (topEnabled) {
-                result.rails.flatMap { it.items }
-                    .filter { !it.posterUrl.isNullOrBlank() && !ArtworkPolicy.isSameImage(it.posterUrl, it.backdropUrl) }
-                    .distinctBy { it.id }
-                    .distinctBy { it.title.trim().lowercase() }
-                    .sortedByDescending { item ->
-                        var score = item.rating * 12f
-                        if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 20f
-                        if (!item.logoUrl.isNullOrBlank()) score += 10f
-                        if (item.overview.isNotBlank()) score += 5f
-                        if (item.year >= 2022) score += 4f
-                        score
-                    }
-                    .take(12)
-            } else {
-                emptyList()
-            }
-
-            val topRail = if (topItems.isNotEmpty()) {
-                CatalogRail(
-                    id = CatalogOrganizer.MYTHOS_TOP_KEY,
-                    title = CatalogOrganizer.resolveTitle(CatalogOrganizer.MYTHOS_TOP_KEY, "Top", cfg),
-                    subtitle = "MYTHOS · CURATED PICKS",
-                    style = RailStyle.TOP_RANKED,
-                    posterShape = PosterShape.POSTER,
-                    items = topItems,
-                )
-            } else null
-
-            val heroSourceItems = (topItems + result.rails.flatMap { it.items })
+            // Strict addon-only Home (APP ZERO): rails come 100% from user-installed addon catalogs.
+            // Zero app-curated "Top" rail and zero TMDB metadata injection.
+            val styledRails = result.rails
+            val heroSourceItems = result.rails.flatMap { it.items }
                 .distinctBy { it.id }
                 .distinctBy {
                     (it.backdropUrl?.takeIf { u -> ArtworkPolicy.hasRealBackdrop(u, it.posterUrl) } ?: it.posterUrl)
@@ -259,10 +217,8 @@ class HomeViewModel @Inject constructor(
             val backdropItems = heroSourceItems.filter { item ->
                 ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
             }
-            // Always prefer real widescreen backdrops for the Hero billboard when available
-            // so poster-only catalog items never displace titles that actually have backdrops.
+            // Prefer real widescreen backdrops from installed addon catalogs for the Hero billboard.
             val heroPool = if (backdropItems.isNotEmpty()) backdropItems else heroSourceItems
-            // Prefer real widescreen backdrops & title logos for crisp billboards on tablet + phone
             val heroes = heroPool
                 .sortedByDescending { item ->
                     var score = 0
@@ -275,22 +231,6 @@ class HomeViewModel @Inject constructor(
                 }
                 .take(6)
 
-            // Position the curated "Top" catalog at the user's configured order (default: right at the top!)
-            val styledRails = if (topRail != null) {
-                val explicitIdx = cfg.orderedKeys.indexOf(CatalogOrganizer.MYTHOS_TOP_KEY)
-                if (explicitIdx < 0) {
-                    listOf(topRail) + result.rails
-                } else {
-                    val visibleBeforeCount = cfg.orderedKeys
-                        .take(explicitIdx)
-                        .count { it !in cfg.hiddenKeys }
-                    val combined = result.rails.toMutableList()
-                    combined.add(visibleBeforeCount.coerceIn(0, combined.size), topRail)
-                    combined
-                }
-            } else {
-                result.rails
-            }
             _state.value = HomeUiState(
                 loading = false,
                 installedAddonCount = result.installedCount,
@@ -301,9 +241,8 @@ class HomeViewModel @Inject constructor(
                 errorMessage = result.errors.firstOrNull(),
             )
 
-            // NuvioMobile-Enhanced `HomeHeroMetaRepository` pattern:
-            // Non-blocking background `/meta/` enrichment for Hero items missing a real backdrop,
-            // logo, or synopsis so catalog previews never leave a poster or blank text in the billboard!
+            // Non-blocking background `/meta/` refresh strictly from user-installed addons
+            // so Hero items receive full addon metadata without app-side merging or TMDB calls.
             val needsHeroMeta = heroes.filter { hero ->
                 !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
                     hero.logoUrl.isNullOrBlank() ||
@@ -320,20 +259,19 @@ class HomeViewModel @Inject constructor(
                                     MediaKind.ANIME -> "anime"
                                     else -> "movie"
                                 }
-                                val enriched = addonRepo.fetchMetaProgressive(heroType, hero.id) {} ?: return@withPermit
+                                val addonMeta = addonRepo.fetchMetaProgressive(heroType, hero.id) {} ?: return@withPermit
                                 if (gen != refreshGeneration) return@withPermit
                                 val cur = _state.value
                                 val idx = cur.heroes.indexOfFirst { it.id == hero.id }
                                 if (idx < 0) return@withPermit
                                 val existing = cur.heroes[idx]
-                                val mergedRaw = app.mythos.core.sources.remote.MetaMerger.mergePreservePrimary(enriched, existing)
-                                val merged = if (existing.kind == MediaKind.ANIME && mergedRaw.kind == MediaKind.SERIES) {
-                                    mergedRaw.copy(kind = MediaKind.ANIME)
+                                val updatedHero = if (existing.kind == MediaKind.ANIME && addonMeta.kind == MediaKind.SERIES) {
+                                    addonMeta.copy(kind = MediaKind.ANIME)
                                 } else {
-                                    mergedRaw
+                                    addonMeta
                                 }
                                 val updated = cur.heroes.toMutableList()
-                                updated[idx] = merged
+                                updated[idx] = updatedHero
                                 _state.value = cur.copy(heroes = updated)
                             }
                         }

@@ -494,7 +494,7 @@ fun AddonsScreen(
                         Text("Addons", style = MaterialTheme.typography.displaySmall)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Stremio v3 & Nuvio HTTPS repositories",
+                            "Stremio v3 & Nuvio HTTP(S) repositories",
                             style = MaterialTheme.typography.labelMedium,
                             color = MythosColors.TextMuted,
                         )
@@ -561,7 +561,7 @@ fun AddonsScreen(
                             color = Color.White,
                         )
                         Text(
-                            "HTTPS · stremio:// · nuvio://",
+                            "HTTP(S) · stremio:// · nuvio://",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = MythosColors.TextMuted,
                         )

@@ -305,10 +305,10 @@ fun MythosNavHost(
                         navArgument("episode") { type = NavType.StringType; defaultValue = "" },
                     ),
                 ) { entry ->
-                    val type = Uri.decode(entry.arguments?.getString("type") ?: "movie")
-                    val mediaId = Uri.decode(entry.arguments?.getString("mediaId").orEmpty())
+                    val type = entry.arguments?.getString("type") ?: "movie"
+                    val mediaId = entry.arguments?.getString("mediaId").orEmpty()
                     val autoSources = entry.arguments?.getBoolean("autoSources") ?: false
-                    val autoEpisodeId = Uri.decode(entry.arguments?.getString("episode").orEmpty())
+                    val autoEpisodeId = entry.arguments?.getString("episode").orEmpty()
                     DetailsScreen(
                         mediaId = mediaId,
                         mediaType = type,
