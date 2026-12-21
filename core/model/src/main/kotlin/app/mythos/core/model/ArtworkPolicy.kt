@@ -86,7 +86,15 @@ object ArtworkPolicy {
             "moviebackground" in lower ||
             "showbackground" in lower ||
             "/fanart/" in lower ||
-            "cover_images" in lower
+            "cover_images" in lower ||
+            "coverimage" in lower ||
+            "/episode/" in lower ||
+            "/episodes/" in lower ||
+            "/still/" in lower ||
+            "/stills/" in lower ||
+            "/landscape/" in lower ||
+            "/landscape_" in lower ||
+            "_landscape." in lower
     }
 
     fun hasRealBackdrop(backdropUrl: String?, posterUrl: String? = null): Boolean {

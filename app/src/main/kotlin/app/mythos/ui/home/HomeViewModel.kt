@@ -89,10 +89,17 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private val _cwMetaOverrides = MutableStateFlow<Map<String, MediaItem>>(emptyMap())
+    val cwMetaOverrides: StateFlow<Map<String, MediaItem>> = _cwMetaOverrides.asStateFlow()
+    private val cwHydratedIds = mutableSetOf<String>()
+    private var cwMetaJob: Job? = null
+
     fun resolveCachedItem(
         mediaId: String,
         libraryMap: Map<String, LibraryItemEntity> = libraryByMediaId.value,
+        overrides: Map<String, MediaItem> = _cwMetaOverrides.value,
     ): MediaItem? {
+        overrides[mediaId]?.let { return it }
         addonRepo.getCachedItem(mediaId)?.let { return it }
         val lib = libraryMap[mediaId] ?: return null
         return MediaItem(
@@ -106,8 +113,41 @@ class HomeViewModel @Inject constructor(
             year = lib.year,
             rating = lib.rating,
             posterUrl = lib.posterUrl,
-            backdropUrl = null,
+            backdropUrl = lib.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, lib.posterUrl) },
         )
+    }
+
+    /**
+     * Background hydration for Continue Watching cards whose real widescreen backdrop is missing
+     * after an app restart (e.g., unsaved titles or items saved before DB v2).
+     */
+    fun hydrateContinueWatching(
+        records: List<WatchProgressEntity>,
+        libraryMap: Map<String, LibraryItemEntity>,
+    ) {
+        val pending = records
+            .distinctBy { it.mediaId }
+            .filter { rec ->
+                if (rec.mediaId in cwHydratedIds) return@filter false
+                val existing = resolveCachedItem(rec.mediaId, libraryMap)
+                existing == null || !ArtworkPolicy.hasRealBackdrop(existing.backdropUrl, existing.posterUrl)
+            }
+            .take(8)
+        if (pending.isEmpty()) return
+        pending.forEach { cwHydratedIds.add(it.mediaId) }
+        cwMetaJob?.cancel()
+        cwMetaJob = viewModelScope.launch {
+            val permits = Semaphore(2)
+            pending.forEach { rec ->
+                launch {
+                    permits.withPermit {
+                        val type = rec.genreTag.ifBlank { "movie" }
+                        val meta = addonRepo.fetchMetaProgressive(type, rec.mediaId) {} ?: return@withPermit
+                        _cwMetaOverrides.value = _cwMetaOverrides.value + (rec.mediaId to meta)
+                    }
+                }
+            }
+        }
     }
 
     fun removeFromContinueWatching(rec: WatchProgressEntity) {
@@ -268,6 +308,7 @@ class HomeViewModel @Inject constructor(
                                 val idx = cur.heroes.indexOfFirst { it.id == hero.id }
                                 if (idx < 0) return@withPermit
                                 val existing = cur.heroes[idx]
+                                // Pure Stremio/Nuvio router: use the addon's /meta/ response verbatim (keep anime route tag only).
                                 val updatedHero = if (existing.kind == MediaKind.ANIME && addonMeta.kind == MediaKind.SERIES) {
                                     addonMeta.copy(kind = MediaKind.ANIME)
                                 } else {

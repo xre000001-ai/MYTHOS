@@ -4,6 +4,8 @@ import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(tableName = "profiles")
 data class ProfileEntity(
@@ -40,6 +42,7 @@ data class LibraryItemEntity(
     val rating: Float,
     val userRating: Int?,
     val addedAtEpochMs: Long,
+    val backdropUrl: String? = null,
 )
 
 @Entity(tableName = "sources")
@@ -75,7 +78,7 @@ data class LiveChannelEntity(
         SourceProviderEntity::class,
         LiveChannelEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class MythosDatabase : RoomDatabase() {
@@ -84,4 +87,13 @@ abstract class MythosDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun sourceDao(): SourceDao
     abstract fun liveChannelDao(): LiveChannelDao
+
+    companion object {
+        /** Non-destructive migration preserving 100% of user addons, library, profiles & progress. */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE library_items ADD COLUMN backdropUrl TEXT")
+            }
+        }
+    }
 }

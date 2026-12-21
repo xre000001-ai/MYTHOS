@@ -578,4 +578,90 @@ class AddonManifestClientTest {
         val raw = """{"meta":{"id":"tt99999999","type":"movie","behaviorHints":{"hasScheduledVideos":false}}}"""
         assertThat(AddonManifestClient.parseMetaEnvelopeJson(raw, "cinemeta", "Cinemeta", json)).isNull()
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_rejectsPortraitSeasonPosterStillAndMergesDuplicateEpisodes() {
+        val raw = """
+            {
+              "meta": {
+                "id": "tt7771234",
+                "type": "series",
+                "name": "Duplicate Test Show",
+                "poster": "https://cdn.example/poster/main.jpg",
+                "background_image": "https://cdn.example/backdrop/main.jpg",
+                "videos": [
+                  {
+                    "id": "tt7771234:1:1",
+                    "season": 1,
+                    "episode": 1,
+                    "name": "Episode 1",
+                    "title": "Pilot Hour",
+                    "seasonPoster": "https://cdn.example/poster/season1.jpg",
+                    "overview": "Short.",
+                    "imdb_id": "tt7771234",
+                    "imdbSeason": 1,
+                    "imdbEpisode": 1
+                  },
+                  {
+                    "id": "tt7771234:1:1",
+                    "season": 1,
+                    "episode": 1,
+                    "name": "Episode 1",
+                    "episode_thumbnail": "https://cdn.example/episodes/1_1.jpg",
+                    "description": "Full extended episode description from secondary duplicate.",
+                    "voteAverage": 8.4,
+                    "runtime": "45 min"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, "custom", "Custom", json)!!
+        assertThat(item.backdropUrl).isEqualTo("https://cdn.example/backdrop/main.jpg")
+        val ep = item.seasons.single().episodes.single()
+        assertThat(ep.title).isEqualTo("Pilot Hour")
+        assertThat(ep.stillUrl).isEqualTo("https://cdn.example/episodes/1_1.jpg")
+        assertThat(ep.overview).isEqualTo("Full extended episode description from secondary duplicate.")
+        assertThat(ep.rating).isEqualTo(8.4f)
+        assertThat(ep.runtimeMinutes).isEqualTo(45)
+        assertThat(ep.imdbId).isEqualTo("tt7771234")
+    }
+
+    @Test
+    fun parseStreamBundle_doesNotFabricateReleaseTypeOrAudioWhenUntagged() {
+        val resp = AddonStreamResponse(
+            streams = listOf(
+                AddonStreamDto(
+                    name = "My Addon",
+                    description = "Sample Video File",
+                    url = "https://cdn.example/video.mkv",
+                ),
+            ),
+        )
+        val bundle = AddonManifestClient.parseStreamBundle(resp, providerId = "p1", addonName = "My Addon")
+        val s = bundle.playable.single()
+        assertThat(s.releaseType).isEqualTo(app.mythos.core.model.SourceReleaseType.UNKNOWN)
+        assertThat(s.audioLayout).isEmpty()
+        assertThat(s.audioLanguages).isEmpty()
+    }
+
+    @Test
+    fun parseMetaEnvelopeJson_ignoresPortraitCoverAsBackdropAndEmptyCastRole() {
+        val raw = """
+            {
+              "meta": {
+                "id": "anilist:101",
+                "type": "series",
+                "name": "Anime Test",
+                "poster": "https://cdn.example/poster.jpg",
+                "coverImage": "https://cdn.example/anime-cover-portrait.jpg",
+                "cast": ["Actor One"]
+              }
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, "anime", "Anime Addon", json)!!
+        assertThat(item.backdropUrl).isNull()
+        assertThat(item.cast.single().name).isEqualTo("Actor One")
+        assertThat(item.cast.single().role).isEmpty()
+    }
 }

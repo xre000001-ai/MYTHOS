@@ -1,7 +1,10 @@
 package app.mythos.core.sources.remote
 
 import app.mythos.core.model.CastMember
+import app.mythos.core.model.Episode
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.MediaKind
+import app.mythos.core.model.Season
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
 import org.junit.Test
@@ -478,5 +481,82 @@ class MetaMergerTest {
         assertThat(merged.cast.first().role).isEqualTo("Paul Atreides")
         assertThat(merged.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w185/tim.jpg")
         assertThat(merged.cast).hasSize(2)
+    }
+
+    @Test
+    fun mergePreservePrimary_enrichesSparseEpisodeFieldsAndPreservesImdbIdsAndRealBackdrop() {
+        val primary = MediaItem(
+            id = "kitsu:7442",
+            title = "Attack on Titan",
+            kind = MediaKind.ANIME,
+            posterUrl = "https://cdn.example/poster.jpg",
+            backdropUrl = "https://assets.fanart.tv/fanart/tv/267440/showbackground/aot.jpg",
+            seasons = listOf(
+                Season(
+                    number = 1,
+                    title = "Season 1",
+                    episodes = listOf(
+                        Episode(
+                            id = "kitsu:7442:1",
+                            seriesId = "kitsu:7442",
+                            seasonNumber = 1,
+                            episodeNumber = 1,
+                            title = "Episode 1",
+                            overview = "",
+                            runtimeMinutes = 0,
+                            airDate = "",
+                            rating = 0f,
+                            stillUrl = null,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        // Buggy secondary copies primary's backdrop into its posterUrl AND supplies full episode info + IMDb mapping
+        val secondary = MediaItem(
+            id = "kitsu:7442",
+            title = "Attack on Titan",
+            kind = MediaKind.SERIES,
+            posterUrl = "https://assets.fanart.tv/fanart/tv/267440/showbackground/aot.jpg",
+            backdropUrl = null,
+            seasons = listOf(
+                Season(
+                    number = 1,
+                    title = "Season 1",
+                    episodes = listOf(
+                        Episode(
+                            id = "tt2560140:1:1",
+                            seriesId = "kitsu:7442",
+                            seasonNumber = 1,
+                            episodeNumber = 1,
+                            title = "To You, in 2000 Years",
+                            overview = "Humanity lives behind giant walls.",
+                            runtimeMinutes = 24,
+                            airDate = "2013-04-07",
+                            rating = 9.1f,
+                            stillUrl = "https://episodes.metahub.space/tt2560140/1/1/w780.jpg",
+                            imdbId = "tt2560140",
+                            imdbSeason = 1,
+                            imdbEpisode = 1,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val merged = MetaMerger.mergePreservePrimary(primary, secondary)
+        // Primary's genuine fanart backdrop MUST survive despite secondary's buggy posterUrl!
+        assertThat(merged.backdropUrl).isEqualTo("https://assets.fanart.tv/fanart/tv/267440/showbackground/aot.jpg")
+        val ep = merged.seasons.single().episodes.single()
+        assertThat(ep.id).isEqualTo("kitsu:7442:1")
+        assertThat(ep.title).isEqualTo("To You, in 2000 Years")
+        assertThat(ep.overview).isEqualTo("Humanity lives behind giant walls.")
+        assertThat(ep.runtimeMinutes).isEqualTo(24)
+        assertThat(ep.airDate).isEqualTo("2013-04-07")
+        assertThat(ep.rating).isEqualTo(9.1f)
+        assertThat(ep.stillUrl).isEqualTo("https://episodes.metahub.space/tt2560140/1/1/w780.jpg")
+        assertThat(ep.imdbId).isEqualTo("tt2560140")
+        assertThat(ep.imdbSeason).isEqualTo(1)
+        assertThat(ep.imdbEpisode).isEqualTo(1)
+        assertThat(MetaMerger.needsEnrichment(primary, isSeriesLike = true)).isTrue()
     }
 }

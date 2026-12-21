@@ -319,7 +319,11 @@ fun LibraryScreen(
                         items(items, key = { it.mediaId }) { entry ->
                             MythosPosterCard(
                                 title = entry.title,
-                                imageUrl = entry.posterUrl,
+                                imageUrl = if (prefs.landscapeGrid) {
+                                    entry.backdropUrl?.takeIf { app.mythos.core.model.ArtworkPolicy.hasRealBackdrop(it, entry.posterUrl) }
+                                } else {
+                                    entry.posterUrl
+                                },
                                 landscape = prefs.landscapeGrid,
                                 rating = entry.userRating?.toFloat() ?: entry.rating,
                                 onClick = { onOpenDetails(entry.kind, entry.mediaId) },

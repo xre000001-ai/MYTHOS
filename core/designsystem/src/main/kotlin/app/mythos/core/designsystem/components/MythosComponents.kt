@@ -9,6 +9,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,7 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,6 +66,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mythos.core.designsystem.surface.platformArtworkBlur
+import app.mythos.core.designsystem.surface.rememberFrostedBackdrop
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -499,11 +505,10 @@ fun MythosTitleLogo(
 
 /**
  * Full-resolution, full-bleed hero artwork for Home & Details billboards.
- * - Real widescreen backdrops: top-anchored (`-0.96f` wide / `-0.90f` portrait).
- * - Missing backdrop (using a vertical `2:3` poster as the full-bleed backdrop):
- *   renders full-bleed `ContentScale.Crop` anchored to exact `Alignment.TopCenter`
- *   (`BiasAlignment(0f, -1.0f)`) so 0% is sliced from the top and actors' heads,
- *   hair, and titles never get cut off.
+ * - Real widescreen backdrops: crisp edge-to-edge `ContentScale.Crop` anchored toward the top.
+ * - Missing backdrop (genuinely only a portrait `2:3` poster exists across all addons):
+ *   renders a **luminous frosted blurred ambient canvas** filling 100% of the wide frame
+ *   with the crisp uncropped poster framed cleanly — zero sliced heads, zero fake stretched backdrop!
  */
 @Composable
 fun MythosHeroArtwork(
@@ -517,36 +522,19 @@ fun MythosHeroArtwork(
     mediaId: String? = null,
 ) {
     val context = LocalContext.current
-    // Strict landscape-first chain:
-    // 1) Addon's real widescreen backdrop (upgraded, then /w1280/ if /original/, then raw e.g. /medium/ 191KB!)
-    // 2) `posterUrl` STRICTLY as the last resort when NO real widescreen backdrop exists.
     val candidates = remember(backdropUrl, posterUrl, mediaId) {
         buildList {
+            // Pure Stremio/Nuvio router: use the exact `background` URL from the addon first.
+            // Never rewrite CDN URLs and never crop `posterUrl` as a widescreen backdrop!
             val cleanBg = backdropUrl?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanBg != null && ArtworkPolicy.hasRealBackdrop(cleanBg, posterUrl)) {
-                val upgraded = ImageUrlUpgrader.upgrade(
-                    cleanBg,
-                    preferHighResBackdrop = true,
-                    preferOriginalBackdrop = false,
-                )
-                if (!upgraded.isNullOrBlank()) add(upgraded to false)
-                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
-                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
-                    if (none { it.first == w1280 }) add(w1280 to false)
-                }
-                if (none { it.first == cleanBg }) add(cleanBg to false)
+                add(cleanBg to false)
             }
+            // If the addon genuinely provided NO `background`, display the crisp uncropped poster
+            // centered on a clean obsidian canvas (never cropped full-bleed across the hero!).
             val cleanPoster = posterUrl?.trim()?.takeIf { it.isNotEmpty() }
-            if (cleanPoster != null) {
-                val upgradedPoster = ImageUrlUpgrader.upgrade(
-                    cleanPoster,
-                    preferHighResBackdrop = false,
-                    preferOriginalBackdrop = false,
-                ) ?: cleanPoster
-                if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
-                if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) {
-                    add(cleanPoster to true)
-                }
+            if (isEmpty() && cleanPoster != null) {
+                add(cleanPoster to true)
             }
         }
     }
@@ -565,47 +553,116 @@ fun MythosHeroArtwork(
                 .build()
         }
     }
-    val effectiveBiasX = if (loadedIsPortrait) 0f else alignmentBiasX
-    val effectiveBiasY = if (loadedIsPortrait) -1.0f else alignmentBiasY
+    val ambientBlur = rememberFrostedBackdrop(
+        imageUrl = resolvedUrl,
+        enabled = loadedIsPortrait,
+        passes = 4,
+    )
 
     Box(
         modifier = modifier.background(MythosColors.Void),
     ) {
         if (request != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(effectiveBiasX, effectiveBiasY),
-                onSuccess = { state ->
-                    val im = state.result.image
-                    if (im.width > 0 && im.height > 0) {
-                        val isPortrait = im.height > im.width
-                        // If a supposed "backdrop" URL actually returned a portrait poster image,
-                        // skip to the next real widescreen backdrop candidate if one exists!
-                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
-                            candidateIdx += 1
-                        } else {
-                            loadedIsPortrait = isPortrait
+            if (loadedIsPortrait) {
+                // Atmospheric blurred ambient wash behind uncropped portrait poster (never stretched/sliced!)
+                if (ambientBlur != null) {
+                    Image(
+                        bitmap = ambientBlur,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().alpha(0.72f),
+                    )
+                } else {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .platformArtworkBlur(30.dp)
+                            .alpha(0.55f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0xFF0A0F1A).copy(alpha = 0.25f),
+                                1f to MythosColors.Void.copy(alpha = 0.88f),
+                            ),
+                        ),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            top = if (isWideViewport) 52.dp else 72.dp,
+                            bottom = if (isWideViewport) 44.dp else 110.dp,
+                            start = if (isWideViewport) 0.dp else 28.dp,
+                            end = if (isWideViewport) 72.dp else 28.dp,
+                        ),
+                    contentAlignment = if (isWideViewport) Alignment.CenterEnd else Alignment.TopCenter,
+                ) {
+                    val frameShape = RoundedCornerShape(16.dp)
+                    AsyncImage(
+                        model = request,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Fit,
+                        onError = {
+                            if (candidateIdx < candidates.lastIndex) {
+                                candidateIdx += 1
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(2f / 3f)
+                            .shadow(22.dp, frameShape, ambientColor = Color.Black, clip = false)
+                            .clip(frameShape)
+                            .border(
+                                0.9.dp,
+                                Brush.linearGradient(
+                                    listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.12f)),
+                                ),
+                                frameShape,
+                            ),
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(alignmentBiasX, alignmentBiasY),
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        if (im.width > 0 && im.height > 0) {
+                            val isPortrait = im.height > im.width
+                            val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                            if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                                candidateIdx += 1
+                            } else {
+                                loadedIsPortrait = isPortrait
+                            }
                         }
-                    }
-                },
-                onError = {
-                    if (candidateIdx < candidates.lastIndex) {
-                        candidateIdx += 1
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    onError = {
+                        if (candidateIdx < candidates.lastIndex) {
+                            candidateIdx += 1
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
 
 /**
  * Full-bleed `16:9` artwork tile for Continue Watching & Episode stills.
- * Anchors real landscape stills near the top (`-0.92f`) and portrait poster fallbacks
- * at exact top (`-1.0f`) so heads/titles are never sliced off.
+ * - Real widescreen still/backdrop: razor-sharp `ContentScale.Crop`.
+ * - Missing real landscape artwork (portrait fallback only): renders blurred ambient backdrop wash
+ *   behind the uncropped centered poster so actors' faces are never sliced off.
  */
 @Composable
 fun PortraitSafeLandscapeArtwork(
@@ -624,33 +681,15 @@ fun PortraitSafeLandscapeArtwork(
         fun addLandscapeCandidate(raw: String?) {
             val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
             if (!ArtworkPolicy.hasRealBackdrop(clean, fallbackPosterUrl)) return
-            if (ArtworkPolicy.isMetahubMediumBackdrop(clean)) {
-                // Metahub /medium/ is already 1280x720–1920x1080; skip 3–10x heavier 4K /large/ on 16:9 tiles.
-                addUnique(clean, false)
-                return
-            }
-            val upgraded = ImageUrlUpgrader.upgrade(
-                clean,
-                preferHighResBackdrop = true,
-                preferOriginalBackdrop = false,
-            )
-            if (!upgraded.isNullOrBlank()) addUnique(upgraded, false)
-            if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
-                val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
-                addUnique(w1280, false)
-            }
             addUnique(clean, false)
         }
+        // Pure Stremio/Nuvio router: display exact addon landscape URL verbatim — zero rewriting!
         addLandscapeCandidate(landscapeUrl)
         addLandscapeCandidate(fallbackBackdropUrl)
         val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleanPoster != null) {
-            val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
-            addUnique(upgradedPoster, true)
-            if (upgradedPoster != cleanPoster) addUnique(cleanPoster, true)
+        if (list.isEmpty() && cleanPoster != null) {
+            addUnique(cleanPoster, true)
         }
-        val rawPrimary = landscapeUrl?.trim()?.takeIf { it.isNotEmpty() }
-        if (rawPrimary != null) addUnique(rawPrimary, true)
         list.toList()
     }
     var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
@@ -668,39 +707,82 @@ fun PortraitSafeLandscapeArtwork(
                 .build()
         }
     }
+    val ambientBlur = rememberFrostedBackdrop(
+        imageUrl = resolvedUrl,
+        enabled = loadedIsPortrait,
+        passes = 3,
+    )
 
     Box(
         modifier = modifier.background(
             Brush.linearGradient(
-                listOf(Color(0xFF191B24), Color(0xFF0D0E14)),
+                listOf(Color(0xFF151C28), Color(0xFF0A0E16)),
             ),
         ),
     ) {
         if (request != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, if (loadedIsPortrait) -1.0f else -0.92f),
-                onSuccess = { state ->
-                    val im = state.result.image
-                    if (im.width > 0 && im.height > 0) {
-                        val isPortrait = im.height > im.width
-                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+            if (loadedIsPortrait) {
+                if (ambientBlur != null) {
+                    Image(
+                        bitmap = ambientBlur,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().alpha(0.68f),
+                    )
+                } else {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().platformArtworkBlur(22.dp).alpha(0.50f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF070C16).copy(alpha = 0.34f)),
+                )
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Fit,
+                    onError = {
+                        if (candidateIdx < candidates.lastIndex) {
                             candidateIdx += 1
-                        } else {
-                            loadedIsPortrait = isPortrait
                         }
-                    }
-                },
-                onError = {
-                    if (candidateIdx < candidates.lastIndex) {
-                        candidateIdx += 1
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp)
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(0f, -0.88f),
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        if (im.width > 0 && im.height > 0) {
+                            val isPortrait = im.height > im.width
+                            val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                            if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                                candidateIdx += 1
+                            } else {
+                                loadedIsPortrait = isPortrait
+                            }
+                        }
+                    },
+                    onError = {
+                        if (candidateIdx < candidates.lastIndex) {
+                            candidateIdx += 1
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -775,35 +857,65 @@ fun MythosPosterCard(
             ),
     ) {
         if (showImage && imageRequest != null) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(
-                    0f,
-                    when {
-                        landscape && loadedIsPortrait -> -1.0f
-                        landscape -> -0.92f
-                        else -> -0.75f
-                    },
-                ),
-                onSuccess = { state ->
-                    if (landscape) {
-                        val im = state.result.image
-                        if (im.width > 0 && im.height > 0) {
-                            loadedIsPortrait = im.height > im.width
+            if (landscape && loadedIsPortrait) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().platformArtworkBlur(20.dp).alpha(0.55f),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF080D18).copy(alpha = 0.36f)),
+                )
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    onError = {
+                        if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
+                            useRawFallback = true
+                        } else {
+                            imageFailed = true
                         }
-                    }
-                },
-                onError = {
-                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
-                        useRawFallback = true
-                    } else {
-                        imageFailed = true
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp)
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(5.dp)),
+                )
+            } else {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(
+                        0f,
+                        when {
+                            landscape -> -0.88f
+                            else -> -0.75f
+                        },
+                    ),
+                    onSuccess = { state ->
+                        if (landscape) {
+                            val im = state.result.image
+                            if (im.width > 0 && im.height > 0) {
+                                loadedIsPortrait = im.height > im.width
+                            }
+                        }
+                    },
+                    onError = {
+                        if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
+                            useRawFallback = true
+                        } else {
+                            imageFailed = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else {
             Box(
                 modifier = Modifier

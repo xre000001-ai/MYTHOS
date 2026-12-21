@@ -841,8 +841,9 @@ class DetailsViewModel @Inject constructor(
             .map(::toFallbackCandidate)
             .toList()
         val item = _state.value.item
-        val parsedSeMatch = SE_REGEX.find(episodeKey)
-            ?: ALT_SE_REGEX.find(episodeKey)
+        // Use the LAST match so titles containing `x` or `S1E2`-like tokens never shadow the real trailing SxxExx suffix.
+        val parsedSeMatch = SE_REGEX.findAll(episodeKey).lastOrNull()
+            ?: ALT_SE_REGEX.findAll(episodeKey).lastOrNull()
         val parsedSeason = parsedSeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
         val parsedEpisode = parsedSeMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
         val sortedEpisodes = item?.seasons
@@ -864,9 +865,7 @@ class DetailsViewModel @Inject constructor(
                 seasonNumber = ep.seasonNumber,
                 episodeNumber = ep.episodeNumber,
                 title = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
-                stillUrl = ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }
-                    ?: item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                    ?: item?.posterUrl,
+                stillUrl = ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) },
                 overview = ep.overview,
                 airDate = ep.airDate,
             )
@@ -911,9 +910,7 @@ class DetailsViewModel @Inject constructor(
             providerName = stream.providerName,
             streamLabel = stream.title,
             logoUrl = item?.logoUrl,
-            backdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                ?: matchedEpisode?.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }
-                ?: item?.posterUrl,
+            backdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
             posterUrl = item?.posterUrl,
             overview = matchedEpisode?.overview?.ifBlank { item?.overview.orEmpty() } ?: item?.overview.orEmpty(),
             releaseInfo = releaseLine,
@@ -951,7 +948,8 @@ class DetailsViewModel @Inject constructor(
                         mediaId = savedId,
                         title = item.title,
                         kind = savedKind,
-                        posterUrl = item.posterUrl ?: item.backdropUrl,
+                        posterUrl = item.posterUrl,
+                        backdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
                         year = item.year,
                         rating = item.rating,
                         userRating = _state.value.userRating.takeIf { it > 0 },
@@ -978,7 +976,8 @@ class DetailsViewModel @Inject constructor(
                     mediaId = savedId,
                     title = item.title,
                     kind = savedKind,
-                    posterUrl = item.posterUrl ?: item.backdropUrl,
+                    posterUrl = item.posterUrl,
+                    backdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
                     year = item.year,
                     rating = item.rating,
                     userRating = rating,

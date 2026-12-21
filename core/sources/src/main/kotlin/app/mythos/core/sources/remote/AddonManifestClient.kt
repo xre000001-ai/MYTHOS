@@ -774,6 +774,7 @@ class AddonManifestClient(
             seriesId: String,
             fallbackRuntime: Int?,
             manifestUrl: String = "",
+            seriesPosterUrl: String? = null,
         ): Episode? {
             val rawId = vObj["id"].asTrimmedString().orEmpty()
             var sNum = vObj["season"].asIntOrNull()
@@ -803,26 +804,36 @@ class AddonManifestClient(
                 ?: parseRuntimeMinutes(vObj["duration"])
                 ?: fallbackRuntime
                 ?: 0
+            // Strictly Stremio v3 episode still keys — never portrait season/series posters or `cover`!
             val stillCandidates = listOfNotNull(
                 vObj["thumbnail"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["episode_thumbnail"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["episodeThumbnail"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["still"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["still_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
                 vObj["image"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["background"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
-                vObj["seasonPoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
-                vObj["season_poster_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
             )
-            val still = stillCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it) }
-                ?: stillCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
-            val epTitle = vObj["name"].asTrimmedString()
-                ?: vObj["title"].asTrimmedString()
-                ?: "Episode $epNum"
-            val epOverview = vObj["overview"].asTrimmedString()
-                ?: vObj["description"].asTrimmedString()
-                ?: vObj["plot"].asTrimmedString()
-                ?: vObj["summary"].asTrimmedString()
-                ?: ""
+            val still = stillCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it, seriesPosterUrl) }
+                ?: stillCandidates.firstOrNull {
+                    !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) &&
+                        !ArtworkPolicy.isLikelyPosterUrl(it) &&
+                        !ArtworkPolicy.isSameImage(it, seriesPosterUrl)
+                }
+            val rawName = vObj["name"].asTrimmedString()
+            val rawTitle = vObj["title"].asTrimmedString()
+            val epTitle = when {
+                rawName != null && !MetaMerger.isGenericEpisodeTitle(rawName, epNum) -> rawName
+                rawTitle != null && !MetaMerger.isGenericEpisodeTitle(rawTitle, epNum) -> rawTitle
+                else -> rawName ?: rawTitle ?: "Episode $epNum"
+            }
+            val epOverview = listOfNotNull(
+                vObj["overview"].asTrimmedString(),
+                vObj["description"].asTrimmedString(),
+                vObj["plot"].asTrimmedString(),
+                vObj["summary"].asTrimmedString(),
+            ).maxByOrNull { it.length }.orEmpty()
             val airDate = (vObj["released"].asTrimmedString()
                 ?: vObj["firstAired"].asTrimmedString()
                 ?: vObj["airDate"].asTrimmedString()
@@ -830,6 +841,7 @@ class AddonManifestClient(
             val rating = vObj["rating"].asFloatOrNull()
                 ?: vObj["imdbRating"].asFloatOrNull()
                 ?: vObj["vote_average"].asFloatOrNull()
+                ?: vObj["voteAverage"].asFloatOrNull()
                 ?: 0f
             val epImdbId = (vObj["imdb_id"].asTrimmedString() ?: vObj["imdbId"].asTrimmedString())
                 ?.takeIf { it.length > 2 && it.startsWith("tt", ignoreCase = true) }
@@ -993,13 +1005,39 @@ class AddonManifestClient(
                 .sortedBy { if (it.key == 0) Int.MAX_VALUE else it.key }
                 .map { (seasonNum, eps) ->
                     val deduped = eps.groupBy { it.episodeNumber }.values.map { dupes ->
-                        dupes.maxByOrNull { ep ->
+                        // Merge duplicate episode entries field-by-field instead of throwing away fields from secondary copies!
+                        val sorted = dupes.sortedByDescending { ep ->
                             (if (!ep.stillUrl.isNullOrBlank()) 4 else 0) +
                                 (if (ep.overview.isNotBlank()) 3 else 0) +
-                                (if (ep.title != "Episode ${ep.episodeNumber}") 2 else 0) +
+                                (if (!MetaMerger.isGenericEpisodeTitle(ep.title, ep.episodeNumber)) 2 else 0) +
                                 (if (ep.runtimeMinutes > 0) 1 else 0) +
-                                (if (ep.airDate.isNotBlank()) 1 else 0)
-                        } ?: dupes.first()
+                                (if (ep.airDate.isNotBlank()) 1 else 0) +
+                                (if (ep.rating > 0f) 1 else 0)
+                        }
+                        sorted.drop(1).fold(sorted.first()) { acc, next ->
+                            val bestTitle = when {
+                                !MetaMerger.isGenericEpisodeTitle(acc.title, acc.episodeNumber) -> acc.title
+                                !MetaMerger.isGenericEpisodeTitle(next.title, next.episodeNumber) -> next.title
+                                else -> acc.title.ifBlank { next.title }
+                            }
+                            acc.copy(
+                                id = acc.id.ifBlank { next.id },
+                                title = bestTitle,
+                                overview = if (acc.overview.length >= next.overview.length) acc.overview else next.overview,
+                                runtimeMinutes = if (acc.runtimeMinutes > 0) acc.runtimeMinutes else next.runtimeMinutes,
+                                airDate = acc.airDate.ifBlank { next.airDate },
+                                rating = if (acc.rating > 0f) acc.rating else next.rating,
+                                stillUrl = acc.stillUrl?.takeIf { it.isNotBlank() } ?: next.stillUrl?.takeIf { it.isNotBlank() },
+                                introStartSec = acc.introStartSec ?: next.introStartSec,
+                                introEndSec = acc.introEndSec ?: next.introEndSec,
+                                recapEndSec = acc.recapEndSec ?: next.recapEndSec,
+                                outroStartSec = acc.outroStartSec ?: next.outroStartSec,
+                                imdbId = acc.imdbId?.takeIf { it.isNotBlank() } ?: next.imdbId?.takeIf { it.isNotBlank() },
+                                imdbSeason = acc.imdbSeason ?: next.imdbSeason,
+                                imdbEpisode = acc.imdbEpisode ?: next.imdbEpisode,
+                                embeddedStreams = if (acc.embeddedStreams.isNotEmpty()) acc.embeddedStreams else next.embeddedStreams,
+                            )
+                        }
                     }.sortedBy { it.episodeNumber }
                     Season(
                         number = seasonNum,
@@ -1053,16 +1091,23 @@ class AddonManifestClient(
                     }
                 }
             }
+            // Strictly widescreen backdrop keys — exclude `cover` / `coverImage` (often portrait posters on anime/TMDB addons!)
             val bgCandidates = listOfNotNull(
                 obj["background"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["background_image"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["landscape_poster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["landscape"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backdrop_url"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["backdrop_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
                 obj["fanart"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["banner"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 extrasObj?.get("background").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                extrasObj?.get("landscapePoster").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 extrasObj?.get("backdrop").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                extrasObj?.get("backdrop_path").asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
+                extrasObj?.get("fanart").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
             ) + arrayBackdrops
             // Strictly keep `backdropUrl` honest (`null` when missing, poster-like, or RPDB free-tier 403)
             // for BOTH catalog previews AND /meta/ responses so caches, Home, Discover, Details, and Player
@@ -1109,7 +1154,15 @@ class AddonManifestClient(
             val videosArr = obj["videos"] as? JsonArray
             val parsedEpisodes = videosArr?.mapNotNull { entry ->
                 val vObj = entry as? JsonObject ?: return@mapNotNull null
-                runCatching { parseEpisodeFromObject(vObj, id, parsedRuntime, manifestUrl = manifestUrl) }.getOrNull()
+                runCatching {
+                    parseEpisodeFromObject(
+                        vObj = vObj,
+                        seriesId = id,
+                        fallbackRuntime = parsedRuntime,
+                        manifestUrl = manifestUrl,
+                        seriesPosterUrl = cleanPoster,
+                    )
+                }.getOrNull()
             }.orEmpty()
 
             return MediaItem(
@@ -1175,13 +1228,13 @@ class AddonManifestClient(
                 val clean = name?.trim()?.takeIf { it.isNotEmpty() } ?: return
                 val key = clean.lowercase()
                 val cleanAvatar = avatar.cleanHttpUrl(manifestUrl)
-                val cleanRole = role?.trim()?.takeIf { it.isNotEmpty() } ?: "Cast"
+                val cleanRole = role?.trim().orEmpty()
                 val existing = out[key]
                 if (existing == null) {
                     out[key] = CastMember(name = clean, role = cleanRole, avatarUrl = cleanAvatar)
                 } else {
                     out[key] = existing.copy(
-                        role = if (existing.role == "Cast" && cleanRole != "Cast") cleanRole else existing.role,
+                        role = existing.role.ifBlank { cleanRole },
                         avatarUrl = existing.avatarUrl ?: cleanAvatar,
                     )
                 }
@@ -1633,7 +1686,7 @@ class AddonManifestClient(
                 relWebRipRegex.containsMatchIn(sanitized) -> SourceReleaseType.WEB_RIP
                 relCamRegex.containsMatchIn(sanitized) -> SourceReleaseType.CAM
                 relTsRegex.containsMatchIn(sanitized) -> SourceReleaseType.TS
-                else -> SourceReleaseType.WEB_DL
+                else -> SourceReleaseType.UNKNOWN
             }
         }
 
@@ -1642,7 +1695,7 @@ class AddonManifestClient(
             text.contains("7.1") -> "7.1"
             text.contains("5.1") -> "5.1"
             text.contains("2.0") || text.contains("stereo", true) -> "2.0"
-            else -> "Stereo"
+            else -> ""
         }
 
         private fun parseAudioLanguages(text: String): List<String> {

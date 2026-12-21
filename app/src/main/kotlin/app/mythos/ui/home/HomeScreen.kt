@@ -106,7 +106,13 @@ fun HomeScreen(
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val cwItems by viewModel.continueWatching.collectAsStateWithLifecycle()
+    val cwMetaOverrides by viewModel.cwMetaOverrides.collectAsStateWithLifecycle()
     val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
+    LaunchedEffect(cwItems, libraryMap) {
+        if (cwItems.isNotEmpty()) {
+            viewModel.hydrateContinueWatching(cwItems, libraryMap)
+        }
+    }
     val loadingMoreRails by viewModel.loadingMoreRails.collectAsStateWithLifecycle()
     val exhaustedRails by viewModel.exhaustedRails.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
@@ -564,7 +570,7 @@ fun HomeScreen(
                         ) {
                             items(cwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
                                 val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId, libraryMap)
+                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId, libraryMap, cwMetaOverrides)
                                 val displayLabel = when {
                                     rec.episodeKey.isNotBlank() && rec.episodeKey != "main" -> rec.episodeKey
                                     cachedMeta != null -> cachedMeta.title
@@ -584,7 +590,7 @@ fun HomeScreen(
                                         PortraitSafeLandscapeArtwork(
                                             landscapeUrl = m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
                                             fallbackBackdropUrl = null,
-                                            fallbackPosterUrl = m.posterUrl,
+                                            fallbackPosterUrl = null,
                                             contentDescription = m.title,
                                             modifier = Modifier.fillMaxSize(),
                                         )
@@ -816,12 +822,12 @@ private fun AddonCatalogRail(
                 val itemIsLandscape = effectiveLandscape ||
                     (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))))
                 val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
-                val img = if (itemIsLandscape) {
-                    item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                        ?: item.posterUrl
-                } else {
-                    item.posterUrl ?: item.backdropUrl
-                }
+        val img = if (itemIsLandscape) {
+            item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                ?: item.posterUrl?.takeIf { item.posterShape == PosterShape.LANDSCAPE }
+        } else {
+            item.posterUrl
+        }
                 if (isTopRanked) {
                     Box(contentAlignment = Alignment.BottomStart) {
                         TopTenRankNumeral(

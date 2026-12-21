@@ -55,17 +55,52 @@ object MetaMerger {
         return sorted.drop(1).fold(sorted.first()) { acc, next -> merge(acc, next) }
     }
 
+    fun isGenericEpisodeTitle(title: String, episodeNumber: Int): Boolean {
+        val clean = title.trim()
+        if (clean.isEmpty()) return true
+        return clean.equals("Episode $episodeNumber", ignoreCase = true) ||
+            clean.equals("Ep $episodeNumber", ignoreCase = true) ||
+            clean.equals("Ep. $episodeNumber", ignoreCase = true) ||
+            clean.equals("TBA", ignoreCase = true) ||
+            clean.equals("TBD", ignoreCase = true) ||
+            clean.equals("Untitled", ignoreCase = true)
+    }
+
+    /**
+     * Returns true when a fetched `/meta/` response is missing important artwork or episode info
+     * that another already-installed addon may supply in parallel.
+     */
+    fun needsEnrichment(item: MediaItem, isSeriesLike: Boolean): Boolean {
+        if (!ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) return true
+        if (item.logoUrl.isNullOrBlank()) return true
+        if (item.overview.isBlank()) return true
+        if (item.cast.isEmpty() || item.cast.all { it.avatarUrl.isNullOrBlank() }) return true
+        if (isSeriesLike && item.kind != app.mythos.core.model.MediaKind.MOVIE) {
+            val eps = item.seasons.flatMap { it.episodes }
+            if (eps.isEmpty()) return true
+            val missingAnyDetail = eps.any { ep ->
+                ep.stillUrl.isNullOrBlank() ||
+                    !ArtworkPolicy.hasRealBackdrop(ep.stillUrl, item.posterUrl) ||
+                    ep.overview.isBlank() ||
+                    ep.airDate.isBlank() ||
+                    ep.runtimeMinutes <= 0 ||
+                    isGenericEpisodeTitle(ep.title, ep.episodeNumber)
+            }
+            if (missingAnyDetail) return true
+        }
+        return false
+    }
+
     fun merge(primary: MediaItem, secondary: MediaItem): MediaItem {
+        // Validate each addon's backdrop strictly against its OWN poster (so a buggy secondary addon
+        // copying a backdrop into its poster field never disqualifies primary's genuine backdrop!).
         val pDistinctBackdrop = primary.backdropUrl?.takeIf {
-            ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl) &&
-                ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl)
+            ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
         }
         val sDistinctBackdrop = secondary.backdropUrl?.takeIf {
-            ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl) &&
-                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
+            ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl)
         }
-        // Keep `backdropUrl` strictly honest: `null` when neither item carries a real landscape backdrop,
-        // so UI layers fall back to `posterUrl` strictly as the last resort.
+        // Keep `backdropUrl` strictly honest: `null` when neither item carries a real landscape backdrop.
         val bestBackdrop = pDistinctBackdrop ?: sDistinctBackdrop
 
         val pDistinctPoster = primary.posterUrl?.takeIf {
@@ -133,12 +168,10 @@ object MetaMerger {
      */
     fun mergePreservePrimary(primary: MediaItem, secondary: MediaItem): MediaItem {
         val pBackdrop = primary.backdropUrl?.takeIf {
-            ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl) &&
-                ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl)
+            ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
         }
         val sBackdrop = secondary.backdropUrl?.takeIf {
-            ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl) &&
-                ArtworkPolicy.hasRealBackdrop(it, primary.posterUrl)
+            ArtworkPolicy.hasRealBackdrop(it, secondary.posterUrl)
         }
         val bestBackdrop = pBackdrop ?: sBackdrop
         val bestPoster = primary.posterUrl?.takeIf { it.isNotBlank() }
@@ -174,7 +207,9 @@ object MetaMerger {
             country = primary.country.ifBlank { secondary.country },
             awards = primary.awards.ifBlank { secondary.awards },
             sourceName = combinedSources,
-            seasons = if (primary.seasons.any { it.episodes.isNotEmpty() }) primary.seasons else mergeSeasons(primary.seasons, secondary.seasons, bestPoster),
+            // Always merge seasons/episodes field-by-field so sparse episode stubs from addon #1
+            // get enriched with missing stills, overviews, titles, air dates, runtimes, ratings & IDs from addon #2.
+            seasons = mergeSeasons(primary.seasons, secondary.seasons, bestPoster),
         )
     }
 
@@ -221,16 +256,23 @@ object MetaMerger {
                 if (existing == null) {
                     epMap[key] = ep.copy(seasonNumber = season.number)
                 } else {
-                    val genericTitle = "Episode ${ep.episodeNumber}"
                     val bestTitle = when {
-                        existing.title.isNotBlank() && existing.title != genericTitle -> existing.title
-                        ep.title.isNotBlank() && ep.title != genericTitle -> ep.title
+                        !isGenericEpisodeTitle(existing.title, ep.episodeNumber) -> existing.title
+                        !isGenericEpisodeTitle(ep.title, ep.episodeNumber) -> ep.title
                         else -> existing.title.ifBlank { ep.title }
                     }
                     val bestStill = existing.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, seriesPosterUrl) }
                         ?: ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, seriesPosterUrl) }
-                        ?: existing.stillUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
-                        ?: ep.stillUrl?.takeIf { it.isNotBlank() && !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
+                        ?: existing.stillUrl?.takeIf {
+                            it.isNotBlank() &&
+                                !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) &&
+                                !ArtworkPolicy.isSameImage(it, seriesPosterUrl)
+                        }
+                        ?: ep.stillUrl?.takeIf {
+                            it.isNotBlank() &&
+                                !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) &&
+                                !ArtworkPolicy.isSameImage(it, seriesPosterUrl)
+                        }
                     epMap[key] = existing.copy(
                         id = existing.id.ifBlank { ep.id },
                         title = bestTitle,
@@ -243,6 +285,10 @@ object MetaMerger {
                         introEndSec = existing.introEndSec ?: ep.introEndSec,
                         recapEndSec = existing.recapEndSec ?: ep.recapEndSec,
                         outroStartSec = existing.outroStartSec ?: ep.outroStartSec,
+                        imdbId = existing.imdbId?.takeIf { it.isNotBlank() } ?: ep.imdbId?.takeIf { it.isNotBlank() },
+                        imdbSeason = existing.imdbSeason ?: ep.imdbSeason,
+                        imdbEpisode = existing.imdbEpisode ?: ep.imdbEpisode,
+                        embeddedStreams = if (existing.embeddedStreams.isNotEmpty()) existing.embeddedStreams else ep.embeddedStreams,
                     )
                 }
             }

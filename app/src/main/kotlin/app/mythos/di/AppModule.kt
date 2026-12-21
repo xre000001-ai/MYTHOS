@@ -23,6 +23,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MythosDatabase =
         Room.databaseBuilder(context, MythosDatabase::class.java, "mythos.db")
+            .addMigrations(MythosDatabase.MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
 
