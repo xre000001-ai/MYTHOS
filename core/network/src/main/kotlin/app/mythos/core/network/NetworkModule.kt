@@ -80,6 +80,11 @@ object DynamicDohResolver : Dns {
         }
     }.getOrDefault(emptyList())
 
+    fun clearCache() {
+        dohBypassUntilNs = 0L
+        dnsCache.clear()
+    }
+
     fun setProvider(provider: DohProvider) {
         if (provider == activeProvider) return
         activeProvider = provider

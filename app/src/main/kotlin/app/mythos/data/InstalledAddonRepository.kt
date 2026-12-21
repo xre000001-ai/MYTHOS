@@ -14,6 +14,7 @@ import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
+import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonHealthTracker
 import app.mythos.core.sources.remote.AddonHttpException
@@ -37,9 +38,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -123,6 +128,7 @@ class InstalledAddonRepository @Inject constructor(
     @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val sourceDao: SourceDao,
     private val httpClient: HttpClient,
+    private val okHttpClient: OkHttpClient,
     private val json: Json,
 ) {
     private data class TimedEntry<T>(val value: T, val expiresAtNs: Long)
@@ -141,6 +147,8 @@ class InstalledAddonRepository @Inject constructor(
     private val snapshotMutex = Mutex()
     private val snapshotVersion = AtomicLong(0L)
     private val cacheEpoch = AtomicLong(0L)
+    private val _cacheRevision = MutableStateFlow(0L)
+    val cacheRevision: StateFlow<Long> = _cacheRevision.asStateFlow()
 
     private fun snapshotFileFor(typeFilter: String?): File {
         val suffix = typeFilter?.trim()?.lowercase(Locale.ROOT)
@@ -322,8 +330,17 @@ class InstalledAddonRepository @Inject constructor(
         return res
     }
 
+    /**
+     * Evicts idle/half-open pooled sockets and clears DNS cache (including any 60s DoH bypass)
+     * so manual refresh / addon refresh recovers cleanly without requiring an app restart.
+     */
+    fun resetNetworkConnections() {
+        runCatching { okHttpClient.connectionPool.evictAll() }
+        runCatching { DynamicDohResolver.clearCache() }
+    }
+
     fun clearResponseCaches() {
-        cacheEpoch.incrementAndGet()
+        val nextEpoch = cacheEpoch.incrementAndGet()
         snapshotVersion.incrementAndGet()
         homeCache.clear()
         browseCache.clear()
@@ -337,6 +354,8 @@ class InstalledAddonRepository @Inject constructor(
         synchronized(itemCacheLock) { itemCache.clear() }
         catalogOriginAddonIds.clear()
         healthTracker.reset()
+        resetNetworkConnections()
+        _cacheRevision.value = nextEpoch
         repoScope.launch {
             snapshotMutex.withLock {
                 runCatching {
@@ -444,8 +463,10 @@ class InstalledAddonRepository @Inject constructor(
         Result.failure(t)
     }
 
-    suspend fun refreshAddon(addon: InstalledAddon): Result<InstalledAddon> =
-        installAddon(addon.manifestUrl)
+    suspend fun refreshAddon(addon: InstalledAddon): Result<InstalledAddon> {
+        resetNetworkConnections()
+        return installAddon(addon.manifestUrl)
+    }
 
     suspend fun setPinned(addon: InstalledAddon, pinned: Boolean) {
         sourceDao.setPinned(addon.id, pinned)

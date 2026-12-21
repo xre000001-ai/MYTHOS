@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -76,15 +77,22 @@ class HomeViewModel @Inject constructor(
 
     private var catalogConfigInitialized = false
     private var latestEnabledAddonsSignature: List<String>? = null
+    private var lastObservedCacheRevision: Long = 0L
 
     init {
         viewModelScope.launch {
-            addonRepo.installedAddons
-                .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
+            combine(
+                addonRepo.installedAddons
+                    .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
+                    .distinctUntilChanged(),
+                addonRepo.cacheRevision,
+            ) { sig, rev -> sig to rev }
                 .distinctUntilChanged()
-                .collect { sig ->
+                .collect { (sig, rev) ->
+                    val cacheCleared = rev != lastObservedCacheRevision
+                    lastObservedCacheRevision = rev
                     latestEnabledAddonsSignature = sig
-                    if (catalogConfigInitialized) refresh()
+                    if (catalogConfigInitialized) refresh(forceRefresh = cacheCleared)
                 }
         }
     }
@@ -238,6 +246,9 @@ class HomeViewModel @Inject constructor(
         _exhaustedRails.value = emptySet()
         rawOffsets.clear()
         refreshJob = viewModelScope.launch {
+            if (forceRefresh) {
+                addonRepo.resetNetworkConnections()
+            }
             val f = _state.value.filter
             val cfg = _catalogConfig.value
             var shownSnapshot = false
