@@ -1,20 +1,24 @@
 package app.mythos.core.sources.remote
 
 import com.google.common.truth.Truth.assertThat
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Test
+import java.io.BufferedReader
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
+import kotlin.concurrent.thread
 
 class AddonManifestClientTest {
 
@@ -708,125 +712,191 @@ class AddonManifestClientTest {
         assertThat(AddonManifestClient.isRetryableIoFailure(IllegalStateException("bad json"))).isFalse()
     }
 
+    private data class MiniHttpResponse(
+        val statusCode: Int,
+        val reason: String,
+        val body: String,
+        val headers: Map<String, String> = emptyMap(),
+    )
+
+    private fun withMiniHttpServer(
+        handler: (path: String, headers: Map<String, String>) -> MiniHttpResponse,
+        block: suspend (port: Int) -> Unit,
+    ) = runBlocking {
+        val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val acceptThread = thread(isDaemon = true, name = "mini-http-server") {
+            while (!serverSocket.isClosed) {
+                val socket = try {
+                    serverSocket.accept()
+                } catch (_: SocketException) {
+                    break
+                }
+                thread(isDaemon = true, name = "mini-http-conn") {
+                    socket.use { s ->
+                        val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                        val requestLine = reader.readLine() ?: return@use
+                        val path = requestLine.split(" ").getOrNull(1).orEmpty()
+                        val reqHeaders = mutableMapOf<String, String>()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val colon = line.indexOf(':')
+                            if (colon > 0) {
+                                reqHeaders[line.substring(0, colon).trim().lowercase()] =
+                                    line.substring(colon + 1).trim()
+                            }
+                        }
+                        val resp = handler(path, reqHeaders)
+                        val bodyBytes = resp.body.toByteArray(Charsets.UTF_8)
+                        val headerText = buildString {
+                            append("HTTP/1.1 ").append(resp.statusCode).append(' ').append(resp.reason).append("\r\n")
+                            append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+                            append("Connection: close\r\n")
+                            resp.headers.forEach { (k, v) -> append(k).append(": ").append(v).append("\r\n") }
+                            append("\r\n")
+                        }
+                        val out = s.getOutputStream()
+                        out.write(headerText.toByteArray(Charsets.UTF_8))
+                        out.write(bodyBytes)
+                        out.flush()
+                    }
+                }
+            }
+        }
+        try {
+            block(serverSocket.localPort)
+        } finally {
+            serverSocket.close()
+            acceptThread.join(1_000L)
+        }
+    }
+
     @Test
-    fun fetchMeta_sendsUserAgent_andRetriesOnceOnTransient503() = runBlocking {
+    fun fetchMeta_sendsUserAgent_andRetriesOnceOnTransient503() {
         val attempts = AtomicInteger(0)
         val seenUa = AtomicReference<String?>()
         val seenCacheControl = AtomicReference<String?>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/meta/movie/tt1234567.json") { exchange ->
-            seenUa.set(exchange.requestHeaders.getFirst("User-Agent"))
-            seenCacheControl.set(exchange.requestHeaders.getFirst("Cache-Control"))
-            val n = attempts.incrementAndGet()
-            if (n == 1) {
-                val body = "temporarily unavailable".toByteArray()
-                exchange.sendResponseHeaders(503, body.size.toLong())
-                exchange.responseBody.use { it.write(body) }
-            } else {
-                val body = """{"meta":{"id":"tt1234567","type":"movie","name":"Retry Success"}}""".toByteArray()
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, body.size.toLong())
-                exchange.responseBody.use { it.write(body) }
+        withMiniHttpServer(
+            handler = { _, headers ->
+                seenUa.set(headers["user-agent"])
+                seenCacheControl.set(headers["cache-control"])
+                if (attempts.incrementAndGet() == 1) {
+                    MiniHttpResponse(503, "Service Unavailable", "temporarily unavailable")
+                } else {
+                    MiniHttpResponse(
+                        statusCode = 200,
+                        reason = "OK",
+                        body = """{"meta":{"id":"tt1234567","type":"movie","name":"Retry Success"}}""",
+                        headers = mapOf("Content-Type" to "application/json"),
+                    )
+                }
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp)
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val result = client.fetchMeta("movie", "tt1234567", sourceId = "srv", sourceName = "Srv", forceRefresh = true)
+                assertThat(result.isSuccess).isTrue()
+                assertThat(result.getOrThrow().title).isEqualTo("Retry Success")
+                assertThat(attempts.get()).isEqualTo(2)
+                assertThat(seenUa.get()).isEqualTo(AddonManifestClient.DEFAULT_USER_AGENT)
+                assertThat(seenCacheControl.get()).isEqualTo("no-cache")
+            } finally {
+                http.close()
             }
-        }
-        server.start()
-        val http = HttpClient(OkHttp)
-        try {
-            val client = AddonManifestClient(
-                httpClient = http,
-                manifestUrl = "http://127.0.0.1:${server.address.port}/manifest.json",
-                json = json,
-            )
-            val result = client.fetchMeta("movie", "tt1234567", sourceId = "srv", sourceName = "Srv", forceRefresh = true)
-            assertThat(result.isSuccess).isTrue()
-            assertThat(result.getOrThrow().title).isEqualTo("Retry Success")
-            assertThat(attempts.get()).isEqualTo(2)
-            assertThat(seenUa.get()).isEqualTo(AddonManifestClient.DEFAULT_USER_AGENT)
-            assertThat(seenCacheControl.get()).isEqualTo("no-cache")
-        } finally {
-            http.close()
-            server.stop(0)
         }
     }
 
     @Test
-    fun fetchMeta_failsFastOnLongRetryAfter429_andDoesNotRetry403Html() = runBlocking {
+    fun fetchMeta_failsFastOnLongRetryAfter429_andDoesNotRetry403Html() {
         val attempts429 = AtomicInteger(0)
         val attempts403 = AtomicInteger(0)
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/meta/movie/tt429.json") { exchange ->
-            attempts429.incrementAndGet()
-            val body = """{"error":"rate limited"}""".toByteArray()
-            exchange.responseHeaders.add("Retry-After", "20")
-            exchange.sendResponseHeaders(429, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-        }
-        server.createContext("/meta/movie/tt403.json") { exchange ->
-            attempts403.incrementAndGet()
-            val body = "<html><body>Cloudflare challenge</body></html>".toByteArray()
-            exchange.responseHeaders.add("Content-Type", "text/html")
-            exchange.sendResponseHeaders(403, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-        }
-        server.start()
-        val http = HttpClient(OkHttp)
-        try {
-            val client = AddonManifestClient(
-                httpClient = http,
-                manifestUrl = "http://127.0.0.1:${server.address.port}/manifest.json",
-                json = json,
-            )
-            val res429 = client.fetchMeta("movie", "tt429")
-            assertThat(res429.isFailure).isTrue()
-            val err429 = res429.exceptionOrNull() as AddonHttpException
-            assertThat(err429.statusCode).isEqualTo(429)
-            assertThat(err429.retryAfterMs).isEqualTo(20_000L)
-            assertThat(attempts429.get()).isEqualTo(1)
+        withMiniHttpServer(
+            handler = { path, _ ->
+                if (path.contains("tt429")) {
+                    attempts429.incrementAndGet()
+                    MiniHttpResponse(
+                        statusCode = 429,
+                        reason = "Too Many Requests",
+                        body = """{"error":"rate limited"}""",
+                        headers = mapOf("Retry-After" to "20", "Content-Type" to "application/json"),
+                    )
+                } else {
+                    attempts403.incrementAndGet()
+                    MiniHttpResponse(
+                        statusCode = 403,
+                        reason = "Forbidden",
+                        body = "<html><body>Cloudflare challenge</body></html>",
+                        headers = mapOf("Content-Type" to "text/html"),
+                    )
+                }
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp)
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val res429 = client.fetchMeta("movie", "tt429")
+                assertThat(res429.isFailure).isTrue()
+                val err429 = res429.exceptionOrNull() as AddonHttpException
+                assertThat(err429.statusCode).isEqualTo(429)
+                assertThat(err429.retryAfterMs).isEqualTo(20_000L)
+                assertThat(attempts429.get()).isEqualTo(1)
 
-            val res403 = client.fetchMeta("movie", "tt403")
-            assertThat(res403.isFailure).isTrue()
-            val err403 = res403.exceptionOrNull() as AddonHttpException
-            assertThat(err403.statusCode).isEqualTo(403)
-            assertThat(attempts403.get()).isEqualTo(1)
-        } finally {
-            http.close()
-            server.stop(0)
+                val res403 = client.fetchMeta("movie", "tt403")
+                assertThat(res403.isFailure).isTrue()
+                val err403 = res403.exceptionOrNull() as AddonHttpException
+                assertThat(err403.statusCode).isEqualTo(403)
+                assertThat(attempts403.get()).isEqualTo(1)
+            } finally {
+                http.close()
+            }
         }
     }
 
     @Test
-    fun fetchMeta_retriesOnceOnShortRetryAfter429() = runBlocking {
+    fun fetchMeta_retriesOnceOnShortRetryAfter429() {
         val attempts = AtomicInteger(0)
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/meta/movie/ttshort429.json") { exchange ->
-            val n = attempts.incrementAndGet()
-            if (n == 1) {
-                val body = """{"error":"slow down"}""".toByteArray()
-                exchange.responseHeaders.add("Retry-After", "1")
-                exchange.sendResponseHeaders(429, body.size.toLong())
-                exchange.responseBody.use { it.write(body) }
-            } else {
-                val body = """{"meta":{"id":"ttshort429","type":"movie","name":"Recovered"}}""".toByteArray()
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, body.size.toLong())
-                exchange.responseBody.use { it.write(body) }
+        withMiniHttpServer(
+            handler = { _, _ ->
+                if (attempts.incrementAndGet() == 1) {
+                    MiniHttpResponse(
+                        statusCode = 429,
+                        reason = "Too Many Requests",
+                        body = """{"error":"slow down"}""",
+                        headers = mapOf("Retry-After" to "1", "Content-Type" to "application/json"),
+                    )
+                } else {
+                    MiniHttpResponse(
+                        statusCode = 200,
+                        reason = "OK",
+                        body = """{"meta":{"id":"ttshort429","type":"movie","name":"Recovered"}}""",
+                        headers = mapOf("Content-Type" to "application/json"),
+                    )
+                }
+            },
+        ) { port ->
+            val http = HttpClient(OkHttp)
+            try {
+                val client = AddonManifestClient(
+                    httpClient = http,
+                    manifestUrl = "http://127.0.0.1:$port/manifest.json",
+                    json = json,
+                )
+                val res = client.fetchMeta("movie", "ttshort429")
+                assertThat(res.isSuccess).isTrue()
+                assertThat(res.getOrThrow().title).isEqualTo("Recovered")
+                assertThat(attempts.get()).isEqualTo(2)
+            } finally {
+                http.close()
             }
-        }
-        server.start()
-        val http = HttpClient(OkHttp)
-        try {
-            val client = AddonManifestClient(
-                httpClient = http,
-                manifestUrl = "http://127.0.0.1:${server.address.port}/manifest.json",
-                json = json,
-            )
-            val res = client.fetchMeta("movie", "ttshort429")
-            assertThat(res.isSuccess).isTrue()
-            assertThat(res.getOrThrow().title).isEqualTo("Recovered")
-            assertThat(attempts.get()).isEqualTo(2)
-        } finally {
-            http.close()
-            server.stop(0)
         }
     }
 }
