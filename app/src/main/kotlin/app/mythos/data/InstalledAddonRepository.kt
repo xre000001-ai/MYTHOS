@@ -134,6 +134,8 @@ class InstalledAddonRepository @Inject constructor(
         val installedCount: Int,
         val rails: List<CatalogRail>,
         val railSources: Map<String, CatalogRef>,
+        val schemaVersion: Int = 1,
+        val isPartial: Boolean = false,
     )
 
     private val snapshotMutex = Mutex()
@@ -203,7 +205,9 @@ class InstalledAddonRepository @Inject constructor(
     private fun filterOutCooldownRefs(refs: List<CatalogRef>, forceRefresh: Boolean): List<CatalogRef> {
         if (forceRefresh || refs.size <= 1) return refs
         val nowMs = System.currentTimeMillis()
-        val healthy = refs.filterNot { healthTracker.isInCooldown(it.addonId, nowMs) }
+        val healthy = refs.filterNot {
+            healthTracker.isInCooldown(it.addonId, nowMs, AddonHealthTracker.RESOURCE_CATALOG)
+        }
         return healthy.ifEmpty { refs }
     }
 
@@ -254,7 +258,7 @@ class InstalledAddonRepository @Inject constructor(
                     )
                     res.fold(
                         onSuccess = { items ->
-                            healthTracker.recordSuccess(addon.id)
+                            healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_CATALOG)
                             items.forEach { cacheItem(it, fromCatalog = true) }
                             val ttl = when {
                                 items.isEmpty() -> NEGATIVE_CACHE_TTL_NS
@@ -267,7 +271,7 @@ class InstalledAddonRepository @Inject constructor(
                         },
                         onFailure = { err ->
                             if (err is CancellationException) throw err
-                            healthTracker.recordFailure(addon.id, err)
+                            healthTracker.recordFailure(addon.id, err, resource = AddonHealthTracker.RESOURCE_CATALOG)
                         },
                     )
                     created.complete(res)
@@ -299,7 +303,7 @@ class InstalledAddonRepository @Inject constructor(
         }
         res.fold(
             onSuccess = { items ->
-                healthTracker.recordSuccess(addon.id)
+                healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_CATALOG)
                 items.forEach { cacheItem(it, fromCatalog = true) }
                 val ttl = when {
                     items.isEmpty() -> NEGATIVE_CACHE_TTL_NS
@@ -312,7 +316,7 @@ class InstalledAddonRepository @Inject constructor(
             },
             onFailure = { err ->
                 if (err is CancellationException) throw err
-                healthTracker.recordFailure(addon.id, err)
+                healthTracker.recordFailure(addon.id, err, resource = AddonHealthTracker.RESOURCE_CATALOG)
             },
         )
         return res
@@ -517,7 +521,9 @@ class InstalledAddonRepository @Inject constructor(
                 json.decodeFromString<PersistedHomeSnapshot>(file.readText())
             }.getOrNull()
         } ?: return@withContext null
-        if (snap.cacheKey != expectedKey || snap.rails.isEmpty()) return@withContext null
+        if (snap.schemaVersion < HOME_SNAPSHOT_SCHEMA_VERSION || snap.cacheKey != expectedKey || snap.rails.isEmpty()) {
+            return@withContext null
+        }
         snap.rails.forEach { rail -> rail.items.forEach { cacheItem(it, fromCatalog = true) } }
         val result = HomeAddonResult(
             installedCount = addons.size,
@@ -526,7 +532,7 @@ class InstalledAddonRepository @Inject constructor(
             railSources = snap.railSources,
         )
         val ageMs = System.currentTimeMillis() - snap.savedAtEpochMs
-        val isFresh = ageMs in 0L until (CATALOG_TTL_NS / 1_000_000L)
+        val isFresh = !snap.isPartial && ageMs in 0L until (CATALOG_TTL_NS / 1_000_000L)
         if (isFresh && cacheEpoch.get() == startEpoch) {
             homeCache.put(expectedKey, result, CATALOG_TTL_NS)
         }
@@ -540,6 +546,7 @@ class InstalledAddonRepository @Inject constructor(
     ) {
         if (result.rails.isEmpty()) return
         val version = snapshotVersion.get()
+        val isPartial = result.errors.isNotEmpty() || result.rails.size > HOME_SNAPSHOT_MAX_RAILS
         val cappedRails = result.rails.take(HOME_SNAPSHOT_MAX_RAILS).map { rail ->
             rail.copy(items = rail.items.take(HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL))
         }
@@ -550,6 +557,8 @@ class InstalledAddonRepository @Inject constructor(
             installedCount = result.installedCount,
             rails = cappedRails,
             railSources = result.railSources.filterKeys { it in cappedIds },
+            schemaVersion = HOME_SNAPSHOT_SCHEMA_VERSION,
+            isPartial = isPartial,
         )
         val targetFile = snapshotFileFor(typeFilter)
         repoScope.launch {
@@ -687,7 +696,8 @@ class InstalledAddonRepository @Inject constructor(
             railSources = railSources.toMap(),
         )
         if ((result.rails.isNotEmpty() || result.errors.isEmpty()) && cacheEpoch.get() == startEpoch) {
-            homeCache.put(cacheKey, result, CATALOG_TTL_NS)
+            val ttl = if (result.errors.isEmpty()) CATALOG_TTL_NS else SHORT_HOME_ERROR_TTL_NS
+            homeCache.put(cacheKey, result, ttl)
             if (result.rails.isNotEmpty()) saveHomeSnapshotAsync(cacheKey, typeFilter, result)
         }
         result
@@ -945,7 +955,7 @@ class InstalledAddonRepository @Inject constructor(
         )
         val browseTtl = when {
             skippedCooldown -> SHORT_ERROR_CACHE_TTL_NS
-            result.sections.isNotEmpty() -> CATALOG_TTL_NS
+            result.sections.isNotEmpty() && result.errors.isEmpty() -> CATALOG_TTL_NS
             result.errors.isEmpty() -> NEGATIVE_CACHE_TTL_NS
             else -> SHORT_ERROR_CACHE_TTL_NS
         }
@@ -1070,7 +1080,7 @@ class InstalledAddonRepository @Inject constructor(
         )
         val searchTtl = when {
             skippedCooldown -> SHORT_ERROR_CACHE_TTL_NS
-            result.sections.isNotEmpty() -> SEARCH_TTL_NS
+            result.sections.isNotEmpty() && result.errors.isEmpty() -> SEARCH_TTL_NS
             result.errors.isEmpty() -> NEGATIVE_CACHE_TTL_NS
             else -> SHORT_ERROR_CACHE_TTL_NS
         }
@@ -1259,7 +1269,7 @@ class InstalledAddonRepository @Inject constructor(
         val nowMs = System.currentTimeMillis()
         return unsortedTargets.sortedWith(
             compareBy<Triple<InstalledAddon, String, Boolean>>(
-                { if (healthTracker.isInCooldown(it.first.id, nowMs)) 1 else 0 },
+                { if (healthTracker.isInCooldown(it.first.id, nowMs, AddonHealthTracker.RESOURCE_META)) 1 else 0 },
                 { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
                 { if (it.first.isPinned) 0 else 1 },
                 { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, queryId)) 0 else 1 },
@@ -1284,14 +1294,14 @@ class InstalledAddonRepository @Inject constructor(
             forceRefresh = forceRefresh,
         )
         primaryRes.onSuccess {
-            healthTracker.recordSuccess(addon.id)
+            healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_META)
             return it to null
         }
         val err = primaryRes.exceptionOrNull()
         if (err is CancellationException) throw err
-        // Common Stremio addon quirk: manifest advertises `anime` but /meta/ only serves `series`.
+        // Common Stremio addon quirk: addon serves `series` instead of `anime` and returns 404 or 400 ("bad params" on Xperience).
         val isAnimeNotFound = (effectiveType.equals("anime", true) || effectiveType.equals("tv", true)) &&
-            ((err is AddonHttpException && err.statusCode == 404) || err?.message?.startsWith("No metadata returned") == true) &&
+            ((err is AddonHttpException && (err.statusCode == 404 || err.statusCode == 400)) || err?.message?.startsWith("No metadata returned") == true) &&
             addon.manifest.supportsResource("meta", "series", queryId)
         if (isAnimeNotFound) {
             val retryRes = client.fetchMeta(
@@ -1303,17 +1313,17 @@ class InstalledAddonRepository @Inject constructor(
             )
             retryRes.fold(
                 onSuccess = {
-                    healthTracker.recordSuccess(addon.id)
+                    healthTracker.recordSuccess(addon.id, AddonHealthTracker.RESOURCE_META)
                     return it to null
                 },
                 onFailure = { retryErr ->
                     if (retryErr is CancellationException) throw retryErr
-                    healthTracker.recordFailure(addon.id, retryErr)
+                    healthTracker.recordFailure(addon.id, retryErr, resource = AddonHealthTracker.RESOURCE_META)
                     return null to "${addon.manifest.name}: ${retryErr.message ?: "failed"}"
                 },
             )
         }
-        if (err != null) healthTracker.recordFailure(addon.id, err)
+        if (err != null) healthTracker.recordFailure(addon.id, err, resource = AddonHealthTracker.RESOURCE_META)
         return null to "${addon.manifest.name}: ${err?.message ?: "failed"}"
     }
 
@@ -1587,12 +1597,12 @@ class InstalledAddonRepository @Inject constructor(
                         forceRefresh = forceRefresh,
                     ).fold(
                         onSuccess = {
-                            healthTracker.recordSuccess(target.addon.id)
+                            healthTracker.recordSuccess(target.addon.id, AddonHealthTracker.RESOURCE_STREAM)
                             it to null
                         },
                         onFailure = { err ->
                             if (err is CancellationException) throw err
-                            healthTracker.recordFailure(target.addon.id, err)
+                            healthTracker.recordFailure(target.addon.id, err, resource = AddonHealthTracker.RESOURCE_STREAM)
                             AddonStreamBundle() to "${target.addon.manifest.name}: ${err.message ?: "failed"}"
                         },
                     )
@@ -1686,12 +1696,12 @@ class InstalledAddonRepository @Inject constructor(
                     val client = AddonManifestClient(httpClient, target.addon.manifestUrl, json)
                     client.fetchSubtitles(target.effectiveType, target.effectiveId, forceRefresh = forceRefresh).fold(
                         onSuccess = {
-                            healthTracker.recordSuccess(target.addon.id)
+                            healthTracker.recordSuccess(target.addon.id, AddonHealthTracker.RESOURCE_SUBTITLES)
                             it
                         },
                         onFailure = { err ->
                             if (err is CancellationException) throw err
-                            healthTracker.recordFailure(target.addon.id, err)
+                            healthTracker.recordFailure(target.addon.id, err, resource = AddonHealthTracker.RESOURCE_SUBTITLES)
                             hadFailure.set(true)
                             emptyList()
                         },
@@ -1716,11 +1726,12 @@ class InstalledAddonRepository @Inject constructor(
         private const val MAX_CACHE_ITEMS = 400
         private const val MAX_MANIFEST_CACHE_ENTRIES = 64
         private const val MAX_STREAM_SESSIONS = 12
-        private const val HOME_SNAPSHOT_MAX_RAILS = 16
+        private const val HOME_SNAPSHOT_SCHEMA_VERSION = 2
+        private const val HOME_SNAPSHOT_MAX_RAILS = 32
         private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
-        private const val HOME_CATALOG_CONCURRENCY = 8
-        private const val DISCOVER_CATALOG_CONCURRENCY = 8
+        private const val HOME_CATALOG_CONCURRENCY = 5
+        private const val DISCOVER_CATALOG_CONCURRENCY = 5
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
         private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS
         private const val CATALOG_TTL_NS = 15L * 60L * 1_000_000_000L
@@ -1729,6 +1740,7 @@ class InstalledAddonRepository @Inject constructor(
         private const val SPARSE_META_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val NEGATIVE_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val SHORT_ERROR_CACHE_TTL_NS = 60L * 1_000_000_000L
+        private const val SHORT_HOME_ERROR_TTL_NS = 20L * 1_000_000_000L
         private const val SHORT_META_ERROR_TTL_NS = 15L * 1_000_000_000L
     }
 }

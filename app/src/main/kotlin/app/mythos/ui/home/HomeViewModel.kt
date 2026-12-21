@@ -320,7 +320,15 @@ class HomeViewModel @Inject constructor(
                 filter = f,
                 heroes = heroes,
                 rails = styledRails,
-                errorMessage = result.errors.firstOrNull(),
+                errorMessage = when {
+                    result.errors.isEmpty() -> null
+                    result.rails.isNotEmpty() -> {
+                        val count = result.errors.size
+                        val noun = if (count == 1) "catalog" else "catalogs"
+                        "$count $noun failed to load · ${result.errors.first()} · Tap to retry"
+                    }
+                    else -> result.errors.first()
+                },
             )
             scheduleHeroMetaRefresh(gen, heroes)
         }

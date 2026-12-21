@@ -275,37 +275,59 @@ class AddonManifestClient(
         return if (manifestQuery.isNotBlank()) "$base?$manifestQuery" else base
     }
 
+    private suspend fun executeJsonGetOnce(
+        url: String,
+        label: String,
+        forceRefresh: Boolean,
+        canRetry: Boolean,
+    ): Pair<String?, Long?> {
+        val resp = httpClient.get(url) {
+            header(HttpHeaders.Accept, "application/json")
+            header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
+            if (forceRefresh) {
+                header(HttpHeaders.CacheControl, "no-cache")
+            }
+        }
+        if (!resp.status.isSuccess()) {
+            val code = resp.status.value
+            val retryAfterMs = parseRetryAfterMs(resp.headers[HttpHeaders.RetryAfter])
+            if (canRetry) {
+                val backoffMs = computeRetryDelayMs(code, retryAfterMs)
+                if (backoffMs != null) return null to backoffMs
+            }
+            throw AddonHttpException(code, retryAfterMs, "$label HTTP $code")
+        }
+        val body = resp.bodyAsText()
+        ensureJsonResponseBody(body, resp.contentType(), label)
+        return body to null
+    }
+
     private suspend fun fetchJsonText(
         url: String,
         label: String,
         forceRefresh: Boolean = false,
+        attemptTimeoutMs: Long = 0L,
     ): String {
         var attempt = 0
         while (true) {
             try {
-                val resp = httpClient.get(url) {
-                    header(HttpHeaders.Accept, "application/json")
-                    header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
-                    if (forceRefresh) {
-                        header(HttpHeaders.CacheControl, "no-cache")
+                val (body, retryDelayMs) = if (attemptTimeoutMs > 0L) {
+                    withTimeout(attemptTimeoutMs) {
+                        executeJsonGetOnce(url, label, forceRefresh, canRetry = attempt < MAX_TRANSIENT_RETRIES)
                     }
+                } else {
+                    executeJsonGetOnce(url, label, forceRefresh, canRetry = attempt < MAX_TRANSIENT_RETRIES)
                 }
-                if (!resp.status.isSuccess()) {
-                    val code = resp.status.value
-                    val retryAfterMs = parseRetryAfterMs(resp.headers[HttpHeaders.RetryAfter])
-                    if (attempt < MAX_TRANSIENT_RETRIES) {
-                        val backoffMs = computeRetryDelayMs(code, retryAfterMs)
-                        if (backoffMs != null) {
-                            attempt++
-                            delay(backoffMs)
-                            continue
-                        }
-                    }
-                    throw AddonHttpException(code, retryAfterMs, "$label HTTP $code")
+                if (body != null) return body
+                attempt++
+                delay(retryDelayMs ?: TRANSIENT_IO_RETRY_DELAY_MS)
+            } catch (te: TimeoutCancellationException) {
+                if (attempt < MAX_TRANSIENT_RETRIES && attemptTimeoutMs > 0L) {
+                    attempt++
+                    delay(TRANSIENT_IO_RETRY_DELAY_MS)
+                    continue
                 }
-                val body = resp.bodyAsText()
-                ensureJsonResponseBody(body, resp.contentType(), label)
-                return body
+                throw te
             } catch (ce: CancellationException) {
                 throw ce
             } catch (http: AddonHttpException) {
@@ -365,10 +387,14 @@ class AddonManifestClient(
         val encodedType = encodeAddonPathSegment(type)
         val encodedCatalogId = encodeAddonPathSegment(catalogId)
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
-        withTimeout(CATALOG_TIMEOUT_MS) {
-            val raw = fetchJsonText(url, label = "Catalog", forceRefresh = forceRefresh)
-            parseCatalogJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
-        }
+        // Per-attempt timeout lets attempt 1 retry on a fresh socket if attempt 0 stalls on a dead keep-alive.
+        val raw = fetchJsonText(
+            url,
+            label = "Catalog",
+            forceRefresh = forceRefresh,
+            attemptTimeoutMs = CATALOG_TIMEOUT_MS,
+        )
+        parseCatalogJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
     }
 
     suspend fun fetchMeta(
@@ -380,15 +406,14 @@ class AddonManifestClient(
     ): Result<MediaItem> = suspendCatching {
         val encodedType = encodeAddonPathSegment(type)
         val encodedId = encodeAddonPathSegment(id)
-        withTimeout(META_TIMEOUT_MS) {
-            val raw = fetchJsonText(
-                buildUrl("meta/$encodedType/$encodedId.json"),
-                label = "Meta",
-                forceRefresh = forceRefresh,
-            )
-            parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
-                ?: throw IllegalStateException("No metadata returned for $id")
-        }
+        val raw = fetchJsonText(
+            buildUrl("meta/$encodedType/$encodedId.json"),
+            label = "Meta",
+            forceRefresh = forceRefresh,
+            attemptTimeoutMs = META_TIMEOUT_MS,
+        )
+        parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
+            ?: throw IllegalStateException("No metadata returned for $id")
     }
 
     suspend fun fetchStreamBundle(
@@ -499,7 +524,7 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.15 (Stremio-Addon-Client)"
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.16 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
@@ -509,8 +534,8 @@ class AddonManifestClient(
         // scrapes routinely take 12-28s before returning results.
         private const val MANIFEST_TIMEOUT_MS = 12_000L
         private const val CATALOG_TIMEOUT_MS = 10_000L
-        // >= OkHttp connectTimeout (10s) so slow DNS/TLS handshakes never abort /meta/ before retry/hedge.
-        private const val META_TIMEOUT_MS = 12_000L
+        // Per-attempt timeout (paired with 1 retry + HedgedMetaResolver) so a stale socket never starves retry.
+        private const val META_TIMEOUT_MS = 10_000L
         private const val STREAM_TIMEOUT_MS = 30_000L
         private const val SUBTITLES_TIMEOUT_MS = 10_000L
 
