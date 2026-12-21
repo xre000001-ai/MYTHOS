@@ -216,23 +216,62 @@ fun DetailsScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = 420.dp)
+                    .widthIn(max = 460.dp)
                     .padding(horizontal = layout.edgePadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "No metadata returned",
+                    "Could not load details",
                     style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                 )
-                Text(
-                    ui.metaError ?: "Metadata is strictly provided by your installed addons. No installed addon returned details for this title.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MythosColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(MythosColors.Elevated.copy(alpha = 0.85f))
+                        .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "$mediaType · $mediaId",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MythosColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val errorLines = ui.metaAddonErrors.distinct().take(5)
+                if (errorLines.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MythosColors.Elevated.copy(alpha = 0.72f))
+                            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        errorLines.forEach { err ->
+                            val hint = friendlyMetaErrorHint(err)
+                            Text(
+                                text = "• $err" + if (hint != null) " ($hint)" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MythosColors.TextSecondary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        ui.metaError ?: "Metadata is strictly provided by your installed addons. No installed addon returned details for this title.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MythosColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId) },
@@ -537,7 +576,19 @@ fun DetailsScreen(
                         }
                     }
 
-                    if (ui.metaFinalized && !ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl) && ui.metaAddonErrors.isNotEmpty()) {
+                    val missingBackdrop = !ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+                    val isSeriesLikeItem = item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME ||
+                        mediaType.equals("series", true) || mediaType.equals("anime", true)
+                    val missingEpisodes = isSeriesLikeItem && item.kind != MediaKind.MOVIE &&
+                        item.seasons.none { it.episodes.isNotEmpty() }
+                    if (ui.metaFinalized && ui.metaAddonErrors.isNotEmpty() && (missingBackdrop || missingEpisodes)) {
+                        val missingLabel = when {
+                            missingBackdrop && missingEpisodes -> "Missing artwork & episodes"
+                            missingEpisodes -> "Missing episodes"
+                            else -> "Missing backdrop artwork"
+                        }
+                        val firstErr = ui.metaAddonErrors.first()
+                        val hint = friendlyMetaErrorHint(firstErr)
                         Spacer(Modifier.height(12.dp))
                         Row(
                             modifier = Modifier
@@ -545,6 +596,7 @@ fun DetailsScreen(
                                 .widthIn(max = 760.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(MythosColors.Elevated.copy(alpha = 0.72f))
+                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
                                 .clickable { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId) }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -552,7 +604,7 @@ fun DetailsScreen(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(15.dp))
                             Text(
-                                text = "Partial meta (${ui.metaAddonErrors.first()}). Tap to retry.",
+                                text = "$missingLabel · $firstErr${if (hint != null) " ($hint)" else ""} · Tap to retry",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MythosColors.TextSecondary,
                                 maxLines = 2,
@@ -1041,5 +1093,17 @@ private fun ActionIcon(icon: ImageVector, label: String, tint: Color = Color.Whi
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(4.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+    }
+}
+
+private fun friendlyMetaErrorHint(raw: String): String? {
+    val lower = raw.lowercase()
+    return when {
+        "429" in lower || "rate limit" in lower -> "rate limited — retry shortly"
+        "timed out" in lower || "timeout" in lower -> "addon took too long to respond"
+        "http 404" in lower || "not found" in lower -> "title not in this addon"
+        "no enabled metadata addon" in lower -> "check Addons settings"
+        "http 5" in lower -> "addon server error"
+        else -> null
     }
 }

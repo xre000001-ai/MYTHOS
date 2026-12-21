@@ -17,6 +17,7 @@ data class CatalogRef(
     val supportsGenre: Boolean = false,
     val requiresGenreOnly: Boolean = false,
     val genres: List<String> = emptyList(),
+    val defaultGenre: String? = null,
 )
 
 @Serializable

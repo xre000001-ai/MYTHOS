@@ -163,11 +163,18 @@ class InstalledAddonRepository @Inject constructor(
     private val singleCatalogCache = TimedCache<String, AddonSearchSection>(maxEntries = 32)
     private val searchCache = TimedCache<String, AddonGroupedResult>(maxEntries = 64)
     private val catalogItemCache = TimedCache<String, List<MediaItem>>(maxEntries = 160)
-    private val metaCache = TimedCache<String, MediaItem>(maxEntries = 96)
+    private val metaCache = TimedCache<String, MetaFetchOutcome>(maxEntries = 96)
     private val subtitleCache = TimedCache<String, List<AddonSubtitleDto>>(maxEntries = 96)
     private val healthTracker = AddonHealthTracker()
 
     private data class MetaFetchOutcome(val item: MediaItem?, val errors: List<String>)
+
+    private fun isMetaIncomplete(type: String, item: MediaItem): Boolean {
+        val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
+        val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+        val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+        return !hasDistinctBg || !hasEps
+    }
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightMetaMutex = Mutex()
     private val inFlightMeta = mutableMapOf<String, CompletableDeferred<MetaFetchOutcome>>()
@@ -490,6 +497,7 @@ class InstalledAddonRepository @Inject constructor(
                     supportsGenre = cat.supportsGenre(),
                     requiresGenreOnly = cat.requiresGenreOnly(),
                     genres = cat.genreOptions(),
+                    defaultGenre = cat.requiredGenreDefault(),
                 )
             }
         }
@@ -578,9 +586,10 @@ class InstalledAddonRepository @Inject constructor(
         val addonsById = addons.associateBy { it.id }
         val rawRefs = addons.flatMap { addon ->
             addon.manifest.catalogs
-                .filter { !it.requiresExtra() }
+                .filter { it.canShowInHome() }
                 .filter { typeFilter == null || it.type.equals(typeFilter, true) }
                 .map { cat ->
+                    val defGenre = cat.requiredGenreDefault()
                     CatalogRef(
                         key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
                         addonId = addon.id,
@@ -588,8 +597,12 @@ class InstalledAddonRepository @Inject constructor(
                         catalogId = cat.id,
                         type = cat.type,
                         originalName = cat.name,
-                        requiresExtra = false,
+                        requiresExtra = cat.requiresExtra(),
                         supportsSearch = cat.supportsSearch(),
+                        supportsGenre = cat.supportsGenre(),
+                        requiresGenreOnly = cat.requiresGenreOnly(),
+                        genres = cat.genreOptions(),
+                        defaultGenre = defGenre,
                     )
                 }
         }.distinctBy { it.key }
@@ -619,6 +632,7 @@ class InstalledAddonRepository @Inject constructor(
                                 client = client,
                                 type = ref.type,
                                 catalogId = ref.catalogId,
+                                genre = ref.defaultGenre,
                                 forceRefresh = forceRefresh,
                             ).fold(
                                 onSuccess = { items ->
@@ -1107,8 +1121,14 @@ class InstalledAddonRepository @Inject constructor(
         val metaKey = "${addonSignature(addons)}::$type::$id::${effectivePreferredAddonId.orEmpty()}"
         if (!forceRefresh) {
             metaCache.get(metaKey)?.let { hit ->
-                onPartial(hit)
-                return@withContext hit
+                val hitItem = hit.item
+                if (hitItem != null) {
+                    if (isMetaIncomplete(type, hitItem) && hit.errors.isNotEmpty()) {
+                        onErrors(hit.errors)
+                    }
+                    onPartial(hitItem)
+                    return@withContext hitItem
+                }
             }
         }
 
@@ -1138,8 +1158,8 @@ class InstalledAddonRepository @Inject constructor(
             }
             if (!isOwner) {
                 val outcome = shared.await()
-                val missingBg = outcome.item != null && !ArtworkPolicy.hasRealBackdrop(outcome.item.backdropUrl, outcome.item.posterUrl)
-                if ((outcome.item == null || missingBg) && outcome.errors.isNotEmpty()) {
+                val incomplete = outcome.item != null && isMetaIncomplete(type, outcome.item)
+                if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
                     onErrors(outcome.errors)
                 }
                 if (outcome.item != null) {
@@ -1173,8 +1193,8 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }
             val outcome = created.await()
-            val missingBg = outcome.item != null && !ArtworkPolicy.hasRealBackdrop(outcome.item.backdropUrl, outcome.item.posterUrl)
-            if ((outcome.item == null || missingBg) && outcome.errors.isNotEmpty()) {
+            val incomplete = outcome.item != null && isMetaIncomplete(type, outcome.item)
+            if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
                 onErrors(outcome.errors)
             }
             return@withContext outcome.item
@@ -1191,8 +1211,8 @@ class InstalledAddonRepository @Inject constructor(
             hedgeDelayMs = hedgeDelayMs,
             onPartial = onPartial,
         )
-        val missingBg = outcome.item != null && !ArtworkPolicy.hasRealBackdrop(outcome.item.backdropUrl, outcome.item.posterUrl)
-        if ((outcome.item == null || missingBg) && outcome.errors.isNotEmpty()) {
+        val incomplete = outcome.item != null && isMetaIncomplete(type, outcome.item)
+        if ((outcome.item == null || incomplete) && outcome.errors.isNotEmpty()) {
             onErrors(outcome.errors)
         }
         outcome.item
@@ -1406,10 +1426,12 @@ class InstalledAddonRepository @Inject constructor(
         }
 
         val winner = bestWinner ?: run {
-            if (allErrors.isNotEmpty()) {
-                Log.w("MythosMeta", "Meta FAILED for $type/$id: ${allErrors.joinToString(" | ")}")
+            if (allErrors.isEmpty()) {
+                val altSuffix = if (altIds.isNotEmpty()) " (or ${altIds.joinToString(", ")})" else ""
+                allErrors += "No enabled metadata addon supports $type / $id$altSuffix."
             }
-            return MetaFetchOutcome(null, allErrors)
+            Log.w("MythosMeta", "Meta FAILED for $type/$id: ${allErrors.joinToString(" | ")}")
+            return MetaFetchOutcome(null, allErrors.toList())
         }
         val finalMeta = normalizeAnimeKind(type, winner)
         cacheItem(finalMeta)
@@ -1424,15 +1446,16 @@ class InstalledAddonRepository @Inject constructor(
                 "Meta INCOMPLETE for $type/$id (hasBg=$hasDistinctBg, hasEps=$hasEps): ${allErrors.joinToString(" | ")}",
             )
         }
+        val outcome = MetaFetchOutcome(finalMeta, allErrors.toList())
         val ttl = when {
             hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps -> META_TTL_NS
-            allErrors.isNotEmpty() -> SHORT_ERROR_CACHE_TTL_NS
+            allErrors.isNotEmpty() -> SHORT_META_ERROR_TTL_NS
             else -> SPARSE_META_TTL_NS
         }
         if (cacheEpoch.get() == startEpoch) {
-            metaCache.put(metaKey, finalMeta, ttl)
+            metaCache.put(metaKey, outcome, ttl)
         }
-        return MetaFetchOutcome(finalMeta, allErrors)
+        return outcome
     }
 
     private fun normalizeAnimeKind(type: String, item: MediaItem): MediaItem =
@@ -1706,5 +1729,6 @@ class InstalledAddonRepository @Inject constructor(
         private const val SPARSE_META_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val NEGATIVE_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val SHORT_ERROR_CACHE_TTL_NS = 60L * 1_000_000_000L
+        private const val SHORT_META_ERROR_TTL_NS = 15L * 1_000_000_000L
     }
 }

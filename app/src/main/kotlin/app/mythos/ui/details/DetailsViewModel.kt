@@ -391,13 +391,17 @@ class DetailsViewModel @Inject constructor(
             }
 
             val currentBgMissing = !ArtworkPolicy.hasRealBackdrop(resolvedMeta.backdropUrl, resolvedMeta.posterUrl)
+            val isSeriesLikeResolved = resolvedMeta.kind == MediaKind.SERIES || resolvedMeta.kind == MediaKind.ANIME ||
+                mediaType.equals("series", true) || mediaType.equals("anime", true)
+            val currentEpisodesMissing = isSeriesLikeResolved && resolvedMeta.kind != MediaKind.MOVIE &&
+                resolvedMeta.seasons.none { it.episodes.isNotEmpty() }
             val errorsSnapshot = synchronized(metaAddonErrors) { metaAddonErrors.toList() }
             _state.update { cur ->
                 cur.copy(
                     loading = false,
                     metaFinalized = true,
                     metaError = null,
-                    metaAddonErrors = if (currentBgMissing) errorsSnapshot else emptyList(),
+                    metaAddonErrors = if (currentBgMissing || currentEpisodesMissing) errorsSnapshot else emptyList(),
                     item = resolvedMeta,
                     recommendations = emptyList(),
                     collectionTitle = "",

@@ -80,6 +80,7 @@ data class AddonCatalogExtra(
     val name: String,
     val isRequired: Boolean = false,
     val options: List<String> = emptyList(),
+    val defaultValue: String? = null,
 )
 
 @Serializable
@@ -149,10 +150,23 @@ data class AddonCatalogSpec(
     val type: String,
     val name: String = id,
     val extra: List<AddonCatalogExtra> = emptyList(),
+    val showInHome: Boolean? = null,
 ) {
     fun requiresExtra(): Boolean = extra.any { it.isRequired }
     fun requiresNonGenreExtra(): Boolean = extra.any { it.isRequired && !it.name.equals("genre", true) }
     fun requiresGenreOnly(): Boolean = requiresExtra() && !requiresNonGenreExtra()
+    /** Matches official NuvioMobile `requiredGenreDefault()`: allows required-genre catalogs with a manifest default onto Home. */
+    fun requiredGenreDefault(): String? {
+        if (!requiresGenreOnly()) return null
+        val candidates = extra.filter {
+            it.name.equals("genre", true) && !it.defaultValue.isNullOrBlank()
+        }
+        return (candidates.firstOrNull { it.isRequired } ?: candidates.firstOrNull())
+            ?.defaultValue
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+    fun canShowInHome(): Boolean = showInHome != false && (!requiresExtra() || requiredGenreDefault() != null)
     fun supportsSearch(): Boolean = extra.any { it.name.equals("search", true) }
     fun genreExtra(): AddonCatalogExtra? = extra.firstOrNull { it.name.equals("genre", true) }
     fun supportsGenre(): Boolean = genreExtra() != null

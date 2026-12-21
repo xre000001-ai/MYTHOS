@@ -813,7 +813,7 @@ private fun TabletStreamsLayout(
             .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        // Left pane: crisp artwork + title/episode details + resume banner.
+        // Left pane: episode preview (series) or clean title/logo block (movies) + resume banner.
         Column(
             modifier = Modifier
                 .weight(0.38f)
@@ -866,36 +866,80 @@ private fun TabletStreamsLayout(
                     )
                 }
             } else {
-                val poster = remember(item?.posterUrl, item?.backdropUrl) {
-                    ImageUrlUpgrader.upgrade(item?.posterUrl ?: item?.backdropUrl, preferHighResBackdrop = false)
-                        ?: item?.posterUrl
-                        ?: item?.backdropUrl
-                }
-                if (!poster.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = 220.dp)
-                            .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MythosColors.Abyss)
-                            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp)),
-                    ) {
-                        AsyncImage(
-                            model = poster,
-                            contentDescription = showTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                // Match portrait MovieHeroBlock cleanly: title/logo + concise metadata instead of a tall 2:3 poster.
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                ) {
+                    MythosTitleLogo(
+                        title = showTitle,
+                        logoUrl = item?.logoUrl,
+                        alignment = Alignment.CenterStart,
+                        textAlign = TextAlign.Start,
+                        maxLogoHeight = 84.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val metaLine = remember(item?.year, item?.runtimeMinutes, item?.rating) {
+                        buildList {
+                            item?.year?.takeIf { it > 0 }?.let { add(it.toString()) }
+                            item?.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
+                                val h = mins / 60
+                                val m = mins % 60
+                                add(if (h > 0 && m > 0) "${h}h ${m}m" else if (h > 0) "${h}h" else "${m}m")
+                            }
+                            item?.rating?.takeIf { it > 0f }?.let {
+                                add("★ ${String.format(Locale.US, "%.1f", it)}")
+                            }
+                        }.joinToString("  ·  ")
+                    }
+                    if (metaLine.isNotEmpty()) {
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MythosColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val movieGenres = remember(item?.genres) {
+                        item?.genres.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+                    }
+                    if (movieGenres.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            movieGenres.forEach { genre ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(MythosColors.Elevated.copy(alpha = 0.7f))
+                                        .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val movieOverview = item?.overview?.trim().orEmpty()
+                    if (movieOverview.isNotEmpty()) {
+                        Text(
+                            text = movieOverview,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = MythosColors.TextSecondary.copy(alpha = 0.85f),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                MythosTitleLogo(
-                    title = showTitle,
-                    logoUrl = item?.logoUrl,
-                    alignment = Alignment.CenterStart,
-                    textAlign = TextAlign.Start,
-                    maxLogoHeight = 64.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
             if (resumePositionMs != null || resumeProgressFraction != null) {
                 ResumeBanner(

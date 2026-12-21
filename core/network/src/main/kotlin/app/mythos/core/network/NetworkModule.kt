@@ -18,9 +18,12 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.File
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -134,6 +137,20 @@ object DynamicDohResolver : Dns {
     }
 }
 
+/**
+ * Matches official NuvioMobile `NetworkErrorInterceptor`: unwraps RuntimeExceptions that wrap
+ * an underlying IOException (seen on some Android OEM/Conscrypt builds) so OkHttp retries,
+ * Ktor error handling, and Coil failure callbacks handle them cleanly instead of crashing.
+ */
+private class NetworkErrorInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response =
+        try {
+            chain.proceed(chain.request())
+        } catch (error: RuntimeException) {
+            throw error.cause as? IOException ?: error
+        }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
@@ -157,6 +174,7 @@ object NetworkModule {
         return OkHttpClient.Builder()
             .cache(httpCache)
             .dns(DynamicDohResolver)
+            .addInterceptor(NetworkErrorInterceptor())
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)

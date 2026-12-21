@@ -172,6 +172,7 @@ class HomeViewModel @Inject constructor(
                 type = ref.type,
                 catalogId = ref.catalogId,
                 skip = curOffset,
+                genre = ref.defaultGenre,
             )
             if (gen != refreshGeneration) return@launch
             res.fold(

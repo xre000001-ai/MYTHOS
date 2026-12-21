@@ -1530,10 +1530,16 @@ class AddonManifestClient(
                     val mergedOpts = if (key == "genre" && opts.isEmpty()) topLevelGenres else opts
                     val isReq = (e["isRequired"].asBooleanOrNull() == true) ||
                         extraRequiredList.any { it.equals(rawName, true) }
+                    val defaultVal = (e["default"] as? JsonPrimitive)
+                        ?.takeIf { it.isString || it.contentOrNull?.lowercase(Locale.ROOT) !in setOf("true", "false", "null") }
+                        ?.contentOrNull
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
                     extraByName[key] = AddonCatalogExtra(
                         name = rawName,
                         isRequired = isReq,
                         options = mergedOpts,
+                        defaultValue = defaultVal,
                     )
                 }
                 (extraSupportedList + extraRequiredList).forEach { rawName ->
@@ -1563,6 +1569,7 @@ class AddonManifestClient(
                     type = cType,
                     name = cName,
                     extra = extraByName.values.toList(),
+                    showInHome = c["showInHome"].asBooleanOrNull(),
                 )
             }.orEmpty()
 
