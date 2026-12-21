@@ -773,6 +773,8 @@ class AddonManifestClient(
                 vObj["image"].asTrimmedString().cleanImageUrl("w1280"),
                 vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280"),
                 vObj["background"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["seasonPoster"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["season_poster_path"].asTrimmedString().cleanImageUrl("w1280"),
             )
             val still = stillCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it) }
                 ?: stillCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
@@ -1045,7 +1047,12 @@ class AddonManifestClient(
             val writers = (extractStringList(obj["writer"]) + extractStringList(obj["writers"]) + linkWriters)
                 .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
 
-            val certification = (obj["certification"].asTrimmedString() ?: obj["ageRating"].asTrimmedString()).orEmpty()
+            val certification = (
+                obj["certification"].asTrimmedString()
+                    ?: obj["ageRating"].asTrimmedString()
+                    ?: extrasObj?.get("certification").asTrimmedString()
+                    ?: extrasObj?.get("ageRating").asTrimmedString()
+                ).orEmpty()
             val country = extractStringList(obj["country"]).take(3).joinToString(", ")
             val lang = extractStringList(obj["language"]).firstOrNull().orEmpty()
             val origTitle = (obj["originalTitle"].asTrimmedString() ?: obj["originalName"].asTrimmedString())
@@ -1080,7 +1087,7 @@ class AddonManifestClient(
                 rating = parsedRating,
                 ageRating = certification,
                 genres = mergedGenres,
-                language = lang.ifBlank { "en" },
+                language = lang,
                 backdropUrl = cleanBg,
                 posterUrl = cleanPoster,
                 posterShape = parsedShape,
@@ -1278,7 +1285,7 @@ class AddonManifestClient(
                 rating = parsedRating,
                 ageRating = certification,
                 genres = mergedGenres,
-                language = lang.ifBlank { "en" },
+                language = lang,
                 backdropUrl = cleanBg,
                 posterUrl = cleanPoster,
                 posterShape = parsedShape,

@@ -220,4 +220,17 @@ class StreamPlaybackPolicyTest {
         )
         assertThat(chips).containsExactly("4K", "Dolby Vision · Atmos", "EN 5.1", "HW", "via Vidy").inOrder()
     }
+
+    @Test
+    fun defaultBrowserUserAgent_challengeStatuses_andLoopbackDetection() {
+        val defaultSanitized = StreamPlaybackPolicy.sanitizeHeaders(mapOf("Referer" to "https://cdn.example/"))
+        assertThat(defaultSanitized.userAgent).isEqualTo(StreamPlaybackPolicy.BROWSER_USER_AGENT)
+        assertThat(StreamPlaybackPolicy.isUserAgentChallengeStatus(403)).isTrue()
+        assertThat(StreamPlaybackPolicy.isUserAgentChallengeStatus(428)).isTrue()
+        assertThat(StreamPlaybackPolicy.isUserAgentChallengeStatus(404)).isFalse()
+        assertThat(StreamPlaybackPolicy.isLoopbackHost("127.0.0.1")).isTrue()
+        assertThat(StreamPlaybackPolicy.isLoopbackHost("localhost")).isTrue()
+        assertThat(StreamPlaybackPolicy.isLoopbackHost("[::1]")).isTrue()
+        assertThat(StreamPlaybackPolicy.isLoopbackHost("cdn.example.com")).isFalse()
+    }
 }

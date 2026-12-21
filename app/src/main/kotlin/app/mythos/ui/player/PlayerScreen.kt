@@ -998,7 +998,11 @@ fun PlayerScreen(
                     val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|$subTextColorArgb|${prefs.subtitles.backgroundPerLine}|$subBottomFrac"
                     if (tag != styleKey) {
                         tag = styleKey
-                        setApplyEmbeddedStyles(false)
+                        // Preserve embedded ASS/SSA/SRT styling (anime typesetting, signs, colors, italics)
+                        // unless the user explicitly customized subtitle color or opaque background override.
+                        val useEmbeddedStyles = subTextColorArgb == 0xFFFFFFFFL && subBgAlpha <= 0.50f
+                        setApplyEmbeddedStyles(useEmbeddedStyles)
+                        setApplyEmbeddedFontSizes(false)
                         setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, subFontSp)
                         setBottomPaddingFraction(subBottomFrac)
                         val bgAlpha = (subBgAlpha * 255).roundToInt().coerceIn(0, 255)

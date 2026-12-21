@@ -55,12 +55,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.util.Collections
+import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -130,12 +134,66 @@ class MythosPlayerController @Inject constructor(
 
     private var trackSelector = DefaultTrackSelector(context)
 
+    // Bounded LRU of hosts that rejected the default Android Chrome UA with 403/428 (matches Nuvio PlayerPlaybackNetworking).
+    private val fallbackUaHosts: MutableMap<String, Boolean> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 64
+        },
+    )
+
+    private fun userAgentForHost(url: String, sanitized: SanitizedHeaders): String {
+        val host = runCatching { url.toUri().host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+        return if (
+            host.isNotBlank() &&
+            fallbackUaHosts[host] == true &&
+            sanitized.userAgent == StreamPlaybackPolicy.BROWSER_USER_AGENT
+        ) {
+            StreamPlaybackPolicy.DEFAULT_USER_AGENT
+        } else {
+            sanitized.userAgent
+        }
+    }
+
+    // Matches Nuvio PlayerPlaybackNetworking: 15s/25s/15s (65s read for loopback proxies),
+    // plus automatic single-shot 403/428 retry switching Browser UA -> MYTHOS player UA.
+    private val streamingNetworkInterceptor = Interceptor { chain ->
+        val original = chain.request()
+        val host = original.url.host.lowercase(Locale.ROOT)
+        val activeChain = if (StreamPlaybackPolicy.isLoopbackHost(host)) {
+            chain.withReadTimeout(65, TimeUnit.SECONDS)
+        } else {
+            chain
+        }
+        val currentUa = original.header("User-Agent")
+        val useCachedFallback = fallbackUaHosts[host] == true && currentUa == StreamPlaybackPolicy.BROWSER_USER_AGENT
+        val firstReq = if (useCachedFallback) {
+            original.newBuilder().header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT).build()
+        } else {
+            original
+        }
+        val response: Response = activeChain.proceed(firstReq)
+        if (
+            StreamPlaybackPolicy.isUserAgentChallengeStatus(response.code) &&
+            firstReq.header("User-Agent") == StreamPlaybackPolicy.BROWSER_USER_AGENT
+        ) {
+            response.close()
+            fallbackUaHosts[host] = true
+            val retryReq = firstReq.newBuilder()
+                .header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+                .build()
+            activeChain.proceed(retryReq)
+        } else {
+            response
+        }
+    }
+
     // Streaming-tuned OkHttpClient (shares DynamicDohResolver & TLS):
     // HTTP/1.1 eliminates HTTP/2 RST_STREAM / CANCEL seek errors on Debrid, CDN, nginx, and IPTV hosts.
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_1_1))
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor(streamingNetworkInterceptor)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
@@ -285,17 +343,20 @@ class MythosPlayerController @Inject constructor(
 
     private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headers)
+        val effectiveUa = userAgentForHost(lastUrl, sanitized)
         val httpFactory: HttpDataSource.Factory = if (useFallback) {
+            val host = runCatching { lastUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+            val readTimeoutMs = if (StreamPlaybackPolicy.isLoopbackHost(host)) 65_000 else 25_000
             DefaultHttpDataSource.Factory()
-                .setUserAgent(sanitized.userAgent)
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(20_000)
+                .setUserAgent(effectiveUa)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(readTimeoutMs)
                 .setAllowCrossProtocolRedirects(true)
                 .setKeepPostFor302Redirects(true)
                 .setDefaultRequestProperties(sanitized.headers)
         } else {
             OkHttpDataSource.Factory(streamingOkHttpClient)
-                .setUserAgent(sanitized.userAgent)
+                .setUserAgent(effectiveUa)
                 .setDefaultRequestProperties(sanitized.headers)
         }
         return DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory), extractorsFactory)
@@ -389,7 +450,9 @@ class MythosPlayerController @Inject constructor(
         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
         val reqBuilder = Request.Builder().url(targetUrl)
         sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        reqBuilder.header("User-Agent", sanitized.userAgent)
+        reqBuilder.header("User-Agent", userAgentForHost(targetUrl, sanitized))
+        reqBuilder.header("Accept-Encoding", "identity")
+        reqBuilder.header("Range", "bytes=0-2047")
         val client = streamingOkHttpClient.newBuilder()
             .connectTimeout(timeoutSec, TimeUnit.SECONDS)
             .callTimeout(timeoutSec, TimeUnit.SECONDS)
@@ -587,7 +650,31 @@ class MythosPlayerController @Inject constructor(
                 val maxIoAttempts = if (canAutoSwitchTransport) 2 else 1
 
                 // Automatic seek/stream IO recovery:
-                // Attempt 1: reopen clean Range request at exact seek position (or live edge for live streams).
+                // Handle HTTP 403/428 User-Agent challenge on Android DefaultHttpDataSource path
+                // (OkHttp path already retries transparently inside streamingNetworkInterceptor).
+                val currentSanitized = StreamPlaybackPolicy.sanitizeHeaders(lastHeaders)
+                val hostKey = runCatching { lastUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+                if (
+                    builtWithFallbackHttp &&
+                    lastUrl.isNotBlank() &&
+                    hostKey.isNotBlank() &&
+                    fallbackUaHosts[hostKey] != true &&
+                    currentSanitized.userAgent == StreamPlaybackPolicy.BROWSER_USER_AGENT &&
+                    StreamPlaybackPolicy.isUserAgentChallengeStatus(httpStatus ?: -1)
+                ) {
+                    fallbackUaHosts[hostKey] = true
+                    totalRecoveriesThisStream++
+                    val rawPos = player.currentPosition.coerceAtLeast(0L)
+                    val resumePos = if (player.isCurrentMediaItemLive || rawPos == 0L) C.TIME_UNSET else rawPos
+                    val wasPlaying = player.playWhenReady
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Retrying with player User-Agent..."
+                    rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
+                    return
+                }
+
+                // Attempt 1: reopen clean Range request at exact seek position (or C.TIME_UNSET at t=0 / live).
                 // Attempt 2 (AUTO only): switch OkHttp H1 <-> Android DefaultHttpDataSource.
                 if (
                     lastUrl.isNotBlank() &&
@@ -603,7 +690,11 @@ class MythosPlayerController @Inject constructor(
                     val rawPos = player.currentPosition.coerceAtLeast(0L)
                     val resumePos = when {
                         isLive -> C.TIME_UNSET
-                        outOfRange -> (rawPos - 2_000L).coerceAtLeast(0L)
+                        outOfRange -> {
+                            val rewound = (rawPos - 2_000L).coerceAtLeast(0L)
+                            if (rewound == 0L) C.TIME_UNSET else rewound
+                        }
+                        rawPos == 0L -> C.TIME_UNSET
                         else -> rawPos
                     }
                     val wasPlaying = player.playWhenReady
@@ -631,12 +722,15 @@ class MythosPlayerController @Inject constructor(
                     return
                 }
 
+                val deepCauseMsg = listOfNotNull(error.cause?.message, error.cause?.cause?.message)
+                    .joinToString(" | ")
+                    .ifBlank { null }
                 // Transparently sniff real manifest format on parsing mismatch
                 // (e.g. Vidy.st Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>` XML or extensionless streams).
                 if (
                     lastUrl.isNotBlank() &&
                     !triedManifestSniffForStream &&
-                    StreamPlaybackPolicy.isManifestParsingError(error.errorCode, error.cause?.message)
+                    StreamPlaybackPolicy.isManifestParsingError(error.errorCode, deepCauseMsg)
                 ) {
                     triedManifestSniffForStream = true
                     totalRecoveriesThisStream++
@@ -644,7 +738,7 @@ class MythosPlayerController @Inject constructor(
                     val targetUrl = lastUrl
                     val headersSnap = lastHeaders
                     val currentMime = lastContainerMime
-                    val errDetail = error.cause?.message ?: error.errorCodeName
+                    val errDetail = deepCauseMsg ?: error.errorCodeName
                     val resumePos = player.currentPosition.coerceAtLeast(0L)
                     val wasPlaying = player.playWhenReady
                     _isBuffering.value = true
@@ -681,7 +775,7 @@ class MythosPlayerController @Inject constructor(
                     ffmpegAvailable &&
                     builtForMode == DecoderMode.AUTO &&
                     !triedSoftwareFallbackForStream &&
-                    StreamPlaybackPolicy.isDecoderError(error.errorCode, error.cause?.message) &&
+                    StreamPlaybackPolicy.isDecoderError(error.errorCode, deepCauseMsg) &&
                     lastUrl.isNotBlank()
                 ) {
                     triedSoftwareFallbackForStream = true
@@ -1045,9 +1139,9 @@ class MythosPlayerController @Inject constructor(
                     if (sameHost) {
                         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headersSnap)
                         sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-                        reqBuilder.header("User-Agent", sanitized.userAgent)
+                        reqBuilder.header("User-Agent", userAgentForHost(sub.url, sanitized))
                     } else {
-                        reqBuilder.header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+                        reqBuilder.header("User-Agent", StreamPlaybackPolicy.BROWSER_USER_AGENT)
                     }
                     val subClient = streamingOkHttpClient.newBuilder()
                         .connectTimeout(5, TimeUnit.SECONDS)

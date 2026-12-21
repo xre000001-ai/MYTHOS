@@ -704,7 +704,7 @@ fun DetailsScreen(
                         if (item.status.isNotBlank()) add("Status" to item.status)
                         if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
                         if (item.country.isNotBlank()) add("Country" to item.country)
-                        if (item.language.isNotBlank() && item.language != "en") add("Language" to item.language.uppercase())
+                        if (item.language.isNotBlank()) add("Language" to item.language.uppercase())
                         if (item.awards.isNotBlank()) add("Awards" to item.awards)
                         if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
                         if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)

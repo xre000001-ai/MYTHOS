@@ -487,4 +487,32 @@ class AddonManifestClientTest {
         assertThat(bundle.directPlayable.single().url).isEqualTo("https://cdn.example.invalid/movie.mp4")
         assertThat(bundle.directPlayable.single().subtitles.single().url).isEqualTo("https://subs.example.invalid/en.vtt")
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_omitsFabricatedDefaultsAndParsesSeasonPosterAndExtrasCertification() {
+        val raw = """
+            {
+              "meta": {
+                "id": "kitsu:99999",
+                "type": "anime",
+                "name": "Example Anime",
+                "app_extras": { "certification": "TV-MA" },
+                "videos": [
+                  {
+                    "id": "kitsu:99999:1",
+                    "season": 1,
+                    "episode": 1,
+                    "title": "Pilot",
+                    "season_poster_path": "https://cdn.example.invalid/s1.jpg"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, "kitsu", "Anime Kitsu", json)!!
+        assertThat(item.year).isEqualTo(0)
+        assertThat(item.language).isEmpty()
+        assertThat(item.ageRating).isEqualTo("TV-MA")
+        assertThat(item.seasons.single().episodes.single().stillUrl).isEqualTo("https://cdn.example.invalid/s1.jpg")
+    }
 }

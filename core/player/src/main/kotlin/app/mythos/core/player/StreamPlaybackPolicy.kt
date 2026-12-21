@@ -14,6 +14,15 @@ data class SanitizedHeaders(
 object StreamPlaybackPolicy {
 
     const val DEFAULT_USER_AGENT = "MYTHOS/1.8.8 (Android; Media3; FFmpeg)"
+    const val BROWSER_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    fun isUserAgentChallengeStatus(code: Int): Boolean = code == 403 || code == 428
+
+    fun isLoopbackHost(host: String): Boolean {
+        val clean = host.trim().trimStart('[').trimEnd(']').lowercase(Locale.ROOT)
+        return clean == "localhost" || clean == "127.0.0.1" || clean == "::1" || clean.endsWith(".localhost")
+    }
 
     val RETRY_BACKOFF_MS: LongArray = longArrayOf(400L, 800L, 1_200L, 1_800L, 2_500L, 3_500L)
     val TRANSIENT_HTTP_CODES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
@@ -58,7 +67,7 @@ object StreamPlaybackPolicy {
      */
     fun sanitizeHeaders(
         raw: Map<String, String>,
-        defaultUserAgent: String = DEFAULT_USER_AGENT,
+        defaultUserAgent: String = BROWSER_USER_AGENT,
     ): SanitizedHeaders {
         val cleaned = LinkedHashMap<String, String>()
         var userAgent = defaultUserAgent

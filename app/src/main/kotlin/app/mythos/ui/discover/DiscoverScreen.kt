@@ -124,6 +124,7 @@ private enum class ExpandedGroup {
     NONE,
     MOVIES,
     SERIES,
+    ANIME,
     SECTION,
     ALL_GRID,
 }
@@ -514,7 +515,10 @@ fun DiscoverScreen(
         allUniqueItems.filter { it.kind == MediaKind.MOVIE }
     }
     val unifiedSeries = remember(allUniqueItems) {
-        allUniqueItems.filter { it.kind == MediaKind.SERIES || it.kind == MediaKind.ANIME }
+        allUniqueItems.filter { it.kind == MediaKind.SERIES }
+    }
+    val unifiedAnime = remember(allUniqueItems) {
+        allUniqueItems.filter { it.kind == MediaKind.ANIME }
     }
     val topResult = remember(allUniqueItems, trimmedQuery, isSearchMode) {
         if (!isSearchMode || allUniqueItems.isEmpty()) null
@@ -1232,12 +1236,14 @@ fun DiscoverScreen(
                 val gridItems = when (expandedGroup) {
                     ExpandedGroup.MOVIES -> unifiedMovies
                     ExpandedGroup.SERIES -> unifiedSeries
+                    ExpandedGroup.ANIME -> unifiedAnime
                     ExpandedGroup.SECTION -> visibleSections.firstOrNull()?.items.orEmpty()
                     else -> allUniqueItems
                 }
                 val headerLabel = when {
                     expandedGroup == ExpandedGroup.MOVIES -> "Movies"
                     expandedGroup == ExpandedGroup.SERIES -> "Series"
+                    expandedGroup == ExpandedGroup.ANIME -> "Anime"
                     expandedGroup == ExpandedGroup.SECTION -> visibleSections.firstOrNull()?.let { "${it.addonName} · ${it.catalogName}" } ?: "Catalog"
                     selectedCatalogRef != null -> CatalogOrganizer.resolveTitle(selectedCatalogRef, prefs.catalogConfig)
                     visibleSections.size == 1 -> "${visibleSections.first().addonName} · ${visibleSections.first().catalogName}"
@@ -1406,6 +1412,19 @@ fun DiscoverScreen(
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
                                 onSeeAll = { expandedGroup = ExpandedGroup.SERIES },
+                                onOpenItem = openResult,
+                            )
+                        }
+                    }
+                    if (unifiedAnime.isNotEmpty()) {
+                        item(key = "unified_anime_row") {
+                            UnifiedMediaRow(
+                                title = "Anime",
+                                items = unifiedAnime,
+                                landscape = prefs.landscapeGrid,
+                                cardWidth = cardWidth,
+                                accent = tokens.accent,
+                                onSeeAll = { expandedGroup = ExpandedGroup.ANIME },
                                 onOpenItem = openResult,
                             )
                         }

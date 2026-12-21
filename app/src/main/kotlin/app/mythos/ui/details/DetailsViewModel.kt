@@ -11,6 +11,7 @@ import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.EpisodeSortOrder
