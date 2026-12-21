@@ -50,7 +50,6 @@ fun GlassSurface(
                     1f to iceBlue.copy(alpha = frostAlpha * 0.50f),
                     endY = size.height,
                 )
-                val baseFill = tint.copy(alpha = fillAlpha)
                 val rimStroke = Stroke(width = 0.95.dp.toPx())
                 val rimBrush = Brush.linearGradient(
                     colors = listOf(

@@ -664,4 +664,83 @@ class AddonManifestClientTest {
         assertThat(item.cast.single().name).isEqualTo("Actor One")
         assertThat(item.cast.single().role).isEmpty()
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_handlesXperienceSeriesSchemaAndKeepsMissingEpisodeStillsNull() {
+        // Real redacted schema captured live from Xperience addon (series + tvdb: + app_extras.cast + videos[]).
+        val seriesRaw = """
+            {
+              "meta": {
+                "id": "tt33043892",
+                "imdb_id": "tt33043892",
+                "type": "series",
+                "name": "Dexter: Resurrection",
+                "poster": "https://btttr.cc/poster-g/imdb/poster-default/tt33043892.jpg?tag=none",
+                "background": "https://assets.fanart.tv/fanart/dexter-resurrection-6af41c5ba9af0.jpg",
+                "logo": "https://assets.fanart.tv/fanart/dexter-resurrection-68a1b3bfa56e0.png",
+                "cast": ["Michael C. Hall"],
+                "app_extras": {
+                  "cast": [
+                    {
+                      "name": "Michael C. Hall",
+                      "character": "Dexter Morgan",
+                      "photo": "https://image.tmdb.org/t/p/w276_and_h350_face/7VLHqXS3Vg67rFWN5NThFYvlaau.jpg"
+                    }
+                  ],
+                  "seasonPosters": { "1": "https://cdn.example/poster/season1.jpg" }
+                },
+                "videos": [
+                  {
+                    "id": "tt33043892:1:1",
+                    "season": 1,
+                    "episode": 1,
+                    "title": "A Beating Heart...",
+                    "overview": "Dexter Morgan awakens from a ten-week coma.",
+                    "thumbnail": "https://image.tmdb.org/t/p/w780/cdxZjP0S2K1FGO3NiXbQAM6TqwS.jpg",
+                    "released": "2025-07-13T12:00:00.000Z",
+                    "runtime": "52 min"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val series = AddonManifestClient.parseMetaEnvelopeJson(seriesRaw, "xperience", "Xperience", json)!!
+        assertThat(series.posterUrl).isEqualTo("https://btttr.cc/poster-g/imdb/poster-default/tt33043892.jpg?tag=none")
+        assertThat(series.backdropUrl).isEqualTo("https://assets.fanart.tv/fanart/dexter-resurrection-6af41c5ba9af0.jpg")
+        assertThat(series.logoUrl).isEqualTo("https://assets.fanart.tv/fanart/dexter-resurrection-68a1b3bfa56e0.png")
+        assertThat(series.cast.single().role).isEqualTo("Dexter Morgan")
+        assertThat(series.cast.single().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w276_and_h350_face/7VLHqXS3Vg67rFWN5NThFYvlaau.jpg")
+        val ep1 = series.seasons.single().episodes.single()
+        assertThat(ep1.title).isEqualTo("A Beating Heart...")
+        assertThat(ep1.stillUrl).isEqualTo("https://image.tmdb.org/t/p/w780/cdxZjP0S2K1FGO3NiXbQAM6TqwS.jpg")
+        assertThat(ep1.runtimeMinutes).isEqualTo(52)
+        assertThat(ep1.airDate).isEqualTo("2025-07-13")
+
+        val tvdbRaw = """
+            {
+              "meta": {
+                "id": "tvdb:482108",
+                "type": "series",
+                "name": "MURDER USA",
+                "poster": "https://artworks.thetvdb.com/banners/v4/series/482108/posters/6a9ad17504f06.jpg",
+                "background": "https://artworks.thetvdb.com/banners/v4/series/482108/backgrounds/6a9ad0e152e61.jpg",
+                "videos": [
+                  {
+                    "id": "tvdb:482108:1:1",
+                    "season": 1,
+                    "episode": 1,
+                    "title": "Fort Worth: The Car Lot Murders",
+                    "overview": "A Texas dealership disappearance becomes a shocking triple murder case.",
+                    "released": "2026-08-20T12:00:00.000Z",
+                    "runtime": "44 min"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val tvdb = AddonManifestClient.parseMetaEnvelopeJson(tvdbRaw, "xperience", "Xperience", json)!!
+        assertThat(tvdb.backdropUrl).isEqualTo("https://artworks.thetvdb.com/banners/v4/series/482108/backgrounds/6a9ad0e152e61.jpg")
+        assertThat(tvdb.logoUrl).isNull()
+        assertThat(tvdb.seasons.single().episodes.single().stillUrl).isNull()
+    }
 }

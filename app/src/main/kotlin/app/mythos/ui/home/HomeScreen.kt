@@ -822,12 +822,12 @@ private fun AddonCatalogRail(
                 val itemIsLandscape = effectiveLandscape ||
                     (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))))
                 val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
-        val img = if (itemIsLandscape) {
-            item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                ?: item.posterUrl?.takeIf { item.posterShape == PosterShape.LANDSCAPE }
-        } else {
-            item.posterUrl
-        }
+                val img = if (itemIsLandscape) {
+                    item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                        ?: item.posterUrl?.takeIf { item.posterShape == PosterShape.LANDSCAPE }
+                } else {
+                    item.posterUrl
+                }
                 if (isTopRanked) {
                     Box(contentAlignment = Alignment.BottomStart) {
                         TopTenRankNumeral(
