@@ -246,7 +246,10 @@ class HomeViewModel @Inject constructor(
             val needsHeroMeta = heroes.filter { hero ->
                 !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
                     hero.logoUrl.isNullOrBlank() ||
-                    hero.overview.isBlank()
+                    hero.overview.isBlank() ||
+                    hero.rating <= 0f ||
+                    hero.year <= 0 ||
+                    hero.runtimeMinutes == null
             }
             if (needsHeroMeta.isNotEmpty()) {
                 heroMetaJob = viewModelScope.launch {

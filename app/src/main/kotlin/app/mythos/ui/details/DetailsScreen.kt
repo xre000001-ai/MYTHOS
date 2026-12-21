@@ -292,7 +292,7 @@ fun DetailsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = { viewModel.load(mediaId, mediaType, prefs) },
+                        onClick = { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true) },
                         colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
                     ) {
@@ -1517,6 +1517,7 @@ private fun DetailsMetaBadges(item: MediaItem) {
             )
         }
         val facts = buildList {
+            if (item.rating > 0f) add("★ ${String.format(Locale.US, "%.1f", item.rating)}")
             if (item.year > 0) add(item.year.toString())
             item.runtimeMinutes?.takeIf { it > 0 }?.let { add(formatRuntimeMinutes(it)) }
             if (item.status.isNotBlank()) add(item.status)

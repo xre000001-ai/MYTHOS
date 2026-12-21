@@ -129,7 +129,7 @@ class DetailsViewModel @Inject constructor(
     private var streamFetchJob: Job? = null
     private var inFlightStreamKey: String? = null
 
-    fun load(mediaId: String, mediaType: String, prefs: MythosAppPreferences) {
+    fun load(mediaId: String, mediaType: String, prefs: MythosAppPreferences, forceRefresh: Boolean = false) {
         val profileId = prefs.activeProfileId.ifBlank { "default" }
         val mediaKey = "$mediaType::$mediaId"
         val isSameMedia = loadedMediaKey == mediaKey
@@ -148,7 +148,7 @@ class DetailsViewModel @Inject constructor(
 
         loadJob = viewModelScope.launch {
             val prev = _state.value
-            val fastReturnFromPlayer = isSameMedia && prev.item != null && !prev.loading
+            val fastReturnFromPlayer = !forceRefresh && isSameMedia && prev.item != null && !prev.loading
             _state.value = if (fastReturnFromPlayer) {
                 // Preserve complete loaded metadata, fetched streams, filters, and cache state when returning from PlayerScreen!
                 prev.copy(
@@ -225,6 +225,7 @@ class DetailsViewModel @Inject constructor(
             val meta = addonRepo.fetchMetaProgressive(
                 type = mediaType,
                 id = mediaId,
+                forceRefresh = forceRefresh,
                 onErrors = { errs ->
                     metaAddonErrors.clear()
                     metaAddonErrors += errs

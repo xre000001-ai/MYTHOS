@@ -515,4 +515,61 @@ class AddonManifestClientTest {
         assertThat(item.ageRating).isEqualTo("TV-MA")
         assertThat(item.seasons.single().episodes.single().stillUrl).isEqualTo("https://cdn.example.invalid/s1.jpg")
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_classifiesKitsuAnimeSeriesAndMovieAndResolvesRelativeImages() {
+        val kitsuSeries = """
+            {
+              "meta": {
+                "id": "kitsu:7442",
+                "type": "series",
+                "animeType": "TV",
+                "name": "Attack on Titan",
+                "poster": "/img/aot-poster.jpg",
+                "background": "img/aot-bg.jpg",
+                "videos": [{ "id": "kitsu:7442:1", "season": 1, "episode": 1, "title": "Ep 1", "thumbnail": "/ep/1.jpg" }]
+              }
+            }
+        """.trimIndent()
+        val parsedSeries = AddonManifestClient.parseMetaEnvelopeJson(
+            rawJson = kitsuSeries,
+            sourceId = "kitsu",
+            json = json,
+            manifestUrl = "https://addon.example.invalid/stremio/manifest.json",
+        )!!
+        assertThat(parsedSeries.kind).isEqualTo(app.mythos.core.model.MediaKind.ANIME)
+        assertThat(parsedSeries.posterUrl).isEqualTo("https://addon.example.invalid/img/aot-poster.jpg")
+        assertThat(parsedSeries.backdropUrl).isEqualTo("https://addon.example.invalid/stremio/img/aot-bg.jpg")
+        assertThat(parsedSeries.seasons.single().episodes.single().stillUrl).isEqualTo("https://addon.example.invalid/ep/1.jpg")
+
+        val kitsuMovie = """
+            {
+              "meta": {
+                "id": "kitsu:11614",
+                "type": "movie",
+                "animeType": "movie",
+                "name": "Kimi no Na wa."
+              }
+            }
+        """.trimIndent()
+        val parsedMovie = AddonManifestClient.parseMetaEnvelopeJson(kitsuMovie, "kitsu", json = json)!!
+        assertThat(parsedMovie.kind).isEqualTo(app.mythos.core.model.MediaKind.MOVIE)
+    }
+
+    @Test
+    fun hasExplicitPrefixMatch_distinguishesPrefixSpecificFromCatchAllAddons() {
+        val cinemeta = AddonManifestClient.parseManifestJson(
+            """{"id":"com.linvo.cinemeta","name":"Cinemeta","version":"3.0","types":["movie","series"],"idPrefixes":["tt"],"resources":["catalog","meta"]}""",
+            json,
+        )
+        val kitsu = AddonManifestClient.parseManifestJson(
+            """{"id":"community.anime.kitsu","name":"Anime Kitsu","version":"0.0.10","types":["anime","movie","series"],"resources":["catalog","meta","subtitles"]}""",
+            json,
+        )
+        assertThat(cinemeta.supportsResource("meta", "movie", "tt1160419")).isTrue()
+        assertThat(cinemeta.hasExplicitPrefixMatch("meta", "movie", "tt1160419")).isTrue()
+        assertThat(kitsu.supportsResource("meta", "movie", "tt1160419")).isTrue()
+        assertThat(kitsu.hasExplicitPrefixMatch("meta", "movie", "tt1160419")).isFalse()
+        assertThat(cinemeta.supportsResource("meta", "series", "kitsu:7442")).isFalse()
+    }
 }

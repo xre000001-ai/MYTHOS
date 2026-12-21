@@ -118,6 +118,29 @@ data class AddonManifest(
             typeOk && idOk
         }
     }
+
+    /**
+     * True when the addon explicitly declares a matching `idPrefixes` entry for [resourceName]
+     * (e.g. Cinemeta declaring `["tt"]` or TMDB declaring `["tmdb:"]`), distinguishing prefix-specific
+     * metadata addons from catch-all addons that omit `idPrefixes` (e.g. Anime Kitsu).
+     */
+    fun hasExplicitPrefixMatch(resourceName: String, type: String? = null, mediaId: String): Boolean {
+        val matchesName: (String) -> Boolean = { candidate ->
+            candidate.equals(resourceName, true) ||
+                (resourceName.equals("subtitles", true) && candidate.equals("subtitle", true))
+        }
+        if (resourceSpecs.isEmpty()) {
+            if (resources.none(matchesName)) return false
+            val typeOk = type == null || types.isEmpty() || types.any { it.equals(type, true) }
+            return typeOk && idPrefixes.any { mediaId.startsWith(it, ignoreCase = true) }
+        }
+        return resourceSpecs.any { spec ->
+            if (!matchesName(spec.name)) return@any false
+            val typeOk = type == null || spec.types.isEmpty() || spec.types.any { it.equals(type, true) }
+            val prefixes = if (spec.idPrefixes.isNotEmpty()) spec.idPrefixes else idPrefixes
+            typeOk && prefixes.any { mediaId.startsWith(it, ignoreCase = true) }
+        }
+    }
 }
 
 @Serializable

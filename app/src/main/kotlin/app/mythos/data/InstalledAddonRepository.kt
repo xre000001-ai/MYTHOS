@@ -718,16 +718,16 @@ class InstalledAddonRepository @Inject constructor(
         val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
         val directTargets = addons
             .filter { it.manifest.supportsResource("meta", type, id) }
-            .map { it to type }
+            .map { Triple(it, type, true) }
         val directAddonIds = directTargets.mapTo(HashSet()) { it.first.id }
         val seriesFallbackTargets = if (normalizedSeriesType != null) {
             addons
                 .filter { it.id !in directAddonIds && it.manifest.supportsResource("meta", normalizedSeriesType, id) }
-                .map { it to normalizedSeriesType }
+                .map { Triple(it, normalizedSeriesType, false) }
         } else {
             emptyList()
         }
-        val targets = (directTargets + seriesFallbackTargets).ifEmpty {
+        val unsortedTargets = (directTargets + seriesFallbackTargets).ifEmpty {
             // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
             addons.filter { it.id == cached?.sourceId && it.manifest.supportsResource("meta") }
                 .map { addon ->
@@ -736,9 +736,25 @@ class InstalledAddonRepository @Inject constructor(
                             normalizedSeriesType
                         else -> type
                     }
-                    addon to fallbackType
+                    Triple(addon, fallbackType, fallbackType == type)
                 }
         }
+        // Strict addon priority matching Nuvio:
+        // 0) User-pinned addons always win first.
+        // 1) Catalog addon the user actually tapped (`cached.sourceId`).
+        // 2) Explicit matching `idPrefixes` (e.g. Cinemeta `["tt"]`, TMDB `["tmdb:"]`) before catch-all
+        //    addons with empty `idPrefixes` (e.g. Anime Kitsu, which 404s on non-anime `tt...`/`tmdb:...`).
+        // 3) Direct resource type match before `anime`/`tv` -> `series` fallback.
+        // 4) Alphabetical tiebreaker.
+        val targets = unsortedTargets.sortedWith(
+            compareBy<Triple<InstalledAddon, String, Boolean>>(
+                { if (it.first.isPinned) 0 else 1 },
+                { if (cached != null && it.first.id == cached.sourceId) 0 else 1 },
+                { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, id)) 0 else 1 },
+                { if (it.third) 0 else 1 },
+                { it.first.manifest.name.lowercase(Locale.ROOT) },
+            ),
+        )
         if (targets.isEmpty()) {
             onErrors(listOf("No enabled metadata addon supports $type / $id."))
             return null
@@ -748,7 +764,7 @@ class InstalledAddonRepository @Inject constructor(
         var preferred: MediaItem? = null
         val metaErrors = mutableListOf<String>()
         coroutineScope {
-            val attempts = targets.map { (addon, effectiveType) ->
+            val attempts = targets.map { (addon, effectiveType, _) ->
                 addon to async {
                     val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
                     client.fetchMeta(
@@ -794,10 +810,10 @@ class InstalledAddonRepository @Inject constructor(
             if (winningMeta == null) winningMeta = preferred
             attempts.forEach { it.second.cancel() }
         }
-        if (metaErrors.isNotEmpty()) {
+        val resolvedWinner = winningMeta
+        if (resolvedWinner == null && metaErrors.isNotEmpty()) {
             onErrors(metaErrors.toList())
         }
-        val resolvedWinner = winningMeta
         if (resolvedWinner != null) {
             val finalMeta = if (type.equals("anime", true) && resolvedWinner.kind == MediaKind.SERIES) {
                 resolvedWinner.copy(kind = MediaKind.ANIME)

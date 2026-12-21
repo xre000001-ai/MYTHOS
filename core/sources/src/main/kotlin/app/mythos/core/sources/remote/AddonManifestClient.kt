@@ -324,7 +324,7 @@ class AddonManifestClient(
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
         withTimeout(CATALOG_TIMEOUT_MS) {
             val raw = fetchJsonText(url, label = "Catalog", forceRefresh = forceRefresh)
-            parseCatalogJson(raw, sourceId, sourceName, json)
+            parseCatalogJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
         }
     }
 
@@ -343,7 +343,7 @@ class AddonManifestClient(
                 label = "Meta",
                 forceRefresh = forceRefresh,
             )
-            parseMetaEnvelopeJson(raw, sourceId, sourceName, json)
+            parseMetaEnvelopeJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
                 ?: throw IllegalStateException("No metadata returned for $id")
         }
     }
@@ -460,7 +460,9 @@ class AddonManifestClient(
         // scrapes routinely take 12-28s before returning results.
         private const val MANIFEST_TIMEOUT_MS = 15_000L
         private const val CATALOG_TIMEOUT_MS = 15_000L
-        private const val META_TIMEOUT_MS = 20_000L
+        // Aligned with NuvioMobile-Enhanced (`MetaDetailsRepository.ADDON_META_TIMEOUT_MS = 10_000L`)
+        // so slow/504 metadata addons fail over promptly to the next enabled addon.
+        private const val META_TIMEOUT_MS = 10_000L
         private const val STREAM_TIMEOUT_MS = 30_000L
         private const val SUBTITLES_TIMEOUT_MS = 10_000L
         private val idEpisodeRegex = Regex("""^.+?:(\d+):(\d+)$""")
@@ -591,18 +593,22 @@ class AddonManifestClient(
             return rootPath to queryPart
         }
 
-        private fun String?.cleanHttpUrl(): String? {
+        private fun String?.cleanHttpUrl(manifestUrl: String = ""): String? {
             val trimmed = this?.trim() ?: return null
             if (trimmed.isEmpty() || trimmed.equals("null", true) || trimmed.equals("false", true)) return null
             return when {
                 trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true) -> trimmed
                 trimmed.startsWith("//") -> "https:$trimmed"
+                trimmed.startsWith("data:", ignoreCase = true) -> null
+                manifestUrl.isNotBlank() && !trimmed.contains("://") -> resolveAgainstManifest(trimmed, manifestUrl)
                 else -> null
             }
         }
 
-        private fun String?.cleanImageUrl(@Suppress("UNUSED_PARAMETER") unusedSize: String): String? =
-            cleanHttpUrl()
+        private fun String?.cleanImageUrl(
+            @Suppress("UNUSED_PARAMETER") unusedSize: String,
+            manifestUrl: String = "",
+        ): String? = cleanHttpUrl(manifestUrl)
 
         private fun JsonElement?.asTrimmedString(): String? = when (this) {
             is JsonPrimitive -> {
@@ -653,6 +659,7 @@ class AddonManifestClient(
             sourceId: String,
             sourceName: String = "",
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
+            manifestUrl: String = "",
         ): List<MediaItem> {
             ensureJsonResponseBody(rawJson, contentType = null, label = "Catalog")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
@@ -660,7 +667,7 @@ class AddonManifestClient(
             val metas = root["metas"] as? JsonArray ?: return emptyList()
             return metas.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
-                runCatching { parseMetaObject(obj, sourceId, sourceName, isCatalogPreview = true) }.getOrNull()
+                runCatching { parseMetaObject(obj, sourceId, sourceName, isCatalogPreview = true, manifestUrl = manifestUrl) }.getOrNull()
             }
         }
 
@@ -674,12 +681,13 @@ class AddonManifestClient(
             sourceId: String,
             sourceName: String = "",
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
+            manifestUrl: String = "",
         ): MediaItem? {
             ensureJsonResponseBody(rawJson, contentType = null, label = "Meta")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed meta JSON")
             val metaObj = extractMetaObject(root) ?: return null
-            return runCatching { parseMetaObject(metaObj, sourceId, sourceName) }.getOrNull()
+            return runCatching { parseMetaObject(metaObj, sourceId, sourceName, manifestUrl = manifestUrl) }.getOrNull()
         }
 
         /** Matches NuvioMobile-Enhanced: accepts `meta`, `data.meta`, `data`, or a bare meta object. */
@@ -737,6 +745,7 @@ class AddonManifestClient(
             vObj: JsonObject,
             seriesId: String,
             fallbackRuntime: Int?,
+            manifestUrl: String = "",
         ): Episode? {
             val rawId = vObj["id"].asTrimmedString().orEmpty()
             var sNum = vObj["season"].asIntOrNull()
@@ -767,14 +776,14 @@ class AddonManifestClient(
                 ?: fallbackRuntime
                 ?: 0
             val stillCandidates = listOfNotNull(
-                vObj["thumbnail"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["still"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["still_path"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["image"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["background"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["seasonPoster"].asTrimmedString().cleanImageUrl("w1280"),
-                vObj["season_poster_path"].asTrimmedString().cleanImageUrl("w1280"),
+                vObj["thumbnail"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["still"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["still_path"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["image"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["background"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["seasonPoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["season_poster_path"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
             )
             val still = stillCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it) }
                 ?: stillCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
@@ -980,12 +989,21 @@ class AddonManifestClient(
             sourceId: String,
             sourceName: String = "",
             isCatalogPreview: Boolean = false,
+            manifestUrl: String = "",
         ): MediaItem {
             val id = obj["id"].asTrimmedString() ?: throw IllegalArgumentException("Meta missing id")
             val name = obj["name"].asTrimmedString() ?: obj["title"].asTrimmedString() ?: id
             val type = obj["type"].asTrimmedString() ?: "movie"
+            val animeType = obj["animeType"].asTrimmedString()
+            val hasAnimeIdPrefix = id.startsWith("kitsu:", ignoreCase = true) ||
+                id.startsWith("mal:", ignoreCase = true) ||
+                id.startsWith("anilist:", ignoreCase = true) ||
+                id.startsWith("anidb:", ignoreCase = true)
+            val isMovie = type.equals("movie", ignoreCase = true) || animeType.equals("movie", ignoreCase = true)
             val isSeries = type.equals("series", ignoreCase = true) || type.equals("tv", ignoreCase = true)
-            val isAnime = type.equals("anime", ignoreCase = true)
+            // Kitsu returns `type: "series"` with `animeType: "TV"` (or `kitsu_id` on IMDb-bridged responses).
+            val hasAnimeMarker = !animeType.isNullOrBlank() || hasAnimeIdPrefix || obj["kitsu_id"] != null
+            val isAnime = type.equals("anime", ignoreCase = true) || (hasAnimeMarker && !isMovie)
             val rawYear = obj["releaseInfo"].asTrimmedString()
                 ?: obj["year"].asTrimmedString()
                 ?: obj["released"].asTrimmedString()
@@ -993,8 +1011,8 @@ class AddonManifestClient(
             val parsedRuntime = parseRuntimeMinutes(obj["runtime"]) ?: parseRuntimeMinutes(obj["duration"])
             val parsedRating = obj["imdbRating"].asFloatOrNull() ?: obj["rating"].asFloatOrNull() ?: 0f
 
-            val cleanPoster = obj["poster"].asTrimmedString().cleanImageUrl("w780")
-                ?: obj["poster_path"].asTrimmedString().cleanImageUrl("w780")
+            val cleanPoster = obj["poster"].asTrimmedString().cleanImageUrl("w780", manifestUrl)
+                ?: obj["poster_path"].asTrimmedString().cleanImageUrl("w780", manifestUrl)
             val extrasObj = obj["app_extras"] as? JsonObject
             val arrayBackdrops = buildList {
                 listOf("backgrounds", "backdrops").forEach { key ->
@@ -1006,29 +1024,29 @@ class AddonManifestClient(
                                 ?: entry["src"].asTrimmedString()
                             else -> null
                         }
-                        rawUrl.cleanImageUrl("w1280")?.let { add(it) }
+                        rawUrl.cleanImageUrl("w1280", manifestUrl)?.let { add(it) }
                     }
                 }
             }
             val bgCandidates = listOfNotNull(
-                obj["background"].asTrimmedString().cleanImageUrl("w1280"),
-                obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280"),
-                obj["landscape_poster"].asTrimmedString().cleanImageUrl("w1280"),
-                obj["backdrop"].asTrimmedString().cleanImageUrl("w1280"),
-                obj["backdrop_path"].asTrimmedString().cleanImageUrl("w1280"),
-                obj["fanart"].asTrimmedString().cleanImageUrl("w1280"),
-                obj["banner"].asTrimmedString().cleanImageUrl("w1280"),
-                extrasObj?.get("background").asTrimmedString().cleanImageUrl("w1280"),
-                extrasObj?.get("backdrop").asTrimmedString().cleanImageUrl("w1280"),
+                obj["background"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["landscape_poster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backdrop_path"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["fanart"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["banner"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                extrasObj?.get("background").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                extrasObj?.get("backdrop").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
             ) + arrayBackdrops
             // Strictly keep `backdropUrl` honest (`null` when missing, poster-like, or RPDB free-tier 403)
             // for BOTH catalog previews AND /meta/ responses so caches, Home, Discover, Details, and Player
             // always try real landscape backdrops first and touch `posterUrl` strictly as the last resort.
             val cleanBg = bgCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it, cleanPoster) }
                 ?.takeIf { !(isCatalogPreview && it.isBlank()) }
-            val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("w500")
-                ?: obj["logo_path"].asTrimmedString().cleanImageUrl("w500")
-                ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("w500")
+            val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
+                ?: obj["logo_path"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
+                ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
             val parsedShape = PosterShape.fromRaw(obj["posterShape"].asTrimmedString())
 
             val links = parseLinksFromArray(obj["links"])
@@ -1066,7 +1084,7 @@ class AddonManifestClient(
             val videosArr = obj["videos"] as? JsonArray
             val parsedEpisodes = videosArr?.mapNotNull { entry ->
                 val vObj = entry as? JsonObject ?: return@mapNotNull null
-                runCatching { parseEpisodeFromObject(vObj, id, parsedRuntime) }.getOrNull()
+                runCatching { parseEpisodeFromObject(vObj, id, parsedRuntime, manifestUrl = manifestUrl) }.getOrNull()
             }.orEmpty()
 
             return MediaItem(
@@ -1093,7 +1111,7 @@ class AddonManifestClient(
                 posterShape = parsedShape,
                 logoUrl = cleanLogo,
                 trailerUrl = parseTrailerUrlFromJson(obj),
-                cast = extractCastList(obj["cast"], obj["app_extras"], links),
+                cast = extractCastList(obj["cast"], obj["app_extras"], links, manifestUrl = manifestUrl),
                 directors = directors,
                 writers = writers,
                 status = obj["status"].asTrimmedString().orEmpty(),
@@ -1121,12 +1139,17 @@ class AddonManifestClient(
             else -> emptyList()
         }
 
-        private fun extractCastList(castEl: JsonElement?, appExtras: JsonElement?, links: List<AddonLinkDto>): List<CastMember> {
+        private fun extractCastList(
+            castEl: JsonElement?,
+            appExtras: JsonElement?,
+            links: List<AddonLinkDto>,
+            manifestUrl: String = "",
+        ): List<CastMember> {
             val out = LinkedHashMap<String, CastMember>()
             fun addMember(name: String?, role: String?, avatar: String?) {
                 val clean = name?.trim()?.takeIf { it.isNotEmpty() } ?: return
                 val key = clean.lowercase()
-                val cleanAvatar = avatar.cleanHttpUrl()
+                val cleanAvatar = avatar.cleanHttpUrl(manifestUrl)
                 val cleanRole = role?.trim()?.takeIf { it.isNotEmpty() } ?: "Cast"
                 val existing = out[key]
                 if (existing == null) {
@@ -1149,7 +1172,7 @@ class AddonManifestClient(
                         avatar = obj["photo"].asTrimmedString()
                             ?: obj["image"].asTrimmedString()
                             ?: obj["avatar"].asTrimmedString()
-                            ?: obj["profile_path"].asTrimmedString().cleanHttpUrl(),
+                            ?: obj["profile_path"].asTrimmedString().cleanHttpUrl(manifestUrl),
                     )
                 }
             }
