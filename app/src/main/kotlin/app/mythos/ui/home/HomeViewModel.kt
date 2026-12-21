@@ -68,12 +68,18 @@ class HomeViewModel @Inject constructor(
         .map { list -> list.associateBy { it.mediaId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    private var catalogConfigInitialized = false
+    private var latestEnabledAddonsSignature: List<String>? = null
+
     init {
         viewModelScope.launch {
             addonRepo.installedAddons
                 .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
                 .distinctUntilChanged()
-                .collect { refresh() }
+                .collect { sig ->
+                    latestEnabledAddonsSignature = sig
+                    if (catalogConfigInitialized) refresh()
+                }
         }
     }
 
@@ -83,9 +89,11 @@ class HomeViewModel @Inject constructor(
     }
 
     fun setCatalogConfig(config: CatalogOrganizationConfig) {
-        if (_catalogConfig.value != config) {
+        val wasInitialized = catalogConfigInitialized
+        catalogConfigInitialized = true
+        if (!wasInitialized || _catalogConfig.value != config) {
             _catalogConfig.value = config
-            refresh()
+            if (latestEnabledAddonsSignature != null) refresh()
         }
     }
 
@@ -260,7 +268,7 @@ class HomeViewModel @Inject constructor(
             }
             if (needsHeroMeta.isNotEmpty()) {
                 heroMetaJob = viewModelScope.launch {
-                    val permits = Semaphore(3)
+                    val permits = Semaphore(2)
                     needsHeroMeta.forEach { hero ->
                         launch {
                             permits.withPermit {
@@ -272,7 +280,7 @@ class HomeViewModel @Inject constructor(
                                 val addonMeta = addonRepo.fetchMetaProgressive(
                                     type = heroType,
                                     id = hero.id,
-                                    preferredAddonId = hero.sourceId.takeIf { it.isNotBlank() },
+                                    preferredAddonId = hero.sourceId.takeIf { it.isNotBlank() && it != "local" },
                                 ) {} ?: return@withPermit
                                 if (gen != refreshGeneration) return@withPermit
                                 val cur = _state.value

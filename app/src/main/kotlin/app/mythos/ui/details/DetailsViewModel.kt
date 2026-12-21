@@ -43,6 +43,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -133,7 +134,7 @@ class DetailsViewModel @Inject constructor(
     private var loadedRootMediaId: String? = null
     private var loadedMediaType: String = "movie"
     private var loadedSourceAddonId: String = ""
-    private var loadedMediaKey: String? = null
+    @Volatile private var loadedMediaKey: String? = null
     private var loadJob: Job? = null
     private var streamFetchJob: Job? = null
     private var inFlightStreamKey: String? = null
@@ -282,11 +283,13 @@ class DetailsViewModel @Inject constructor(
                 },
             ) { partial ->
                 if (loadedMediaKey == mediaKey) {
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        metaError = null,
-                        item = partial,
-                    )
+                    _state.update { cur ->
+                        cur.copy(
+                            loading = false,
+                            metaError = null,
+                            item = partial,
+                        )
+                    }
                 }
             }
 

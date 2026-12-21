@@ -1,9 +1,11 @@
 package app.mythos.core.network
 
+import android.content.Context
 import app.mythos.core.model.DohProvider
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -11,12 +13,14 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.dnsoverhttps.DnsOverHttps
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -58,10 +62,10 @@ object DynamicDohResolver : Dns {
 
     private val bootstrapClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private fun bootstrapHostsFor(provider: DohProvider): List<InetAddress> = runCatching {
@@ -114,7 +118,10 @@ object DynamicDohResolver : Dns {
             }
         }.preferIpv4First()
         if (resolved.isNotEmpty()) {
-            if (dnsCache.size > MAX_CACHE_ENTRIES) dnsCache.clear()
+            if (dnsCache.size > MAX_CACHE_ENTRIES) {
+                dnsCache.entries.removeIf { it.value.expiresAtNs <= now }
+                if (dnsCache.size > MAX_CACHE_ENTRIES) dnsCache.clear()
+            }
             dnsCache[key] = CachedDnsEntry(resolved, System.nanoTime() + DNS_CACHE_TTL_NS)
         }
         return resolved
@@ -135,12 +142,14 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient {
+    fun provideOkHttpClient(@ApplicationContext context: Context): OkHttpClient {
         val dispatcher = Dispatcher().apply {
             maxRequests = 96
             maxRequestsPerHost = 24
         }
+        val httpCache = Cache(File(context.cacheDir, "mythos_http_cache"), 40L * 1024L * 1024L)
         return OkHttpClient.Builder()
+            .cache(httpCache)
             .dns(DynamicDohResolver)
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))

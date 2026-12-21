@@ -24,7 +24,10 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         // Dedicated Dispatcher prevents poster bursts from starving addon/stream/TMDB JSON calls
         // while still sharing the warm ConnectionPool and DynamicDohResolver.
+        // Disable OkHttp disk cache here so Coil's 150MB DiskCache handles images and the 40MB HTTP
+        // disk cache stays strictly reserved for addon manifest/catalog/meta/subtitle JSON.
         val imageClient = okHttpClient.newBuilder()
+            .cache(null)
             .dispatcher(
                 Dispatcher().apply {
                     maxRequests = 48

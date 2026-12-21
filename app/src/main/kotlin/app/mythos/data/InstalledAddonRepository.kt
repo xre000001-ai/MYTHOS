@@ -13,6 +13,7 @@ import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
+import app.mythos.core.sources.remote.AddonHealthTracker
 import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.sources.remote.AddonExternalLink
@@ -21,6 +22,10 @@ import app.mythos.core.sources.remote.AddonSubtitleDto
 import app.mythos.core.sources.remote.MetaMerger
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -30,7 +35,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
@@ -121,6 +128,12 @@ class InstalledAddonRepository @Inject constructor(
     private val searchCache = ConcurrentHashMap<String, TimedEntry<AddonGroupedResult>>()
     private val metaCache = ConcurrentHashMap<String, TimedEntry<MediaItem>>()
     private val subtitleCache = ConcurrentHashMap<String, TimedEntry<List<AddonSubtitleDto>>>()
+    private val healthTracker = AddonHealthTracker()
+
+    private data class MetaFetchOutcome(val item: MediaItem?, val errors: List<String>)
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightMetaMutex = Mutex()
+    private val inFlightMeta = mutableMapOf<String, CompletableDeferred<MetaFetchOutcome>>()
 
     // Exact Nuvio `StreamSearchSessions` memory cache (15 min TTL, max 12 sessions):
     // keeps finished stream results alive across Details <-> Search/Home/Player so reopening
@@ -170,6 +183,7 @@ class InstalledAddonRepository @Inject constructor(
         synchronized(streamSessions) { streamSessions.clear() }
         synchronized(itemCacheLock) { itemCache.clear() }
         catalogOriginAddonIds.clear()
+        healthTracker.reset()
     }
 
     val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
@@ -360,42 +374,47 @@ class InstalledAddonRepository @Inject constructor(
         val errors = ConcurrentHashMap.newKeySet<String>()
         val railSources = ConcurrentHashMap<String, CatalogRef>()
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
+        val railPermits = Semaphore(HOME_CATALOG_CONCURRENCY)
         val rails = coroutineScope {
             orderedRefs.map { ref ->
                 async {
-                    val addon = addonsById[ref.addonId] ?: return@async null
-                    val client = clientsByAddon[ref.addonId] ?: return@async null
-                    val res = client.fetchCatalog(
-                        type = ref.type,
-                        catalogId = ref.catalogId,
-                        sourceId = addon.id,
-                        sourceName = addon.manifest.name,
-                        forceRefresh = forceRefresh,
-                    )
-                    res.fold(
-                        onSuccess = { items ->
-                            val trimmed = if (maxItems > 0) items.take(maxItems) else items
-                            if (trimmed.isEmpty()) null
-                            else {
-                                trimmed.forEach { cacheItem(it, fromCatalog = true) }
-                                val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
-                                val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
-                                railSources[railId] = ref
-                                CatalogRail(
-                                    id = railId,
-                                    title = displayTitle,
-                                    subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
-                                    posterShape = dominantPosterShapeOf(trimmed),
-                                    items = trimmed,
-                                )
-                            }
-                        },
-                        onFailure = { err ->
-                            if (err is CancellationException) throw err
-                            errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
-                            null
-                        },
-                    )
+                    railPermits.withPermit {
+                        val addon = addonsById[ref.addonId] ?: return@withPermit null
+                        val client = clientsByAddon[ref.addonId] ?: return@withPermit null
+                        val res = client.fetchCatalog(
+                            type = ref.type,
+                            catalogId = ref.catalogId,
+                            sourceId = addon.id,
+                            sourceName = addon.manifest.name,
+                            forceRefresh = forceRefresh,
+                        )
+                        res.fold(
+                            onSuccess = { items ->
+                                healthTracker.recordSuccess(addon.id)
+                                val trimmed = if (maxItems > 0) items.take(maxItems) else items
+                                if (trimmed.isEmpty()) null
+                                else {
+                                    trimmed.forEach { cacheItem(it, fromCatalog = true) }
+                                    val displayTitle = CatalogOrganizer.resolveTitle(ref, catalogConfig)
+                                    val railId = "${addon.id}_${ref.type}_${ref.catalogId}"
+                                    railSources[railId] = ref
+                                    CatalogRail(
+                                        id = railId,
+                                        title = displayTitle,
+                                        subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
+                                        posterShape = dominantPosterShapeOf(trimmed),
+                                        items = trimmed,
+                                    )
+                                }
+                            },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                healthTracker.recordFailure(addon.id, err)
+                                errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                                null
+                            },
+                        )
+                    }
                 }
             }.awaitAll().filterNotNull()
         }
@@ -588,41 +607,46 @@ class InstalledAddonRepository @Inject constructor(
         val exactGenreByKey = matchedPairs.associate { it.first.key to it.second }
         val orderedRefs = CatalogOrganizer.sortAndFilter(matchedPairs.map { it.first }, catalogConfig, includeHidden = false).take(60)
         val errors = ConcurrentHashMap.newKeySet<String>()
+        val browsePermits = Semaphore(DISCOVER_CATALOG_CONCURRENCY)
         val sections = coroutineScope {
             orderedRefs.map { ref ->
                 async {
-                    val addon = addonsById[ref.addonId] ?: return@async null
-                    val client = clientsByAddon[ref.addonId] ?: return@async null
-                    client.fetchCatalog(
-                        type = ref.type,
-                        catalogId = ref.catalogId,
-                        genre = exactGenreByKey[ref.key],
-                        sourceId = addon.id,
-                        sourceName = addon.manifest.name,
-                    ).fold(
-                        onSuccess = { rawItems ->
-                            val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
-                            if (unique.isEmpty()) null
-                            else {
-                                unique.forEach { cacheItem(it, fromCatalog = true) }
-                                AddonSearchSection(
-                                    id = ref.key,
-                                    addonId = addon.id,
-                                    addonName = addon.manifest.name,
-                                    catalogId = ref.catalogId,
-                                    catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
-                                    mediaType = ref.type,
-                                    items = unique,
-                                    posterShape = dominantPosterShapeOf(unique),
-                                )
-                            }
-                        },
-                        onFailure = { err ->
-                            if (err is CancellationException) throw err
-                            errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
-                            null
-                        },
-                    )
+                    browsePermits.withPermit {
+                        val addon = addonsById[ref.addonId] ?: return@withPermit null
+                        val client = clientsByAddon[ref.addonId] ?: return@withPermit null
+                        client.fetchCatalog(
+                            type = ref.type,
+                            catalogId = ref.catalogId,
+                            genre = exactGenreByKey[ref.key],
+                            sourceId = addon.id,
+                            sourceName = addon.manifest.name,
+                        ).fold(
+                            onSuccess = { rawItems ->
+                                healthTracker.recordSuccess(addon.id)
+                                val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                if (unique.isEmpty()) null
+                                else {
+                                    unique.forEach { cacheItem(it, fromCatalog = true) }
+                                    AddonSearchSection(
+                                        id = ref.key,
+                                        addonId = addon.id,
+                                        addonName = addon.manifest.name,
+                                        catalogId = ref.catalogId,
+                                        catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                        mediaType = ref.type,
+                                        items = unique,
+                                        posterShape = dominantPosterShapeOf(unique),
+                                    )
+                                }
+                            },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                healthTracker.recordFailure(addon.id, err)
+                                errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "failed"}")
+                                null
+                            },
+                        )
+                    }
                 }
             }.awaitAll().filterNotNull()
         }
@@ -674,42 +698,47 @@ class InstalledAddonRepository @Inject constructor(
         // Sort & rename search catalogs, but never silently drop search results for catalogs hidden on Home.
         val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = true)
         val errors = ConcurrentHashMap.newKeySet<String>()
+        val searchPermits = Semaphore(DISCOVER_CATALOG_CONCURRENCY)
 
         val sections = coroutineScope {
             orderedRefs.map { ref ->
                 async {
-                    val addon = addonsById[ref.addonId] ?: return@async null
-                    val client = clientsByAddon[ref.addonId] ?: return@async null
-                    client.fetchCatalog(
-                        type = ref.type,
-                        catalogId = ref.catalogId,
-                        searchQuery = clean,
-                        sourceId = addon.id,
-                        sourceName = addon.manifest.name,
-                    ).fold(
-                        onSuccess = { rawItems ->
-                            val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
-                            if (unique.isEmpty()) null
-                            else {
-                                unique.forEach { cacheItem(it, fromCatalog = true) }
-                                AddonSearchSection(
-                                    id = ref.key,
-                                    addonId = addon.id,
-                                    addonName = addon.manifest.name,
-                                    catalogId = ref.catalogId,
-                                    catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
-                                    mediaType = ref.type,
-                                    items = unique,
-                                    posterShape = dominantPosterShapeOf(unique),
-                                )
-                            }
-                        },
-                        onFailure = { err ->
-                            if (err is CancellationException) throw err
-                            errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}")
-                            null
-                        },
-                    )
+                    searchPermits.withPermit {
+                        val addon = addonsById[ref.addonId] ?: return@withPermit null
+                        val client = clientsByAddon[ref.addonId] ?: return@withPermit null
+                        client.fetchCatalog(
+                            type = ref.type,
+                            catalogId = ref.catalogId,
+                            searchQuery = clean,
+                            sourceId = addon.id,
+                            sourceName = addon.manifest.name,
+                        ).fold(
+                            onSuccess = { rawItems ->
+                                healthTracker.recordSuccess(addon.id)
+                                val unique = rawItems.distinctBy { "${it.kind}_${it.id}" }
+                                if (unique.isEmpty()) null
+                                else {
+                                    unique.forEach { cacheItem(it, fromCatalog = true) }
+                                    AddonSearchSection(
+                                        id = ref.key,
+                                        addonId = addon.id,
+                                        addonName = addon.manifest.name,
+                                        catalogId = ref.catalogId,
+                                        catalogName = CatalogOrganizer.resolveTitle(ref, catalogConfig),
+                                        mediaType = ref.type,
+                                        items = unique,
+                                        posterShape = dominantPosterShapeOf(unique),
+                                    )
+                                }
+                            },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                healthTracker.recordFailure(addon.id, err)
+                                errors.add("${addon.manifest.name} (${ref.originalName}): ${err.message ?: "search failed"}")
+                                null
+                            },
+                        )
+                    }
                 }
             }.awaitAll().filterNotNull()
         }
@@ -731,11 +760,13 @@ class InstalledAddonRepository @Inject constructor(
     /**
      * Strict addon-only metadata resolution across movies, series, and anime:
      * - App supplies ZERO metadata (never falls back to catalog stubs or TMDB).
-     * - Priority #0 is ALWAYS the addon whose catalog the item came from ([preferredAddonId]),
-     *   NOT whichever addon happens to be pinned/at the top.
-     * - Pinned addons take Priority #1 when no catalog origin is known or if the origin addon fails/lacks meta.
-     * - Preserves the winning addon's `/meta/` response untouched. For series/anime, if the #1 addon returned
-     *   0 episodes, fills missing episodes strictly from the next enabled user addon that provides them.
+     * - Healthy addons sort ahead of addons currently in HTTP 429 / transient-outage cooldown.
+     * - Priority #0 is the addon whose catalog the item came from ([preferredAddonId]),
+     *   followed by pinned addons, explicit `idPrefixes` matches, and direct type matches.
+     * - Sequential quota-safe resolution: stops immediately on a rich `/meta/` response (saving 2x-4x
+     *   addon quota vs firing every metadata addon in parallel). On sparse meta, emits partial data
+     *   immediately and checks at most 1 fallback addon (plus additional addons if a series has 0 episodes).
+     * - Deduplicates concurrent in-flight lookups for the same key across Home Hero and Details.
      */
     suspend fun fetchMetaProgressive(
         type: String,
@@ -757,6 +788,7 @@ class InstalledAddonRepository @Inject constructor(
                 return hit
             }
         }
+
         // Build (addon, effectiveType) targets: match exact type first, AND for "anime"/"tv" items also match
         // installed addons that advertise `series` meta (e.g. Cinemeta/TMDB/AIOMetadata) like NuvioMobile-Enhanced.
         val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
@@ -784,14 +816,17 @@ class InstalledAddonRepository @Inject constructor(
                 }
         }
         // Strict addon metadata priority:
-        // 0) The catalog addon the user actually selected (`effectivePreferredAddonId`).
-        // 1) User-pinned addons (only when no catalog addon is known or it does not serve/failed meta).
-        // 2) Explicit matching `idPrefixes` (e.g. Cinemeta `["tt"]`, TMDB `["tmdb:"]`) before catch-all
+        // 0) Healthy addons ahead of addons currently in 429 / repeated-transient cooldown.
+        // 1) The catalog addon the user actually selected (`effectivePreferredAddonId`).
+        // 2) User-pinned addons (only when no catalog addon is known or it does not serve/failed meta).
+        // 3) Explicit matching `idPrefixes` (e.g. Cinemeta `["tt"]`, TMDB `["tmdb:"]`) before catch-all
         //    addons with empty `idPrefixes` (e.g. Anime Kitsu, which 404s on non-anime `tt...`/`tmdb:...`).
-        // 3) Direct resource type match before `anime`/`tv` -> `series` fallback.
-        // 4) Alphabetical tiebreaker.
+        // 4) Direct resource type match before `anime`/`tv` -> `series` fallback.
+        // 5) Alphabetical tiebreaker.
+        val nowMs = System.currentTimeMillis()
         val targets = unsortedTargets.sortedWith(
             compareBy<Triple<InstalledAddon, String, Boolean>>(
+                { if (healthTracker.isInCooldown(it.first.id, nowMs)) 1 else 0 },
                 { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
                 { if (it.first.isPinned) 0 else 1 },
                 { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, id)) 0 else 1 },
@@ -803,79 +838,154 @@ class InstalledAddonRepository @Inject constructor(
             onErrors(listOf("No enabled metadata addon supports $type / $id."))
             return null
         }
-        val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
-        var winningMeta: MediaItem? = null
-        var preferred: MediaItem? = null
-        val metaErrors = mutableListOf<String>()
-        coroutineScope {
-            val attempts = targets.map { (addon, effectiveType, _) ->
-                addon to async {
-                    val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                    client.fetchMeta(
-                        type = effectiveType,
-                        id = id,
-                        sourceId = addon.id,
-                        sourceName = addon.manifest.name,
-                        forceRefresh = forceRefresh,
-                    ).fold(
-                        onSuccess = { it to null },
-                        onFailure = { err ->
-                            if (err is CancellationException) throw err
-                            null to "${addon.manifest.name}: ${err.message ?: "failed"}"
-                        },
-                    )
+
+        if (!forceRefresh) {
+            val created = CompletableDeferred<MetaFetchOutcome>()
+            val (shared, isOwner) = inFlightMetaMutex.withLock {
+                val existing = inFlightMeta[metaKey]
+                if (existing != null && !existing.isCompleted) {
+                    existing to false
+                } else {
+                    inFlightMeta[metaKey] = created
+                    created to true
                 }
             }
-            for ((_, attempt) in attempts) {
-                val (item, error) = attempt.await()
-                if (error != null) metaErrors += error
-                if (item == null) continue
-                if (!isSeriesLike || item.kind == MediaKind.MOVIE) {
-                    winningMeta = item
-                    break
+            if (!isOwner) {
+                val outcome = shared.await()
+                if (outcome.item == null && outcome.errors.isNotEmpty()) {
+                    onErrors(outcome.errors)
                 }
-                if (item.seasons.none { it.episodes.isNotEmpty() }) {
-                    if (preferred == null) {
-                        preferred = item
-                        cacheItem(item)
-                        onPartial(item)
+                if (outcome.item != null) {
+                    onPartial(outcome.item)
+                }
+                return outcome.item
+            }
+            repoScope.launch {
+                try {
+                    val outcome = resolveMetaSequential(
+                        type = type,
+                        id = id,
+                        metaKey = metaKey,
+                        targets = targets,
+                        forceRefresh = false,
+                        onPartial = onPartial,
+                    )
+                    created.complete(outcome)
+                } catch (ce: CancellationException) {
+                    created.complete(MetaFetchOutcome(null, emptyList()))
+                    throw ce
+                } catch (t: Throwable) {
+                    created.complete(MetaFetchOutcome(null, listOf(t.message ?: "Metadata fetch failed")))
+                } finally {
+                    inFlightMetaMutex.withLock {
+                        if (inFlightMeta[metaKey] === created) inFlightMeta.remove(metaKey)
                     }
-                    continue
                 }
-                val currentPreferred = preferred
-                winningMeta = if (currentPreferred == null) {
-                    item
-                } else {
-                    // Exact NuvioMobile (`resolveMetaFromManifests`) series fallback when #1 lacked episodes.
-                    MetaMerger.mergeSeriesFallbackLikeNuvio(currentPreferred, item)
-                }
+            }
+            val outcome = created.await()
+            if (outcome.item == null && outcome.errors.isNotEmpty()) {
+                onErrors(outcome.errors)
+            }
+            return outcome.item
+        }
+
+        val outcome = resolveMetaSequential(
+            type = type,
+            id = id,
+            metaKey = metaKey,
+            targets = targets,
+            forceRefresh = true,
+            onPartial = onPartial,
+        )
+        if (outcome.item == null && outcome.errors.isNotEmpty()) {
+            onErrors(outcome.errors)
+        }
+        return outcome.item
+    }
+
+    private suspend fun resolveMetaSequential(
+        type: String,
+        id: String,
+        metaKey: String,
+        targets: List<Triple<InstalledAddon, String, Boolean>>,
+        forceRefresh: Boolean,
+        onPartial: suspend (MediaItem) -> Unit,
+    ): MetaFetchOutcome {
+        val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
+        var bestMeta: MediaItem? = null
+        var emittedItem: MediaItem? = null
+        var fallbackEnrichAttempts = 0
+        val metaErrors = mutableListOf<String>()
+
+        for ((addon, effectiveType, _) in targets) {
+            val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+            val result = client.fetchMeta(
+                type = effectiveType,
+                id = id,
+                sourceId = addon.id,
+                sourceName = addon.manifest.name,
+                forceRefresh = forceRefresh,
+            )
+            val item = result.fold(
+                onSuccess = {
+                    healthTracker.recordSuccess(addon.id)
+                    it
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    healthTracker.recordFailure(addon.id, err)
+                    metaErrors += "${addon.manifest.name}: ${err.message ?: "failed"}"
+                    null
+                },
+            ) ?: continue
+
+            val current = bestMeta
+            if (current == null) {
+                bestMeta = item
+                val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+                val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+                val isRich = hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
+                if (isRich) break
+                // Emit sparse metadata right away so UI renders immediately while at most 1 fallback enriches it.
+                val partial = normalizeAnimeKind(type, item)
+                cacheItem(partial)
+                emittedItem = partial
+                onPartial(partial)
+                continue
+            }
+
+            val currentHasEps = !isSeriesLike || current.kind == MediaKind.MOVIE || current.seasons.any { it.episodes.isNotEmpty() }
+            val candidateHasEps = item.seasons.any { it.episodes.isNotEmpty() }
+            if (!currentHasEps && candidateHasEps) {
+                bestMeta = MetaMerger.mergeSeriesFallbackLikeNuvio(current, item)
                 break
             }
-            if (winningMeta == null) winningMeta = preferred
-            attempts.forEach { it.second.cancel() }
-        }
-        val resolvedWinner = winningMeta
-        if (resolvedWinner == null && metaErrors.isNotEmpty()) {
-            onErrors(metaErrors.toList())
-        }
-        if (resolvedWinner != null) {
-            val finalMeta = if (type.equals("anime", true) && resolvedWinner.kind == MediaKind.SERIES) {
-                resolvedWinner.copy(kind = MediaKind.ANIME)
-            } else {
-                resolvedWinner
+
+            if (fallbackEnrichAttempts < MAX_META_ENRICH_FALLBACKS) {
+                fallbackEnrichAttempts++
+                val merged = MetaMerger.mergePreservePrimary(current, item)
+                bestMeta = merged
+                val mergedHasEps = !isSeriesLike || merged.kind == MediaKind.MOVIE || merged.seasons.any { it.episodes.isNotEmpty() }
+                // Once episodes are present, stop after 1 enrichment pass so sparse obscure titles never hammer all addons.
+                if (mergedHasEps) break
             }
-            cacheItem(finalMeta)
-            if (resolvedWinner !== preferred) {
-                onPartial(finalMeta)
-            }
-            val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
-            val hasEps = !isSeriesLike || finalMeta.kind == MediaKind.MOVIE || finalMeta.seasons.any { it.episodes.isNotEmpty() }
-            val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
-            putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
-            return finalMeta
         }
-        return null
+
+        val resolvedWinner = bestMeta ?: return MetaFetchOutcome(null, metaErrors.toList())
+        val finalMeta = normalizeAnimeKind(type, resolvedWinner)
+        cacheItem(finalMeta)
+        if (emittedItem == null || finalMeta != emittedItem) {
+            onPartial(finalMeta)
+        }
+        val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
+        val hasEps = !isSeriesLike || finalMeta.kind == MediaKind.MOVIE || finalMeta.seasons.any { it.episodes.isNotEmpty() }
+        val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
+        putTimed(metaCache, metaKey, finalMeta, ttl, maxEntries = 64)
+        return MetaFetchOutcome(finalMeta, metaErrors.toList())
     }
+
+    private fun normalizeAnimeKind(type: String, item: MediaItem): MediaItem =
+        if (type.equals("anime", true) && item.kind == MediaKind.SERIES) item.copy(kind = MediaKind.ANIME) else item
 
     private data class AddonQueryTarget(
         val addon: InstalledAddon,
@@ -1111,9 +1221,12 @@ class InstalledAddonRepository @Inject constructor(
         private const val MAX_CACHE_ITEMS = 400
         private const val MAX_STREAM_SESSIONS = 12
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
-        private const val CATALOG_TTL_NS = 5L * 60L * 1_000_000_000L
+        private const val HOME_CATALOG_CONCURRENCY = 4
+        private const val DISCOVER_CATALOG_CONCURRENCY = 5
+        private const val MAX_META_ENRICH_FALLBACKS = 1
+        private const val CATALOG_TTL_NS = 10L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 3L * 60L * 1_000_000_000L
-        private const val META_TTL_NS = 10L * 60L * 1_000_000_000L
-        private const val SPARSE_META_TTL_NS = 30L * 1_000_000_000L
+        private const val META_TTL_NS = 30L * 60L * 1_000_000_000L
+        private const val SPARSE_META_TTL_NS = 2L * 60L * 1_000_000_000L
     }
 }

@@ -26,6 +26,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -34,8 +35,21 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.io.IOException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Locale
+import javax.net.ssl.SSLException
+
+/**
+ * Typed HTTP error carrying exact status code and optional parsed `Retry-After` delay
+ * so repositories can cool down rate-limited addons without brittle message parsing.
+ */
+class AddonHttpException(
+    val statusCode: Int,
+    val retryAfterMs: Long? = null,
+    message: String = "HTTP $statusCode",
+) : IllegalStateException(message)
 
 @Serializable
 data class StremioManifestBehaviorHintsDto(
@@ -266,16 +280,45 @@ class AddonManifestClient(
         label: String,
         forceRefresh: Boolean = false,
     ): String {
-        val resp = httpClient.get(url) {
-            header(HttpHeaders.Accept, "application/json")
-            if (forceRefresh) {
-                header(HttpHeaders.CacheControl, "no-cache")
+        var attempt = 0
+        while (true) {
+            try {
+                val resp = httpClient.get(url) {
+                    header(HttpHeaders.Accept, "application/json")
+                    header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)
+                    if (forceRefresh) {
+                        header(HttpHeaders.CacheControl, "no-cache")
+                    }
+                }
+                if (!resp.status.isSuccess()) {
+                    val code = resp.status.value
+                    val retryAfterMs = parseRetryAfterMs(resp.headers[HttpHeaders.RetryAfter])
+                    if (attempt < MAX_TRANSIENT_RETRIES) {
+                        val backoffMs = computeRetryDelayMs(code, retryAfterMs)
+                        if (backoffMs != null) {
+                            attempt++
+                            delay(backoffMs)
+                            continue
+                        }
+                    }
+                    throw AddonHttpException(code, retryAfterMs, "$label HTTP $code")
+                }
+                val body = resp.bodyAsText()
+                ensureJsonResponseBody(body, resp.contentType(), label)
+                return body
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (http: AddonHttpException) {
+                throw http
+            } catch (t: Throwable) {
+                if (attempt < MAX_TRANSIENT_RETRIES && isRetryableIoFailure(t)) {
+                    attempt++
+                    delay(TRANSIENT_IO_RETRY_DELAY_MS)
+                    continue
+                }
+                throw t
             }
         }
-        check(resp.status.isSuccess()) { "$label HTTP ${resp.status.value}" }
-        val body = resp.bodyAsText()
-        ensureJsonResponseBody(body, resp.contentType(), label)
-        return body
     }
 
     private inline fun <T> suspendCatching(block: () -> T): Result<T> = try {
@@ -456,15 +499,47 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8 (Stremio-Addon-Client)"
+        private const val MAX_TRANSIENT_RETRIES = 1
+        private const val TRANSIENT_IO_RETRY_DELAY_MS = 400L
+        private const val MAX_INLINE_RETRY_DELAY_MS = 3_000L
+        private const val MAX_RETRY_AFTER_CAP_MS = 60_000L
+
         // Aligned with NuvioMobile-Enhanced (`ApiHttpClient.android.kt`): cold AIOStreams / MediaFusion / Comet
         // scrapes routinely take 12-28s before returning results.
         private const val MANIFEST_TIMEOUT_MS = 15_000L
         private const val CATALOG_TIMEOUT_MS = 15_000L
-        // Aligned with NuvioMobile-Enhanced (`MetaDetailsRepository.ADDON_META_TIMEOUT_MS = 10_000L`)
-        // so slow/504 metadata addons fail over promptly to the next enabled addon.
-        private const val META_TIMEOUT_MS = 10_000L
+        // Slightly above 10s so cold-starting metadata addons + 1 transient retry succeed cleanly
+        // before failing over to the next enabled user addon.
+        private const val META_TIMEOUT_MS = 12_000L
         private const val STREAM_TIMEOUT_MS = 30_000L
         private const val SUBTITLES_TIMEOUT_MS = 10_000L
+
+        fun parseRetryAfterMs(headerValue: String?): Long? {
+            val clean = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val seconds = clean.toLongOrNull() ?: return null
+            if (seconds < 0L) return null
+            return (seconds * 1_000L).coerceAtMost(MAX_RETRY_AFTER_CAP_MS)
+        }
+
+        fun isRetryableHttpStatus(statusCode: Int): Boolean =
+            statusCode == 408 || statusCode == 429 || statusCode == 502 || statusCode == 503 || statusCode == 504
+
+        /**
+         * Returns the inline retry wait in milliseconds, or `null` when the caller should fail fast
+         * (e.g. non-retryable HTTP code, or a `429` whose `Retry-After` exceeds [MAX_INLINE_RETRY_DELAY_MS]).
+         */
+        fun computeRetryDelayMs(statusCode: Int, retryAfterMs: Long?): Long? = when (statusCode) {
+            429 -> {
+                if (retryAfterMs != null && retryAfterMs > MAX_INLINE_RETRY_DELAY_MS) null
+                else (retryAfterMs ?: 800L).coerceIn(300L, MAX_INLINE_RETRY_DELAY_MS)
+            }
+            408, 502, 503, 504 -> TRANSIENT_IO_RETRY_DELAY_MS
+            else -> null
+        }
+
+        fun isRetryableIoFailure(t: Throwable): Boolean =
+            t is IOException && t !is UnknownHostException && t !is SSLException
         private val idEpisodeRegex = Regex("""^.+?:(\d+):(\d+)$""")
         private val idSingleEpisodeRegex = Regex("""^(?:kitsu|mal|anilist|anidb):[^:]+:(\d+)$""", RegexOption.IGNORE_CASE)
         private val schemeRegex = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""")
