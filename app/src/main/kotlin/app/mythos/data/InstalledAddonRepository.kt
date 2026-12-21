@@ -802,8 +802,8 @@ class InstalledAddonRepository @Inject constructor(
                 winningMeta = if (currentPreferred == null) {
                     item
                 } else {
-                    // Combine strictly between two user-installed addons when #1 lacked episodes.
-                    MetaMerger.mergePreservePrimary(currentPreferred, item)
+                    // Exact NuvioMobile (`resolveMetaFromManifests`) series fallback when #1 lacked episodes.
+                    MetaMerger.mergeSeriesFallbackLikeNuvio(currentPreferred, item)
                 }
                 break
             }

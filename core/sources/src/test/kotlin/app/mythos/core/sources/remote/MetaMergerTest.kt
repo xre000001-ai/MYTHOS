@@ -479,4 +479,62 @@ class MetaMergerTest {
         assertThat(merged.cast.first().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w185/tim.jpg")
         assertThat(merged.cast).hasSize(2)
     }
+
+    @Test
+    fun mergeSeriesFallbackLikeNuvio_keepsFirstAddonMetadataAndTakesOnlySeasonsAndBlanks() {
+        val first = MediaItem(
+            id = "tt100",
+            title = "Primary Series",
+            overview = "Primary overview",
+            kind = MediaKind.SERIES,
+            posterUrl = "https://primary.example/poster.jpg",
+            backdropUrl = null,
+            logoUrl = "https://primary.example/logo.png",
+            sourceId = "primary",
+            sourceName = "Primary",
+            genres = listOf("Drama"),
+            seasons = emptyList(),
+        )
+        val second = MediaItem(
+            id = "tt100",
+            title = "Secondary Series",
+            overview = "Secondary longer overview",
+            kind = MediaKind.SERIES,
+            posterUrl = "https://secondary.example/poster.jpg",
+            backdropUrl = "https://secondary.example/bg.jpg",
+            logoUrl = "https://secondary.example/logo.png",
+            imdbId = "tt100",
+            defaultVideoId = "tt100:1:1",
+            sourceId = "secondary",
+            sourceName = "Secondary",
+            genres = listOf("Sci-Fi"),
+            cast = listOf(CastMember("Extra Actor", "Role")),
+            seasons = listOf(
+                Season(
+                    number = 1,
+                    title = "Season 1",
+                    episodes = listOf(
+                        Episode(
+                            id = "tt100:1:1",
+                            seriesId = "tt100",
+                            seasonNumber = 1,
+                            episodeNumber = 1,
+                            title = "Pilot",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val merged = MetaMerger.mergeSeriesFallbackLikeNuvio(first, second)
+        assertThat(merged.title).isEqualTo("Primary Series")
+        assertThat(merged.overview).isEqualTo("Primary overview")
+        assertThat(merged.posterUrl).isEqualTo("https://primary.example/poster.jpg")
+        assertThat(merged.backdropUrl).isEqualTo("https://secondary.example/bg.jpg")
+        assertThat(merged.logoUrl).isEqualTo("https://primary.example/logo.png")
+        assertThat(merged.imdbId).isEqualTo("tt100")
+        assertThat(merged.defaultVideoId).isEqualTo("tt100:1:1")
+        assertThat(merged.genres).containsExactly("Drama")
+        assertThat(merged.cast).isEmpty()
+        assertThat(merged.seasons.single().episodes.single().title).isEqualTo("Pilot")
+    }
 }

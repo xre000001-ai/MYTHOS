@@ -1083,17 +1083,22 @@ class AddonManifestClient(
                 .take(8)
 
             val linkDirectors = links.filter { it.category.equals("director", true) || it.category.equals("directors", true) }.map { it.name }
-            val directors = (extractStringList(obj["director"]) + linkDirectors)
+            val directors = (extractStringList(obj["director"]) + extractStringList(extrasObj?.get("directors")) + linkDirectors)
                 .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
 
-            val linkWriters = links.filter { it.category.equals("writer", true) || it.category.equals("writers", true) }.map { it.name }
-            val writers = (extractStringList(obj["writer"]) + extractStringList(obj["writers"]) + linkWriters)
+            val linkWriters = links.filter {
+                it.category.equals("writer", true) ||
+                    it.category.equals("writers", true) ||
+                    it.category.equals("screenplay", true)
+            }.map { it.name }
+            val writers = (extractStringList(obj["writer"]) + extractStringList(obj["writers"]) + extractStringList(extrasObj?.get("writers")) + linkWriters)
                 .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
 
             val certification = (
-                obj["certification"].asTrimmedString()
-                    ?: obj["ageRating"].asTrimmedString()
+                obj["ageRating"].asTrimmedString()
+                    ?: extrasObj?.get("certificationLocal").asTrimmedString()
                     ?: extrasObj?.get("certification").asTrimmedString()
+                    ?: obj["certification"].asTrimmedString()
                     ?: extrasObj?.get("ageRating").asTrimmedString()
                 ).orEmpty()
             val country = extractStringList(obj["country"]).take(3).joinToString(", ")
@@ -1175,13 +1180,13 @@ class AddonManifestClient(
                 val clean = name?.trim()?.takeIf { it.isNotEmpty() } ?: return
                 val key = clean.lowercase()
                 val cleanAvatar = avatar.cleanHttpUrl(manifestUrl)
-                val cleanRole = role?.trim()?.takeIf { it.isNotEmpty() } ?: "Cast"
+                val cleanRole = role?.trim().orEmpty()
                 val existing = out[key]
                 if (existing == null) {
                     out[key] = CastMember(name = clean, role = cleanRole, avatarUrl = cleanAvatar)
                 } else {
                     out[key] = existing.copy(
-                        role = if (existing.role == "Cast" && cleanRole != "Cast") cleanRole else existing.role,
+                        role = existing.role.ifBlank { cleanRole },
                         avatarUrl = existing.avatarUrl ?: cleanAvatar,
                     )
                 }
@@ -1216,8 +1221,11 @@ class AddonManifestClient(
                 is JsonPrimitive -> extractStringList(castEl).forEach { addMember(it, null, null) }
                 else -> Unit
             }
-            links.filter { it.category.equals("cast", true) || it.category.equals("actors", true) }
-                .forEach { addMember(it.name, null, null) }
+            links.filter {
+                it.category.equals("cast", true) ||
+                    it.category.equals("actor", true) ||
+                    it.category.equals("actors", true)
+            }.forEach { addMember(it.name, null, null) }
             return out.values.take(16)
         }
 

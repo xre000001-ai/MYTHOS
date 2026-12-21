@@ -89,7 +89,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -913,13 +912,6 @@ fun DetailsScreen(
                 ?: item.posterUrl?.takeIf { it.isNotBlank() }
         }
         val streamsListState = rememberLazyListState()
-        val glassTextShadow = remember {
-            Shadow(
-                color = Color.Black.copy(alpha = 0.50f),
-                offset = Offset(0f, 1f),
-                blurRadius = 0f,
-            )
-        }
         val keyedStreams = remember(ui.rankedStreams) {
             val seen = mutableMapOf<String, Int>()
             ui.rankedStreams.map { ranked ->
@@ -1256,7 +1248,6 @@ fun DetailsScreen(
                                     isPinned = ranked.isPinned,
                                     isLastUsed = s.isLastUsed,
                                     accent = tokens.accent,
-                                    textShadow = glassTextShadow,
                                     onClick = {
                                         showSourcesSheet = false
                                         val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
@@ -1331,7 +1322,6 @@ private fun StreamGlassCardItem(
     isPinned: Boolean,
     isLastUsed: Boolean,
     accent: Color,
-    textShadow: Shadow,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onPinClick: () -> Unit,
@@ -1389,7 +1379,6 @@ private fun StreamGlassCardItem(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold,
                     lineHeight = 17.sp,
-                    shadow = textShadow,
                 ),
                 textAlign = TextAlign.Center,
                 color = if (isBest) accent else Color.White,
@@ -1421,7 +1410,6 @@ private fun StreamGlassCardItem(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     lineHeight = 19.sp,
-                    shadow = textShadow,
                 ),
                 color = Color.White.copy(alpha = 0.96f),
                 maxLines = 12,
@@ -1434,7 +1422,7 @@ private fun StreamGlassCardItem(
             ) {
                 Text(
                     text = metaLine,
-                    style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -578,4 +578,36 @@ class AddonManifestClientTest {
         val raw = """{"meta":{"id":"tt99999999","type":"movie","behaviorHints":{"hasScheduledVideos":false}}}"""
         assertThat(AddonManifestClient.parseMetaEnvelopeJson(raw, "cinemeta", "Cinemeta", json)).isNull()
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_matchesNuvioMetaDetailsParserFields() {
+        val raw = """
+            {
+              "meta": {
+                "id": "tt33043892",
+                "type": "series",
+                "name": "Sample Series",
+                "poster": "https://cdn.example/poster.jpg",
+                "background": "https://cdn.example/bg.jpg",
+                "app_extras": {
+                  "certificationLocal": "TV-14",
+                  "directors": ["Dir Extra"],
+                  "writers": ["Writer Extra"],
+                  "cast": [{ "name": "Lead Actor", "character": "Hero", "photo": "https://cdn.example/lead.jpg" }]
+                },
+                "links": [
+                  { "name": "Screenplay Person", "category": "screenplay", "url": "stremio:///search" },
+                  { "name": "Guest Actor", "category": "actor", "url": "stremio:///search" }
+                ]
+              }
+            }
+        """.trimIndent()
+        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, "xp", "Xperience", json)!!
+        assertThat(item.ageRating).isEqualTo("TV-14")
+        assertThat(item.directors).containsExactly("Dir Extra")
+        assertThat(item.writers).containsExactly("Writer Extra", "Screenplay Person").inOrder()
+        assertThat(item.cast.map { it.name }).containsExactly("Lead Actor", "Guest Actor").inOrder()
+        assertThat(item.cast[0].role).isEqualTo("Hero")
+        assertThat(item.cast[1].role).isEmpty()
+    }
 }

@@ -268,11 +268,22 @@ class HomeViewModel @Inject constructor(
                                 val idx = cur.heroes.indexOfFirst { it.id == hero.id }
                                 if (idx < 0) return@withPermit
                                 val existing = cur.heroes[idx]
-                                val updatedHero = if (existing.kind == MediaKind.ANIME && addonMeta.kind == MediaKind.SERIES) {
-                                    addonMeta.copy(kind = MediaKind.ANIME)
-                                } else {
-                                    addonMeta
-                                }
+                                // Exact NuvioMobile (`HomeHeroMetaRepository.withHeroMeta`) behavior:
+                                // enrich hero metadata from /meta/ without wiping working catalog preview fields.
+                                val updatedHero = existing.copy(
+                                    genres = addonMeta.genres.ifEmpty { existing.genres },
+                                    rating = if (addonMeta.rating > 0f) addonMeta.rating else existing.rating,
+                                    runtimeMinutes = addonMeta.runtimeMinutes?.takeIf { it > 0 } ?: existing.runtimeMinutes,
+                                    status = addonMeta.status.ifBlank { existing.status },
+                                    ageRating = addonMeta.ageRating.ifBlank { existing.ageRating },
+                                    language = addonMeta.language.ifBlank { existing.language },
+                                    backdropUrl = addonMeta.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, addonMeta.posterUrl) }
+                                        ?: existing.backdropUrl,
+                                    logoUrl = addonMeta.logoUrl?.takeIf { it.isNotBlank() } ?: existing.logoUrl,
+                                    overview = addonMeta.overview.ifBlank { existing.overview },
+                                    year = if (addonMeta.year > 0) addonMeta.year else existing.year,
+                                    posterUrl = existing.posterUrl ?: addonMeta.posterUrl,
+                                )
                                 val updated = cur.heroes.toMutableList()
                                 updated[idx] = updatedHero
                                 _state.value = cur.copy(heroes = updated)

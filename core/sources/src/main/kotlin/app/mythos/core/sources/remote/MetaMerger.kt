@@ -178,6 +178,23 @@ object MetaMerger {
         )
     }
 
+    /**
+     * Exact NuvioMobile (`MetaDetailsRepository.resolveMetaFromManifests`) fallback when the #1
+     * addon for a series returned 0 episodes: keep #1 untouched for metadata/images and fill only
+     * blank core fields + `seasons` from the addon that supplied episodes.
+     */
+    fun mergeSeriesFallbackLikeNuvio(first: MediaItem, episodesSource: MediaItem): MediaItem =
+        first.copy(
+            title = first.title.takeIf { it.isNotBlank() && it != first.id } ?: episodesSource.title,
+            posterUrl = first.posterUrl?.takeIf { it.isNotBlank() } ?: episodesSource.posterUrl,
+            backdropUrl = first.backdropUrl?.takeIf { it.isNotBlank() } ?: episodesSource.backdropUrl,
+            logoUrl = first.logoUrl?.takeIf { it.isNotBlank() } ?: episodesSource.logoUrl,
+            overview = first.overview.ifBlank { episodesSource.overview },
+            imdbId = first.imdbId?.takeIf { it.isNotBlank() } ?: episodesSource.imdbId,
+            defaultVideoId = first.defaultVideoId?.takeIf { it.isNotBlank() } ?: episodesSource.defaultVideoId,
+            seasons = episodesSource.seasons,
+        )
+
     private fun mergeCast(primary: List<CastMember>, secondary: List<CastMember>): List<CastMember> {
         val map = LinkedHashMap<String, CastMember>()
         for (member in primary + secondary) {
