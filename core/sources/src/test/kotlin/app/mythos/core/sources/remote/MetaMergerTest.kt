@@ -1,7 +1,10 @@
 package app.mythos.core.sources.remote
 
 import app.mythos.core.model.CastMember
+import app.mythos.core.model.Episode
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.MediaKind
+import app.mythos.core.model.Season
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
 import org.junit.Test
