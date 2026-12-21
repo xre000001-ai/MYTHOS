@@ -31,7 +31,9 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             .dispatcher(
                 Dispatcher().apply {
                     maxRequests = 24
-                    maxRequestsPerHost = 8
+                    // Cap per-host image downloads at 4 so uncached addon image proxies (e.g. Xperience /art/)
+                    // cannot saturate a shared HTTP/2 connection and starve /catalog/ or /meta/ JSON.
+                    maxRequestsPerHost = 4
                 },
             )
             .build()
