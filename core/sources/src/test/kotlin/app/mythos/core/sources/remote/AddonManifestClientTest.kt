@@ -489,7 +489,7 @@ class AddonManifestClientTest {
     }
 
     @Test
-    fun parseMetaEnvelopeJson_omitsFabricatedDefaultsAndParsesSeasonPosterAndExtrasCertification() {
+    fun parseMetaEnvelopeJson_omitsFabricatedDefaultsIgnoresSeasonPosterAsStillAndParsesExtrasCertification() {
         val raw = """
             {
               "meta": {
@@ -513,7 +513,7 @@ class AddonManifestClientTest {
         assertThat(item.year).isEqualTo(0)
         assertThat(item.language).isEmpty()
         assertThat(item.ageRating).isEqualTo("TV-MA")
-        assertThat(item.seasons.single().episodes.single().stillUrl).isEqualTo("https://cdn.example.invalid/s1.jpg")
+        assertThat(item.seasons.single().episodes.single().stillUrl).isNull()
     }
 
     @Test
