@@ -73,6 +73,7 @@ data class DetailsUiState(
     val enabledStreamAddonCount: Int = 0,
     val queriedAddons: List<Pair<String, String>> = emptyList(),
     val loadingAddonIds: Set<String> = emptySet(),
+    val addonLogos: Map<String, String> = emptyMap(),
     val item: MediaItem? = null,
     val recommendations: List<MediaItem> = emptyList(),
     val collectionTitle: String = "",
@@ -101,6 +102,8 @@ data class DetailsUiState(
     val resumePositionMs: Long = 0L,
     val watchedEpisodeKeys: Set<String> = emptySet(),
     val episodeProgressMap: Map<String, Float> = emptyMap(),
+    val episodePositionMsMap: Map<String, Long> = emptyMap(),
+    val episodeLastStreamUrlMap: Map<String, String> = emptyMap(),
     val skippedP2pCount: Int = 0,
     val streamsError: String? = null,
     val downloadNotice: String? = null,
@@ -183,24 +186,42 @@ class DetailsViewModel @Inject constructor(
 
             // Fast return: refresh local Room progress/saved status only — zero redundant addon network traffic!
             if (fastReturnFromPlayer) {
-                val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
-                val lastUrl = suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) }
+                val canonicalId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: mediaId
+                val savedRow = suspendOrNull { libraryDao.getItem(profileId, canonicalId) ?: libraryDao.getItem(profileId, mediaId) }
+                val lastUrl = suspendOrNull {
+                    watchProgressDao.getLastStreamUrl(profileId, canonicalId)
+                        ?: if (canonicalId != mediaId) watchProgressDao.getLastStreamUrl(profileId, mediaId) else null
+                }
                 val history = suspendOrNull {
-                    watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
+                    watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == canonicalId || it.mediaId == mediaId }
+                }.orEmpty()
+                val logos = suspendOrNull {
+                    addonRepo.installedAddons.first()
+                        .mapNotNull { addon -> addon.manifest.logo?.takeIf { it.isNotBlank() }?.let { addon.id to it } }
+                        .toMap()
                 }.orEmpty()
                 val latest = history.maxByOrNull { it.updatedAtEpochMs }
                 val progressMap = history.associate { rec ->
                     val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                     rec.episodeKey to pct
                 }
+                val positionMsMap = history
+                    .filter { !it.isWatched && it.positionMs > 15_000L }
+                    .associate { it.episodeKey to it.positionMs }
+                val lastUrlMap = history
+                    .mapNotNull { rec -> rec.lastStreamUrl?.takeIf { it.isNotBlank() }?.let { rec.episodeKey to it } }
+                    .toMap()
                 _state.value = _state.value.copy(
                     isSaved = savedRow != null,
                     userRating = savedRow?.userRating ?: 0,
+                    addonLogos = logos.ifEmpty { _state.value.addonLogos },
                     lastStreamUrl = lastUrl,
                     lastEpisodeKey = latest?.episodeKey,
-                    resumePositionMs = latest?.positionMs ?: 0L,
+                    resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
                     watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
                     episodeProgressMap = progressMap,
+                    episodePositionMsMap = positionMsMap,
+                    episodeLastStreamUrlMap = lastUrlMap,
                 )
                 return@launch
             }
@@ -210,6 +231,11 @@ class DetailsViewModel @Inject constructor(
             val pinned = suspendOrNull {
                 sourceDao.observeSources().first().filter { it.isPinned }.map { it.id }.toSet()
             }.orEmpty()
+            val logos = suspendOrNull {
+                addonRepo.installedAddons.first()
+                    .mapNotNull { addon -> addon.manifest.logo?.takeIf { it.isNotBlank() }?.let { addon.id to it } }
+                    .toMap()
+            }.orEmpty()
             val history = suspendOrNull {
                 watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
             }.orEmpty()
@@ -218,17 +244,26 @@ class DetailsViewModel @Inject constructor(
                 val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 rec.episodeKey to pct
             }
+            val positionMsMap = history
+                .filter { !it.isWatched && it.positionMs > 15_000L }
+                .associate { it.episodeKey to it.positionMs }
+            val lastUrlMap = history
+                .mapNotNull { rec -> rec.lastStreamUrl?.takeIf { it.isNotBlank() }?.let { rec.episodeKey to it } }
+                .toMap()
 
             // Apply DB state right away so Play/Resume/Saved reflect immediately
             _state.value = _state.value.copy(
                 isSaved = savedRow != null,
                 userRating = savedRow?.userRating ?: 0,
                 pinnedSourceIds = pinned,
+                addonLogos = logos,
                 lastStreamUrl = lastUrl,
                 lastEpisodeKey = latest?.episodeKey,
-                resumePositionMs = latest?.positionMs ?: 0L,
+                resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
                 watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
                 episodeProgressMap = progressMap,
+                episodePositionMsMap = positionMsMap,
+                episodeLastStreamUrlMap = lastUrlMap,
             )
 
             // Strict addon-only metadata across movie, series, and anime — APP ZERO:
@@ -273,11 +308,14 @@ class DetailsViewModel @Inject constructor(
                     isSaved = savedRow != null,
                     userRating = savedRow?.userRating ?: 0,
                     pinnedSourceIds = pinned,
+                    addonLogos = logos,
                     lastStreamUrl = lastUrl,
                     lastEpisodeKey = latest?.episodeKey,
-                    resumePositionMs = latest?.positionMs ?: 0L,
+                    resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
                     watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
                     episodeProgressMap = progressMap,
+                    episodePositionMsMap = positionMsMap,
+                    episodeLastStreamUrlMap = lastUrlMap,
                 )
                 return@launch
             }
@@ -304,11 +342,14 @@ class DetailsViewModel @Inject constructor(
                     if (isSameMedia) rootSubtitles else emptyList(),
                 ),
                 pinnedSourceIds = pinned,
+                addonLogos = logos,
                 lastStreamUrl = lastUrl,
                 lastEpisodeKey = latest?.episodeKey,
-                resumePositionMs = latest?.positionMs ?: 0L,
+                resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
                 watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
                 episodeProgressMap = progressMap,
+                episodePositionMsMap = positionMsMap,
+                episodeLastStreamUrlMap = lastUrlMap,
             )
 
             // Non-blocking subtitle resolution STRICTLY for movie-like titles so episode 1 subs
@@ -599,6 +640,67 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
+    private fun resolveEpisodeKey(item: MediaItem?, streamId: String): String? {
+        if (item == null) return null
+        if (item.kind == MediaKind.MOVIE) return "main"
+        val parts = streamId.split(":")
+        val matched = item.seasons.asSequence()
+            .flatMap { it.episodes.asSequence() }
+            .firstOrNull { ep ->
+                ep.id == streamId ||
+                    (parts.size >= 3 &&
+                        ep.seasonNumber == parts[parts.size - 2].toIntOrNull() &&
+                        ep.episodeNumber == parts[parts.size - 1].toIntOrNull())
+            }
+        return matched?.let { "${item.title} S${it.seasonNumber}E${it.episodeNumber}" }
+    }
+
+    /** Lightweight Room-only refresh on StreamsScreen ON_RESUME so ResumeBanner and LAST highlight update cleanly. */
+    fun refreshPlaybackProgress(profileId: String, mediaId: String, activeEpisodeKey: String? = null) {
+        val pId = profileId.ifBlank { "default" }
+        val canonicalId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: mediaId
+        viewModelScope.launch {
+            val lastUrl = suspendOrNull {
+                watchProgressDao.getLastStreamUrl(pId, canonicalId)
+                    ?: if (canonicalId != mediaId) watchProgressDao.getLastStreamUrl(pId, mediaId) else null
+            }
+            val history = suspendOrNull {
+                watchProgressDao.observeHistory(pId).first().filter { it.mediaId == canonicalId || it.mediaId == mediaId }
+            }.orEmpty()
+            val latest = history.maxByOrNull { it.updatedAtEpochMs }
+            val progressMap = history.associate { rec ->
+                val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                rec.episodeKey to pct
+            }
+            val positionMsMap = history
+                .filter { !it.isWatched && it.positionMs > 15_000L }
+                .associate { it.episodeKey to it.positionMs }
+            val lastUrlMap = history
+                .mapNotNull { rec -> rec.lastStreamUrl?.takeIf { it.isNotBlank() }?.let { rec.episodeKey to it } }
+                .toMap()
+            val cur = _state.value
+            val epKey = activeEpisodeKey ?: resolveEpisodeKey(cur.item, cur.activeStreamId.orEmpty())
+            val targetUrl = if (epKey == null || epKey == "main") lastUrl else lastUrlMap[epKey]
+            _state.value = cur.copy(
+                lastStreamUrl = lastUrl,
+                lastEpisodeKey = latest?.episodeKey,
+                resumePositionMs = if (latest?.isWatched == false) latest.positionMs else 0L,
+                watchedEpisodeKeys = history.filter { it.isWatched }.map { it.episodeKey }.toSet(),
+                episodeProgressMap = progressMap,
+                episodePositionMsMap = positionMsMap,
+                episodeLastStreamUrlMap = lastUrlMap,
+                allRawStreams = cur.allRawStreams.map { it.copy(isLastUsed = !targetUrl.isNullOrBlank() && it.url == targetUrl) },
+                rankedStreams = cur.rankedStreams.map { r ->
+                    r.copy(candidate = r.candidate.copy(isLastUsed = !targetUrl.isNullOrBlank() && r.candidate.url == targetUrl))
+                },
+            )
+        }
+    }
+
+    fun clearDownloadNotice() {
+        _state.value = _state.value.copy(downloadNotice = null)
+    }
+
     private fun applyStreamBundle(
         streamId: String,
         bundle: CachedStreamBundle,
@@ -606,8 +708,11 @@ class DetailsViewModel @Inject constructor(
         fromCache: Boolean,
         stillLoading: Boolean = false,
     ) {
+        val curState = _state.value
+        val epKey = resolveEpisodeKey(curState.item, streamId)
+        val targetLastUrl = if (epKey == null || epKey == "main") curState.lastStreamUrl else curState.episodeLastStreamUrlMap[epKey]
         val marked = bundle.directPlayable.map { cand ->
-            cand.copy(isLastUsed = cand.url == _state.value.lastStreamUrl)
+            cand.copy(isLastUsed = !targetLastUrl.isNullOrBlank() && cand.url == targetLastUrl)
         }
         val validProviderIds = (bundle.queriedAddons.map { it.first } + marked.map { it.providerId }).toSet()
         val preservedProvider = _state.value.selectedProviderId?.takeIf { it in validProviderIds }
@@ -874,8 +979,14 @@ class DetailsViewModel @Inject constructor(
             )
         }
         val extSubs = (perStreamSubs + addonSubs).distinctBy { it.url }
-        val resumeMs = if (!forceStartFromBeginning && episodeKey == _state.value.lastEpisodeKey) {
-            _state.value.resumePositionMs
+        val resumeMs = if (!forceStartFromBeginning) {
+            val epPos = _state.value.episodePositionMsMap[episodeKey]
+            when {
+                epPos != null -> epPos
+                episodeKey == _state.value.lastEpisodeKey && episodeKey !in _state.value.watchedEpisodeKeys ->
+                    _state.value.resumePositionMs
+                else -> 0L
+            }
         } else {
             0L
         }
@@ -1073,6 +1184,8 @@ class DetailsViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     watchedEpisodeKeys = _state.value.watchedEpisodeKeys - episodeKey,
                     episodeProgressMap = _state.value.episodeProgressMap - episodeKey,
+                    episodePositionMsMap = _state.value.episodePositionMsMap - episodeKey,
+                    episodeLastStreamUrlMap = _state.value.episodeLastStreamUrlMap - episodeKey,
                     resumePositionMs = if (episodeKey == _state.value.lastEpisodeKey) 0L else _state.value.resumePositionMs,
                 )
             } else {
@@ -1092,6 +1205,7 @@ class DetailsViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     watchedEpisodeKeys = _state.value.watchedEpisodeKeys + episodeKey,
                     episodeProgressMap = _state.value.episodeProgressMap + (episodeKey to 1f),
+                    episodePositionMsMap = _state.value.episodePositionMsMap - episodeKey,
                 )
             }
         }

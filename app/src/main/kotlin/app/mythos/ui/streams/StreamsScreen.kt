@@ -1,0 +1,1934 @@
+package app.mythos.ui.streams
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.MythosTitleLogo
+import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
+import app.mythos.core.designsystem.theme.LocalMythosTokens
+import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
+import app.mythos.core.model.Episode
+import app.mythos.core.model.HdrFormat
+import app.mythos.core.model.MediaItem
+import app.mythos.core.model.MediaKind
+import app.mythos.core.model.RankedStream
+import app.mythos.core.model.StreamCandidate
+import app.mythos.core.model.VideoCodec
+import app.mythos.core.model.VideoResolution
+import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.sources.remote.AddonExternalLink
+import app.mythos.ui.details.DetailsUiState
+import app.mythos.ui.details.DetailsViewModel
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private data class AddonStreamGroup(
+    val addonId: String,
+    val addonName: String,
+    val streams: List<RankedStream>,
+    val isLoading: Boolean,
+)
+
+private const val CT_LOADING = "streams_loading"
+private const val CT_EMPTY = "streams_empty"
+private const val CT_SECTION_HEADER = "streams_section_header"
+private const val CT_STREAM = "streams_stream"
+private const val CT_FOOTER_LOADING = "streams_footer_loading"
+private const val CT_EXTERNAL = "streams_external"
+private const val CT_NOTE = "streams_note"
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StreamsScreen(
+    mediaId: String,
+    mediaType: String,
+    streamId: String,
+    label: String,
+    seasonNumber: Int,
+    episodeNumber: Int,
+    startFromBeginning: Boolean,
+    autoPlay: Boolean,
+    prefs: MythosAppPreferences,
+    viewModel: DetailsViewModel,
+    onBack: () -> Unit,
+    onOpenPlayer: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val tokens = LocalMythosTokens.current
+    val ui by viewModel.state.collectAsStateWithLifecycle()
+
+    var showDeviceCapsDialog by remember { mutableStateOf(false) }
+    var streamActionsTarget by remember { mutableStateOf<RankedStream?>(null) }
+    var autoPlayCancelled by rememberSaveable(streamId) { mutableStateOf(false) }
+    var returnedFromPlayer by rememberSaveable(streamId) { mutableStateOf(false) }
+    var startFreshOverride by rememberSaveable(streamId) { mutableStateOf(false) }
+    var scrollTrigger by remember { mutableIntStateOf(0) }
+
+    val item = ui.item
+    val isEpisode = (seasonNumber >= 0 && episodeNumber >= 0) || (
+        item != null && item.kind != MediaKind.MOVIE && (
+            mediaType.equals("series", true) ||
+                mediaType.equals("anime", true) ||
+                mediaType.equals("tv", true) ||
+                item.kind == MediaKind.SERIES ||
+                item.kind == MediaKind.ANIME
+            ) && label.isNotBlank() && label != item.title
+        )
+
+    val matchedEpisode: Episode? = remember(item, streamId, seasonNumber, episodeNumber) {
+        item?.seasons?.asSequence()
+            ?.flatMap { it.episodes.asSequence() }
+            ?.firstOrNull { ep ->
+                (streamId.isNotBlank() && ep.id == streamId) ||
+                    (seasonNumber >= 0 && episodeNumber >= 0 && ep.seasonNumber == seasonNumber && ep.episodeNumber == episodeNumber)
+            }
+    }
+
+    val effectiveSeason = matchedEpisode?.seasonNumber ?: seasonNumber.takeIf { it >= 0 }
+    val effectiveEpisode = matchedEpisode?.episodeNumber ?: episodeNumber.takeIf { it >= 0 }
+    val showTitle = item?.title.orEmpty().ifBlank { label.ifBlank { "Streams" } }
+    val episodeTitle = matchedEpisode?.title?.takeIf { it.isNotBlank() } ?: label.ifBlank { showTitle }
+    val resolvedEpisodeKey = remember(isEpisode, item?.title, effectiveSeason, effectiveEpisode, label) {
+        when {
+            !isEpisode -> "main"
+            item != null && effectiveSeason != null && effectiveEpisode != null ->
+                "${item.title} S${effectiveSeason}E${effectiveEpisode}"
+            label.isNotBlank() -> label
+            else -> "main"
+        }
+    }
+
+    val targetStreamId = remember(streamId, matchedEpisode, item, mediaId) {
+        streamId.ifBlank {
+            matchedEpisode?.let { ep ->
+                ep.id.takeIf { it.isNotBlank() } ?: "${item?.id ?: mediaId}:${ep.seasonNumber}:${ep.episodeNumber}"
+            } ?: item?.defaultVideoId?.takeIf { it.isNotBlank() }
+                ?: item?.imdbId?.takeIf { it.isNotBlank() }
+                ?: item?.id
+                ?: mediaId
+        }
+    }
+
+    // Idempotent: reuses in-flight request or instant cache hit when arriving from DetailsScreen,
+    // and recovers cleanly after process death.
+    LaunchedEffect(targetStreamId, mediaType) {
+        viewModel.loadStreams(targetStreamId, mediaType, prefs, forceRefresh = false)
+    }
+
+    LaunchedEffect(
+        prefs.hideLowQualityStreams,
+        prefs.defaultStreamSortMode,
+        prefs.smartSortingEnabled,
+        prefs.maxResolutionCap,
+        prefs.saveDataOnCellular,
+    ) {
+        viewModel.syncStreamPreferences(prefs)
+    }
+
+    LaunchedEffect(ui.downloadNotice) {
+        ui.downloadNotice?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearDownloadNotice()
+        }
+    }
+
+    // Exact Nuvio ON_RESUME behavior: refresh local Room progress & LAST highlight + auto-scroll!
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (returnedFromPlayer) {
+            viewModel.refreshPlaybackProgress(prefs.activeProfileId, mediaId, resolvedEpisodeKey)
+            scrollTrigger++
+        }
+    }
+
+    // Smart auto-play guard when launched with autoPlay=true (e.g. Next Episode / Continue Watching).
+    LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, prefs.smartAutoPlay, ui.streamsLoading, ui.rankedStreams, ui.smartAutoPlayTriggered, item) {
+        if (autoPlay && !autoPlayCancelled && !returnedFromPlayer && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && item != null) {
+            val best = ui.rankedStreams.first()
+            viewModel.markSmartAutoPlayDone()
+            returnedFromPlayer = true
+            viewModel.preparePlaybackSession(
+                title = label.ifBlank { item.title },
+                stream = best.candidate,
+                mediaId = item.id,
+                mediaType = mediaType,
+                episodeKey = resolvedEpisodeKey,
+                forceStartFromBeginning = startFromBeginning || startFreshOverride,
+            )
+            onOpenPlayer()
+        }
+    }
+
+    BackHandler {
+        if (ui.streamsLoading) {
+            autoPlayCancelled = true
+            viewModel.markSmartAutoPlayDone()
+        }
+        onBack()
+    }
+
+    val effectiveRestart = (startFromBeginning && !returnedFromPlayer) || startFreshOverride
+    val isEpWatched = resolvedEpisodeKey in ui.watchedEpisodeKeys
+    val resumePositionMs = remember(effectiveRestart, isEpWatched, ui.episodePositionMsMap, resolvedEpisodeKey, ui.lastEpisodeKey, ui.resumePositionMs) {
+        if (effectiveRestart || isEpWatched) null
+        else ui.episodePositionMsMap[resolvedEpisodeKey]
+            ?: ui.resumePositionMs.takeIf { resolvedEpisodeKey == ui.lastEpisodeKey && it > 15_000L }
+    }
+    val resumeProgressFraction = remember(effectiveRestart, isEpWatched, ui.episodeProgressMap, resolvedEpisodeKey) {
+        if (effectiveRestart || isEpWatched) null
+        else ui.episodeProgressMap[resolvedEpisodeKey]?.takeIf { it > 0.01f && it < 0.99f }
+    }
+
+    val distinctProviders = remember(ui.queriedAddons, ui.allRawStreams) {
+        val map = LinkedHashMap<String, String>()
+        ui.queriedAddons.forEach { (id, name) -> if (id.isNotBlank()) map[id] = name }
+        ui.allRawStreams.forEach { s -> if (s.providerId.isNotBlank() && s.providerId !in map) map[s.providerId] = s.providerName }
+        map.entries.map { it.key to it.value }
+    }
+
+    val rawCountsByProvider = remember(ui.allRawStreams) {
+        ui.allRawStreams.groupingBy { it.providerId }.eachCount()
+    }
+
+    // Exact Nuvio ProviderFilterRow behavior: pinned addons sorted FIRST, keeping only active/loading/non-empty tabs.
+    val visibleAddonTabs = remember(distinctProviders, ui.loadingAddonIds, rawCountsByProvider, ui.pinnedSourceIds) {
+        val active = distinctProviders.filter { (id, _) ->
+            id in ui.loadingAddonIds || (rawCountsByProvider[id] ?: 0) > 0
+        }
+        active.withPinnedPairsFirst(ui.pinnedSourceIds)
+    }
+
+    LaunchedEffect(visibleAddonTabs, ui.selectedProviderId) {
+        if (ui.selectedProviderId != null && visibleAddonTabs.none { it.first == ui.selectedProviderId }) {
+            viewModel.setProviderFilter(null, prefs)
+        }
+    }
+
+    val groupedStreams = remember(ui.rankedStreams, distinctProviders, ui.loadingAddonIds, ui.pinnedSourceIds, ui.selectedProviderId) {
+        val providerNames = distinctProviders.toMap()
+        val byAddon = ui.rankedStreams.groupBy { it.candidate.providerId }
+        val orderedIds = buildList {
+            distinctProviders.forEach { (id, _) ->
+                if (id in byAddon || id in ui.loadingAddonIds) add(id)
+            }
+            byAddon.keys.forEach { id -> if (id !in this) add(id) }
+        }
+        val groups = orderedIds.map { id ->
+            AddonStreamGroup(
+                addonId = id,
+                addonName = providerNames[id] ?: byAddon[id]?.firstOrNull()?.candidate?.providerName ?: id,
+                streams = byAddon[id].orEmpty(),
+                isLoading = id in ui.loadingAddonIds,
+            )
+        }
+        groups.withPinnedGroupsFirst(ui.pinnedSourceIds)
+    }
+
+    val filteredGroups = remember(groupedStreams, ui.selectedProviderId) {
+        val filter = ui.selectedProviderId
+        if (filter == null) groupedStreams else groupedStreams.filter { it.addonId == filter }
+    }
+
+    val streamCountsByProvider = remember(ui.rankedStreams) {
+        ui.rankedStreams.groupingBy { it.candidate.providerId }.eachCount()
+    }
+
+    val showSectionHeaders = ui.selectedProviderId == null &&
+        (filteredGroups.size > 1 || (distinctProviders.size > 1 && ui.loadingAddonIds.isNotEmpty()))
+
+    val listState = rememberLazyListState()
+    var lastShownFilter by remember(targetStreamId) { mutableStateOf(ui.selectedProviderId) }
+    LaunchedEffect(ui.selectedProviderId) {
+        if (ui.selectedProviderId != lastShownFilter) {
+            lastShownFilter = ui.selectedProviderId
+            listState.scrollToItem(0)
+        }
+    }
+
+    // Hero artwork: Episode still (if real/non-blank) -> title backdrop -> title poster.
+    val episodeThumbUrl = remember(matchedEpisode?.stillUrl, item?.backdropUrl, item?.posterUrl) {
+        matchedEpisode?.stillUrl?.takeIf { it.isNotBlank() }
+            ?: item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+            ?: item?.posterUrl?.takeIf { it.isNotBlank() }
+    }
+    val backdropBgUrl = remember(isEpisode, episodeThumbUrl, item?.backdropUrl, item?.posterUrl) {
+        if (isEpisode) {
+            episodeThumbUrl
+                ?: item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                ?: item?.posterUrl?.takeIf { it.isNotBlank() }
+        } else {
+            item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                ?: item?.posterUrl?.takeIf { it.isNotBlank() }
+        }
+    }
+    val backdropBgRequest = remember(backdropBgUrl) {
+        ImageUrlUpgrader.upgrade(
+            backdropBgUrl,
+            preferHighResBackdrop = true,
+            preferOriginalBackdrop = false,
+        )?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(1280, 720)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    }
+
+    val playStream: (StreamCandidate) -> Unit = { candidate ->
+        val safeTitle = label.ifBlank { item?.title ?: "Stream" }
+        val safeMediaId = item?.id ?: mediaId
+        returnedFromPlayer = true
+        viewModel.preparePlaybackSession(
+            title = safeTitle,
+            stream = candidate,
+            mediaId = safeMediaId,
+            mediaType = mediaType,
+            episodeKey = resolvedEpisodeKey,
+            forceStartFromBeginning = effectiveRestart,
+        )
+        onOpenPlayer()
+    }
+
+    val openExternally: (StreamCandidate) -> Unit = { candidate ->
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(candidate.url.toUri(), "video/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            Toast.makeText(context, "No external video player found", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    if (showDeviceCapsDialog) {
+        val c = ui.deviceCaps
+        val top = ui.rankedStreams.firstOrNull()
+        AlertDialog(
+            onDismissRequest = { showDeviceCapsDialog = false },
+            containerColor = MythosColors.Abyss,
+            title = { Text("Device Capability & Best Match") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Screen: ${c.screenWidthPx}×${c.screenHeightPx} · Cap: ${c.maxResolutionCap.label}", style = MaterialTheme.typography.labelMedium)
+                    Text("RAM: ${c.totalRamMb} MB · Network: ${c.networkType.name}", style = MaterialTheme.typography.labelMedium)
+                    Text("HW HEVC: ${if (c.supportsHevcMain10) "Yes" else "No"} · HW AV1: ${if (c.supportsAv1Hardware) "Yes" else "No"}", style = MaterialTheme.typography.labelMedium)
+                    Text("HDR: ${c.supportedHdrFormats.joinToString(", ").ifBlank { "SDR only" }}", style = MaterialTheme.typography.labelMedium)
+                    Text("Preferred Audio: ${c.preferredAudioLanguages.joinToString(", ").uppercase(Locale.US)}", style = MaterialTheme.typography.labelMedium)
+                    top?.let { r ->
+                        Spacer(Modifier.height(6.dp))
+                        Text("Top Score (${r.totalScore}) — ${r.candidate.title}", style = MaterialTheme.typography.titleMedium, color = tokens.accent)
+                        r.factors.forEach { f ->
+                            Text("• ${f.label}: ${if (f.delta >= 0) "+" else ""}${f.delta} (${f.reason})", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showDeviceCapsDialog = false }) { Text("Close") } },
+        )
+    }
+
+    streamActionsTarget?.let { target ->
+        val isPinned = target.candidate.providerId in ui.pinnedSourceIds
+        StreamActionsBottomSheet(
+            ranked = target,
+            isPinned = isPinned,
+            onDismiss = { streamActionsTarget = null },
+            onCopyLink = {
+                clipboard.setText(AnnotatedString(target.candidate.url))
+                Toast.makeText(context, "Stream link copied", Toast.LENGTH_SHORT).show()
+            },
+            onDownload = {
+                viewModel.enqueueDownload(
+                    title = label.ifBlank { item?.title ?: "video" },
+                    stream = target.candidate,
+                    wifiOnly = prefs.wifiOnlyDownloads,
+                    subfolder = prefs.downloadSubfolder,
+                )
+            },
+            onTogglePin = {
+                viewModel.togglePinSource(target.candidate.providerId, prefs)
+                Toast.makeText(
+                    context,
+                    if (isPinned) "Unpinned ${target.candidate.providerName}" else "Pinned ${target.candidate.providerName}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onOpenExternal = { openExternally(target.candidate) },
+            onShowDeviceInfo = { showDeviceCapsDialog = true },
+        )
+    }
+
+    // Auto-scroll smoothly to the last-used stream when returning from PlayerScreen.
+    val lastUsedStream = remember(filteredGroups) {
+        filteredGroups.asSequence().flatMap { it.streams.asSequence() }.firstOrNull { it.candidate.isLastUsed }
+    }
+    val targetIndex = remember(filteredGroups, showSectionHeaders, lastUsedStream) {
+        if (lastUsedStream == null) null
+        else findLastUsedItemIndex(filteredGroups, showSectionHeaders) { it.candidate.url == lastUsedStream.candidate.url }
+    }
+    var lastAutoScrolledTrigger by remember(targetStreamId) { mutableIntStateOf(0) }
+    LaunchedEffect(targetIndex, scrollTrigger) {
+        val idx = targetIndex ?: return@LaunchedEffect
+        if (scrollTrigger <= 0 || scrollTrigger == lastAutoScrolledTrigger) return@LaunchedEffect
+        lastAutoScrolledTrigger = scrollTrigger
+        delay(220L)
+        val firstVisible = listState.firstVisibleItemIndex
+        if (abs(firstVisible - idx) > 12) {
+            listState.scrollToItem((if (idx > firstVisible) idx - 6 else idx + 6).coerceAtLeast(0))
+        }
+        listState.animateScrollToItem(idx)
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MythosColors.Void),
+    ) {
+        val isTabletLayout = maxWidth >= 768.dp
+
+        // Full-screen blurred backdrop (matches Nuvio StreamsScreen; gracefully falls back to dark scrim on API < 31).
+        if (backdropBgRequest != null) {
+            AsyncImage(
+                model = backdropBgRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(24.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isEpisode) 0.88f else 0.80f)),
+            )
+        }
+
+        val onRefreshClick: () -> Unit = {
+            if (!ui.streamsLoading) {
+                viewModel.loadStreams(targetStreamId, mediaType, prefs, forceRefresh = true)
+            }
+        }
+        val onTogglePinAddon: (String, String) -> Unit = { id, name ->
+            val wasPinned = id in ui.pinnedSourceIds
+            viewModel.togglePinSource(id, prefs)
+            Toast.makeText(
+                context,
+                if (wasPinned) "Unpinned $name" else "Pinned $name",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+
+        if (isTabletLayout) {
+            TabletStreamsLayout(
+                isEpisode = isEpisode,
+                item = item,
+                showTitle = showTitle,
+                episodeTitle = episodeTitle,
+                episodeOverview = matchedEpisode?.overview.orEmpty(),
+                episodeThumbUrl = episodeThumbUrl,
+                seasonNumber = effectiveSeason,
+                episodeNumber = effectiveEpisode,
+                resumePositionMs = resumePositionMs,
+                resumeProgressFraction = resumeProgressFraction,
+                onStartOver = { startFreshOverride = true },
+                ui = ui,
+                visibleAddonTabs = visibleAddonTabs,
+                streamCountsByProvider = streamCountsByProvider,
+                rawCountsByProvider = rawCountsByProvider,
+                filteredGroups = filteredGroups,
+                showSectionHeaders = showSectionHeaders,
+                accent = tokens.accent,
+                listState = listState,
+                onFilterSelected = { viewModel.setProviderFilter(it, prefs) },
+                onTogglePinAddon = onTogglePinAddon,
+                onStreamClick = playStream,
+                onStreamActionsClick = { streamActionsTarget = it },
+                onCancelFetch = {
+                    autoPlayCancelled = true
+                    viewModel.cancelStreamFetch()
+                },
+                onRefresh = onRefreshClick,
+                onResetProvider = { viewModel.setProviderFilter(null, prefs) },
+                onClearFilters = { viewModel.clearStreamFilters(prefs) },
+                onOpenExternalLink = { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                },
+            )
+        } else {
+            MobileStreamsLayout(
+                isEpisode = isEpisode,
+                item = item,
+                showTitle = showTitle,
+                episodeTitle = episodeTitle,
+                episodeThumbUrl = episodeThumbUrl,
+                seasonNumber = effectiveSeason,
+                episodeNumber = effectiveEpisode,
+                resumePositionMs = resumePositionMs,
+                resumeProgressFraction = resumeProgressFraction,
+                onStartOver = { startFreshOverride = true },
+                ui = ui,
+                visibleAddonTabs = visibleAddonTabs,
+                streamCountsByProvider = streamCountsByProvider,
+                rawCountsByProvider = rawCountsByProvider,
+                filteredGroups = filteredGroups,
+                showSectionHeaders = showSectionHeaders,
+                accent = tokens.accent,
+                listState = listState,
+                onFilterSelected = { viewModel.setProviderFilter(it, prefs) },
+                onTogglePinAddon = onTogglePinAddon,
+                onStreamClick = playStream,
+                onStreamActionsClick = { streamActionsTarget = it },
+                onCancelFetch = {
+                    autoPlayCancelled = true
+                    viewModel.cancelStreamFetch()
+                },
+                onRefresh = onRefreshClick,
+                onResetProvider = { viewModel.setProviderFilter(null, prefs) },
+                onClearFilters = { viewModel.clearStreamFilters(prefs) },
+                onOpenExternalLink = { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                },
+            )
+        }
+
+        // Floating top bar: Nuvio-style circular Back button on left + subtle Refresh & Device Info on right.
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircleOverlayButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                onClick = {
+                    if (ui.streamsLoading) {
+                        autoPlayCancelled = true
+                        viewModel.markSmartAutoPlayDone()
+                    }
+                    onBack()
+                },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleOverlayButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh streams",
+                    tint = if (ui.streamsLoading) MythosColors.TextMuted else Color.White,
+                    enabled = !ui.streamsLoading,
+                    onClick = onRefreshClick,
+                )
+                CircleOverlayButton(
+                    icon = Icons.Rounded.Info,
+                    contentDescription = "Device capabilities",
+                    onClick = { showDeviceCapsDialog = true },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CircleOverlayButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color = Color.White,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.48f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun MobileStreamsLayout(
+    isEpisode: Boolean,
+    item: MediaItem?,
+    showTitle: String,
+    episodeTitle: String,
+    episodeThumbUrl: String?,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    resumePositionMs: Long?,
+    resumeProgressFraction: Float?,
+    onStartOver: () -> Unit,
+    ui: DetailsUiState,
+    visibleAddonTabs: List<Pair<String, String>>,
+    streamCountsByProvider: Map<String, Int>,
+    rawCountsByProvider: Map<String, Int>,
+    filteredGroups: List<AddonStreamGroup>,
+    showSectionHeaders: Boolean,
+    accent: Color,
+    listState: LazyListState,
+    onFilterSelected: (String?) -> Unit,
+    onTogglePinAddon: (String, String) -> Unit,
+    onStreamClick: (StreamCandidate) -> Unit,
+    onStreamActionsClick: (RankedStream) -> Unit,
+    onCancelFetch: () -> Unit,
+    onRefresh: () -> Unit,
+    onResetProvider: () -> Unit,
+    onClearFilters: () -> Unit,
+    onOpenExternalLink: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isEpisode && seasonNumber != null && episodeNumber != null) {
+            EpisodeHeroBlock(
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                episodeTitle = episodeTitle,
+                showTitle = showTitle,
+                thumbnailUrl = episodeThumbUrl,
+                fallbackBackdropUrl = item?.backdropUrl,
+                fallbackPosterUrl = item?.posterUrl,
+                accent = accent,
+            )
+        } else {
+            MovieHeroBlock(
+                title = showTitle,
+                logoUrl = item?.logoUrl,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            if (resumePositionMs != null || resumeProgressFraction != null) {
+                ResumeBanner(
+                    positionMs = resumePositionMs,
+                    progressFraction = resumeProgressFraction,
+                    onStartOver = onStartOver,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+
+            if (ui.addonStreamErrors.isNotEmpty()) {
+                Text(
+                    text = "Some addon(s) failed: ${ui.addonStreamErrors.joinToString(" · ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFF8A8A),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                )
+            }
+
+            if (visibleAddonTabs.isNotEmpty()) {
+                ProviderFilterRow(
+                    tabs = visibleAddonTabs,
+                    totalCount = ui.totalAvailableStreamCount,
+                    streamCountsByProvider = streamCountsByProvider,
+                    rawCountsByProvider = rawCountsByProvider,
+                    loadingAddonIds = ui.loadingAddonIds,
+                    pinnedSourceIds = ui.pinnedSourceIds,
+                    selectedProviderId = ui.selectedProviderId,
+                    accent = accent,
+                    onFilterSelected = onFilterSelected,
+                    onTogglePinAddon = onTogglePinAddon,
+                )
+            }
+
+            StreamList(
+                ui = ui,
+                filteredGroups = filteredGroups,
+                showSectionHeaders = showSectionHeaders,
+                accent = accent,
+                listState = listState,
+                onStreamClick = onStreamClick,
+                onStreamActionsClick = onStreamActionsClick,
+                onCancelFetch = onCancelFetch,
+                onRefresh = onRefresh,
+                onResetProvider = onResetProvider,
+                onClearFilters = onClearFilters,
+                onOpenExternalLink = onOpenExternalLink,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabletStreamsLayout(
+    isEpisode: Boolean,
+    item: MediaItem?,
+    showTitle: String,
+    episodeTitle: String,
+    episodeOverview: String,
+    episodeThumbUrl: String?,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    resumePositionMs: Long?,
+    resumeProgressFraction: Float?,
+    onStartOver: () -> Unit,
+    ui: DetailsUiState,
+    visibleAddonTabs: List<Pair<String, String>>,
+    streamCountsByProvider: Map<String, Int>,
+    rawCountsByProvider: Map<String, Int>,
+    filteredGroups: List<AddonStreamGroup>,
+    showSectionHeaders: Boolean,
+    accent: Color,
+    listState: LazyListState,
+    onFilterSelected: (String?) -> Unit,
+    onTogglePinAddon: (String, String) -> Unit,
+    onStreamClick: (StreamCandidate) -> Unit,
+    onStreamActionsClick: (RankedStream) -> Unit,
+    onCancelFetch: () -> Unit,
+    onRefresh: () -> Unit,
+    onResetProvider: () -> Unit,
+    onClearFilters: () -> Unit,
+    onOpenExternalLink: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        // Left pane: crisp artwork + title/episode details + resume banner.
+        Column(
+            modifier = Modifier
+                .weight(0.38f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (isEpisode && seasonNumber != null && episodeNumber != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MythosColors.Abyss)
+                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp)),
+                ) {
+                    PortraitSafeLandscapeArtwork(
+                        landscapeUrl = episodeThumbUrl,
+                        fallbackBackdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
+                        fallbackPosterUrl = item?.posterUrl,
+                        contentDescription = episodeTitle,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Text(
+                    text = "SEASON $seasonNumber · EPISODE $episodeNumber",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                )
+                Text(
+                    text = episodeTitle,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = showTitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MythosColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (episodeOverview.isNotBlank()) {
+                    Text(
+                        text = episodeOverview,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                        color = MythosColors.TextSecondary.copy(alpha = 0.85f),
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                val poster = remember(item?.posterUrl, item?.backdropUrl) {
+                    ImageUrlUpgrader.upgrade(item?.posterUrl ?: item?.backdropUrl, preferHighResBackdrop = false)
+                        ?: item?.posterUrl
+                        ?: item?.backdropUrl
+                }
+                if (!poster.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 220.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MythosColors.Abyss)
+                            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp)),
+                    ) {
+                        AsyncImage(
+                            model = poster,
+                            contentDescription = showTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                MythosTitleLogo(
+                    title = showTitle,
+                    logoUrl = item?.logoUrl,
+                    alignment = Alignment.CenterStart,
+                    textAlign = TextAlign.Start,
+                    maxLogoHeight = 64.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (resumePositionMs != null || resumeProgressFraction != null) {
+                ResumeBanner(
+                    positionMs = resumePositionMs,
+                    progressFraction = resumeProgressFraction,
+                    onStartOver = onStartOver,
+                )
+            }
+        }
+
+        // Right pane: addon filter row + full-height Nuvio stream list.
+        Column(
+            modifier = Modifier
+                .weight(0.62f)
+                .fillMaxHeight(),
+        ) {
+            if (ui.addonStreamErrors.isNotEmpty()) {
+                Text(
+                    text = "Some addon(s) failed: ${ui.addonStreamErrors.joinToString(" · ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFF8A8A),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            if (visibleAddonTabs.isNotEmpty()) {
+                ProviderFilterRow(
+                    tabs = visibleAddonTabs,
+                    totalCount = ui.totalAvailableStreamCount,
+                    streamCountsByProvider = streamCountsByProvider,
+                    rawCountsByProvider = rawCountsByProvider,
+                    loadingAddonIds = ui.loadingAddonIds,
+                    pinnedSourceIds = ui.pinnedSourceIds,
+                    selectedProviderId = ui.selectedProviderId,
+                    accent = accent,
+                    onFilterSelected = onFilterSelected,
+                    onTogglePinAddon = onTogglePinAddon,
+                )
+            }
+            StreamList(
+                ui = ui,
+                filteredGroups = filteredGroups,
+                showSectionHeaders = showSectionHeaders,
+                accent = accent,
+                listState = listState,
+                onStreamClick = onStreamClick,
+                onStreamActionsClick = onStreamActionsClick,
+                onCancelFetch = onCancelFetch,
+                onRefresh = onRefresh,
+                onResetProvider = onResetProvider,
+                onClearFilters = onClearFilters,
+                onOpenExternalLink = onOpenExternalLink,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MovieHeroBlock(
+    title: String,
+    logoUrl: String?,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .heightIn(min = 132.dp)
+            .padding(top = 50.dp, start = 20.dp, end = 20.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        MythosTitleLogo(
+            title = title,
+            logoUrl = logoUrl,
+            alignment = Alignment.Center,
+            textAlign = TextAlign.Center,
+            maxLogoHeight = 76.dp,
+            modifier = Modifier.fillMaxWidth(0.84f),
+        )
+    }
+}
+
+@Composable
+private fun EpisodeHeroBlock(
+    seasonNumber: Int,
+    episodeNumber: Int,
+    episodeTitle: String,
+    showTitle: String,
+    thumbnailUrl: String?,
+    fallbackBackdropUrl: String?,
+    fallbackPosterUrl: String?,
+    accent: Color,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(226.dp),
+    ) {
+        PortraitSafeLandscapeArtwork(
+            landscapeUrl = thumbnailUrl,
+            fallbackBackdropUrl = fallbackBackdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, fallbackPosterUrl) },
+            fallbackPosterUrl = fallbackPosterUrl,
+            contentDescription = episodeTitle,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.25f),
+                        0.45f to Color.Transparent,
+                        0.76f to Color.Black.copy(alpha = 0.56f),
+                        0.92f to MythosColors.Void.copy(alpha = 0.88f),
+                        1.0f to MythosColors.Void,
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            Text(
+                text = "S$seasonNumber E$episodeNumber",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = accent,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = episodeTitle,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = showTitle,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = MythosColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResumeBanner(
+    positionMs: Long?,
+    progressFraction: Float?,
+    onStartOver: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resumeText = when {
+        progressFraction != null && progressFraction > 0.01f -> "Resume from ${(progressFraction * 100f).roundToInt()}%"
+        positionMs != null && positionMs > 15_000L -> "Resume from ${positionMs.toPlaybackClock()}"
+        else -> null
+    } ?: return
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.09f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = resumeText,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+        )
+        TextButton(
+            onClick = onStartOver,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+            modifier = Modifier.height(30.dp),
+        ) {
+            Icon(Icons.Rounded.Replay, contentDescription = null, tint = MythosColors.TextSecondary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Start over", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun ProviderFilterRow(
+    tabs: List<Pair<String, String>>,
+    totalCount: Int,
+    streamCountsByProvider: Map<String, Int>,
+    rawCountsByProvider: Map<String, Int>,
+    loadingAddonIds: Set<String>,
+    pinnedSourceIds: Set<String>,
+    selectedProviderId: String?,
+    accent: Color,
+    onFilterSelected: (String?) -> Unit,
+    onTogglePinAddon: (String, String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val allLabel = if (totalCount > 0) "All ($totalCount)" else "All"
+        NuvioFilterChip(
+            label = allLabel,
+            isSelected = selectedProviderId == null,
+            isPinned = false,
+            accent = accent,
+            onClick = { onFilterSelected(null) },
+            onLongClick = null,
+        )
+        tabs.forEach { (addonId, addonName) ->
+            val isPinned = addonId in pinnedSourceIds
+            val isLoading = addonId in loadingAddonIds
+            val count = streamCountsByProvider[addonId] ?: rawCountsByProvider[addonId] ?: 0
+            val label = when {
+                isLoading && count == 0 -> "$addonName · …"
+                isLoading -> "$addonName ($count)…"
+                count > 0 -> "$addonName ($count)"
+                else -> addonName
+            }
+            NuvioFilterChip(
+                label = label,
+                isSelected = selectedProviderId == addonId,
+                isPinned = isPinned,
+                accent = accent,
+                onClick = { onFilterSelected(addonId) },
+                onLongClick = { onTogglePinAddon(addonId, addonName) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NuvioFilterChip(
+    label: String,
+    isSelected: Boolean,
+    isPinned: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "nuvio_chip_scale",
+    )
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(
+                if (isSelected) accent.copy(alpha = 0.22f)
+                else Color.White.copy(alpha = 0.08f),
+            )
+            .border(
+                width = if (isSelected) 1.5.dp else 0.75.dp,
+                color = if (isSelected) accent else Color.White.copy(alpha = 0.12f),
+                shape = shape,
+            )
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = "Pinned",
+                    tint = if (isSelected) accent else Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected || isPinned) FontWeight.Bold else FontWeight.SemiBold,
+                    textDecoration = if (isPinned) TextDecoration.Underline else TextDecoration.None,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamList(
+    ui: DetailsUiState,
+    filteredGroups: List<AddonStreamGroup>,
+    showSectionHeaders: Boolean,
+    accent: Color,
+    listState: LazyListState,
+    onStreamClick: (StreamCandidate) -> Unit,
+    onStreamActionsClick: (RankedStream) -> Unit,
+    onCancelFetch: () -> Unit,
+    onRefresh: () -> Unit,
+    onResetProvider: () -> Unit,
+    onClearFilters: () -> Unit,
+    onOpenExternalLink: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
+    val anyLoading = ui.streamsLoading || filteredGroups.any { it.isLoading }
+    val bestRanked = if (ui.rankedStreams.size > 1) ui.rankedStreams.firstOrNull() else null
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        when {
+            anyLoading && !hasAnyStreams && ui.legalLinks.isEmpty() -> {
+                item(key = "streams_loading", contentType = CT_LOADING) {
+                    LoadingStateBlock(accent = accent, onCancel = onCancelFetch)
+                }
+            }
+
+            !anyLoading && ui.streamsError != null && !hasAnyStreams && ui.legalLinks.isEmpty() -> {
+                item(key = "streams_error", contentType = CT_EMPTY) {
+                    EmptyStateBlock(
+                        title = "Unable to load streams",
+                        message = ui.streamsError.orEmpty(),
+                        actionLabel = "Refresh Streams",
+                        accent = accent,
+                        onAction = onRefresh,
+                    )
+                }
+            }
+
+            !anyLoading && ui.allRawStreams.isNotEmpty() && !hasAnyStreams -> {
+                item(key = "streams_filtered_empty", contentType = CT_EMPTY) {
+                    val isProviderFiltered = ui.selectedProviderId != null
+                    EmptyStateBlock(
+                        title = "No matching streams",
+                        message = if (isProviderFiltered) {
+                            "No streams from this addon match your Settings."
+                        } else {
+                            "No streams match your current quality/resolution Settings."
+                        },
+                        actionLabel = when {
+                            isProviderFiltered -> "Show All Addons"
+                            ui.hideLowQuality -> "Show All (incl. CAM/TS)"
+                            else -> "Refresh Streams"
+                        },
+                        accent = accent,
+                        onAction = when {
+                            isProviderFiltered -> onResetProvider
+                            ui.hideLowQuality -> onClearFilters
+                            else -> onRefresh
+                        },
+                    )
+                }
+            }
+
+            !anyLoading && !hasAnyStreams && ui.legalLinks.isEmpty() -> {
+                item(key = "streams_empty", contentType = CT_EMPTY) {
+                    EmptyStateBlock(
+                        title = "No streams found",
+                        message = "No installed addon returned playable HTTP/HLS streams for this title.",
+                        actionLabel = "Refresh Streams",
+                        accent = accent,
+                        onAction = onRefresh,
+                    )
+                }
+            }
+
+            else -> {
+                filteredGroups.forEach { group ->
+                    streamSection(
+                        group = group,
+                        showHeader = showSectionHeaders,
+                        addonLogoUrl = ui.addonLogos[group.addonId],
+                        bestRanked = bestRanked,
+                        accent = accent,
+                        onStreamClick = onStreamClick,
+                        onStreamActionsClick = onStreamActionsClick,
+                    )
+                }
+
+                if (ui.streamsLoading && ui.loadingAddonIds.isNotEmpty() && ui.allRawStreams.isNotEmpty()) {
+                    item(key = "streams_footer_loading", contentType = CT_FOOTER_LOADING) {
+                        FooterLoadingBlock(remainingCount = ui.loadingAddonIds.size, accent = accent)
+                    }
+                }
+
+                if (ui.legalLinks.isNotEmpty()) {
+                    item(key = "external_links_hdr", contentType = CT_SECTION_HEADER) {
+                        Text(
+                            text = "External Links",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        )
+                    }
+                    val distinctLinks = ui.legalLinks.distinctBy { it.externalUrl }
+                    itemsIndexed(
+                        items = distinctLinks,
+                        key = { idx, link -> "ext_${idx}_${link.externalUrl}" },
+                        contentType = { _, _ -> CT_EXTERNAL },
+                    ) { _, link ->
+                        ExternalLinkRow(link = link, accent = accent, onClick = { onOpenExternalLink(link.externalUrl) })
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+
+                if (ui.skippedP2pCount > 0) {
+                    item(key = "p2p_note", contentType = CT_NOTE) {
+                        Text(
+                            text = "${ui.skippedP2pCount} P2P/torrent source(s) skipped (HTTP/HLS only).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MythosColors.TextMuted,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                item(key = "streams_bottom_spacer") {
+                    Spacer(Modifier.height(48.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.streamSection(
+    group: AddonStreamGroup,
+    showHeader: Boolean,
+    addonLogoUrl: String?,
+    bestRanked: RankedStream?,
+    accent: Color,
+    onStreamClick: (StreamCandidate) -> Unit,
+    onStreamActionsClick: (RankedStream) -> Unit,
+) {
+    if (group.streams.isEmpty() && !group.isLoading) return
+
+    if (showHeader) {
+        item(key = "hdr_${group.addonId}", contentType = CT_SECTION_HEADER) {
+            StreamSectionHeader(
+                addonName = if (group.streams.isNotEmpty()) "${group.addonName} · ${group.streams.size}" else group.addonName,
+                isLoading = group.isLoading,
+                accent = accent,
+            )
+        }
+    }
+
+    itemsIndexed(
+        items = group.streams,
+        key = { idx, ranked -> "${group.addonId}|${ranked.candidate.id}|${ranked.candidate.url.hashCode()}#$idx" },
+        contentType = { _, _ -> CT_STREAM },
+    ) { _, ranked ->
+        val isBest = bestRanked !== null && bestRanked === ranked
+        NuvioStreamCard(
+            ranked = ranked,
+            addonLogoUrl = addonLogoUrl,
+            isBest = isBest,
+            accent = accent,
+            onClick = { onStreamClick(ranked.candidate) },
+            onMoreClick = { onStreamActionsClick(ranked) },
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun StreamSectionHeader(
+    addonName: String,
+    isLoading: Boolean,
+    accent: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = addonName,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = Color.White.copy(alpha = 0.92f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        AnimatedVisibility(visible = isLoading, enter = fadeIn(), exit = fadeOut()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    color = accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Fetching…",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = accent,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NuvioStreamCard(
+    ranked: RankedStream,
+    addonLogoUrl: String?,
+    isBest: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val s = ranked.candidate
+    val isCurrent = s.isLastUsed
+    val cardShape = RoundedCornerShape(12.dp)
+    val badges = remember(s) { buildStreamBadges(s) }
+    val titleText = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
+    val subtitleText = s.rawDescription.ifBlank { s.title }.takeIf { it.isNotBlank() && it != titleText }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .clip(cardShape)
+            .background(
+                when {
+                    isCurrent -> accent.copy(alpha = 0.14f)
+                    else -> Color.White.copy(alpha = 0.055f)
+                },
+            )
+            .border(
+                width = if (isCurrent) 1.1.dp else 0.75.dp,
+                color = when {
+                    isCurrent -> accent.copy(alpha = 0.65f)
+                    else -> Color.White.copy(alpha = 0.08f)
+                },
+                shape = cardShape,
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onMoreClick,
+            )
+            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 19.sp,
+                    ),
+                    color = Color.White,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isCurrent) {
+                    StreamTagPill(label = "LAST", bg = accent.copy(alpha = 0.25f), border = accent.copy(alpha = 0.75f), textColor = Color.White)
+                } else if (isBest) {
+                    StreamTagPill(label = "BEST", bg = accent, border = Color.Transparent, textColor = Color.White)
+                }
+            }
+
+            if (subtitleText != null) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    ),
+                    color = MythosColors.TextSecondary,
+                    maxLines = 10,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (badges.isNotEmpty()) {
+                Spacer(Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    badges.forEach { badge ->
+                        StreamTagPill(
+                            label = badge,
+                            bg = Color.White.copy(alpha = 0.08f),
+                            border = Color.White.copy(alpha = 0.12f),
+                            textColor = Color.White.copy(alpha = 0.88f),
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.width(8.dp))
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.widthIn(min = 44.dp, max = 66.dp),
+        ) {
+            if (!addonLogoUrl.isNullOrBlank()) {
+                var logoFailed by remember(addonLogoUrl) { mutableStateOf(false) }
+                if (!logoFailed) {
+                    AsyncImage(
+                        model = addonLogoUrl,
+                        contentDescription = s.providerName,
+                        contentScale = ContentScale.Fit,
+                        onError = { logoFailed = true },
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+            }
+            if (s.providerName.isNotBlank()) {
+                Text(
+                    text = s.providerName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                    color = MythosColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMoreClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Stream options",
+                tint = MythosColors.TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamTagPill(
+    label: String,
+    bg: Color,
+    border: Color,
+    textColor: Color,
+) {
+    val shape = RoundedCornerShape(5.dp)
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 12.sp,
+        ),
+        color = textColor,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(shape)
+            .background(bg)
+            .then(if (border != Color.Transparent) Modifier.border(0.6.dp, border, shape) else Modifier)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun ExternalLinkRow(
+    link: AddonExternalLink,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.08f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${link.name} · ${link.label}",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
+        )
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StreamActionsBottomSheet(
+    ranked: RankedStream,
+    isPinned: Boolean,
+    onDismiss: () -> Unit,
+    onCopyLink: () -> Unit,
+    onDownload: () -> Unit,
+    onTogglePin: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onShowDeviceInfo: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val s = ranked.candidate
+    val title = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
+    val subtitle = s.rawDescription.ifBlank { s.title }.takeIf { it.isNotBlank() && it != title }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MythosColors.Abyss,
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MythosColors.TextSecondary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            SheetActionRow(Icons.Rounded.ContentCopy, "Copy link") {
+                onCopyLink()
+                onDismiss()
+            }
+            SheetActionRow(Icons.Rounded.Download, "Download file") {
+                onDownload()
+                onDismiss()
+            }
+            SheetActionRow(
+                icon = Icons.Rounded.PushPin,
+                label = if (isPinned) "Unpin ${s.providerName.ifBlank { "addon" }}" else "Pin ${s.providerName.ifBlank { "addon" }}",
+            ) {
+                onTogglePin()
+                onDismiss()
+            }
+            SheetActionRow(Icons.AutoMirrored.Rounded.OpenInNew, "Open in external player") {
+                onOpenExternal()
+                onDismiss()
+            }
+            SheetActionRow(Icons.Rounded.Info, "Stream & device info (Score ${ranked.totalScore})") {
+                onShowDeviceInfo()
+                onDismiss()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+    }
+}
+
+@Composable
+private fun LoadingStateBlock(
+    accent: Color,
+    onCancel: () -> Unit,
+) {
+    val transition = rememberInfiniteTransition(label = "stream_skel")
+    val shimmerAlpha by transition.animateFloat(
+        initialValue = 0.04f,
+        targetValue = 0.11f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "stream_skel_alpha",
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                Text(
+                    text = "Finding streams…",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                    color = accent,
+                )
+            }
+            TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                Text("Cancel", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+            }
+        }
+        repeat(5) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(78.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = shimmerAlpha)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = shimmerAlpha * 1.4f)),
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.85f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = shimmerAlpha * 1.1f)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyStateBlock(
+    title: String,
+    message: String,
+    actionLabel: String,
+    accent: Color,
+    onAction: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.SearchOff,
+            contentDescription = null,
+            tint = MythosColors.TextMuted.copy(alpha = 0.6f),
+            modifier = Modifier.size(48.dp),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MythosColors.TextSecondary,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MythosColors.TextMuted,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(
+            onClick = onAction,
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(actionLabel)
+        }
+    }
+}
+
+@Composable
+private fun FooterLoadingBlock(
+    remainingCount: Int,
+    accent: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            color = accent,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(15.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "Checking $remainingCount more addon${if (remainingCount == 1) "" else "s"}…",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+            color = accent,
+        )
+    }
+}
+
+private fun List<Pair<String, String>>.withPinnedPairsFirst(pinnedSourceIds: Set<String>): List<Pair<String, String>> {
+    if (pinnedSourceIds.isEmpty()) return this
+    return sortedBy { if (it.first in pinnedSourceIds) 0 else 1 }
+}
+
+private fun List<AddonStreamGroup>.withPinnedGroupsFirst(pinnedSourceIds: Set<String>): List<AddonStreamGroup> {
+    if (pinnedSourceIds.isEmpty()) return this
+    return sortedBy { if (it.addonId in pinnedSourceIds) 0 else 1 }
+}
+
+private fun findLastUsedItemIndex(
+    groups: List<AddonStreamGroup>,
+    showHeader: Boolean,
+    isTarget: (RankedStream) -> Boolean,
+): Int? {
+    var index = 0
+    for (group in groups) {
+        if (group.streams.isEmpty() && !group.isLoading) continue
+        if (showHeader) index++
+        for (stream in group.streams) {
+            if (isTarget(stream)) return index
+            index++
+        }
+    }
+    return null
+}
+
+private fun buildStreamBadges(s: StreamCandidate): List<String> = buildList {
+    if (s.resolution != VideoResolution.UNKNOWN) add(s.resolution.label)
+    if (s.hdr != HdrFormat.SDR) add(s.hdr.label)
+    if (s.codec != VideoCodec.UNKNOWN) add(s.codec.label)
+    if (s.audioLayout.isNotBlank() && !s.audioLayout.equals("2.0", true) && !s.audioLayout.equals("Stereo", true)) add(s.audioLayout)
+    s.fileSizeBytes?.takeIf { it > 0L }?.let { bytes ->
+        val gb = bytes / (1024f * 1024f * 1024f)
+        if (gb >= 1f) add(String.format(Locale.US, "%.1f GB", gb))
+        else add(String.format(Locale.US, "%.0f MB", bytes / (1024f * 1024f)))
+    }
+    if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
+}
+
+private fun Long.toPlaybackClock(): String {
+    val totalSeconds = (this / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+}

@@ -55,6 +55,7 @@ import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
 import app.mythos.ui.addons.AddonsScreen
 import app.mythos.ui.details.DetailsScreen
+import app.mythos.ui.details.DetailsViewModel
 import app.mythos.ui.discover.DiscoverScreen
 import app.mythos.ui.home.HomeScreen
 import app.mythos.ui.library.LibraryScreen
@@ -62,6 +63,7 @@ import app.mythos.ui.livetv.LiveTvScreen
 import app.mythos.ui.player.PlayerScreen
 import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
+import app.mythos.ui.streams.StreamsScreen
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -98,6 +100,7 @@ object MythosRoutes {
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
     const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}&episode={episode}&sourceAddon={sourceAddon}"
+    const val STREAMS = "streams/{type}/{mediaId}?streamId={streamId}&label={label}&season={season}&episodeNum={episodeNum}&restart={restart}&autoPlay={autoPlay}"
     const val PLAYER = "player"
 }
 
@@ -193,6 +196,26 @@ fun MythosNavHost(
         val epParam = if (episodeId.isNotBlank()) "&episode=${Uri.encode(episodeId)}" else ""
         val srcParam = if (sourceAddonId.isNotBlank()) "&sourceAddon=${Uri.encode(sourceAddonId)}" else ""
         navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources$epParam$srcParam")
+    }
+
+    fun openStreams(
+        type: String,
+        mediaId: String,
+        streamId: String,
+        label: String,
+        seasonNumber: Int = -1,
+        episodeNumber: Int = -1,
+        restart: Boolean = false,
+        autoPlay: Boolean = false,
+    ) {
+        val routeUrl = "streams/${Uri.encode(type)}/${Uri.encode(mediaId)}" +
+            "?streamId=${Uri.encode(streamId)}" +
+            "&label=${Uri.encode(label)}" +
+            "&season=$seasonNumber" +
+            "&episodeNum=$episodeNumber" +
+            "&restart=$restart" +
+            "&autoPlay=$autoPlay"
+        navController.navigate(routeUrl) { launchSingleTop = true }
     }
 
     val topDockModifier = if (showDock && !showSideRail && prefs.navBarPosition == NavBarPosition.TOP) {
@@ -329,9 +352,64 @@ fun MythosNavHost(
                         sourceAddonId = sourceAddonId,
                         prefs = prefs,
                         onBack = { navController.popBackStack() },
-                        onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true } },
+                        onOpenStreams = { streamId, label, seasonNum, episodeNum, restart, autoPlay ->
+                            openStreams(
+                                type = type,
+                                mediaId = mediaId,
+                                streamId = streamId,
+                                label = label,
+                                seasonNumber = seasonNum,
+                                episodeNumber = episodeNum,
+                                restart = restart,
+                                autoPlay = autoPlay,
+                            )
+                        },
                         onOpenDetails = { nextType, nextId -> openDetails(nextType, nextId, false) },
                     )
+                }
+                composable(
+                    route = MythosRoutes.STREAMS,
+                    arguments = listOf(
+                        navArgument("type") { type = NavType.StringType },
+                        navArgument("mediaId") { type = NavType.StringType },
+                        navArgument("streamId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("label") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("season") { type = NavType.IntType; defaultValue = -1 },
+                        navArgument("episodeNum") { type = NavType.IntType; defaultValue = -1 },
+                        navArgument("restart") { type = NavType.BoolType; defaultValue = false },
+                        navArgument("autoPlay") { type = NavType.BoolType; defaultValue = false },
+                    ),
+                ) { entry ->
+                    val type = entry.arguments?.getString("type") ?: "movie"
+                    val mediaId = entry.arguments?.getString("mediaId").orEmpty()
+                    val streamId = entry.arguments?.getString("streamId").orEmpty()
+                    val label = entry.arguments?.getString("label").orEmpty()
+                    val seasonNum = entry.arguments?.getInt("season") ?: -1
+                    val episodeNum = entry.arguments?.getInt("episodeNum") ?: -1
+                    val restart = entry.arguments?.getBoolean("restart") ?: false
+                    val autoPlay = entry.arguments?.getBoolean("autoPlay") ?: false
+                    val detailsEntry = remember(entry) {
+                        runCatching { navController.getBackStackEntry(MythosRoutes.DETAILS) }.getOrNull()
+                    }
+                    if (detailsEntry == null) {
+                        LaunchedEffect(Unit) { navController.popBackStack() }
+                    } else {
+                        val sharedViewModel: DetailsViewModel = hiltViewModel(detailsEntry)
+                        StreamsScreen(
+                            mediaId = mediaId,
+                            mediaType = type,
+                            streamId = streamId,
+                            label = label,
+                            seasonNumber = seasonNum,
+                            episodeNumber = episodeNum,
+                            startFromBeginning = restart,
+                            autoPlay = autoPlay,
+                            prefs = prefs,
+                            viewModel = sharedViewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true } },
+                        )
+                    }
                 }
                 composable(route = MythosRoutes.PLAYER) {
                     PlayerScreen(

@@ -1,23 +1,12 @@
 package app.mythos.ui.details
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,12 +15,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,23 +35,18 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,19 +55,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -95,12 +70,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
-import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
@@ -113,9 +85,6 @@ import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
-import app.mythos.core.designsystem.surface.StreamGlassSheetContainer
-import app.mythos.core.designsystem.surface.StreamGlassTokens
-import app.mythos.core.designsystem.surface.nuvioStreamGlass
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -124,7 +93,6 @@ import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
-import app.mythos.core.model.VideoCodec
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
@@ -144,7 +112,14 @@ fun DetailsScreen(
     sourceAddonId: String = "",
     prefs: MythosAppPreferences,
     onBack: () -> Unit,
-    onOpenPlayer: () -> Unit,
+    onOpenStreams: (
+        streamId: String,
+        label: String,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        restart: Boolean,
+        autoPlay: Boolean,
+    ) -> Unit,
     onOpenDetails: (type: String, id: String) -> Unit = { _, _ -> },
     viewModel: DetailsViewModel = hiltViewModel(),
 ) {
@@ -154,13 +129,8 @@ fun DetailsScreen(
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val isWide = layout.isWideBillboard
 
-    var showSourcesSheet by remember { mutableStateOf(false) }
-    var showDeviceCapsDialog by remember { mutableStateOf(false) }
-    var activeStreamLabel by rememberSaveable { mutableStateOf("") }
-    var activeStreamId by rememberSaveable { mutableStateOf("") }
-    var forceRestart by rememberSaveable { mutableStateOf(false) }
     var selectedSeason by rememberSaveable { mutableIntStateOf(-1) }
-    // rememberSaveable prevents returning from PlayerScreen from re-opening Sources & re-fetching addons!
+    // rememberSaveable prevents returning from StreamsScreen from immediately re-opening Streams!
     var autoSourcesRequested by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(mediaId, mediaType, prefs.activeProfileId, sourceAddonId) {
@@ -189,48 +159,24 @@ fun DetailsScreen(
                     ?: allEps.firstOrNull()
                 if (targetEp != null) {
                     val targetStreamId = targetEp.id.takeIf { s -> s.isNotBlank() } ?: "${it.id}:${targetEp.seasonNumber}:${targetEp.episodeNumber}"
+                    val epLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
                     selectedSeason = targetEp.seasonNumber
-                    activeStreamLabel = "${it.title} S${targetEp.seasonNumber}E${targetEp.episodeNumber}"
-                    activeStreamId = targetStreamId
-                    showSourcesSheet = true
                     viewModel.loadStreams(targetStreamId, mediaType, prefs, forceRefresh = false)
+                    onOpenStreams(targetStreamId, epLabel, targetEp.seasonNumber, targetEp.episodeNumber, false, prefs.smartAutoPlay)
                 } else {
                     val movieStreamId = it.defaultVideoId?.takeIf { s -> s.isNotBlank() }
                         ?: it.imdbId?.takeIf { s -> s.isNotBlank() }
                         ?: mediaId
-                    activeStreamId = movieStreamId
-                    showSourcesSheet = true
                     viewModel.loadStreams(movieStreamId, mediaType, prefs, forceRefresh = false)
+                    onOpenStreams(movieStreamId, it.title, -1, -1, false, prefs.smartAutoPlay)
                 }
             } else {
                 val movieStreamId = it.defaultVideoId?.takeIf { s -> s.isNotBlank() }
                     ?: it.imdbId?.takeIf { s -> s.isNotBlank() }
                     ?: mediaId
-                activeStreamId = movieStreamId
-                showSourcesSheet = true
                 viewModel.loadStreams(movieStreamId, mediaType, prefs, forceRefresh = false)
+                onOpenStreams(movieStreamId, it.title, -1, -1, false, prefs.smartAutoPlay)
             }
-        }
-    }
-
-    // Guarded with showSourcesSheet: dismissing the sheet mid-fetch NEVER ambush-launches the Player!
-    LaunchedEffect(showSourcesSheet, ui.streamsLoading, ui.rankedStreams, autoOpenSources, prefs.smartAutoPlay) {
-        val currentItem = ui.item
-        if (showSourcesSheet && autoOpenSources && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && currentItem != null) {
-            val best = ui.rankedStreams.first()
-            val isSeriesEp = currentItem.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || currentItem.kind == MediaKind.SERIES || currentItem.kind == MediaKind.ANIME)
-            val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
-            viewModel.markSmartAutoPlayDone()
-            showSourcesSheet = false
-            viewModel.preparePlaybackSession(
-                title = activeStreamLabel.ifBlank { currentItem.title },
-                stream = best.candidate,
-                mediaId = currentItem.id,
-                mediaType = mediaType,
-                episodeKey = epKey,
-                forceStartFromBeginning = forceRestart,
-            )
-            onOpenPlayer()
         }
     }
 
@@ -328,15 +274,13 @@ fun DetailsScreen(
     fun openSourcesFor(
         streamId: String,
         label: String,
+        seasonNumber: Int = -1,
+        episodeNumber: Int = -1,
         restart: Boolean = false,
         forceRefresh: Boolean = false,
     ) {
-        activeStreamId = streamId
-        activeStreamLabel = label
-        forceRestart = restart
-        showSourcesSheet = true
-        // Uses cached results instantaneously; only the explicit Refresh button re-fetches from addons!
         viewModel.loadStreams(streamId, mediaType, prefs, forceRefresh = forceRefresh)
+        onOpenStreams(streamId, label, seasonNumber, episodeNumber, restart, false)
     }
 
     val isMovieItem = item.kind == MediaKind.MOVIE
@@ -360,39 +304,8 @@ fun DetailsScreen(
     }
     val isDefaultWatched = defaultLabel in ui.watchedEpisodeKeys || "main" in ui.watchedEpisodeKeys
 
-    val distinctProviders = remember(ui.queriedAddons, ui.allRawStreams) {
-        val map = LinkedHashMap<String, String>()
-        ui.queriedAddons.forEach { (id, name) -> if (id.isNotBlank()) map[id] = name }
-        ui.allRawStreams.forEach { s -> if (s.providerId.isNotBlank() && s.providerId !in map) map[s.providerId] = s.providerName }
-        map.entries.map { it.key to it.value }
-    }
-
-    if (showDeviceCapsDialog) {
-        val c = ui.deviceCaps
-        val top = ui.rankedStreams.firstOrNull()
-        AlertDialog(
-            onDismissRequest = { showDeviceCapsDialog = false },
-            containerColor = MythosColors.Abyss,
-            title = { Text("Device Capability & Best Match") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Screen: ${c.screenWidthPx}×${c.screenHeightPx} · Cap: ${c.maxResolutionCap.label}", style = MaterialTheme.typography.labelMedium)
-                    Text("RAM: ${c.totalRamMb} MB · Network: ${c.networkType.name}", style = MaterialTheme.typography.labelMedium)
-                    Text("HW HEVC: ${if (c.supportsHevcMain10) "Yes" else "No"} · HW AV1: ${if (c.supportsAv1Hardware) "Yes" else "No"}", style = MaterialTheme.typography.labelMedium)
-                    Text("HDR: ${c.supportedHdrFormats.joinToString(", ").ifBlank { "SDR only" }}", style = MaterialTheme.typography.labelMedium)
-                    Text("Preferred Audio: ${c.preferredAudioLanguages.joinToString(", ").uppercase()}", style = MaterialTheme.typography.labelMedium)
-                    top?.let { r ->
-                        Spacer(Modifier.height(6.dp))
-                        Text("Top Score (${r.totalScore}) — ${r.candidate.title}", style = MaterialTheme.typography.titleMedium, color = tokens.accent)
-                        r.factors.forEach { f ->
-                            Text("• ${f.label}: ${if (f.delta >= 0) "+" else ""}${f.delta} (${f.reason})", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showDeviceCapsDialog = false }) { Text("Close") } },
-        )
-    }
+    val defaultSeasonNum = defaultEp?.seasonNumber ?: -1
+    val defaultEpisodeNum = defaultEp?.episodeNumber ?: -1
 
     Box(modifier = Modifier.fillMaxSize().background(MythosColors.Void)) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 52.dp)) {
@@ -480,7 +393,7 @@ fun DetailsScreen(
                                 Row(
                                     modifier = Modifier
                                         .widthIn(min = 160.dp)
-                                        .netflixPress(pressedScale = 0.96f) { openSourcesFor(defaultStreamId, defaultLabel, false) }
+                                        .netflixPress(pressedScale = 0.96f) { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = false) }
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color.White)
                                         .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -494,7 +407,7 @@ fun DetailsScreen(
                                 Row(
                                     modifier = Modifier
                                         .widthIn(min = 170.dp)
-                                        .netflixPress(pressedScale = 0.96f) { openSourcesFor(defaultStreamId, defaultLabel, false) }
+                                        .netflixPress(pressedScale = 0.96f) { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = false) }
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color(0xFF282830).copy(alpha = 0.82f))
                                         .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
@@ -544,7 +457,7 @@ fun DetailsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .netflixPress(pressedScale = 0.97f) { openSourcesFor(defaultStreamId, defaultLabel, restart = false) }
+                                .netflixPress(pressedScale = 0.97f) { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = false) }
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color.White)
                                 .padding(vertical = 12.dp),
@@ -559,7 +472,7 @@ fun DetailsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .netflixPress(pressedScale = 0.97f) { openSourcesFor(defaultStreamId, defaultLabel, restart = false) }
+                                .netflixPress(pressedScale = 0.97f) { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = false) }
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(MythosColors.Mist)
                                 .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(6.dp))
@@ -583,12 +496,12 @@ fun DetailsScreen(
                             }
                             if (prefs.showDownloadButton) {
                                 item {
-                                    ActionIcon(Icons.Rounded.Download, "Download") { openSourcesFor(defaultStreamId, defaultLabel) }
+                                    ActionIcon(Icons.Rounded.Download, "Download") { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum) }
                                 }
                             }
                             if (ui.resumePositionMs > 15_000L) {
                                 item {
-                                    ActionIcon(Icons.Rounded.Replay, "Start Over") { openSourcesFor(defaultStreamId, defaultLabel, restart = true) }
+                                    ActionIcon(Icons.Rounded.Replay, "Start Over") { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = true) }
                                 }
                             }
                             if (currentEpisodes.size > 1) {
@@ -596,7 +509,7 @@ fun DetailsScreen(
                                     ActionIcon(Icons.Rounded.Shuffle, "Random") {
                                         val pick = currentEpisodes.random()
                                         val pickStreamId = pick.id.takeIf { it.isNotBlank() } ?: "${item.id}:${pick.seasonNumber}:${pick.episodeNumber}"
-                                        openSourcesFor(pickStreamId, "${item.title} S${pick.seasonNumber}E${pick.episodeNumber}")
+                                        openSourcesFor(pickStreamId, "${item.title} S${pick.seasonNumber}E${pick.episodeNumber}", pick.seasonNumber, pick.episodeNumber)
                                     }
                                 }
                             }
@@ -610,7 +523,7 @@ fun DetailsScreen(
                                 }
                             }
                             item {
-                                ActionIcon(Icons.Rounded.Subtitles, "${ui.subtitles.size} Subs") { openSourcesFor(defaultStreamId, defaultLabel) }
+                                ActionIcon(Icons.Rounded.Subtitles, "${ui.subtitles.size} Subs") { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum) }
                             }
                             item.trailerUrl?.takeIf { it.isNotBlank() }?.let { trailer ->
                                 item {
@@ -838,7 +751,7 @@ fun DetailsScreen(
                                     compactWide = true,
                                     onClick = {
                                         val epStreamId = ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
-                                        openSourcesFor(epStreamId, epKey)
+                                        openSourcesFor(epStreamId, epKey, ep.seasonNumber, ep.episodeNumber)
                                     },
                                     onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                                     modifier = Modifier.weight(1f),
@@ -859,7 +772,7 @@ fun DetailsScreen(
                             compactWide = false,
                             onClick = {
                                 val epStreamId = ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
-                                openSourcesFor(epStreamId, epKey)
+                                openSourcesFor(epStreamId, epKey, ep.seasonNumber, ep.episodeNumber)
                             },
                             onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                             modifier = Modifier.padding(horizontal = layout.edgePadding, vertical = 6.dp),
@@ -905,694 +818,6 @@ fun DetailsScreen(
             }
         }
 
-        // === SMART STREAMS IN-WINDOW SHEET (NO ModalBottomSheet nested-scroll fighting, NO Dialog window switch!) ===
-        val dismissSourcesSheet = {
-            showSourcesSheet = false
-            // Keep cached results intact; only cancel smartAutoPlay ambush if dismissed mid-fetch
-            if (ui.streamsLoading) viewModel.markSmartAutoPlayDone()
-        }
-        BackHandler(enabled = showSourcesSheet) {
-            dismissSourcesSheet()
-        }
-
-        val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
-        // Always keep the main title's high-resolution backdrop behind the Stream Glass sheet
-        // (never swap to a low-res episode still thumbnail when selecting an episode).
-        val sheetArtworkUrl = remember(item.id, item.backdropUrl, item.posterUrl) {
-            item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                ?: item.posterUrl?.takeIf { it.isNotBlank() }
-        }
-        LaunchedEffect(
-            prefs.hideLowQualityStreams,
-            prefs.defaultStreamSortMode,
-            prefs.smartSortingEnabled,
-            prefs.maxResolutionCap,
-            prefs.saveDataOnCellular,
-        ) {
-            viewModel.syncStreamPreferences(prefs)
-        }
-        val streamsListState = rememberLazyListState()
-        // Exact Nuvio StreamsScreen behavior: switching addon tab scrolls back to the top.
-        var lastShownAddonFilter by remember(targetIdForRefresh) { mutableStateOf(ui.selectedProviderId) }
-        LaunchedEffect(ui.selectedProviderId) {
-            if (ui.selectedProviderId != lastShownAddonFilter) {
-                lastShownAddonFilter = ui.selectedProviderId
-                streamsListState.scrollToItem(0)
-            }
-        }
-        val streamCountsByProvider = remember(ui.rankedStreams) {
-            ui.rankedStreams.groupingBy { it.candidate.providerId }.eachCount()
-        }
-        val rawCountsByProvider = remember(ui.allRawStreams) {
-            ui.allRawStreams.groupingBy { it.providerId }.eachCount()
-        }
-        val visibleAddonTabs = remember(distinctProviders, ui.loadingAddonIds, rawCountsByProvider) {
-            distinctProviders.filter { (id, _) ->
-                id in ui.loadingAddonIds || (rawCountsByProvider[id] ?: 0) > 0
-            }
-        }
-        // Exact Nuvio `ProviderFilterRow` behavior: auto-reset tab if selected addon vanished (e.g. returned 0 streams).
-        LaunchedEffect(visibleAddonTabs, ui.selectedProviderId) {
-            if (ui.selectedProviderId != null && visibleAddonTabs.none { it.first == ui.selectedProviderId }) {
-                viewModel.setProviderFilter(null, prefs)
-            }
-        }
-        val groupedStreams = remember(ui.rankedStreams, distinctProviders, ui.loadingAddonIds, ui.selectedProviderId) {
-            val providerNames = distinctProviders.toMap()
-            val byAddon = ui.rankedStreams.groupBy { it.candidate.providerId }
-            val orderedIds = buildList {
-                distinctProviders.forEach { (id, _) ->
-                    if (id in byAddon || id in ui.loadingAddonIds) add(id)
-                }
-                byAddon.keys.forEach { id -> if (id !in this) add(id) }
-            }
-            orderedIds.map { id ->
-                Triple(id, providerNames[id] ?: byAddon[id]?.firstOrNull()?.candidate?.providerName ?: id, byAddon[id].orEmpty())
-            }
-        }
-        val showAddonSectionHeaders = ui.selectedProviderId == null &&
-            (groupedStreams.size > 1 || (distinctProviders.size > 1 && ui.loadingAddonIds.isNotEmpty()))
-        val keyedStreams = remember(ui.rankedStreams) {
-            val seen = mutableMapOf<String, Int>()
-            ui.rankedStreams.map { ranked ->
-                val base = "${ranked.candidate.providerId}|${ranked.candidate.id}|${ranked.candidate.url.hashCode()}"
-                val count = seen.getOrDefault(base, 0)
-                seen[base] = count + 1
-                val key = if (count == 0) base else "$base#$count"
-                key to ranked
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showSourcesSheet,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize().zIndex(40f),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.44f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = dismissSourcesSheet,
-                    ),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showSourcesSheet,
-            enter = slideInVertically(tween(240)) { it },
-            exit = slideOutVertically(tween(190)) { it },
-            modifier = Modifier.align(Alignment.BottomCenter).zIndex(41f),
-        ) {
-            var sheetDragY by remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(showSourcesSheet) {
-                if (showSourcesSheet) sheetDragY = 0f
-            }
-            val headerDragState = rememberDraggableState { delta ->
-                sheetDragY = (sheetDragY + delta).coerceAtLeast(0f)
-            }
-            val headerDragModifier = Modifier.draggable(
-                state = headerDragState,
-                orientation = Orientation.Vertical,
-                onDragStopped = { velocity ->
-                    if (sheetDragY > 220f || velocity > 900f) {
-                        dismissSourcesSheet()
-                    }
-                    sheetDragY = 0f
-                },
-            )
-
-            StreamGlassSheetContainer(
-                artworkUrl = sheetArtworkUrl,
-                accent = tokens.accent,
-                mediaId = item.id,
-                fallbackPosterUrl = item.posterUrl,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(if (layout.isShortLandscape) 0.94f else 0.86f)
-                    .offset { IntOffset(0, sheetDragY.roundToInt()) }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .navigationBarsPadding()
-                    .imePadding(),
-            ) {
-                // Pinned header + search/filter controls (drag-to-dismiss ONLY on this header — NEVER intercepts LazyColumn!)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(headerDragModifier)
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text(
-                                    activeStreamLabel.ifBlank { "Smart Streams" },
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                StreamSheetStatusSubtitle(
-                                    streamsLoading = ui.streamsLoading,
-                                    isFromCache = ui.isStreamsFromCache,
-                                    fetchedAtEpochMs = ui.streamsFetchedAtEpochMs,
-                                    rankedCount = ui.rankedStreams.size,
-                                    rawCount = ui.allRawStreams.size,
-                                    accent = tokens.accent,
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .nuvioStreamGlass(
-                                            shape = CircleShape,
-                                            isHighlighted = !ui.streamsLoading,
-                                            accent = tokens.accent,
-                                        )
-                                        .clickable(enabled = !ui.streamsLoading) {
-                                            viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true)
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Refresh,
-                                        contentDescription = "Refresh streams",
-                                        tint = if (ui.streamsLoading) MythosColors.TextMuted else tokens.accent,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .nuvioStreamGlass(shape = CircleShape)
-                                        .clickable { showDeviceCapsDialog = true },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Info, contentDescription = "Device capabilities", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(19.dp))
-                                }
-                            }
-                        }
-
-                        if (ui.addonStreamErrors.isNotEmpty()) {
-                            Text(
-                                "Some addon(s) failed: ${ui.addonStreamErrors.joinToString(" · ")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFF8A8A),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        ui.downloadNotice?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.accent,
-                            )
-                        }
-
-                        // Zero filter/search/sort chips inside Stream Glass (all filters live in Settings).
-                        // Exact Nuvio/Stremio addon tab bar: All + one tab per installed stream addon.
-                        if (visibleAddonTabs.size > 1) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                item(key = "all_addons") {
-                                    FilterChipPill(
-                                        label = "All (${ui.totalAvailableStreamCount})",
-                                        selected = ui.selectedProviderId == null,
-                                        activeBg = tokens.accent,
-                                        glassPill = true,
-                                    ) {
-                                        viewModel.setProviderFilter(null, prefs)
-                                    }
-                                }
-                                items(visibleAddonTabs, key = { "prov_${it.first}" }) { (pId, pName) ->
-                                    val isStillLoading = pId in ui.loadingAddonIds
-                                    val count = streamCountsByProvider[pId] ?: rawCountsByProvider[pId] ?: 0
-                                    val label = when {
-                                        isStillLoading && count == 0 -> "$pName · …"
-                                        isStillLoading -> "$pName ($count)…"
-                                        else -> "$pName ($count)"
-                                    }
-                                    FilterChipPill(
-                                        label = label,
-                                        selected = ui.selectedProviderId == pId,
-                                        activeBg = tokens.accent,
-                                        glassPill = true,
-                                    ) {
-                                        viewModel.setProviderFilter(pId, prefs)
-                                    }
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(Color.White.copy(alpha = 0.14f)),
-                        )
-                    }
-
-                    // Smooth independent scrolling area — fixed parent height stops resize flicker & drag conflict!
-                    LazyColumn(
-                        state = streamsListState,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (ui.streamsLoading && ui.allRawStreams.isEmpty()) {
-                            item(key = "streams_loading") {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CircularProgressIndicator(color = tokens.accent)
-                                    Text("Querying installed addons...", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
-                                    TextButton(onClick = { viewModel.cancelStreamFetch() }) {
-                                        Text("Cancel Fetch", color = MythosColors.TextSecondary)
-                                    }
-                                }
-                            }
-                        } else {
-                            ui.rankedStreams.firstOrNull()?.let { best ->
-                                item(key = "best_match_cta") {
-                                    val bestSize = best.candidate.fileSizeBytes?.let { "${String.format(Locale.US, "%.1f", it / (1024f * 1024f * 1024f))} GB" }
-                                    val bestDetail = listOfNotNull(
-                                        best.candidate.resolution.label,
-                                        best.candidate.codec.label.takeIf { best.candidate.codec != VideoCodec.UNKNOWN },
-                                        bestSize,
-                                    ).joinToString(" · ")
-                                    Button(
-                                        onClick = {
-                                            showSourcesSheet = false
-                                            val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
-                                            val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
-                                            viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, best.candidate, item.id, mediaType, epKey, forceRestart)
-                                            onOpenPlayer()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color.White.copy(alpha = 0.90f),
-                                            contentColor = Color.Black,
-                                        ),
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 16.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .border(
-                                                0.75.dp,
-                                                Color.White.copy(alpha = 0.65f),
-                                                RoundedCornerShape(14.dp),
-                                            ),
-                                    ) {
-                                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Play Best Match · $bestDetail", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-
-                            if (ui.streamsError != null) {
-                                item(key = "streams_error") {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                                    ) {
-                                        Text(
-                                            ui.streamsError.orEmpty(),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MythosColors.TextSecondary,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                        Button(
-                                            onClick = { viewModel.loadStreams(targetIdForRefresh, mediaType, prefs, forceRefresh = true) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                                            shape = RoundedCornerShape(8.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Refresh Streams")
-                                        }
-                                    }
-                                }
-                            } else if (ui.allRawStreams.isNotEmpty() && ui.rankedStreams.isEmpty()) {
-                                item(key = "streams_filtered_empty") {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                                    ) {
-                                        Text(
-                                            if (ui.selectedProviderId != null) {
-                                                "No streams from this addon match your Settings."
-                                            } else {
-                                                "No streams match your Settings preferences."
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MythosColors.TextSecondary,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                        if (ui.selectedProviderId != null) {
-                                            Button(
-                                                onClick = { viewModel.setProviderFilter(null, prefs) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                                                shape = RoundedCornerShape(8.dp),
-                                            ) {
-                                                Text("Show All Addons")
-                                            }
-                                        } else if (ui.hideLowQuality) {
-                                            Button(
-                                                onClick = { viewModel.clearStreamFilters(prefs) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                                                shape = RoundedCornerShape(8.dp),
-                                            ) {
-                                                Text("Show All (incl. CAM/TS)")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (showAddonSectionHeaders) {
-                                val overallBest = if (ui.rankedStreams.size > 1) ui.rankedStreams.firstOrNull() else null
-                                groupedStreams.forEach { (addonId, addonName, addonStreams) ->
-                                    val isAddonLoading = addonId in ui.loadingAddonIds
-                                    if (addonStreams.isEmpty() && !isAddonLoading) return@forEach
-                                    item(key = "addon_hdr_$addonId", contentType = "addon_header") {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 8.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = if (addonStreams.isNotEmpty()) "$addonName · ${addonStreams.size}" else addonName,
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = Color.White.copy(alpha = 0.92f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (isAddonLoading) {
-                                                Text(
-                                                    text = "Fetching…",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = tokens.accent,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    items(
-                                        items = addonStreams.mapIndexed { idx, r ->
-                                            "${addonId}|${r.candidate.id}|${r.candidate.url.hashCode()}#$idx" to r
-                                        },
-                                        key = { it.first },
-                                        contentType = { "stream_card" },
-                                    ) { (_, ranked) ->
-                                        val s = ranked.candidate
-                                        val isBest = overallBest === ranked
-                                        StreamGlassCardItem(
-                                            header = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" },
-                                            body = s.rawDescription.ifBlank { s.title },
-                                            providerName = s.providerName,
-                                            subtitlesCount = s.subtitles.size,
-                                            totalScore = ranked.totalScore,
-                                            smartSortingEnabled = prefs.smartSortingEnabled,
-                                            isBest = isBest,
-                                            isPinned = ranked.isPinned,
-                                            isLastUsed = s.isLastUsed,
-                                            accent = tokens.accent,
-                                            onClick = {
-                                                showSourcesSheet = false
-                                                val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
-                                                val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
-                                                viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
-                                                onOpenPlayer()
-                                            },
-                                            onLongClick = { showDeviceCapsDialog = true },
-                                            onPinClick = { viewModel.togglePinSource(s.providerId, prefs) },
-                                            onDownloadClick = {
-                                                viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
-                                            },
-                                        )
-                                    }
-                                }
-                            } else {
-                                items(
-                                    items = keyedStreams,
-                                    key = { it.first },
-                                    contentType = { "stream_card" },
-                                ) { (_, ranked) ->
-                                    val s = ranked.candidate
-                                    val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
-                                    StreamGlassCardItem(
-                                        header = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" },
-                                        body = s.rawDescription.ifBlank { s.title },
-                                        providerName = s.providerName,
-                                        subtitlesCount = s.subtitles.size,
-                                        totalScore = ranked.totalScore,
-                                        smartSortingEnabled = prefs.smartSortingEnabled,
-                                        isBest = isBest,
-                                        isPinned = ranked.isPinned,
-                                        isLastUsed = s.isLastUsed,
-                                        accent = tokens.accent,
-                                        onClick = {
-                                            showSourcesSheet = false
-                                            val isSeriesEp = item.kind != MediaKind.MOVIE && (mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true) || item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME)
-                                            val epKey = if (isSeriesEp && activeStreamLabel.isNotBlank()) activeStreamLabel else "main"
-                                            viewModel.preparePlaybackSession(activeStreamLabel.ifBlank { item.title }, s, item.id, mediaType, epKey, forceRestart)
-                                            onOpenPlayer()
-                                        },
-                                        onLongClick = { showDeviceCapsDialog = true },
-                                        onPinClick = { viewModel.togglePinSource(s.providerId, prefs) },
-                                        onDownloadClick = {
-                                            viewModel.enqueueDownload(activeStreamLabel.ifBlank { item.title }, s, prefs.wifiOnlyDownloads, prefs.downloadSubfolder)
-                                        },
-                                    )
-                                }
-                            }
-
-                            if (ui.streamsLoading && ui.loadingAddonIds.isNotEmpty() && ui.allRawStreams.isNotEmpty()) {
-                                item(key = "checking_more_addons") {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = tokens.accent,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "Checking ${ui.loadingAddonIds.size} more addon${if (ui.loadingAddonIds.size == 1) "" else "s"}…",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MythosColors.TextSecondary,
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (ui.legalLinks.isNotEmpty()) {
-                                item(key = "external_links_hdr") {
-                                    Text(
-                                        "External Links",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.68f),
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
-                                }
-                                items(ui.legalLinks.distinctBy { it.externalUrl }, key = { "ext_${it.externalUrl}" }) { link ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .nuvioStreamGlass(shape = StreamGlassTokens.CardShape)
-                                            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link.externalUrl.toUri())) } }
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "${link.name} · ${link.label}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-
-                            if (ui.skippedP2pCount > 0) {
-                                item(key = "p2p_note") {
-                                    Text(
-                                        "${ui.skippedP2pCount} P2P/infoHash source(s) skipped (HTTP/HLS only).",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.56f),
-                                    )
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-@kotlin.OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun StreamGlassCardItem(
-    header: String,
-    body: String,
-    providerName: String,
-    subtitlesCount: Int,
-    totalScore: Int,
-    smartSortingEnabled: Boolean,
-    isBest: Boolean,
-    isPinned: Boolean,
-    isLastUsed: Boolean,
-    accent: Color,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onPinClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-) {
-    val isHighlighted = isBest || isPinned || isLastUsed
-    val metaLine = remember(isPinned, providerName, subtitlesCount, smartSortingEnabled, totalScore) {
-        buildList {
-            if (isPinned) add("PINNED")
-            if (providerName.isNotBlank()) add(providerName)
-            if (subtitlesCount > 0) add("$subtitlesCount Subs")
-            if (smartSortingEnabled) add("Score $totalScore")
-        }.joinToString(" · ")
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .nuvioStreamGlass(
-                shape = StreamGlassTokens.CardShape,
-                isHighlighted = isHighlighted,
-                accent = accent,
-            )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-            .padding(horizontal = 14.dp, vertical = 13.dp)
-            .drawWithCache {
-                val dividerX = 102.dp.toPx() + 6.dp.toPx()
-                val padV = 2.dp.toPx()
-                val strokePx = 0.75.dp.toPx()
-                val dividerColor = Color.White.copy(alpha = 0.24f)
-                onDrawBehind {
-                    if (size.height > padV * 2f) {
-                        drawLine(
-                            color = dividerColor,
-                            start = Offset(dividerX, padV),
-                            end = Offset(dividerX, size.height - padV),
-                            strokeWidth = strokePx,
-                        )
-                    }
-                }
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Left column: Exact addon `name` vertically & horizontally centered (single measure pass)!
-        Column(
-            modifier = Modifier.width(102.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-        ) {
-            Text(
-                text = header,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 17.sp,
-                ),
-                textAlign = TextAlign.Center,
-                color = if (isBest) accent else Color.White,
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (isBest) {
-                NetflixBadge(
-                    label = "BEST",
-                    backgroundColor = accent,
-                    borderColor = Color.Transparent,
-                )
-            }
-            if (isLastUsed) {
-                NetflixBadge(
-                    label = "LAST",
-                    backgroundColor = Color.White.copy(alpha = 0.22f),
-                    borderColor = Color.White.copy(alpha = 0.42f),
-                )
-            }
-        }
-
-        // Right column: Exact addon `description` / `title` preserved verbatim with all line breaks!
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-        ) {
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = 19.sp,
-                ),
-                color = Color.White.copy(alpha = 0.96f),
-                maxLines = 12,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Rounded.PushPin,
-                        contentDescription = "Pin addon",
-                        tint = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.size(18.dp).clickable(onClick = onPinClick),
-                    )
-                    Icon(
-                        Icons.Rounded.Download,
-                        contentDescription = "Download",
-                        tint = Color.White.copy(alpha = 0.90f),
-                        modifier = Modifier.size(18.dp).clickable(onClick = onDownloadClick),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -1776,90 +1001,6 @@ private fun EpisodeCardItem(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun FilterChipPill(
-    label: String,
-    selected: Boolean,
-    activeBg: Color,
-    glassPill: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(50)
-    val baseModifier = if (glassPill) {
-        if (selected) {
-            Modifier
-                .clip(shape)
-                .background(activeBg.copy(alpha = if (activeBg == Color.White) 0.88f else 0.30f))
-                .border(
-                    0.9.dp,
-                    activeBg.copy(alpha = if (activeBg == Color.White) 0.95f else 0.82f),
-                    shape,
-                )
-        } else {
-            Modifier.nuvioStreamGlass(shape = shape, isPill = true)
-        }
-    } else {
-        Modifier
-            .clip(shape)
-            .background(if (selected) activeBg else MythosColors.Mist)
-            .border(0.75.dp, if (selected) activeBg else MythosColors.HairlineSubtle, shape)
-    }
-    val textColor = when {
-        glassPill && selected && activeBg == Color.White -> Color.Black
-        glassPill && selected -> Color.White
-        selected -> Color.Black
-        else -> Color.White.copy(alpha = if (glassPill) 0.90f else 1f)
-    }
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        ),
-        color = textColor,
-        maxLines = 1,
-        softWrap = false,
-        modifier = baseModifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    )
-}
-
-@Composable
-private fun StreamSheetStatusSubtitle(
-    streamsLoading: Boolean,
-    isFromCache: Boolean,
-    fetchedAtEpochMs: Long?,
-    rankedCount: Int,
-    rawCount: Int,
-    accent: Color,
-) {
-    val nowMs by produceState(initialValue = System.currentTimeMillis(), fetchedAtEpochMs, isFromCache) {
-        while (isFromCache && fetchedAtEpochMs != null) {
-            delay(15_000L)
-            value = System.currentTimeMillis()
-        }
-    }
-    val statusLine = when {
-        streamsLoading -> "Fetching streams from addons..."
-        isFromCache && fetchedAtEpochMs != null -> {
-            val ageSec = ((nowMs - fetchedAtEpochMs) / 1000L).coerceAtLeast(0L)
-            val ageText = if (ageSec < 60L) "${ageSec}s ago" else "${ageSec / 60L}m ago"
-            "Cached ($ageText) · $rankedCount of $rawCount ready"
-        }
-        rawCount > 0 -> "$rankedCount of $rawCount stream(s) ready"
-        else -> ""
-    }
-    if (statusLine.isNotBlank()) {
-        Text(
-            statusLine,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isFromCache) accent else MythosColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
