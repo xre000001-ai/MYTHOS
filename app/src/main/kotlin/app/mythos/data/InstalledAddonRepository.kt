@@ -191,7 +191,13 @@ class InstalledAddonRepository @Inject constructor(
         val client = AddonManifestClient(httpClient, cleanUrl, json)
         val manifest = client.fetchManifest(forceRefresh = true).getOrThrow()
         val encodedManifest = json.encodeToString(manifest)
-        val allExisting = runCatching { sourceDao.observeSources().first() }.getOrDefault(emptyList())
+        val allExisting = try {
+            sourceDao.observeSources().first()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
         val existingByUrl = allExisting.associate { it.baseUrl to it.id }
         val takenIds = allExisting.mapTo(HashSet()) { it.id }
         val instanceId = AddonManifestClient.resolveAddonInstanceId(
@@ -238,9 +244,13 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun setEnabled(addon: InstalledAddon, enabled: Boolean) {
         val encodedManifest = json.encodeToString(addon.manifest)
-        val isPinned = runCatching {
+        val isPinned = try {
             sourceDao.observeSources().first().firstOrNull { it.id == addon.id }?.isPinned ?: false
-        }.getOrDefault(false)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
         sourceDao.upsert(
             SourceProviderEntity(
                 id = addon.id,

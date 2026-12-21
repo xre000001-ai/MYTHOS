@@ -173,11 +173,11 @@ class DetailsViewModel @Inject constructor(
 
             // Fast return: refresh local Room progress/saved status only — zero redundant addon network traffic!
             if (fastReturnFromPlayer) {
-                val savedRow = runCatching { libraryDao.getItem(profileId, mediaId) }.getOrNull()
-                val lastUrl = runCatching { watchProgressDao.getLastStreamUrl(profileId, mediaId) }.getOrNull()
-                val history = runCatching {
+                val savedRow = suspendOrNull { libraryDao.getItem(profileId, mediaId) }
+                val lastUrl = suspendOrNull { watchProgressDao.getLastStreamUrl(profileId, mediaId) }
+                val history = suspendOrNull {
                     watchProgressDao.observeHistory(profileId).first().filter { it.mediaId == mediaId }
-                }.getOrDefault(emptyList())
+                }.orEmpty()
                 val latest = history.maxByOrNull { it.updatedAtEpochMs }
                 val progressMap = history.associate { rec ->
                     val pct = if (rec.isWatched) 1f else if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f

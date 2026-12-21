@@ -325,19 +325,25 @@ class PlayerViewModel @Inject constructor(
         val watched = controller.shouldMarkWatched(positionMs, durationMs, thresholdPercent, ended, privateViewing)
         // Use persistScope so the final resume point survives ViewModel.onCleared() cancelling viewModelScope.
         persistScope.launch {
-            watchProgressDao.upsert(
-                WatchProgressEntity(
-                    profileId = profileId.ifBlank { "default" },
-                    mediaId = s.mediaId,
-                    episodeKey = s.episodeKey,
-                    positionMs = positionMs.coerceAtLeast(0L),
-                    durationMs = durationMs.coerceAtLeast(0L),
-                    updatedAtEpochMs = System.currentTimeMillis(),
-                    isWatched = watched,
-                    lastStreamUrl = s.streamUrl,
-                    genreTag = s.mediaType,
-                ),
-            )
+            try {
+                watchProgressDao.upsert(
+                    WatchProgressEntity(
+                        profileId = profileId.ifBlank { "default" },
+                        mediaId = s.mediaId,
+                        episodeKey = s.episodeKey,
+                        positionMs = positionMs.coerceAtLeast(0L),
+                        durationMs = durationMs.coerceAtLeast(0L),
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                        isWatched = watched,
+                        lastStreamUrl = s.streamUrl,
+                        genreTag = s.mediaType,
+                    ),
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Best-effort persistence: never crash the app on transient SQLite errors during exit.
+            }
         }
     }
 
