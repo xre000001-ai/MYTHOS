@@ -15,8 +15,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - If #0 stalls past [hedgeDelayMs], target #1 is launched as a hedge (max [maxActive] in flight)
  *   so a single hanging addon never blocks Details for 9–12s.
  * - If a target returns sparse metadata (e.g. missing clearlogo/backdrop or 0 episodes),
- *   [onPartial] is emitted right away and at most 1 enrichment fallback runs with a tight
- *   [enrichTimeoutMs] budget (series with 0 episodes continue hedging until episodes arrive).
+ *   [onPartial] is emitted right away and up to [maxEnrichFallbacks] enrichment fallbacks run
+ *   with a tight [enrichTimeoutMs] budget, stopping the instant the merged result satisfies
+ *   [isRich] (series with 0 episodes continue hedging until episodes arrive).
  */
 object HedgedMetaResolver {
 
@@ -77,14 +78,12 @@ object HedgedMetaResolver {
                 val currentBest = bestValue
                 val needOnlyEnrichment = currentBest != null && hasEpisodes(currentBest)
 
-                if (needOnlyEnrichment && enrichAttempts >= maxEnrichFallbacks) {
+                if (needOnlyEnrichment && (isRich(currentBest) || enrichAttempts >= maxEnrichFallbacks)) {
                     break
                 }
 
-                // Launch next target immediately when idle, or when we need 1 enrichment fallback and nothing is in flight.
+                // Launch next target immediately when idle, including enrichment fallbacks.
                 if (jobs.isEmpty() && nextIndex < targets.size) {
-                    launchNext()
-                } else if (needOnlyEnrichment && jobs.isEmpty() && nextIndex < targets.size) {
                     launchNext()
                 }
 
@@ -102,8 +101,15 @@ object HedgedMetaResolver {
 
                 if (outcome == null) {
                     if (needOnlyEnrichment) {
-                        // Enrichment fallback exceeded tight budget — return sparse primary immediately.
-                        break
+                        enrichAttempts++
+                        if (enrichAttempts >= maxEnrichFallbacks || nextIndex >= targets.size) {
+                            // Enrichment budget exhausted or no more fallback addons — return best merged meta.
+                            break
+                        }
+                        if (jobs.size < maxActive) {
+                            launchNext()
+                        }
+                        continue
                     }
                     if (nextIndex < targets.size && jobs.size < maxActive) {
                         launchNext()
@@ -125,7 +131,6 @@ object HedgedMetaResolver {
                     }
                     onPartial(candidate)
                     if (hasEpisodes(candidate) && jobs.isEmpty() && nextIndex < targets.size && enrichAttempts < maxEnrichFallbacks) {
-                        // Start 1 fast enrichment request with tight budget instead of stalling Details.
                         launchNext()
                     }
                     continue
@@ -136,20 +141,30 @@ object HedgedMetaResolver {
                 val candHasEps = hasEpisodes(candidate)
 
                 if (!prevHasEps && candHasEps) {
-                    bestValue = mergeEpisodes(prev, candidate)
+                    val merged = mergeEpisodes(prev, candidate)
+                    bestValue = merged
                     bestIndex = minOf(bestIndex, outcome.index)
-                    break
+                    if (isRich(merged) || enrichAttempts >= maxEnrichFallbacks) {
+                        break
+                    }
+                    onPartial(merged)
+                    continue
                 }
 
                 if (prevHasEps && enrichAttempts < maxEnrichFallbacks) {
                     enrichAttempts++
-                    bestValue = if (outcome.index < bestIndex) {
+                    val merged = if (outcome.index < bestIndex) {
                         mergeEnrich(candidate, prev)
                     } else {
                         mergeEnrich(prev, candidate)
                     }
+                    bestValue = merged
                     bestIndex = minOf(bestIndex, outcome.index)
-                    break
+                    if (isRich(merged) || enrichAttempts >= maxEnrichFallbacks) {
+                        break
+                    }
+                    onPartial(merged)
+                    continue
                 }
             }
         } finally {
@@ -161,7 +176,7 @@ object HedgedMetaResolver {
 
     const val DEFAULT_HEDGE_DELAY_MS = 1_800L
     const val BACKGROUND_HEDGE_DELAY_MS = 3_500L
-    const val DEFAULT_ENRICH_TIMEOUT_MS = 3_500L
+    const val DEFAULT_ENRICH_TIMEOUT_MS = 6_000L
     const val DEFAULT_MAX_ACTIVE = 2
-    const val DEFAULT_MAX_ENRICH_FALLBACKS = 1
+    const val DEFAULT_MAX_ENRICH_FALLBACKS = 3
 }

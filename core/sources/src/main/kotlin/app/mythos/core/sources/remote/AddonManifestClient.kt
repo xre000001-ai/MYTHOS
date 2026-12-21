@@ -499,7 +499,7 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8 (Stremio-Addon-Client)"
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.15 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
@@ -509,8 +509,8 @@ class AddonManifestClient(
         // scrapes routinely take 12-28s before returning results.
         private const val MANIFEST_TIMEOUT_MS = 12_000L
         private const val CATALOG_TIMEOUT_MS = 10_000L
-        // Tight metadata timeout paired with hedged fallback so a hanging addon never stalls Details.
-        private const val META_TIMEOUT_MS = 9_000L
+        // >= OkHttp connectTimeout (10s) so slow DNS/TLS handshakes never abort /meta/ before retry/hedge.
+        private const val META_TIMEOUT_MS = 12_000L
         private const val STREAM_TIMEOUT_MS = 30_000L
         private const val SUBTITLES_TIMEOUT_MS = 10_000L
 
@@ -1136,14 +1136,23 @@ class AddonManifestClient(
             }
             val bgCandidates = listOfNotNull(
                 obj["background"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["background_image"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backgroundImage"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["landscape_poster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["landscape"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backdropUrl"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backdrop_url"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["backdrop_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
                 obj["fanart"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["fanart_url"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["banner"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["bannerImage"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 extrasObj?.get("background").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 extrasObj?.get("backdrop").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                extrasObj?.get("backdropUrl").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                extrasObj?.get("bannerImage").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
             ) + arrayBackdrops
             // Strictly keep `backdropUrl` honest (`null` when missing, poster-like, or RPDB free-tier 403)
             // for BOTH catalog previews AND /meta/ responses so caches, Home, Discover, Details, and Player

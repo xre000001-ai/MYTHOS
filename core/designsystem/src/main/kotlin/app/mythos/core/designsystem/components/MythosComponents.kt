@@ -524,17 +524,22 @@ fun MythosHeroArtwork(
         buildList {
             val cleanBg = backdropUrl?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanBg != null && ArtworkPolicy.hasRealBackdrop(cleanBg, posterUrl)) {
-                val upgraded = ImageUrlUpgrader.upgrade(
-                    cleanBg,
-                    preferHighResBackdrop = true,
-                    preferOriginalBackdrop = false,
-                )
-                if (!upgraded.isNullOrBlank()) add(upgraded to false)
-                if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
-                    val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
-                    if (none { it.first == w1280 }) add(w1280 to false)
+                if (ArtworkPolicy.isMetahubMediumBackdrop(cleanBg)) {
+                    // Metahub /background/medium/ is already 1280x720–1920x1080; skip 3–10x heavier 4K /large/ on cold start.
+                    add(cleanBg to false)
+                } else {
+                    val upgraded = ImageUrlUpgrader.upgrade(
+                        cleanBg,
+                        preferHighResBackdrop = true,
+                        preferOriginalBackdrop = false,
+                    )
+                    if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                    if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                        val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                        if (none { it.first == w1280 }) add(w1280 to false)
+                    }
+                    if (none { it.first == cleanBg }) add(cleanBg to false)
                 }
-                if (none { it.first == cleanBg }) add(cleanBg to false)
             }
             val cleanPoster = posterUrl?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanPoster != null) {
@@ -556,11 +561,13 @@ fun MythosHeroArtwork(
     var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
-    val request = remember(resolvedUrl) {
+    val decodeW = if (isWideViewport) 1600 else 1280
+    val decodeH = if (isWideViewport) 900 else 720
+    val request = remember(resolvedUrl, decodeW, decodeH) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(1920, 1080)
+                .size(decodeW, decodeH)
                 .precision(Precision.INEXACT)
                 .build()
         }

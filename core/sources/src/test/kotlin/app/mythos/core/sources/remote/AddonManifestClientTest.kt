@@ -899,4 +899,31 @@ class AddonManifestClientTest {
             }
         }
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_acceptsCommonAddonBackdropAliasesAndRejectsPosterUrls() {
+        val rawLandscape = """
+            {"meta":{"id":"tt1111111","type":"movie","name":"Alias Film","poster":"https://cdn.example.com/poster/p.jpg","landscape":"https://cdn.example.com/art/wide.jpg"}}
+        """.trimIndent()
+        val parsedLandscape = AddonManifestClient.parseMetaEnvelopeJson(rawLandscape, "srv", "Srv", json)
+        assertThat(parsedLandscape?.backdropUrl).isEqualTo("https://cdn.example.com/art/wide.jpg")
+
+        val rawBackdropUrl = """
+            {"meta":{"id":"tt2222222","type":"movie","name":"Alias Film 2","poster":"https://cdn.example.com/poster/p.jpg","backdropUrl":"https://cdn.example.com/backdrop/hero.jpg"}}
+        """.trimIndent()
+        val parsedBackdropUrl = AddonManifestClient.parseMetaEnvelopeJson(rawBackdropUrl, "srv", "Srv", json)
+        assertThat(parsedBackdropUrl?.backdropUrl).isEqualTo("https://cdn.example.com/backdrop/hero.jpg")
+
+        val rawBanner = """
+            {"meta":{"id":"kitsu:42","type":"series","name":"Anime Show","poster":"https://cdn.example.com/poster/p.jpg","bannerImage":"https://cdn.example.com/banner/show.jpg"}}
+        """.trimIndent()
+        val parsedBanner = AddonManifestClient.parseMetaEnvelopeJson(rawBanner, "kitsu", "Kitsu", json)
+        assertThat(parsedBanner?.backdropUrl).isEqualTo("https://cdn.example.com/banner/show.jpg")
+
+        val rawPosterDup = """
+            {"meta":{"id":"tt3333333","type":"movie","name":"Dup Film","poster":"https://image.tmdb.org/t/p/w500/same.jpg","background_image":"https://image.tmdb.org/t/p/w1280/same.jpg"}}
+        """.trimIndent()
+        val parsedPosterDup = AddonManifestClient.parseMetaEnvelopeJson(rawPosterDup, "srv", "Srv", json)
+        assertThat(parsedPosterDup?.backdropUrl).isNull()
+    }
 }

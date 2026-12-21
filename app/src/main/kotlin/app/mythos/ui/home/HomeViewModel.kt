@@ -1,5 +1,6 @@
 package app.mythos.ui.home
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mythos.core.database.LibraryDao
@@ -15,7 +16,9 @@ import app.mythos.core.model.MediaKind
 import app.mythos.core.sources.remote.HedgedMetaResolver
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class HomeUiState(
@@ -234,7 +238,34 @@ class HomeViewModel @Inject constructor(
         refreshJob = viewModelScope.launch {
             val f = _state.value.filter
             val cfg = _catalogConfig.value
-            _state.value = _state.value.copy(loading = true, errorMessage = null)
+            var shownSnapshot = false
+            if (!forceRefresh && _state.value.rails.isEmpty()) {
+                val cached = addonRepo.loadHomeSnapshot(typeFilter = f.typeArg, catalogConfig = cfg)
+                if (gen != refreshGeneration) return@launch
+                if (cached != null) {
+                    val (snap, isFresh) = cached
+                    shownSnapshot = true
+                    railSources = snap.railSources
+                    snap.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
+                    val snapHeroes = withContext(Dispatchers.Default) { selectHeroes(snap.rails) }
+                    _state.value = HomeUiState(
+                        loading = false,
+                        installedAddonCount = snap.installedCount,
+                        allCatalogsHidden = false,
+                        filter = f,
+                        heroes = snapHeroes,
+                        rails = snap.rails,
+                        errorMessage = null,
+                    )
+                    if (isFresh) {
+                        scheduleHeroMetaRefresh(gen, snapHeroes)
+                        return@launch
+                    }
+                }
+            }
+            if (!shownSnapshot) {
+                _state.value = _state.value.copy(loading = true, errorMessage = null)
+            }
             val result = addonRepo.fetchHomeRails(
                 typeFilter = f.typeArg,
                 catalogConfig = cfg,
@@ -243,12 +274,23 @@ class HomeViewModel @Inject constructor(
                     if (gen == refreshGeneration) {
                         railSources = partial.railSources
                         partial.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
+                        val nextHeroes = withContext(Dispatchers.Default) { selectHeroes(partial.rails) }
+                        val curHeroes = _state.value.heroes
+                        val curHasBackdrop = curHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
+                        val nextHasBackdrop = nextHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
+                        // Prevent Hero billboard flicker/downgrade while partial rails stream in.
+                        val stableHeroes = when {
+                            curHeroes.isEmpty() -> nextHeroes
+                            nextHasBackdrop -> nextHeroes
+                            curHasBackdrop -> curHeroes
+                            else -> curHeroes
+                        }
                         _state.value = HomeUiState(
                             loading = false,
                             installedAddonCount = partial.installedCount,
                             allCatalogsHidden = false,
                             filter = f,
-                            heroes = selectHeroes(partial.rails),
+                            heroes = stableHeroes,
                             rails = partial.rails,
                             errorMessage = null,
                         )
@@ -264,7 +306,7 @@ class HomeViewModel @Inject constructor(
             // Strict addon-only Home (APP ZERO): rails come 100% from user-installed addon catalogs.
             // Zero app-curated "Top" rail and zero TMDB metadata injection.
             val styledRails = result.rails
-            val heroes = selectHeroes(styledRails)
+            val heroes = withContext(Dispatchers.Default) { selectHeroes(styledRails) }
 
             _state.value = HomeUiState(
                 loading = false,
@@ -275,63 +317,83 @@ class HomeViewModel @Inject constructor(
                 rails = styledRails,
                 errorMessage = result.errors.firstOrNull(),
             )
+            scheduleHeroMetaRefresh(gen, heroes)
+        }
+    }
 
-            // Non-blocking background `/meta/` refresh strictly from user-installed addons
-            // only for the top 3 heroes missing visible hero fields (backdrop/logo/overview),
-            // so catalog fields like missing runtime never burn 6 extra /meta/ calls per tab switch.
-            val needsHeroMeta = heroes
-                .filter { hero ->
-                    !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
-                        hero.logoUrl.isNullOrBlank() ||
-                        hero.overview.isBlank()
-                }
-                .take(3)
-            if (needsHeroMeta.isNotEmpty()) {
-                heroMetaJob = viewModelScope.launch {
-                    val permits = Semaphore(2)
-                    needsHeroMeta.forEach { hero ->
-                        launch {
-                            permits.withPermit {
-                                val heroType = when (hero.kind) {
-                                    MediaKind.SERIES -> "series"
-                                    MediaKind.ANIME -> "anime"
-                                    else -> "movie"
-                                }
-                                val addonMeta = addonRepo.fetchMetaProgressive(
-                                    type = heroType,
-                                    id = hero.id,
-                                    preferredAddonId = hero.sourceId.takeIf { it.isNotBlank() && it != "local" },
-                                    hedgeDelayMs = HedgedMetaResolver.BACKGROUND_HEDGE_DELAY_MS,
-                                ) {} ?: return@withPermit
-                                if (gen != refreshGeneration) return@withPermit
-                                val cur = _state.value
-                                val idx = cur.heroes.indexOfFirst { it.id == hero.id }
-                                if (idx < 0) return@withPermit
-                                val existing = cur.heroes[idx]
-                                // Exact NuvioMobile (`HomeHeroMetaRepository.withHeroMeta`) behavior:
-                                // enrich hero metadata from /meta/ without wiping working catalog preview fields.
-                                val updatedHero = existing.copy(
-                                    genres = addonMeta.genres.ifEmpty { existing.genres },
-                                    rating = if (addonMeta.rating > 0f) addonMeta.rating else existing.rating,
-                                    runtimeMinutes = addonMeta.runtimeMinutes?.takeIf { it > 0 } ?: existing.runtimeMinutes,
-                                    status = addonMeta.status.ifBlank { existing.status },
-                                    ageRating = addonMeta.ageRating.ifBlank { existing.ageRating },
-                                    language = addonMeta.language.ifBlank { existing.language },
-                                    backdropUrl = addonMeta.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, addonMeta.posterUrl) }
-                                        ?: existing.backdropUrl,
-                                    logoUrl = addonMeta.logoUrl?.takeIf { it.isNotBlank() } ?: existing.logoUrl,
-                                    overview = addonMeta.overview.ifBlank { existing.overview },
-                                    year = if (addonMeta.year > 0) addonMeta.year else existing.year,
-                                    posterUrl = existing.posterUrl ?: addonMeta.posterUrl,
-                                )
-                                val updated = cur.heroes.toMutableList()
-                                updated[idx] = updatedHero
-                                _state.value = cur.copy(heroes = updated)
-                            }
+    private fun scheduleHeroMetaRefresh(gen: Int, heroes: List<MediaItem>) {
+        // Prioritize heroes missing real widescreen backdrops first (fixing poster-as-backdrop),
+        // then heroes missing logo/overview; debounce 400ms (NuvioMobile HomeHeroMetaRepository pattern)
+        // so quick tab switches burn zero background /meta/ quota.
+        val needsHeroMeta = heroes
+            .filter { hero ->
+                !ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl) ||
+                    hero.logoUrl.isNullOrBlank() ||
+                    hero.overview.isBlank()
+            }
+            .sortedByDescending { hero ->
+                if (!ArtworkPolicy.hasRealBackdrop(hero.backdropUrl, hero.posterUrl)) 1 else 0
+            }
+            .take(HERO_META_MAX_ITEMS)
+        if (needsHeroMeta.isEmpty()) return
+        heroMetaJob?.cancel()
+        heroMetaJob = viewModelScope.launch {
+            delay(HERO_META_DEBOUNCE_MS)
+            if (gen != refreshGeneration) return@launch
+            val permits = Semaphore(2)
+            needsHeroMeta.forEach { hero ->
+                launch {
+                    permits.withPermit {
+                        val heroType = when (hero.kind) {
+                            MediaKind.SERIES -> "series"
+                            MediaKind.ANIME -> "anime"
+                            else -> "movie"
                         }
+                        val addonMeta = addonRepo.fetchMetaProgressive(
+                            type = heroType,
+                            id = hero.id,
+                            altIds = listOfNotNull(hero.imdbId),
+                            preferredAddonId = hero.sourceId.takeIf { it.isNotBlank() && it != "local" },
+                            hedgeDelayMs = HedgedMetaResolver.BACKGROUND_HEDGE_DELAY_MS,
+                            onErrors = { errs ->
+                                if (errs.isNotEmpty()) {
+                                    Log.w("MythosHero", "Hero meta error for $heroType/${hero.id}: ${errs.joinToString(" | ")}")
+                                }
+                            },
+                        ) {} ?: return@withPermit
+                        if (gen != refreshGeneration) return@withPermit
+                        val cur = _state.value
+                        val idx = cur.heroes.indexOfFirst { it.id == hero.id }
+                        if (idx < 0) return@withPermit
+                        val existing = cur.heroes[idx]
+                        // Exact NuvioMobile (`HomeHeroMetaRepository.withHeroMeta`) behavior:
+                        // enrich hero metadata from /meta/ without wiping working catalog preview fields.
+                        val updatedHero = existing.copy(
+                            genres = addonMeta.genres.ifEmpty { existing.genres },
+                            rating = if (addonMeta.rating > 0f) addonMeta.rating else existing.rating,
+                            runtimeMinutes = addonMeta.runtimeMinutes?.takeIf { it > 0 } ?: existing.runtimeMinutes,
+                            status = addonMeta.status.ifBlank { existing.status },
+                            ageRating = addonMeta.ageRating.ifBlank { existing.ageRating },
+                            language = addonMeta.language.ifBlank { existing.language },
+                            backdropUrl = addonMeta.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, addonMeta.posterUrl) }
+                                ?: existing.backdropUrl,
+                            logoUrl = addonMeta.logoUrl?.takeIf { it.isNotBlank() } ?: existing.logoUrl,
+                            overview = addonMeta.overview.ifBlank { existing.overview },
+                            year = if (addonMeta.year > 0) addonMeta.year else existing.year,
+                            posterUrl = existing.posterUrl ?: addonMeta.posterUrl,
+                            imdbId = existing.imdbId ?: addonMeta.imdbId,
+                        )
+                        val updated = cur.heroes.toMutableList()
+                        updated[idx] = updatedHero
+                        _state.value = cur.copy(heroes = updated)
                     }
                 }
             }
         }
+    }
+
+    companion object {
+        private const val HERO_META_DEBOUNCE_MS = 400L
+        private const val HERO_META_MAX_ITEMS = 4
     }
 }

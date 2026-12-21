@@ -1,10 +1,12 @@
 package app.mythos.core.sources.remote
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HedgedMetaResolverTest {
 
     private data class FakeMeta(
@@ -136,5 +138,55 @@ class HedgedMetaResolverTest {
         assertThat(winner?.source).isEqualTo("noeps1")
         assertThat(winner?.hasEps).isTrue()
         assertThat(winner?.extra).isEqualTo("hasEps")
+    }
+
+    @Test
+    fun sparsePrimary_enrichesPastSparseFallback_untilRichBackdropArrives() = runTest {
+        val called = mutableListOf<String>()
+        val (winner, _) = HedgedMetaResolver.resolve(
+            targets = listOf("sparse0", "sparse1", "rich2", "never3"),
+            hedgeDelayMs = 1_500L,
+            enrichTimeoutMs = 3_500L,
+            maxEnrichFallbacks = 3,
+            isRich = { it.rich },
+            hasEpisodes = { it.hasEps },
+            mergeEnrich = { p, s -> p.copy(rich = p.rich || s.rich, extra = listOf(p.extra, s.source).filter { it.isNotEmpty() }.joinToString(",")) },
+            mergeEpisodes = { p, s -> p.copy(hasEps = s.hasEps, rich = p.rich || s.rich, extra = s.source) },
+            fetch = { id ->
+                called += id
+                delay(100L)
+                FakeMeta(source = id, rich = id == "rich2") to null
+            },
+        )
+        assertThat(winner?.source).isEqualTo("sparse0")
+        assertThat(winner?.rich).isTrue()
+        assertThat(called).containsExactly("sparse0", "sparse1", "rich2").inOrder()
+    }
+
+    @Test
+    fun sparsePrimary_launchesNextFallback_whenFirstEnrichTimesOut() = runTest {
+        val called = mutableListOf<String>()
+        val (winner, _) = HedgedMetaResolver.resolve(
+            targets = listOf("sparse0", "hang1", "rich2"),
+            hedgeDelayMs = 1_500L,
+            enrichTimeoutMs = 2_000L,
+            maxEnrichFallbacks = 3,
+            isRich = { it.rich },
+            hasEpisodes = { it.hasEps },
+            mergeEnrich = { p, s -> p.copy(rich = p.rich || s.rich, extra = s.source) },
+            mergeEpisodes = { p, s -> p.copy(hasEps = s.hasEps, rich = p.rich || s.rich, extra = s.source) },
+            fetch = { id ->
+                called += id
+                when (id) {
+                    "sparse0" -> { delay(100L); FakeMeta(id, rich = false) to null }
+                    "hang1" -> { delay(10_000L); FakeMeta(id, rich = true) to null }
+                    else -> { delay(150L); FakeMeta(id, rich = true) to null }
+                }
+            },
+        )
+        assertThat(winner?.source).isEqualTo("sparse0")
+        assertThat(winner?.rich).isTrue()
+        assertThat(winner?.extra).isEqualTo("rich2")
+        assertThat(called).containsExactly("sparse0", "hang1", "rich2").inOrder()
     }
 }

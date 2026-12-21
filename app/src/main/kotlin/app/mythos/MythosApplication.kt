@@ -30,8 +30,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             .cache(null)
             .dispatcher(
                 Dispatcher().apply {
-                    maxRequests = 48
-                    maxRequestsPerHost = 16
+                    maxRequests = 24
+                    maxRequestsPerHost = 8
                 },
             )
             .build()
@@ -41,7 +41,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.22)
+                    // 15% cap prevents 256MB Android ART heap OOM during Hero + Video playback (matches Nuvio PR #7).
+                    .maxSizePercent(context, 0.15)
                     .build()
             }
             .diskCache {

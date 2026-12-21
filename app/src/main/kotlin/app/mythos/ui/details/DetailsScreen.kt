@@ -537,6 +537,31 @@ fun DetailsScreen(
                         }
                     }
 
+                    if (ui.metaFinalized && !ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl) && ui.metaAddonErrors.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MythosColors.Elevated.copy(alpha = 0.72f))
+                                .clickable { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "Partial meta (${ui.metaAddonErrors.first()}). Tap to retry.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MythosColors.TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
                     if (item.overview.isNotBlank() && (!isWide || layout.isShortLandscape)) {
                         Spacer(Modifier.height(14.dp))
                         Text(

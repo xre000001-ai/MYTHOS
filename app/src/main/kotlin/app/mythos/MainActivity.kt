@@ -47,14 +47,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
-        splashScreen.setKeepOnScreenCondition { !prefsLoaded }
+        val splashDeadlineMs = android.os.SystemClock.elapsedRealtime() + 600L
+        splashScreen.setKeepOnScreenCondition {
+            !prefsLoaded && android.os.SystemClock.elapsedRealtime() < splashDeadlineMs
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
 
-        val prefsFlow = preferencesRepository.preferences.onEach { prefsLoaded = true }
+        val prefsFlow = preferencesRepository.preferences.onEach { loaded ->
+            // Apply DoH provider BEFORE Home fires its first catalog burst to avoid mid-flight dnsCache.clear().
+            DynamicDohResolver.setProvider(loaded.dohProvider)
+            prefsLoaded = true
+        }
         setContent {
             val prefs by prefsFlow.collectAsStateWithLifecycle(initialValue = MythosAppPreferences())
             val inPipMode by inPipModeState

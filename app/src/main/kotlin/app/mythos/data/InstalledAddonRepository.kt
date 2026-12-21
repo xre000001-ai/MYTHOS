@@ -1,5 +1,7 @@
 package app.mythos.data
 
+import android.content.Context
+import android.util.Log
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.SourceProviderEntity
 import app.mythos.core.model.AddonManifest
@@ -14,6 +16,7 @@ import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SourceProviderType
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonHealthTracker
+import app.mythos.core.sources.remote.AddonHttpException
 import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.core.sources.remote.HedgedMetaResolver
 import app.mythos.core.sources.remote.TimedCache
@@ -22,6 +25,7 @@ import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
 import app.mythos.core.sources.remote.MetaMerger
+import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -34,14 +38,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Locale
@@ -111,11 +119,26 @@ data class AddonStreamsFetchResult(
  */
 @Singleton
 class InstalledAddonRepository @Inject constructor(
+    @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val sourceDao: SourceDao,
     private val httpClient: HttpClient,
     private val json: Json,
 ) {
     private data class TimedEntry<T>(val value: T, val expiresAtNs: Long)
+
+    @Serializable
+    private data class PersistedHomeSnapshot(
+        val cacheKey: String,
+        val savedAtEpochMs: Long,
+        val installedCount: Int,
+        val rails: List<CatalogRail>,
+        val railSources: Map<String, CatalogRef>,
+    )
+
+    private val snapshotFile: File
+        get() = File(context.cacheDir, "mythos_home_snapshot.json")
+
+    private val manifestJsonCache = ConcurrentHashMap<String, AddonManifest>()
 
     private val itemCacheLock = Any()
     private val itemCache = object : LinkedHashMap<String, MediaItem>(64, 0.75f, true) {
@@ -241,16 +264,18 @@ class InstalledAddonRepository @Inject constructor(
             }
             return created.await()
         }
-        val res = client.fetchCatalog(
-            type = type,
-            catalogId = catalogId,
-            searchQuery = cleanSearch,
-            genre = cleanGenre,
-            skip = safeSkip,
-            sourceId = addon.id,
-            sourceName = addon.manifest.name,
-            forceRefresh = true,
-        )
+        val res = withContext(Dispatchers.IO) {
+            client.fetchCatalog(
+                type = type,
+                catalogId = catalogId,
+                searchQuery = cleanSearch,
+                genre = cleanGenre,
+                skip = safeSkip,
+                sourceId = addon.id,
+                sourceName = addon.manifest.name,
+                forceRefresh = true,
+            )
+        }
         res.fold(
             onSuccess = { items ->
                 healthTracker.recordSuccess(addon.id)
@@ -278,18 +303,29 @@ class InstalledAddonRepository @Inject constructor(
         catalogItemCache.clear()
         metaCache.clear()
         subtitleCache.clear()
+        manifestJsonCache.clear()
         synchronized(streamSessions) { streamSessions.clear() }
         synchronized(itemCacheLock) { itemCache.clear() }
         catalogOriginAddonIds.clear()
         healthTracker.reset()
+        repoScope.launch {
+            runCatching { snapshotFile.delete() }
+        }
     }
 
-    val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources().map { rows ->
-        rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
-            .mapNotNull { row ->
-                val raw = row.authTokenRef ?: return@mapNotNull null
-                runCatching {
-                    val manifest = json.decodeFromString<AddonManifest>(raw)
+    val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources()
+        .map { rows ->
+            rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
+                .mapNotNull { row ->
+                    val raw = row.authTokenRef ?: return@mapNotNull null
+                    val manifest = manifestJsonCache[raw] ?: runCatching {
+                        json.decodeFromString<AddonManifest>(raw)
+                    }.getOrNull()?.also { decoded ->
+                        if (manifestJsonCache.size > MAX_MANIFEST_CACHE_ENTRIES) {
+                            manifestJsonCache.clear()
+                        }
+                        manifestJsonCache[raw] = decoded
+                    } ?: return@mapNotNull null
                     InstalledAddon(
                         id = row.id,
                         manifestUrl = row.baseUrl,
@@ -297,9 +333,9 @@ class InstalledAddonRepository @Inject constructor(
                         isPinned = row.isPinned,
                         manifest = manifest,
                     )
-                }.getOrNull()
-            }
-    }
+                }
+        }
+        .flowOn(Dispatchers.Default)
 
     fun cacheItem(item: MediaItem, fromCatalog: Boolean = false) {
         if (fromCatalog && item.sourceId.isNotBlank() && item.sourceId != "local") {
@@ -433,19 +469,71 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
 
+    suspend fun loadHomeSnapshot(
+        typeFilter: String? = null,
+        catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ): Pair<HomeAddonResult, Boolean>? = withContext(Dispatchers.IO) {
+        val addons = installedAddons.first().filter { it.enabled }
+        if (addons.isEmpty()) return@withContext null
+        val expectedKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
+        val file = snapshotFile
+        if (!file.exists()) return@withContext null
+        val snap = runCatching {
+            json.decodeFromString<PersistedHomeSnapshot>(file.readText())
+        }.getOrNull() ?: return@withContext null
+        if (snap.cacheKey != expectedKey || snap.rails.isEmpty()) return@withContext null
+        snap.rails.forEach { rail -> rail.items.forEach { cacheItem(it, fromCatalog = true) } }
+        val result = HomeAddonResult(
+            installedCount = addons.size,
+            rails = snap.rails,
+            errors = emptyList(),
+            railSources = snap.railSources,
+        )
+        val ageMs = System.currentTimeMillis() - snap.savedAtEpochMs
+        val isFresh = ageMs in 0L until (CATALOG_TTL_NS / 1_000_000L)
+        if (isFresh) homeCache.put(expectedKey, result, CATALOG_TTL_NS)
+        result to isFresh
+    }
+
+    private fun saveHomeSnapshotAsync(cacheKey: String, result: HomeAddonResult) {
+        if (result.rails.isEmpty()) return
+        val cappedRails = result.rails.take(HOME_SNAPSHOT_MAX_RAILS).map { rail ->
+            rail.copy(items = rail.items.take(HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL))
+        }
+        val cappedIds = cappedRails.mapTo(HashSet()) { it.id }
+        val snap = PersistedHomeSnapshot(
+            cacheKey = cacheKey,
+            savedAtEpochMs = System.currentTimeMillis(),
+            installedCount = result.installedCount,
+            rails = cappedRails,
+            railSources = result.railSources.filterKeys { it in cappedIds },
+        )
+        repoScope.launch {
+            runCatching {
+                val encoded = json.encodeToString(snap)
+                val tmp = File(context.cacheDir, "mythos_home_snapshot.json.tmp")
+                tmp.writeText(encoded)
+                if (!tmp.renameTo(snapshotFile)) {
+                    snapshotFile.writeText(encoded)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
     suspend fun fetchHomeRails(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         forceRefresh: Boolean = false,
         onPartial: (suspend (HomeAddonResult) -> Unit)? = null,
-    ): HomeAddonResult {
+    ): HomeAddonResult = withContext(Dispatchers.IO) {
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
-            return HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
+            return@withContext HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
         }
         val cacheKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
-            homeCache.get(cacheKey)?.let { return it }
+            homeCache.get(cacheKey)?.let { return@withContext it }
         }
         val addonsById = addons.associateBy { it.id }
         val rawRefs = addons.flatMap { addon ->
@@ -467,7 +555,7 @@ class InstalledAddonRepository @Inject constructor(
         }.distinctBy { it.key }
         val orderedRefs = CatalogOrganizer.sortAndFilter(rawRefs, catalogConfig, includeHidden = false)
         if (orderedRefs.isEmpty()) {
-            return HomeAddonResult(installedCount = addons.size, rails = emptyList(), errors = emptyList())
+            return@withContext HomeAddonResult(installedCount = addons.size, rails = emptyList(), errors = emptyList())
         }
         val maxItems = CatalogOrganizer.clampMaxItems(catalogConfig.maxItemsPerRail)
         val errors = ConcurrentHashMap.newKeySet<String>()
@@ -546,8 +634,9 @@ class InstalledAddonRepository @Inject constructor(
         )
         if (result.rails.isNotEmpty() || result.errors.isEmpty()) {
             homeCache.put(cacheKey, result, CATALOG_TTL_NS)
+            if (result.rails.isNotEmpty()) saveHomeSnapshotAsync(cacheKey, result)
         }
-        return result
+        result
     }
 
     /**
@@ -678,12 +767,12 @@ class InstalledAddonRepository @Inject constructor(
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         forceRefresh: Boolean = false,
         onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
-    ): AddonGroupedResult {
+    ): AddonGroupedResult = withContext(Dispatchers.IO) {
         val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        if (addons.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
         val cacheKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${genre.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
-            browseCache.get(cacheKey)?.let { return it }
+            browseCache.get(cacheKey)?.let { return@withContext it }
         }
         val addonsById = addons.associateBy { it.id }
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
@@ -803,7 +892,7 @@ class InstalledAddonRepository @Inject constructor(
             else -> SHORT_ERROR_CACHE_TTL_NS
         }
         browseCache.put(cacheKey, result, browseTtl)
-        return result
+        result
     }
 
     suspend fun fetchBrowseItems(typeFilter: String? = null, genre: String? = null): List<MediaItem> =
@@ -817,14 +906,14 @@ class InstalledAddonRepository @Inject constructor(
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         forceRefresh: Boolean = false,
         onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
-    ): AddonGroupedResult {
+    ): AddonGroupedResult = withContext(Dispatchers.IO) {
         val clean = query.trim()
-        if (clean.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        if (clean.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
         val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return AddonGroupedResult(emptyList(), emptyList())
+        if (addons.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
         val cacheKey = "${addonSignature(addons)}::${clean.lowercase(Locale.ROOT)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
-            searchCache.get(cacheKey)?.let { return it }
+            searchCache.get(cacheKey)?.let { return@withContext it }
         }
         val addonsById = addons.associateBy { it.id }
         val clientsByAddon = addons.associate { it.id to AddonManifestClient(httpClient, it.manifestUrl, json) }
@@ -925,7 +1014,7 @@ class InstalledAddonRepository @Inject constructor(
             else -> SHORT_ERROR_CACHE_TTL_NS
         }
         searchCache.put(cacheKey, result, searchTtl)
-        return result
+        result
     }
 
     suspend fun search(query: String, typeFilter: String? = null): List<MediaItem> =
@@ -950,73 +1039,41 @@ class InstalledAddonRepository @Inject constructor(
     suspend fun fetchMetaProgressive(
         type: String,
         id: String,
+        altIds: List<String> = emptyList(),
         forceRefresh: Boolean = false,
         preferredAddonId: String? = null,
         hedgeDelayMs: Long = HedgedMetaResolver.DEFAULT_HEDGE_DELAY_MS,
         onErrors: (List<String>) -> Unit = {},
         onPartial: suspend (MediaItem) -> Unit,
-    ): MediaItem? {
+    ): MediaItem? = withContext(Dispatchers.IO) {
         val addons = installedAddons.first().filter { it.enabled }
         val cached = getCachedItem(id)
         val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
             ?: catalogOriginAddonIds[id]?.takeIf { it.isNotBlank() }
             ?: cached?.sourceId?.trim()?.takeIf { it.isNotEmpty() && it != "local" }
+        val cleanAltIds = (altIds + listOfNotNull(cached?.imdbId))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(id, ignoreCase = true) }
+            .distinct()
         val metaKey = "${addonSignature(addons)}::$type::$id::${effectivePreferredAddonId.orEmpty()}"
         if (!forceRefresh) {
             metaCache.get(metaKey)?.let { hit ->
                 onPartial(hit)
-                return hit
+                return@withContext hit
             }
         }
 
-        // Build (addon, effectiveType) targets: match exact type first, AND for "anime"/"tv" items also match
-        // installed addons that advertise `series` meta (e.g. Cinemeta/TMDB/AIOMetadata) like NuvioMobile-Enhanced.
-        val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
-        val directTargets = addons
-            .filter { it.manifest.supportsResource("meta", type, id) }
-            .map { Triple(it, type, true) }
-        val directAddonIds = directTargets.mapTo(HashSet()) { it.first.id }
-        val seriesFallbackTargets = if (normalizedSeriesType != null) {
-            addons
-                .filter { it.id !in directAddonIds && it.manifest.supportsResource("meta", normalizedSeriesType, id) }
-                .map { Triple(it, normalizedSeriesType, false) }
-        } else {
-            emptyList()
-        }
-        val unsortedTargets = (directTargets + seriesFallbackTargets).ifEmpty {
-            // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
-            addons.filter { it.id == effectivePreferredAddonId && it.manifest.supportsResource("meta") }
-                .map { addon ->
-                    val fallbackType = when {
-                        normalizedSeriesType != null && !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", normalizedSeriesType) ->
-                            normalizedSeriesType
-                        else -> type
-                    }
-                    Triple(addon, fallbackType, fallbackType == type)
-                }
-        }
-        // Strict addon metadata priority:
-        // 0) Healthy addons ahead of addons currently in 429 / repeated-transient cooldown.
-        // 1) The catalog addon the user actually selected (`effectivePreferredAddonId`).
-        // 2) User-pinned addons (only when no catalog addon is known or it does not serve/failed meta).
-        // 3) Explicit matching `idPrefixes` (e.g. Cinemeta `["tt"]`, TMDB `["tmdb:"]`) before catch-all
-        //    addons with empty `idPrefixes` (e.g. Anime Kitsu, which 404s on non-anime `tt...`/`tmdb:...`).
-        // 4) Direct resource type match before `anime`/`tv` -> `series` fallback.
-        // 5) Alphabetical tiebreaker.
-        val nowMs = System.currentTimeMillis()
-        val targets = unsortedTargets.sortedWith(
-            compareBy<Triple<InstalledAddon, String, Boolean>>(
-                { if (healthTracker.isInCooldown(it.first.id, nowMs)) 1 else 0 },
-                { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
-                { if (it.first.isPinned) 0 else 1 },
-                { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, id)) 0 else 1 },
-                { if (it.third) 0 else 1 },
-                { it.first.manifest.name.lowercase(Locale.ROOT) },
-            ),
+        val targets = buildMetaTargets(
+            addons = addons,
+            type = type,
+            queryId = id,
+            effectivePreferredAddonId = effectivePreferredAddonId,
         )
-        if (targets.isEmpty()) {
-            onErrors(listOf("No enabled metadata addon supports $type / $id."))
-            return null
+        if (targets.isEmpty() && cleanAltIds.isEmpty()) {
+            val msg = "No enabled metadata addon supports $type / $id."
+            Log.w("MythosMeta", msg)
+            onErrors(listOf(msg))
+            return@withContext null
         }
 
         if (!forceRefresh) {
@@ -1032,19 +1089,22 @@ class InstalledAddonRepository @Inject constructor(
             }
             if (!isOwner) {
                 val outcome = shared.await()
-                if (outcome.item == null && outcome.errors.isNotEmpty()) {
+                val missingBg = outcome.item != null && !ArtworkPolicy.hasRealBackdrop(outcome.item.backdropUrl, outcome.item.posterUrl)
+                if ((outcome.item == null || missingBg) && outcome.errors.isNotEmpty()) {
                     onErrors(outcome.errors)
                 }
                 if (outcome.item != null) {
                     onPartial(outcome.item)
                 }
-                return outcome.item
+                return@withContext outcome.item
             }
             repoScope.launch {
                 try {
                     val outcome = resolveMetaSequential(
+                        addons = addons,
                         type = type,
                         id = id,
+                        altIds = cleanAltIds,
                         metaKey = metaKey,
                         targets = targets,
                         forceRefresh = false,
@@ -1064,30 +1124,135 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }
             val outcome = created.await()
-            if (outcome.item == null && outcome.errors.isNotEmpty()) {
+            val missingBg = outcome.item != null && !ArtworkPolicy.hasRealBackdrop(outcome.item.backdropUrl, outcome.item.posterUrl)
+            if ((outcome.item == null || missingBg) && outcome.errors.isNotEmpty()) {
                 onErrors(outcome.errors)
             }
-            return outcome.item
+            return@withContext outcome.item
         }
 
         val outcome = resolveMetaSequential(
+            addons = addons,
             type = type,
             id = id,
+            altIds = cleanAltIds,
             metaKey = metaKey,
             targets = targets,
             forceRefresh = true,
             hedgeDelayMs = hedgeDelayMs,
             onPartial = onPartial,
         )
-        if (outcome.item == null && outcome.errors.isNotEmpty()) {
+        val missingBg = outcome.item != null && !ArtworkPolicy.hasRealBackdrop(outcome.item.backdropUrl, outcome.item.posterUrl)
+        if ((outcome.item == null || missingBg) && outcome.errors.isNotEmpty()) {
             onErrors(outcome.errors)
         }
-        return outcome.item
+        outcome.item
+    }
+
+    private fun buildMetaTargets(
+        addons: List<InstalledAddon>,
+        type: String,
+        queryId: String,
+        effectivePreferredAddonId: String?,
+    ): List<Triple<InstalledAddon, String, Boolean>> {
+        val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val directTargets = addons
+            .filter { it.manifest.supportsResource("meta", type, queryId) }
+            .map { Triple(it, type, true) }
+        val directAddonIds = directTargets.mapTo(HashSet()) { it.first.id }
+        val seriesFallbackTargets = if (normalizedSeriesType != null) {
+            addons
+                .filter { it.id !in directAddonIds && it.manifest.supportsResource("meta", normalizedSeriesType, queryId) }
+                .map { Triple(it, normalizedSeriesType, false) }
+        } else {
+            emptyList()
+        }
+        val unsortedTargets = (directTargets + seriesFallbackTargets).ifEmpty {
+            // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
+            addons.filter { it.id == effectivePreferredAddonId && it.manifest.supportsResource("meta") }
+                .map { addon ->
+                    val fallbackType = when {
+                        normalizedSeriesType != null && !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", normalizedSeriesType) ->
+                            normalizedSeriesType
+                        else -> type
+                    }
+                    Triple(addon, fallbackType, fallbackType == type)
+                }
+        }
+        // Strict addon metadata priority:
+        // 0) Healthy addons ahead of addons currently in 429 / repeated-transient cooldown.
+        // 1) The catalog addon the user actually selected (`effectivePreferredAddonId`).
+        // 2) User-pinned addons.
+        // 3) Explicit matching `idPrefixes` (e.g. Cinemeta `["tt"]`, TMDB `["tmdb:"]`) before catch-all
+        //    addons with empty `idPrefixes` (e.g. Anime Kitsu, which 404s on non-anime `tt...`/`tmdb:...`).
+        // 4) Direct resource type match before `anime`/`tv` -> `series` fallback.
+        // 5) Alphabetical tiebreaker.
+        val nowMs = System.currentTimeMillis()
+        return unsortedTargets.sortedWith(
+            compareBy<Triple<InstalledAddon, String, Boolean>>(
+                { if (healthTracker.isInCooldown(it.first.id, nowMs)) 1 else 0 },
+                { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
+                { if (it.first.isPinned) 0 else 1 },
+                { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, queryId)) 0 else 1 },
+                { if (it.third) 0 else 1 },
+                { it.first.manifest.name.lowercase(Locale.ROOT) },
+            ),
+        )
+    }
+
+    private suspend fun fetchMetaWithAnimeSeriesFallback(
+        addon: InstalledAddon,
+        effectiveType: String,
+        queryId: String,
+        forceRefresh: Boolean,
+    ): Pair<MediaItem?, String?> {
+        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
+        val primaryRes = client.fetchMeta(
+            type = effectiveType,
+            id = queryId,
+            sourceId = addon.id,
+            sourceName = addon.manifest.name,
+            forceRefresh = forceRefresh,
+        )
+        primaryRes.onSuccess {
+            healthTracker.recordSuccess(addon.id)
+            return it to null
+        }
+        val err = primaryRes.exceptionOrNull()
+        if (err is CancellationException) throw err
+        // Common Stremio addon quirk: manifest advertises `anime` but /meta/ only serves `series`.
+        val isAnimeNotFound = (effectiveType.equals("anime", true) || effectiveType.equals("tv", true)) &&
+            ((err is AddonHttpException && err.statusCode == 404) || err?.message?.startsWith("No metadata returned") == true) &&
+            addon.manifest.supportsResource("meta", "series", queryId)
+        if (isAnimeNotFound) {
+            val retryRes = client.fetchMeta(
+                type = "series",
+                id = queryId,
+                sourceId = addon.id,
+                sourceName = addon.manifest.name,
+                forceRefresh = forceRefresh,
+            )
+            retryRes.fold(
+                onSuccess = {
+                    healthTracker.recordSuccess(addon.id)
+                    return it to null
+                },
+                onFailure = { retryErr ->
+                    if (retryErr is CancellationException) throw retryErr
+                    healthTracker.recordFailure(addon.id, retryErr)
+                    return null to "${addon.manifest.name}: ${retryErr.message ?: "failed"}"
+                },
+            )
+        }
+        if (err != null) healthTracker.recordFailure(addon.id, err)
+        return null to "${addon.manifest.name}: ${err?.message ?: "failed"}"
     }
 
     private suspend fun resolveMetaSequential(
+        addons: List<InstalledAddon>,
         type: String,
         id: String,
+        altIds: List<String>,
         metaKey: String,
         targets: List<Triple<InstalledAddon, String, Boolean>>,
         forceRefresh: Boolean,
@@ -1096,21 +1261,25 @@ class InstalledAddonRepository @Inject constructor(
     ): MetaFetchOutcome {
         val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
         var emittedItem: MediaItem? = null
+        val allErrors = mutableListOf<String>()
 
-        val (resolvedWinner, metaErrors) = HedgedMetaResolver.resolve(
+        fun isMetaRich(item: MediaItem): Boolean {
+            val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+            val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+            return hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
+        }
+
+        fun hasRequiredEpisodes(item: MediaItem): Boolean =
+            !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+
+        val (pass1Winner, pass1Errors) = HedgedMetaResolver.resolve(
             targets = targets,
             hedgeDelayMs = hedgeDelayMs,
             enrichTimeoutMs = HedgedMetaResolver.DEFAULT_ENRICH_TIMEOUT_MS,
             maxActive = HedgedMetaResolver.DEFAULT_MAX_ACTIVE,
             maxEnrichFallbacks = MAX_META_ENRICH_FALLBACKS,
-            isRich = { item ->
-                val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-                val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
-                hasDistinctBg && item.overview.isNotBlank() && !item.logoUrl.isNullOrBlank() && hasEps
-            },
-            hasEpisodes = { item ->
-                !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
-            },
+            isRich = ::isMetaRich,
+            hasEpisodes = ::hasRequiredEpisodes,
             mergeEnrich = { primary, secondary -> MetaMerger.mergePreservePrimary(primary, secondary) },
             mergeEpisodes = { primary, episodesSource -> MetaMerger.mergeSeriesFallbackLikeNuvio(primary, episodesSource) },
             onPartial = { sparse ->
@@ -1120,38 +1289,98 @@ class InstalledAddonRepository @Inject constructor(
                 onPartial(partial)
             },
             fetch = { (addon, effectiveType, _) ->
-                val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-                client.fetchMeta(
-                    type = effectiveType,
-                    id = id,
-                    sourceId = addon.id,
-                    sourceName = addon.manifest.name,
-                    forceRefresh = forceRefresh,
-                ).fold(
-                    onSuccess = {
-                        healthTracker.recordSuccess(addon.id)
-                        it to null
-                    },
-                    onFailure = { err ->
-                        if (err is CancellationException) throw err
-                        healthTracker.recordFailure(addon.id, err)
-                        null to "${addon.manifest.name}: ${err.message ?: "failed"}"
-                    },
-                )
+                fetchMetaWithAnimeSeriesFallback(addon, effectiveType, id, forceRefresh)
             },
         )
+        allErrors += pass1Errors
 
-        val winner = resolvedWinner ?: return MetaFetchOutcome(null, metaErrors)
+        var bestWinner = pass1Winner
+
+        // Nuvio-faithful altId / IMDb pivot: if Pass 1 failed or returned sparse meta (e.g. missing real backdrop
+        // from a `tmdb:` / `kitsu:` addon) and we know an IMDb id (either from catalog or discovered inside Pass 1),
+        // run Pass 2 against IMDb-capable addons (e.g. Cinemeta / AIOMetadata) and fill ONLY missing fields.
+        if (bestWinner == null || !isMetaRich(bestWinner)) {
+            val pivotIds = (listOfNotNull(bestWinner?.imdbId) + altIds)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals(id, ignoreCase = true) }
+                .distinct()
+            val queriedPass1Ids = targets.mapTo(HashSet()) { it.first.id }
+            for (pivotId in pivotIds) {
+                val currentBase = bestWinner
+                if (currentBase != null && isMetaRich(currentBase)) break
+                val pivotTargets = buildMetaTargets(
+                    addons = addons,
+                    type = type,
+                    queryId = pivotId,
+                    effectivePreferredAddonId = null,
+                ).filter { (addon, _, _) ->
+                    addon.id !in queriedPass1Ids || addon.manifest.hasExplicitPrefixMatch("meta", null, pivotId)
+                }
+                if (pivotTargets.isEmpty()) continue
+                val (pass2Winner, pass2Errors) = HedgedMetaResolver.resolve(
+                    targets = pivotTargets,
+                    hedgeDelayMs = hedgeDelayMs,
+                    enrichTimeoutMs = HedgedMetaResolver.DEFAULT_ENRICH_TIMEOUT_MS,
+                    maxActive = HedgedMetaResolver.DEFAULT_MAX_ACTIVE,
+                    maxEnrichFallbacks = MAX_META_ENRICH_FALLBACKS,
+                    isRich = ::isMetaRich,
+                    hasEpisodes = ::hasRequiredEpisodes,
+                    mergeEnrich = { primary, secondary -> MetaMerger.mergePreservePrimary(primary, secondary) },
+                    mergeEpisodes = { primary, episodesSource -> MetaMerger.mergeSeriesFallbackLikeNuvio(primary, episodesSource) },
+                    onPartial = { sparse ->
+                        val merged = if (currentBase != null) {
+                            MetaMerger.mergePreservePrimary(currentBase, sparse)
+                        } else {
+                            sparse
+                        }
+                        val partial = normalizeAnimeKind(type, merged)
+                        cacheItem(partial)
+                        emittedItem = partial
+                        onPartial(partial)
+                    },
+                    fetch = { (addon, effectiveType, _) ->
+                        fetchMetaWithAnimeSeriesFallback(addon, effectiveType, pivotId, forceRefresh)
+                    },
+                )
+                allErrors += pass2Errors
+                if (pass2Winner != null) {
+                    bestWinner = if (currentBase == null) {
+                        pass2Winner
+                    } else if (!hasRequiredEpisodes(currentBase) && hasRequiredEpisodes(pass2Winner)) {
+                        MetaMerger.mergeSeriesFallbackLikeNuvio(currentBase, pass2Winner)
+                    } else {
+                        MetaMerger.mergePreservePrimary(currentBase, pass2Winner)
+                    }
+                }
+            }
+        }
+
+        val winner = bestWinner ?: run {
+            if (allErrors.isNotEmpty()) {
+                Log.w("MythosMeta", "Meta FAILED for $type/$id: ${allErrors.joinToString(" | ")}")
+            }
+            return MetaFetchOutcome(null, allErrors)
+        }
         val finalMeta = normalizeAnimeKind(type, winner)
         cacheItem(finalMeta)
         if (emittedItem == null || finalMeta != emittedItem) {
             onPartial(finalMeta)
         }
         val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
-        val hasEps = !isSeriesLike || finalMeta.kind == MediaKind.MOVIE || finalMeta.seasons.any { it.episodes.isNotEmpty() }
-        val ttl = if (hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps) META_TTL_NS else SPARSE_META_TTL_NS
+        val hasEps = hasRequiredEpisodes(finalMeta)
+        if ((!hasDistinctBg || !hasEps) && allErrors.isNotEmpty()) {
+            Log.w(
+                "MythosMeta",
+                "Meta INCOMPLETE for $type/$id (hasBg=$hasDistinctBg, hasEps=$hasEps): ${allErrors.joinToString(" | ")}",
+            )
+        }
+        val ttl = when {
+            hasDistinctBg && finalMeta.overview.isNotBlank() && hasEps -> META_TTL_NS
+            allErrors.isNotEmpty() -> SHORT_ERROR_CACHE_TTL_NS
+            else -> SPARSE_META_TTL_NS
+        }
         metaCache.put(metaKey, finalMeta, ttl)
-        return MetaFetchOutcome(finalMeta, metaErrors)
+        return MetaFetchOutcome(finalMeta, allErrors)
     }
 
     private fun normalizeAnimeKind(type: String, item: MediaItem): MediaItem =
@@ -1215,12 +1444,12 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         profileId: String = "default",
         onPartial: suspend (AddonStreamsFetchResult) -> Unit,
-    ): AddonStreamsFetchResult {
+    ): AddonStreamsFetchResult = withContext(Dispatchers.IO) {
         val addons = installedAddons.first().filter { it.enabled }
         val enabledStreamAddons = addons.count { it.manifest.supportsResource("stream") }
         val targets = resolveAddonTargets(addons, "stream", type, listOf(id) + altIds)
         if (targets.isEmpty()) {
-            return AddonStreamsFetchResult(
+            return@withContext AddonStreamsFetchResult(
                 bundle = AddonStreamBundle(),
                 errors = emptyList(),
                 queriedAddonCount = 0,
@@ -1248,7 +1477,7 @@ class InstalledAddonRepository @Inject constructor(
             }
             if (cached != null) {
                 onPartial(cached)
-                return cached
+                return@withContext cached
             }
         }
         val queriedAddons = targets.map { it.addon.id to it.addon.manifest.name }
@@ -1346,7 +1575,7 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }
         }
-        return finalResult
+        finalResult
     }
 
     suspend fun fetchStreamsWithErrors(
@@ -1363,17 +1592,17 @@ class InstalledAddonRepository @Inject constructor(
         id: String,
         altIds: List<String> = emptyList(),
         forceRefresh: Boolean = false,
-    ): List<AddonSubtitleDto> {
+    ): List<AddonSubtitleDto> = withContext(Dispatchers.IO) {
         val addons = installedAddons.first().filter { it.enabled }
-        if (addons.isEmpty()) return emptyList()
+        if (addons.isEmpty()) return@withContext emptyList()
         val allIds = (listOf(id) + altIds).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val subKey = "${addonSignature(addons)}::$type::${allIds.joinToString(",")}"
         if (!forceRefresh) {
-            subtitleCache.get(subKey)?.let { return it }
+            subtitleCache.get(subKey)?.let { return@withContext it }
         }
 
         val targets = resolveAddonTargets(addons, "subtitles", type, allIds)
-        if (targets.isEmpty()) return emptyList()
+        if (targets.isEmpty()) return@withContext emptyList()
         val hadFailure = AtomicBoolean(false)
         val subs = coroutineScope {
             targets.map { target ->
@@ -1399,7 +1628,7 @@ class InstalledAddonRepository @Inject constructor(
         } else if (!hadFailure.get()) {
             subtitleCache.put(subKey, emptyList(), NEGATIVE_CACHE_TTL_NS)
         }
-        return subs
+        subs
     }
 
     private fun normalizeManifestUrl(input: String): String =
@@ -1407,12 +1636,15 @@ class InstalledAddonRepository @Inject constructor(
 
     companion object {
         private const val MAX_CACHE_ITEMS = 400
+        private const val MAX_MANIFEST_CACHE_ENTRIES = 64
         private const val MAX_STREAM_SESSIONS = 12
+        private const val HOME_SNAPSHOT_MAX_RAILS = 16
+        private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val HOME_CATALOG_CONCURRENCY = 8
         private const val DISCOVER_CATALOG_CONCURRENCY = 8
         private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
-        private const val MAX_META_ENRICH_FALLBACKS = 1
+        private const val MAX_META_ENRICH_FALLBACKS = HedgedMetaResolver.DEFAULT_MAX_ENRICH_FALLBACKS
         private const val CATALOG_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 10L * 60L * 1_000_000_000L
         private const val META_TTL_NS = 30L * 60L * 1_000_000_000L

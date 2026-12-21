@@ -384,12 +384,13 @@ class DetailsViewModel @Inject constructor(
                 meta
             }
 
+            val currentBgMissing = !ArtworkPolicy.hasRealBackdrop(resolvedMeta.backdropUrl, resolvedMeta.posterUrl)
             _state.update { cur ->
                 cur.copy(
                     loading = false,
                     metaFinalized = true,
                     metaError = null,
-                    metaAddonErrors = metaAddonErrors.toList(),
+                    metaAddonErrors = if (currentBgMissing) metaAddonErrors.toList() else emptyList(),
                     item = resolvedMeta,
                     recommendations = emptyList(),
                     collectionTitle = "",
