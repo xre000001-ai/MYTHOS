@@ -639,7 +639,7 @@ class AddonManifestClientTest {
             ),
         )
         val bundle = AddonManifestClient.parseStreamBundle(resp, providerId = "p1", addonName = "My Addon")
-        val s = bundle.playable.single()
+        val s = bundle.directPlayable.single()
         assertThat(s.releaseType).isEqualTo(app.mythos.core.model.SourceReleaseType.UNKNOWN)
         assertThat(s.audioLayout).isEmpty()
         assertThat(s.audioLanguages).isEmpty()
