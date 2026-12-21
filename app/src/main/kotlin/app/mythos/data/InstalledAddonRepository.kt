@@ -52,6 +52,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -135,8 +136,17 @@ class InstalledAddonRepository @Inject constructor(
         val railSources: Map<String, CatalogRef>,
     )
 
-    private val snapshotFile: File
-        get() = File(context.cacheDir, "mythos_home_snapshot.json")
+    private val snapshotMutex = Mutex()
+    private val snapshotVersion = AtomicLong(0L)
+    private val cacheEpoch = AtomicLong(0L)
+
+    private fun snapshotFileFor(typeFilter: String?): File {
+        val suffix = typeFilter?.trim()?.lowercase(Locale.ROOT)
+            ?.replace(Regex("[^a-z0-9_-]"), "_")
+            ?.takeIf { it.isNotEmpty() }
+            ?: "all"
+        return File(context.cacheDir, "mythos_home_snapshot_$suffix.json")
+    }
 
     private val manifestJsonCache = ConcurrentHashMap<String, AddonManifest>()
 
@@ -222,6 +232,7 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }
             if (!isOwner) return shared.await()
+            val startEpoch = cacheEpoch.get()
             repoScope.launch {
                 try {
                     val res = client.fetchCatalog(
@@ -243,7 +254,9 @@ class InstalledAddonRepository @Inject constructor(
                                 cleanSearch != null -> SEARCH_TTL_NS
                                 else -> CATALOG_TTL_NS
                             }
-                            catalogItemCache.put(key, items, ttl)
+                            if (cacheEpoch.get() == startEpoch) {
+                                catalogItemCache.put(key, items, ttl)
+                            }
                         },
                         onFailure = { err ->
                             if (err is CancellationException) throw err
@@ -264,6 +277,7 @@ class InstalledAddonRepository @Inject constructor(
             }
             return created.await()
         }
+        val startEpoch = cacheEpoch.get()
         val res = withContext(Dispatchers.IO) {
             client.fetchCatalog(
                 type = type,
@@ -285,7 +299,9 @@ class InstalledAddonRepository @Inject constructor(
                     cleanSearch != null -> SEARCH_TTL_NS
                     else -> CATALOG_TTL_NS
                 }
-                catalogItemCache.put(key, items, ttl)
+                if (cacheEpoch.get() == startEpoch) {
+                    catalogItemCache.put(key, items, ttl)
+                }
             },
             onFailure = { err ->
                 if (err is CancellationException) throw err
@@ -296,6 +312,8 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     fun clearResponseCaches() {
+        cacheEpoch.incrementAndGet()
+        snapshotVersion.incrementAndGet()
         homeCache.clear()
         browseCache.clear()
         singleCatalogCache.clear()
@@ -309,7 +327,14 @@ class InstalledAddonRepository @Inject constructor(
         catalogOriginAddonIds.clear()
         healthTracker.reset()
         repoScope.launch {
-            runCatching { snapshotFile.delete() }
+            snapshotMutex.withLock {
+                runCatching {
+                    context.cacheDir.listFiles { file ->
+                        file.name.startsWith("mythos_home_snapshot") &&
+                            (file.name.endsWith(".json") || file.name.endsWith(".json.tmp"))
+                    }?.forEach { it.delete() }
+                }
+            }
         }
     }
 
@@ -473,14 +498,17 @@ class InstalledAddonRepository @Inject constructor(
         typeFilter: String? = null,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
     ): Pair<HomeAddonResult, Boolean>? = withContext(Dispatchers.IO) {
+        val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return@withContext null
         val expectedKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${catalogConfig.hashCode()}"
-        val file = snapshotFile
-        if (!file.exists()) return@withContext null
-        val snap = runCatching {
-            json.decodeFromString<PersistedHomeSnapshot>(file.readText())
-        }.getOrNull() ?: return@withContext null
+        val file = snapshotFileFor(typeFilter)
+        val snap = snapshotMutex.withLock {
+            if (!file.exists()) return@withLock null
+            runCatching {
+                json.decodeFromString<PersistedHomeSnapshot>(file.readText())
+            }.getOrNull()
+        } ?: return@withContext null
         if (snap.cacheKey != expectedKey || snap.rails.isEmpty()) return@withContext null
         snap.rails.forEach { rail -> rail.items.forEach { cacheItem(it, fromCatalog = true) } }
         val result = HomeAddonResult(
@@ -491,12 +519,19 @@ class InstalledAddonRepository @Inject constructor(
         )
         val ageMs = System.currentTimeMillis() - snap.savedAtEpochMs
         val isFresh = ageMs in 0L until (CATALOG_TTL_NS / 1_000_000L)
-        if (isFresh) homeCache.put(expectedKey, result, CATALOG_TTL_NS)
+        if (isFresh && cacheEpoch.get() == startEpoch) {
+            homeCache.put(expectedKey, result, CATALOG_TTL_NS)
+        }
         result to isFresh
     }
 
-    private fun saveHomeSnapshotAsync(cacheKey: String, result: HomeAddonResult) {
+    private fun saveHomeSnapshotAsync(
+        cacheKey: String,
+        typeFilter: String?,
+        result: HomeAddonResult,
+    ) {
         if (result.rails.isEmpty()) return
+        val version = snapshotVersion.get()
         val cappedRails = result.rails.take(HOME_SNAPSHOT_MAX_RAILS).map { rail ->
             rail.copy(items = rail.items.take(HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL))
         }
@@ -508,14 +543,18 @@ class InstalledAddonRepository @Inject constructor(
             rails = cappedRails,
             railSources = result.railSources.filterKeys { it in cappedIds },
         )
+        val targetFile = snapshotFileFor(typeFilter)
         repoScope.launch {
-            runCatching {
-                val encoded = json.encodeToString(snap)
-                val tmp = File(context.cacheDir, "mythos_home_snapshot.json.tmp")
-                tmp.writeText(encoded)
-                if (!tmp.renameTo(snapshotFile)) {
-                    snapshotFile.writeText(encoded)
-                    tmp.delete()
+            snapshotMutex.withLock {
+                if (snapshotVersion.get() != version) return@withLock
+                runCatching {
+                    val encoded = json.encodeToString(snap)
+                    val tmp = File(context.cacheDir, "${targetFile.name}.tmp")
+                    tmp.writeText(encoded)
+                    if (!tmp.renameTo(targetFile)) {
+                        targetFile.writeText(encoded)
+                        tmp.delete()
+                    }
                 }
             }
         }
@@ -527,6 +566,7 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         onPartial: (suspend (HomeAddonResult) -> Unit)? = null,
     ): HomeAddonResult = withContext(Dispatchers.IO) {
+        val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) {
             return@withContext HomeAddonResult(installedCount = 0, rails = emptyList(), errors = emptyList())
@@ -632,9 +672,9 @@ class InstalledAddonRepository @Inject constructor(
             errors = errors.toList(),
             railSources = railSources.toMap(),
         )
-        if (result.rails.isNotEmpty() || result.errors.isEmpty()) {
+        if ((result.rails.isNotEmpty() || result.errors.isEmpty()) && cacheEpoch.get() == startEpoch) {
             homeCache.put(cacheKey, result, CATALOG_TTL_NS)
-            if (result.rails.isNotEmpty()) saveHomeSnapshotAsync(cacheKey, result)
+            if (result.rails.isNotEmpty()) saveHomeSnapshotAsync(cacheKey, typeFilter, result)
         }
         result
     }
@@ -725,6 +765,7 @@ class InstalledAddonRepository @Inject constructor(
             spec.requiresGenreOnly() -> opts.firstOrNull()
             else -> null
         }
+        val startEpoch = cacheEpoch.get()
         val cacheKey = "${addonSignature(addons)}::${ref.key}::${effectiveGenre.orEmpty()}::${catalogConfig.hashCode()}"
         if (!forceRefresh) {
             singleCatalogCache.get(cacheKey)?.let { return Result.success(it) }
@@ -751,7 +792,9 @@ class InstalledAddonRepository @Inject constructor(
                     items = unique,
                     posterShape = dominantPosterShapeOf(unique),
                 )
-                singleCatalogCache.put(cacheKey, sec, CATALOG_TTL_NS)
+                if (cacheEpoch.get() == startEpoch) {
+                    singleCatalogCache.put(cacheKey, sec, CATALOG_TTL_NS)
+                }
                 sec
             }
         }
@@ -768,6 +811,7 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
     ): AddonGroupedResult = withContext(Dispatchers.IO) {
+        val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
         val cacheKey = "${addonSignature(addons)}::${typeFilter.orEmpty()}::${genre.orEmpty()}::${catalogConfig.hashCode()}"
@@ -891,7 +935,9 @@ class InstalledAddonRepository @Inject constructor(
             result.errors.isEmpty() -> NEGATIVE_CACHE_TTL_NS
             else -> SHORT_ERROR_CACHE_TTL_NS
         }
-        browseCache.put(cacheKey, result, browseTtl)
+        if (cacheEpoch.get() == startEpoch) {
+            browseCache.put(cacheKey, result, browseTtl)
+        }
         result
     }
 
@@ -907,6 +953,7 @@ class InstalledAddonRepository @Inject constructor(
         forceRefresh: Boolean = false,
         onPartial: (suspend (AddonGroupedResult) -> Unit)? = null,
     ): AddonGroupedResult = withContext(Dispatchers.IO) {
+        val startEpoch = cacheEpoch.get()
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext AddonGroupedResult(emptyList(), emptyList())
         val addons = installedAddons.first().filter { it.enabled }
@@ -1013,7 +1060,9 @@ class InstalledAddonRepository @Inject constructor(
             result.errors.isEmpty() -> NEGATIVE_CACHE_TTL_NS
             else -> SHORT_ERROR_CACHE_TTL_NS
         }
-        searchCache.put(cacheKey, result, searchTtl)
+        if (cacheEpoch.get() == startEpoch) {
+            searchCache.put(cacheKey, result, searchTtl)
+        }
         result
     }
 
@@ -1259,6 +1308,7 @@ class InstalledAddonRepository @Inject constructor(
         hedgeDelayMs: Long,
         onPartial: suspend (MediaItem) -> Unit,
     ): MetaFetchOutcome {
+        val startEpoch = cacheEpoch.get()
         val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
         var emittedItem: MediaItem? = null
         val allErrors = mutableListOf<String>()
@@ -1313,8 +1363,8 @@ class InstalledAddonRepository @Inject constructor(
                     type = type,
                     queryId = pivotId,
                     effectivePreferredAddonId = null,
-                ).filter { (addon, _, _) ->
-                    addon.id !in queriedPass1Ids || addon.manifest.hasExplicitPrefixMatch("meta", null, pivotId)
+                ).filter { (addon, effectiveType, _) ->
+                    addon.id !in queriedPass1Ids || addon.manifest.hasExplicitPrefixMatch("meta", effectiveType, pivotId)
                 }
                 if (pivotTargets.isEmpty()) continue
                 val (pass2Winner, pass2Errors) = HedgedMetaResolver.resolve(
@@ -1379,7 +1429,9 @@ class InstalledAddonRepository @Inject constructor(
             allErrors.isNotEmpty() -> SHORT_ERROR_CACHE_TTL_NS
             else -> SPARSE_META_TTL_NS
         }
-        metaCache.put(metaKey, finalMeta, ttl)
+        if (cacheEpoch.get() == startEpoch) {
+            metaCache.put(metaKey, finalMeta, ttl)
+        }
         return MetaFetchOutcome(finalMeta, allErrors)
     }
 
@@ -1593,6 +1645,7 @@ class InstalledAddonRepository @Inject constructor(
         altIds: List<String> = emptyList(),
         forceRefresh: Boolean = false,
     ): List<AddonSubtitleDto> = withContext(Dispatchers.IO) {
+        val startEpoch = cacheEpoch.get()
         val addons = installedAddons.first().filter { it.enabled }
         if (addons.isEmpty()) return@withContext emptyList()
         val allIds = (listOf(id) + altIds).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -1623,10 +1676,12 @@ class InstalledAddonRepository @Inject constructor(
                 }
             }.awaitAll().flatten()
         }
-        if (subs.isNotEmpty()) {
-            subtitleCache.put(subKey, subs, CATALOG_TTL_NS)
-        } else if (!hadFailure.get()) {
-            subtitleCache.put(subKey, emptyList(), NEGATIVE_CACHE_TTL_NS)
+        if (cacheEpoch.get() == startEpoch) {
+            if (subs.isNotEmpty()) {
+                subtitleCache.put(subKey, subs, CATALOG_TTL_NS)
+            } else if (!hadFailure.get()) {
+                subtitleCache.put(subKey, emptyList(), NEGATIVE_CACHE_TTL_NS)
+            }
         }
         subs
     }

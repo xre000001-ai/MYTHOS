@@ -106,6 +106,7 @@ import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.data.AddonSearchSection
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,6 +116,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 
@@ -516,11 +518,13 @@ class DiscoverViewModel @Inject constructor(
                         catalogConfig = catalogConfig,
                         forceRefresh = forceRefresh,
                         onPartial = { partial ->
-                            if (gen == loadGeneration) {
-                                partial.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
-                                _sections.value = partial.sections
-                                _loading.value = false
-                                _hasLoadedOnce.value = true
+                            withContext(Dispatchers.Main.immediate) {
+                                if (gen == loadGeneration) {
+                                    partial.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
+                                    _sections.value = partial.sections
+                                    _loading.value = false
+                                    _hasLoadedOnce.value = true
+                                }
                             }
                         },
                     )
@@ -556,11 +560,13 @@ class DiscoverViewModel @Inject constructor(
                         catalogConfig = catalogConfig,
                         forceRefresh = forceRefresh,
                         onPartial = { partial ->
-                            if (gen == loadGeneration) {
-                                partial.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
-                                _sections.value = partial.sections
-                                _loading.value = false
-                                _hasLoadedOnce.value = true
+                            withContext(Dispatchers.Main.immediate) {
+                                if (gen == loadGeneration) {
+                                    partial.sections.forEach { rawSectionOffsets[it.id] = it.items.size }
+                                    _sections.value = partial.sections
+                                    _loading.value = false
+                                    _hasLoadedOnce.value = true
+                                }
                             }
                         },
                     )

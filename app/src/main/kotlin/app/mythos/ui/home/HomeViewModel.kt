@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -271,29 +272,32 @@ class HomeViewModel @Inject constructor(
                 catalogConfig = cfg,
                 forceRefresh = forceRefresh,
                 onPartial = { partial ->
-                    if (gen == refreshGeneration) {
-                        railSources = partial.railSources
-                        partial.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
-                        val nextHeroes = withContext(Dispatchers.Default) { selectHeroes(partial.rails) }
-                        val curHeroes = _state.value.heroes
-                        val curHasBackdrop = curHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
-                        val nextHasBackdrop = nextHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
-                        // Prevent Hero billboard flicker/downgrade while partial rails stream in.
-                        val stableHeroes = when {
-                            curHeroes.isEmpty() -> nextHeroes
-                            nextHasBackdrop -> nextHeroes
-                            curHasBackdrop -> curHeroes
-                            else -> curHeroes
+                    withContext(Dispatchers.Main.immediate) {
+                        if (gen == refreshGeneration) {
+                            railSources = partial.railSources
+                            partial.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
+                            val nextHeroes = withContext(Dispatchers.Default) { selectHeroes(partial.rails) }
+                            if (gen != refreshGeneration) return@withContext
+                            val curHeroes = _state.value.heroes
+                            val curHasBackdrop = curHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
+                            val nextHasBackdrop = nextHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
+                            // Prevent Hero billboard flicker/downgrade while partial rails stream in.
+                            val stableHeroes = when {
+                                curHeroes.isEmpty() -> nextHeroes
+                                nextHasBackdrop -> nextHeroes
+                                curHasBackdrop -> curHeroes
+                                else -> curHeroes
+                            }
+                            _state.value = HomeUiState(
+                                loading = false,
+                                installedAddonCount = partial.installedCount,
+                                allCatalogsHidden = false,
+                                filter = f,
+                                heroes = stableHeroes,
+                                rails = partial.rails,
+                                errorMessage = null,
+                            )
                         }
-                        _state.value = HomeUiState(
-                            loading = false,
-                            installedAddonCount = partial.installedCount,
-                            allCatalogsHidden = false,
-                            filter = f,
-                            heroes = stableHeroes,
-                            rails = partial.rails,
-                            errorMessage = null,
-                        )
                     }
                 },
             )
@@ -362,30 +366,34 @@ class HomeViewModel @Inject constructor(
                             },
                         ) {} ?: return@withPermit
                         if (gen != refreshGeneration) return@withPermit
-                        val cur = _state.value
-                        val idx = cur.heroes.indexOfFirst { it.id == hero.id }
-                        if (idx < 0) return@withPermit
-                        val existing = cur.heroes[idx]
-                        // Exact NuvioMobile (`HomeHeroMetaRepository.withHeroMeta`) behavior:
-                        // enrich hero metadata from /meta/ without wiping working catalog preview fields.
-                        val updatedHero = existing.copy(
-                            genres = addonMeta.genres.ifEmpty { existing.genres },
-                            rating = if (addonMeta.rating > 0f) addonMeta.rating else existing.rating,
-                            runtimeMinutes = addonMeta.runtimeMinutes?.takeIf { it > 0 } ?: existing.runtimeMinutes,
-                            status = addonMeta.status.ifBlank { existing.status },
-                            ageRating = addonMeta.ageRating.ifBlank { existing.ageRating },
-                            language = addonMeta.language.ifBlank { existing.language },
-                            backdropUrl = addonMeta.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, addonMeta.posterUrl) }
-                                ?: existing.backdropUrl,
-                            logoUrl = addonMeta.logoUrl?.takeIf { it.isNotBlank() } ?: existing.logoUrl,
-                            overview = addonMeta.overview.ifBlank { existing.overview },
-                            year = if (addonMeta.year > 0) addonMeta.year else existing.year,
-                            posterUrl = existing.posterUrl ?: addonMeta.posterUrl,
-                            imdbId = existing.imdbId ?: addonMeta.imdbId,
-                        )
-                        val updated = cur.heroes.toMutableList()
-                        updated[idx] = updatedHero
-                        _state.value = cur.copy(heroes = updated)
+                        _state.update { cur ->
+                            val idx = cur.heroes.indexOfFirst { it.id == hero.id }
+                            if (idx < 0) return@update cur
+                            val existing = cur.heroes[idx]
+                            // Exact NuvioMobile (`HomeHeroMetaRepository.withHeroMeta`) behavior:
+                            // enrich hero metadata from /meta/ without wiping working catalog preview fields.
+                            val validBackdrop = addonMeta.backdropUrl?.takeIf {
+                                ArtworkPolicy.hasRealBackdrop(it, addonMeta.posterUrl) &&
+                                    ArtworkPolicy.hasRealBackdrop(it, existing.posterUrl)
+                            }
+                            val updatedHero = existing.copy(
+                                genres = addonMeta.genres.ifEmpty { existing.genres },
+                                rating = if (addonMeta.rating > 0f) addonMeta.rating else existing.rating,
+                                runtimeMinutes = addonMeta.runtimeMinutes?.takeIf { it > 0 } ?: existing.runtimeMinutes,
+                                status = addonMeta.status.ifBlank { existing.status },
+                                ageRating = addonMeta.ageRating.ifBlank { existing.ageRating },
+                                language = addonMeta.language.ifBlank { existing.language },
+                                backdropUrl = validBackdrop ?: existing.backdropUrl,
+                                logoUrl = addonMeta.logoUrl?.takeIf { it.isNotBlank() } ?: existing.logoUrl,
+                                overview = addonMeta.overview.ifBlank { existing.overview },
+                                year = if (addonMeta.year > 0) addonMeta.year else existing.year,
+                                posterUrl = existing.posterUrl ?: addonMeta.posterUrl,
+                                imdbId = existing.imdbId ?: addonMeta.imdbId,
+                            )
+                            val updated = cur.heroes.toMutableList()
+                            updated[idx] = updatedHero
+                            cur.copy(heroes = updated)
+                        }
                     }
                 }
             }

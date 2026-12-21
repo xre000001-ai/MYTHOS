@@ -38,6 +38,7 @@ import app.mythos.data.PlaybackSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Collections
 import javax.inject.Inject
 
 data class CachedStreamBundle(
@@ -313,15 +316,17 @@ class DetailsViewModel @Inject constructor(
             // - Zero TMDB API calls, zero app-generated metadata, zero catalog-stub patching.
             // - Queries the user's enabled addons strictly in priority order (`isPinned DESC, name ASC`).
             // - If no enabled addon returns `/meta/`, exposes an honest error state instead of fabricating metadata.
-            val metaAddonErrors = mutableListOf<String>()
+            val metaAddonErrors = Collections.synchronizedList(mutableListOf<String>())
             val meta = addonRepo.fetchMetaProgressive(
                 type = mediaType,
                 id = mediaId,
                 forceRefresh = forceRefresh,
                 preferredAddonId = cleanSourceAddon.takeIf { it.isNotEmpty() },
                 onErrors = { errs ->
-                    metaAddonErrors.clear()
-                    metaAddonErrors += errs
+                    synchronized(metaAddonErrors) {
+                        metaAddonErrors.clear()
+                        metaAddonErrors += errs
+                    }
                 },
             ) { partial ->
                 if (loadedMediaKey == mediaKey) {
@@ -348,8 +353,9 @@ class DetailsViewModel @Inject constructor(
 
             if (loadedMediaKey != mediaKey) return@launch
             if (meta == null) {
+                val errorsSnapshot = synchronized(metaAddonErrors) { metaAddonErrors.toList() }
                 val errText = when {
-                    metaAddonErrors.isNotEmpty() -> metaAddonErrors.joinToString(" · ")
+                    errorsSnapshot.isNotEmpty() -> errorsSnapshot.joinToString(" · ")
                     else -> "No installed metadata addon returned data for this title ($mediaType / $mediaId)."
                 }
                 _state.update { cur ->
@@ -357,7 +363,7 @@ class DetailsViewModel @Inject constructor(
                         loading = false,
                         metaFinalized = true,
                         metaError = errText,
-                        metaAddonErrors = metaAddonErrors.toList(),
+                        metaAddonErrors = errorsSnapshot,
                         item = null,
                         recommendations = emptyList(),
                         collectionTitle = "",
@@ -385,12 +391,13 @@ class DetailsViewModel @Inject constructor(
             }
 
             val currentBgMissing = !ArtworkPolicy.hasRealBackdrop(resolvedMeta.backdropUrl, resolvedMeta.posterUrl)
+            val errorsSnapshot = synchronized(metaAddonErrors) { metaAddonErrors.toList() }
             _state.update { cur ->
                 cur.copy(
                     loading = false,
                     metaFinalized = true,
                     metaError = null,
-                    metaAddonErrors = if (currentBgMissing) metaAddonErrors.toList() else emptyList(),
+                    metaAddonErrors = if (currentBgMissing) errorsSnapshot else emptyList(),
                     item = resolvedMeta,
                     recommendations = emptyList(),
                     collectionTitle = "",
@@ -650,26 +657,28 @@ class DetailsViewModel @Inject constructor(
                     forceRefresh = forceRefresh,
                     profileId = prefs.activeProfileId,
                 ) { partial ->
-                    if (inFlightStreamKey == cacheKey) {
-                        val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.providerId to it.url }
-                        val partialBundle = CachedStreamBundle(
-                            directPlayable = combined,
-                            externalLinks = partial.bundle.externalLinks,
-                            skippedP2pCount = partial.bundle.skippedP2pHashes.size,
-                            addonErrors = partial.errors,
-                            fetchedAtEpochMs = System.currentTimeMillis(),
-                            queriedAddonCount = partial.queriedAddonCount,
-                            enabledStreamAddonCount = partial.enabledStreamAddonCount,
-                            queriedAddons = partial.queriedAddons,
-                            loadingAddonIds = partial.loadingAddonIds,
-                        )
-                        applyStreamBundle(
-                            streamId = streamId,
-                            bundle = partialBundle,
-                            prefs = prefs,
-                            fromCache = false,
-                            stillLoading = partial.loadingAddonIds.isNotEmpty(),
-                        )
+                    withContext(Dispatchers.Main.immediate) {
+                        if (inFlightStreamKey == cacheKey) {
+                            val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.providerId to it.url }
+                            val partialBundle = CachedStreamBundle(
+                                directPlayable = combined,
+                                externalLinks = partial.bundle.externalLinks,
+                                skippedP2pCount = partial.bundle.skippedP2pHashes.size,
+                                addonErrors = partial.errors,
+                                fetchedAtEpochMs = System.currentTimeMillis(),
+                                queriedAddonCount = partial.queriedAddonCount,
+                                enabledStreamAddonCount = partial.enabledStreamAddonCount,
+                                queriedAddons = partial.queriedAddons,
+                                loadingAddonIds = partial.loadingAddonIds,
+                            )
+                            applyStreamBundle(
+                                streamId = streamId,
+                                bundle = partialBundle,
+                                prefs = prefs,
+                                fromCache = false,
+                                stillLoading = partial.loadingAddonIds.isNotEmpty(),
+                            )
+                        }
                     }
                 }
                 if (episodeSubsJob != null) {

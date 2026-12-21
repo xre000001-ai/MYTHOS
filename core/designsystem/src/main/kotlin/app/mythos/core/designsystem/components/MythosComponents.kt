@@ -731,7 +731,11 @@ fun MythosPosterCard(
     val context = LocalContext.current
     val rawUrl = remember(imageUrl) { imageUrl?.trim()?.takeIf { it.isNotEmpty() } }
     val upgradedUrl = remember(rawUrl, landscape) {
-        ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = landscape)
+        if (landscape && ArtworkPolicy.isMetahubMediumBackdrop(rawUrl)) {
+            rawUrl
+        } else {
+            ImageUrlUpgrader.upgrade(rawUrl, preferHighResBackdrop = landscape)
+        }
     }
     var useRawFallback by remember(rawUrl, landscape) { mutableStateOf(false) }
     var imageFailed by remember(rawUrl, landscape) { mutableStateOf(false) }
@@ -748,14 +752,14 @@ fun MythosPosterCard(
                 .data(it)
                 .size(
                     when {
-                        landscape -> 1280
-                        isSquare -> 800
-                        else -> 800
+                        landscape -> 720
+                        isSquare -> 480
+                        else -> 480
                     },
                     when {
-                        landscape -> 720
-                        isSquare -> 800
-                        else -> 1200
+                        landscape -> 405
+                        isSquare -> 480
+                        else -> 720
                     },
                 )
                 .precision(Precision.INEXACT)

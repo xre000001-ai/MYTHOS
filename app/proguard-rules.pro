@@ -6,6 +6,7 @@
 -keep,includedescriptorclasses class app.mythos.core.model.**$$serializer { *; }
 -keep,includedescriptorclasses class app.mythos.core.sources.**$$serializer { *; }
 -keep,includedescriptorclasses class app.mythos.core.network.**$$serializer { *; }
+-keep,includedescriptorclasses class app.mythos.data.**$$serializer { *; }
 -keepclassmembers class app.mythos.core.model.** {
     *** Companion;
 }
@@ -13,6 +14,9 @@
     *** Companion;
 }
 -keepclassmembers class app.mythos.core.network.** {
+    *** Companion;
+}
+-keepclassmembers class app.mythos.data.** {
     *** Companion;
 }
 -if @kotlinx.serialization.Serializable class **

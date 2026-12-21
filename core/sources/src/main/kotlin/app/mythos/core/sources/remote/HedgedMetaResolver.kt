@@ -166,6 +166,18 @@ object HedgedMetaResolver {
                     onPartial(merged)
                     continue
                 }
+
+                if (!prevHasEps && !candHasEps) {
+                    val merged = if (outcome.index < bestIndex) {
+                        mergeEnrich(candidate, prev)
+                    } else {
+                        mergeEnrich(prev, candidate)
+                    }
+                    bestValue = merged
+                    bestIndex = minOf(bestIndex, outcome.index)
+                    onPartial(merged)
+                    continue
+                }
             }
         } finally {
             cancelAll()

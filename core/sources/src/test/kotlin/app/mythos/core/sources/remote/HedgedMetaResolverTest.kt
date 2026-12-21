@@ -189,4 +189,26 @@ class HedgedMetaResolverTest {
         assertThat(winner?.extra).isEqualTo("rich2")
         assertThat(called).containsExactly("sparse0", "hang1", "rich2").inOrder()
     }
+
+    @Test
+    fun noEpisodesResponses_stillMergeEnrichmentFields() = runTest {
+        val (winner, _) = HedgedMetaResolver.resolve(
+            targets = listOf("a", "b"),
+            hedgeDelayMs = 1_500L,
+            enrichTimeoutMs = 2_000L,
+            maxEnrichFallbacks = 3,
+            isRich = { it.rich && it.hasEps },
+            hasEpisodes = { it.hasEps },
+            mergeEnrich = { p, s -> p.copy(rich = p.rich || s.rich, extra = listOf(p.extra, s.source).filter { it.isNotEmpty() }.joinToString(",")) },
+            mergeEpisodes = { p, s -> p.copy(hasEps = s.hasEps, rich = p.rich || s.rich, extra = s.source) },
+            fetch = { id ->
+                delay(100L)
+                FakeMeta(source = id, rich = id == "b", hasEps = false) to null
+            },
+        )
+        assertThat(winner?.source).isEqualTo("a")
+        assertThat(winner?.rich).isTrue()
+        assertThat(winner?.hasEps).isFalse()
+        assertThat(winner?.extra).isEqualTo("b")
+    }
 }

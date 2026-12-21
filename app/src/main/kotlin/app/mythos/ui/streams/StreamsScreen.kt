@@ -371,11 +371,16 @@ fun StreamsScreen(
         }
     }
     val backdropBgRequest = remember(backdropBgUrl) {
-        ImageUrlUpgrader.upgrade(
-            backdropBgUrl,
-            preferHighResBackdrop = true,
-            preferOriginalBackdrop = false,
-        )?.let { url ->
+        val targetUrl = if (ArtworkPolicy.isMetahubMediumBackdrop(backdropBgUrl)) {
+            backdropBgUrl
+        } else {
+            ImageUrlUpgrader.upgrade(
+                backdropBgUrl,
+                preferHighResBackdrop = true,
+                preferOriginalBackdrop = false,
+            )
+        }
+        targetUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .size(1280, 720)
