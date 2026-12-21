@@ -425,6 +425,9 @@ fun StreamsScreen(
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
+                .apply {
+                    extras[app.mythos.core.designsystem.components.MythosImageExtras.retryAttemptKey] = bgRetry
+                }
                 .build()
         }
     }
@@ -544,7 +547,7 @@ fun StreamsScreen(
 
         // Full-screen blurred backdrop (matches Nuvio StreamsScreen; gracefully falls back to dark scrim on API < 31).
         if (backdropBgRequest != null) {
-            androidx.compose.runtime.key(activeBgUrl, bgRetry) {
+            androidx.compose.runtime.key(activeBgUrl) {
                 AsyncImage(
                     model = backdropBgRequest,
                     contentDescription = null,
@@ -1664,9 +1667,22 @@ private fun NuvioStreamCard(
                     logoRetry += 1
                 }
                 if (!logoFailed) {
-                    androidx.compose.runtime.key(addonLogoUrl, logoRetry) {
+                    val addonCtx = LocalContext.current
+                    val addonLogoReq = remember(addonLogoUrl, logoRetry) {
+                        ImageRequest.Builder(addonCtx)
+                            .data(addonLogoUrl)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .size(96, 96)
+                            .precision(Precision.INEXACT)
+                            .apply {
+                                extras[app.mythos.core.designsystem.components.MythosImageExtras.retryAttemptKey] = logoRetry
+                            }
+                            .build()
+                    }
+                    androidx.compose.runtime.key(addonLogoUrl) {
                         AsyncImage(
-                            model = addonLogoUrl,
+                            model = addonLogoReq,
                             contentDescription = s.providerName,
                             contentScale = ContentScale.Fit,
                             onError = { errState ->

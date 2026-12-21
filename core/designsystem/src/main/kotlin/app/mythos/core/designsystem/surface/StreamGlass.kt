@@ -327,6 +327,9 @@ fun StreamGlassSheetContainer(
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
+                .apply {
+                    extras[app.mythos.core.designsystem.components.MythosImageExtras.retryAttemptKey] = retryAttempt + recoveryCycle * 10
+                }
                 .build()
         }
     }
@@ -339,7 +342,7 @@ fun StreamGlassSheetContainer(
     ) {
         // Layer 1: Sharp, unblurred cover picture decoded at fast HD resolution (1280x720) behind the scrolling cards
         if (backdropRequest != null && !hideArtwork) {
-            key(effectiveUrl, retryAttempt, recoveryCycle) {
+            key(effectiveUrl) {
                 AsyncImage(
                     model = backdropRequest,
                     contentDescription = null,

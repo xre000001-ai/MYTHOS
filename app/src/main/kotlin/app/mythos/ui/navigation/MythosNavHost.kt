@@ -260,7 +260,9 @@ fun MythosNavHost(
         }
         val bgMemoryKey = bgUrl?.let { "app_bg:$it" }
         var bgLastLoadedKey by remember(bgUrl) { mutableStateOf<String?>(null) }
-        val bgRequest = remember(bgUrl, bgMemoryKey, bgLastLoadedKey) {
+        var bgRetry by remember(prefs.appBackgroundUrl) { mutableIntStateOf(0) }
+        var bgPendingRetry by remember(prefs.appBackgroundUrl) { mutableStateOf(false) }
+        val bgRequest = remember(bgUrl, bgMemoryKey, bgLastLoadedKey, bgRetry) {
             bgUrl?.let {
                 ImageRequest.Builder(context)
                     .data(it)
@@ -270,25 +272,21 @@ fun MythosNavHost(
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(1280, 720)
                     .precision(Precision.INEXACT)
+                    .apply {
+                        extras[app.mythos.core.designsystem.components.MythosImageExtras.retryAttemptKey] = bgRetry
+                    }
                     .build()
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {
-            var bgRetry by remember(prefs.appBackgroundUrl) { mutableIntStateOf(0) }
-            var bgPendingRetry by remember(prefs.appBackgroundUrl) { mutableStateOf(false) }
             LaunchedEffect(bgPendingRetry, bgRetry, prefs.appBackgroundUrl) {
                 if (!bgPendingRetry) return@LaunchedEffect
-                val waitMs = when (bgRetry) {
-                    0 -> 800L
-                    1 -> 1_600L
-                    2 -> 2_800L
-                    else -> 4_200L
-                }
+                val waitMs = if (bgRetry == 0) 1_200L else 2_800L
                 delay(waitMs)
                 bgPendingRetry = false
                 bgRetry += 1
             }
-            key(bgUrl, bgRetry) {
+            key(bgUrl) {
                 AsyncImage(
                     model = bgRequest,
                     contentDescription = null,
@@ -304,7 +302,7 @@ fun MythosNavHost(
                             msg.startsWith("HTTP 403", true) ||
                             msg.startsWith("HTTP 404", true) ||
                             msg.startsWith("HTTP 410", true)
-                        if (!permanent && bgRetry < 4) {
+                        if (!permanent && bgRetry < 2) {
                             bgPendingRetry = true
                         }
                     },

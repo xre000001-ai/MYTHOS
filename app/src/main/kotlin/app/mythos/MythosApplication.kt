@@ -1,32 +1,48 @@
 package app.mythos
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.network.MythosConnectionPools
-import app.mythos.core.network.TransientRetryInterceptor
+import app.mythos.core.network.isRetryableHttpStatus
+import app.mythos.core.network.isTransientTransportFailure
+import app.mythos.image.ArtworkFallbackInterceptor
+import app.mythos.image.NoDelaySocketFactory
+import app.mythos.image.StaleWhileRevalidateCacheStrategy
+import app.mythos.image.imageConnectivityChecker
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.bitmapFactoryMaxParallelism
 import coil3.disk.DiskCache
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
+import coil3.request.allowHardware
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import coil3.size.Precision
+import coil3.svg.SvgDecoder
 import dagger.hilt.android.HiltAndroidApp
+import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
 
 @HiltAndroidApp
 class MythosApplication : Application(), SingletonImageLoader.Factory {
-
-    @Inject lateinit var okHttpClient: OkHttpClient
 
     override fun onCreate() {
         super.onCreate()
@@ -35,10 +51,14 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
         purgePersistentMetadataCachesAsync(this)
     }
 
+    @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Dedicated Dispatcher AND isolated ConnectionPool prevent slow addon image proxies
-        // (e.g. Xperience /art/) from causing TCP/HTTP2 head-of-line blocking on /catalog/ or /meta/ JSON,
-        // while keeping high enough per-host concurrency so hero backdrops & logos never starve behind posters.
+        // Standalone image OkHttpClient matching official NuvioTV:
+        // - Does NOT inherit API client's MetaNoCache* interceptors or pingInterval.
+        // - Disables Nagle's algorithm (NoDelaySocketFactory) for faster first-frame TLS requests.
+        // - Uses IPv4-first DynamicDohResolver so broken dual-stack IPv6 routes never stall.
+        // - Fast timeouts + compact non-evicting retry so a single bad poster NEVER drops healthy
+        //   HTTP/2 sockets for hero backdrops & logos or hangs for minutes before fallback runs.
         val imagePool = MythosConnectionPools.registerImagePool(ConnectionPool(16, 2, TimeUnit.MINUTES))
         val imageHeaderInterceptor = Interceptor { chain ->
             val req = chain.request()
@@ -51,54 +71,195 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             }
             chain.proceed(builder.build())
         }
-        val imageClient = okHttpClient.newBuilder()
+        val imageClient = OkHttpClient.Builder()
             .cache(null)
+            .dns(DynamicDohResolver)
+            .socketFactory(NoDelaySocketFactory)
             .connectionPool(imagePool)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .addInterceptor(imageHeaderInterceptor)
-            .addInterceptor(TransientRetryInterceptor(maxRetries = 5))
             .dispatcher(
                 Dispatcher().apply {
-                    maxRequests = 64
-                    maxRequestsPerHost = 12
+                    maxRequests = 32
+                    maxRequestsPerHost = 16
                 },
             )
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor(imageHeaderInterceptor)
+            .addInterceptor(ImageRetryInterceptor(maxRetries = 2))
             .build()
+
+        val imageLoaderRef: () -> ImageLoader = { SingletonImageLoader.get(this) }
+
         return ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
+                add(ArtworkFallbackInterceptor())
+                if (Build.VERSION.SDK_INT >= 28) {
+                    add(AnimatedImageDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+                add(SvgDecoder.Factory())
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { imageClient },
+                        cacheStrategy = {
+                            StaleWhileRevalidateCacheStrategy(
+                                revalidationClient = { imageClient },
+                                imageLoaderProvider = imageLoaderRef,
+                            )
+                        },
+                        connectivityChecker = ::imageConnectivityChecker,
+                    ),
+                )
             }
             .memoryCache {
+                // Exact NuvioTV RAM-tiered MemoryCache sizing (avoids evicting hero backdrops/logos on modern phones).
+                val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val memoryInfo = ActivityManager.MemoryInfo()
+                activityManager?.getMemoryInfo(memoryInfo)
+                val totalRamMb = memoryInfo.totalMem / (1024L * 1024L)
+                val cachePercent = when {
+                    totalRamMb in 1L..2048L -> 0.15
+                    totalRamMb in 2049L..3072L -> 0.20
+                    else -> 0.25
+                }
                 MemoryCache.Builder()
-                    // 15% cap prevents 256MB Android ART heap OOM during Hero + Video playback.
-                    .maxSizePercent(context, 0.15)
+                    .maxSizePercent(context, cachePercent)
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
-            // Keep Coil disk cache enabled (150 MB) so backdrops, logos, posters, and stills stay fast & reliable.
+            // Exact NuvioTV 200 MB disk cache for backdrops, title graphics, posters, and stills.
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(context.cacheDir, "mythos_image_cache").toOkioPath())
-                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .maxSizeBytes(200L * 1024L * 1024L)
                     .build()
             }
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
-            // Full 32-bit ARGB_8888 prevents 16-bit RGB_565 banding on dark cinematic posters, backdrops, and OLED displays.
+            .precision(Precision.INEXACT)
+            // Exact NuvioTV: software ARGB_8888 avoids GPU/blur/scrim glitches & black frames on Android 10-14 devices.
+            .allowHardware(false)
             .allowRgb565(false)
-            // Disable global crossfade so rapid flinging across 60/90/120Hz LazyRows/Grids recycles frames cleanly.
+            // Exact NuvioTV: cap parallel decodes so bursts of row posters never starve hero backdrop & logo decodes.
+            .bitmapFactoryMaxParallelism(4)
             .crossfade(false)
             .build()
     }
 
+    /**
+     * Compact, non-evicting retry interceptor tailored for Coil images (NuvioTV parity):
+     * - Never calls `pool.evictAll()` (so one dead URL never aborts healthy backdrop/logo downloads).
+     * - Fails fast on HTTP 400/401/403/404/410, NXDOMAIN, and cert errors so `ArtworkFallbackInterceptor`
+     *   immediately switches to alternate URLs (`/medium/`, `live.metahub.space`, `/w1280/`, poster).
+     * - Gives transient HTTP codes, HTTP-200 non-image/0-byte bodies, and socket timeouts quick retries.
+     */
+    private class ImageRetryInterceptor(
+        private val maxRetries: Int = 2,
+    ) : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val baseRequest = chain.request()
+            val call = chain.call()
+            var attempt = 0
+            while (true) {
+                val req = if (attempt > 0) {
+                    baseRequest.newBuilder()
+                        .cacheControl(CacheControl.FORCE_NETWORK)
+                        .build()
+                } else {
+                    baseRequest
+                }
+                val attemptChain = if (attempt > 0) {
+                    chain
+                        .withConnectTimeout(4, TimeUnit.SECONDS)
+                        .withReadTimeout(6, TimeUnit.SECONDS)
+                } else {
+                    chain
+                }
+                var response: Response? = null
+                try {
+                    response = attemptChain.proceed(req)
+                    val code = response.code
+                    val badImageBody = code == 200 && isInvalidImageResponse(response)
+                    val shouldRetry = attempt < maxRetries && !call.isCanceled() &&
+                        (badImageBody || (code != 429 && isRetryableHttpStatus(code)) || isShortRetry429(code, response))
+                    if (!shouldRetry) return response
+                    response.close()
+                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { 800L }))) {
+                        throw IOException("Canceled during image retry")
+                    }
+                    attempt += 1
+                } catch (e: SocketTimeoutException) {
+                    response?.close()
+                    if (call.isCanceled() || attempt >= maxRetries) throw e
+                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { 600L }))) throw e
+                    attempt += 1
+                } catch (e: IOException) {
+                    response?.close()
+                    if (call.isCanceled() || attempt >= maxRetries || !isTransientTransportFailure(e)) {
+                        throw e
+                    }
+                    if (!sleepInterruptibly(call, jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { 800L }))) throw e
+                    attempt += 1
+                }
+            }
+        }
+
+        private fun isShortRetry429(code: Int, response: Response): Boolean {
+            if (code != 429) return false
+            val retryAfterSec = response.header("Retry-After")?.trim()?.toLongOrNull() ?: return true
+            return retryAfterSec in 0L..2L
+        }
+
+        private fun isInvalidImageResponse(response: Response): Boolean {
+            val contentType = response.header("Content-Type")?.trim()?.lowercase().orEmpty()
+            if (contentType.startsWith("text/html") ||
+                contentType.startsWith("text/plain") ||
+                contentType.startsWith("application/json") ||
+                contentType.startsWith("application/xml") ||
+                contentType.startsWith("text/xml")
+            ) {
+                return true
+            }
+            val contentLength = response.header("Content-Length")?.trim()?.toLongOrNull()
+            return contentLength == 0L
+        }
+
+        private fun jitteredDelay(baseMs: Long): Long {
+            val factor = 0.85 + Math.random() * 0.30
+            return (baseMs * factor).toLong().coerceAtLeast(150L)
+        }
+
+        private fun sleepInterruptibly(call: okhttp3.Call, delayMs: Long): Boolean {
+            var remaining = delayMs
+            while (remaining > 0L) {
+                if (call.isCanceled()) return false
+                val slice = minOf(remaining, 50L)
+                try {
+                    Thread.sleep(slice)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+                remaining -= slice
+            }
+            return !call.isCanceled()
+        }
+
+        private companion object {
+            val RETRY_DELAYS_MS = longArrayOf(300L, 800L)
+        }
+    }
+
     companion object {
-        private const val IMAGE_USER_AGENT = "MYTHOS/1.8.20 (Android; OkHttp)"
-        private const val IMAGE_ACCEPT_HEADER = "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
+        private const val IMAGE_USER_AGENT = "MYTHOS/1.8.21 (Android; OkHttp)"
+        private const val IMAGE_ACCEPT_HEADER =
+            "image/avif,image/webp,image/svg+xml,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"
 
         fun purgePersistentMetadataCachesAsync(context: Context) {
             val appContext = context.applicationContext

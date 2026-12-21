@@ -437,12 +437,12 @@ fun ObsidianSectionCard(
 }
 
 internal val PERMANENT_IMAGE_HTTP_REGEX = Regex("""^HTTP\s+(400|401|403|404|410)\b""", RegexOption.IGNORE_CASE)
-private val LANDSCAPE_UI_RETRY_DELAYS_MS = longArrayOf(700L, 1_500L, 2_800L, 4_200L)
-private val CARD_UI_RETRY_DELAYS_MS = longArrayOf(650L, 1_400L, 2_500L)
-private val LOGO_UI_RETRY_DELAYS_MS = longArrayOf(700L, 1_500L, 2_800L)
-private const val FALLBACK_UI_RETRY_DELAY_MS = 900L
-private const val ARTWORK_AUTO_RECOVERY_DELAY_MS = 7_500L
-private const val MAX_HERO_AUTO_RECOVERY_CYCLES = 2
+private val LANDSCAPE_UI_RETRY_DELAYS_MS = longArrayOf(1_200L, 3_000L)
+private val CARD_UI_RETRY_DELAYS_MS = longArrayOf(1_200L, 2_800L)
+private val LOGO_UI_RETRY_DELAYS_MS = longArrayOf(1_000L, 2_500L)
+private const val FALLBACK_UI_RETRY_DELAY_MS = 1_200L
+private const val ARTWORK_AUTO_RECOVERY_DELAY_MS = 8_000L
+private const val MAX_HERO_AUTO_RECOVERY_CYCLES = 1
 private const val MAX_CARD_AUTO_RECOVERY_CYCLES = 1
 
 internal fun isPermanentImageHttpError(throwable: Throwable?): Boolean {
@@ -492,7 +492,10 @@ fun MythosTitleLogo(
     }
     val showLogo = !effectiveLogo.isNullOrBlank() && !logoFailed
     val logoMemoryKey = effectiveLogo?.let { "logo:$it" }
-    val logoRequest = remember(effectiveLogo, logoMemoryKey, lastLoadedLogoKey, retryAttempt, logoRecoveryCycle) {
+    val logoFallbacks = remember(effectiveLogo, rawLogo) {
+        MythosImageExtras.encodeFallbacks(listOfNotNull(rawLogo), excludeUrl = effectiveLogo)
+    }
+    val logoRequest = remember(effectiveLogo, logoMemoryKey, lastLoadedLogoKey, logoFallbacks, retryAttempt, logoRecoveryCycle) {
         effectiveLogo?.let {
             ImageRequest.Builder(context)
                 .data(it)
@@ -502,13 +505,19 @@ fun MythosTitleLogo(
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 512)
                 .precision(Precision.INEXACT)
+                .apply {
+                    if (logoFallbacks != null) {
+                        memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, logoFallbacks)
+                    }
+                    extras[MythosImageExtras.retryAttemptKey] = retryAttempt + logoRecoveryCycle * 10
+                }
                 .build()
         }
     }
 
     Box(modifier = modifier, contentAlignment = alignment) {
         if (showLogo) {
-            key(effectiveLogo, retryAttempt, logoRecoveryCycle) {
+            key(rawLogo) {
                 AsyncImage(
                     model = logoRequest,
                     contentDescription = title,
@@ -658,6 +667,9 @@ fun MythosHeroArtwork(
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(decodeW, decodeH)
                 .precision(Precision.INEXACT)
+                .apply {
+                    extras[MythosImageExtras.retryAttemptKey] = backdropRetryAttempt + recoveryCycle * 10
+                }
                 .build()
         }
     }
@@ -668,7 +680,7 @@ fun MythosHeroArtwork(
         modifier = modifier.background(MythosColors.Void),
     ) {
         if (request != null) {
-            key(resolvedUrl, backdropRetryAttempt, recoveryCycle) {
+            key(resolvedUrl) {
                 AsyncImage(
                     model = request,
                     contentDescription = contentDescription,
@@ -811,6 +823,9 @@ fun PortraitSafeLandscapeArtwork(
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
+                .apply {
+                    extras[MythosImageExtras.retryAttemptKey] = retryAttempt + recoveryCycle * 10
+                }
                 .build()
         }
     }
@@ -823,7 +838,7 @@ fun PortraitSafeLandscapeArtwork(
         ),
     ) {
         if (request != null) {
-            key(resolvedUrl, retryAttempt, recoveryCycle) {
+            key(resolvedUrl) {
                 AsyncImage(
                     model = request,
                     contentDescription = contentDescription,
@@ -923,7 +938,10 @@ fun MythosPosterCard(
     val showImage = !activeUrl.isNullOrBlank() && !imageFailed
     val isSquare = aspectRatioOverride != null && aspectRatioOverride in 0.9f..1.1f
     val cardMemoryKey = activeUrl?.let { "card:${if (landscape) "l" else if (isSquare) "s" else "p"}:$it" }
-    val imageRequest = remember(activeUrl, landscape, isSquare, cardMemoryKey, lastLoadedCardKey, retryAttempt, recoveryCycle) {
+    val cardFallbacks = remember(activeUrl, rawUrl) {
+        MythosImageExtras.encodeFallbacks(listOfNotNull(rawUrl), excludeUrl = activeUrl)
+    }
+    val imageRequest = remember(activeUrl, landscape, isSquare, cardMemoryKey, lastLoadedCardKey, cardFallbacks, retryAttempt, recoveryCycle) {
         activeUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
@@ -944,6 +962,12 @@ fun MythosPosterCard(
                     },
                 )
                 .precision(Precision.INEXACT)
+                .apply {
+                    if (cardFallbacks != null) {
+                        memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, cardFallbacks)
+                    }
+                    extras[MythosImageExtras.retryAttemptKey] = retryAttempt + recoveryCycle * 10
+                }
                 .build()
         }
     }
@@ -967,7 +991,7 @@ fun MythosPosterCard(
             ),
     ) {
         if (showImage && imageRequest != null) {
-            key(activeUrl, retryAttempt, recoveryCycle) {
+            key(rawUrl) {
                 AsyncImage(
                     model = imageRequest,
                     contentDescription = title,

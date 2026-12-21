@@ -670,11 +670,14 @@ fun DetailsScreen(
                                                     .diskCachePolicy(CachePolicy.ENABLED)
                                                     .size(320, 320)
                                                     .precision(Precision.INEXACT)
+                                                    .apply {
+                                                        extras[app.mythos.core.designsystem.components.MythosImageExtras.retryAttemptKey] = avatarRetry
+                                                    }
                                                     .build()
                                             }
                                         }
                                         if (castAvatarReq != null && !avatarFailed) {
-                                            androidx.compose.runtime.key(castAvatarUrl, avatarRetry) {
+                                            androidx.compose.runtime.key(castAvatarUrl) {
                                                 AsyncImage(
                                                     model = castAvatarReq,
                                                     contentDescription = member.name,

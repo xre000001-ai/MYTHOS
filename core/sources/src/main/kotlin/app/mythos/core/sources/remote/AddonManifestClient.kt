@@ -634,7 +634,7 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.20 (Stremio-Addon-Client)"
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.21 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 10
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
         private val RETRY_BACKOFF_MS = longArrayOf(250L, 650L, 1_200L, 2_000L, 3_000L, 4_200L, 5_500L, 7_000L, 8_500L, 10_000L)

@@ -175,9 +175,6 @@ class TransientRetryInterceptor(
                 }
                 if (delayMs == null) return response
                 response.close()
-                if (attempt >= 1) {
-                    MythosConnectionPools.evictImageIfAllowed()
-                }
                 if (!sleepInterruptibly(call, delayMs)) {
                     throw IOException("Canceled during retry")
                 }
@@ -186,9 +183,6 @@ class TransientRetryInterceptor(
                 response?.close()
                 if (call.isCanceled() || attempt >= maxRetries || !isTransientTransportFailure(e)) {
                     throw e
-                }
-                if (attempt >= 1) {
-                    MythosConnectionPools.evictImageIfAllowed()
                 }
                 val delayMs = jitteredDelay(RETRY_DELAYS_MS.getOrElse(attempt) { RETRY_DELAYS_MS.last() })
                 if (!sleepInterruptibly(call, delayMs)) {

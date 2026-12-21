@@ -126,8 +126,8 @@ import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import app.mythos.core.designsystem.components.MythosImageExtras
 import coil3.size.Precision
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
@@ -248,6 +248,9 @@ internal fun NuvioOpeningOverlay(
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(1920, 1080)
                     .precision(Precision.INEXACT)
+                    .apply {
+                        extras[MythosImageExtras.retryAttemptKey] = backdropRetry + backdropRecovery * 10
+                    }
                     .build()
             }
         }
@@ -281,12 +284,17 @@ internal fun NuvioOpeningOverlay(
         }
         val logoReq = remember(cleanLogo, logoRetry) {
             ImageUrlUpgrader.upgrade(cleanLogo)?.let {
+                val fb = MythosImageExtras.encodeFallbacks(listOfNotNull(cleanLogo), excludeUrl = it)
                 ImageRequest.Builder(context)
                     .data(it)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(1024, 384)
                     .precision(Precision.INEXACT)
+                    .apply {
+                        if (fb != null) memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, fb)
+                        extras[MythosImageExtras.retryAttemptKey] = logoRetry
+                    }
                     .build()
             }
         }
@@ -301,7 +309,7 @@ internal fun NuvioOpeningOverlay(
             val titleFontSize = if (maxWidth < 600.dp) 28.sp else 38.sp
 
             if (backdropReq != null) {
-                key(activeBg?.first, backdropRetry, backdropRecovery) {
+                key(activeBg?.first) {
                     AsyncImage(
                         model = backdropReq,
                         contentDescription = null,
@@ -387,7 +395,7 @@ internal fun NuvioOpeningOverlay(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (logoReq != null && !logoError) {
-                        key(cleanLogo, logoRetry) {
+                        key(cleanLogo) {
                             AsyncImage(
                                 model = logoReq,
                                 contentDescription = title,
@@ -488,12 +496,17 @@ internal fun NuvioPauseMetadataOverlay(
         val context = LocalContext.current
         val pauseLogoReq = remember(cleanLogo, logoRetry) {
             ImageUrlUpgrader.upgrade(cleanLogo)?.let {
+                val fb = MythosImageExtras.encodeFallbacks(listOfNotNull(cleanLogo), excludeUrl = it)
                 ImageRequest.Builder(context)
                     .data(it)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(640, 256)
                     .precision(Precision.INEXACT)
+                    .apply {
+                        if (fb != null) memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, fb)
+                        extras[MythosImageExtras.retryAttemptKey] = logoRetry
+                    }
                     .build()
             }
         }
@@ -540,7 +553,7 @@ internal fun NuvioPauseMetadataOverlay(
                 )
                 Spacer(Modifier.height(if (compactHeight) 8.dp else 12.dp))
                 if (pauseLogoReq != null && !logoError) {
-                    key(cleanLogo, logoRetry) {
+                    key(cleanLogo) {
                         AsyncImage(
                             model = pauseLogoReq,
                             contentDescription = title,
@@ -652,12 +665,17 @@ internal fun NuvioTitleLogo(
     val context = LocalContext.current
     val titleLogoReq = remember(cleanUrl, retry) {
         ImageUrlUpgrader.upgrade(cleanUrl)?.let {
+            val fb = MythosImageExtras.encodeFallbacks(listOfNotNull(cleanUrl), excludeUrl = it)
             ImageRequest.Builder(context)
                 .data(it)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(512, 192)
                 .precision(Precision.INEXACT)
+                .apply {
+                    if (fb != null) memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, fb)
+                    extras[MythosImageExtras.retryAttemptKey] = retry
+                }
                 .build()
         }
     }
@@ -676,7 +694,7 @@ internal fun NuvioTitleLogo(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            key(cleanUrl, retry) {
+            key(cleanUrl) {
                 AsyncImage(
                     model = titleLogoReq,
                     contentDescription = title,
