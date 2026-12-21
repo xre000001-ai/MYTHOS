@@ -3,11 +3,8 @@ package app.mythos.core.sources.remote
 import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoResolution
-import app.mythos.core.network.isRetryableHttpStatus
-import app.mythos.core.network.isTransientTransportFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
@@ -60,35 +57,10 @@ class WebDavClient(
                 .header("Depth", "1")
             if (authHeader != null) reqBuilder.header("Authorization", authHeader)
 
-            val req = reqBuilder.build()
-            val backoffMs = longArrayOf(300L, 700L, 1_400L, 2_400L, 3_800L)
-            var xmlBody: String? = null
-            repeat(6) { attempt ->
-                if (xmlBody != null) return@repeat
-                var shouldRetry = false
-                try {
-                    okHttpClient.newCall(req).execute().use { response ->
-                        if (response.isSuccessful || response.code == 207) {
-                            xmlBody = response.body?.string().orEmpty()
-                        } else {
-                            val code = response.code
-                            if (!isRetryableHttpStatus(code) || attempt == 5) {
-                                error("WebDAV HTTP $code")
-                            }
-                            shouldRetry = true
-                        }
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    if (attempt == 5 || !isTransientTransportFailure(t)) throw t
-                    shouldRetry = true
-                }
-                if (shouldRetry) {
-                    delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
-                }
+            okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                check(response.isSuccessful || response.code == 207) { "WebDAV HTTP ${response.code}" }
+                Result.success(parseMultiStatus(response.body?.string().orEmpty(), baseUri, authHeader))
             }
-            Result.success(parseMultiStatus(xmlBody.orEmpty(), baseUri, authHeader))
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {

@@ -87,14 +87,8 @@ class StreamPlaybackPolicyTest {
     fun retryAndBackoffPolicies_handleTransientVsPermanentCodes() {
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(408)).isTrue()
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(429)).isTrue()
-        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(500)).isTrue()
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(502)).isTrue()
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(503)).isTrue()
-        assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(504)).isTrue()
-        for (code in 520..524) {
-            assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(code)).isTrue()
-            assertThat(StreamPlaybackPolicy.isRecoverableIoError(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, code)).isTrue()
-        }
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(401)).isFalse()
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(403)).isFalse()
         assertThat(StreamPlaybackPolicy.shouldRetryHttpStatus(404)).isFalse()

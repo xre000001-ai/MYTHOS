@@ -1798,15 +1798,16 @@ fun SettingsScreen(
                             item {
                                 SettingSectionLabel("Maintenance")
                                 ObsidianSectionCard {
-                                    SettingRow("Clear Image, Subtitle & HTTP Cache", cacheSizeLabel) {
+                                    SettingRow("Clear Subtitle & Image Cache", cacheSizeLabel) {
                                         ioScope.launch {
                                             val (freedMb, nextLabel) = withContext(Dispatchers.IO) {
                                                 val before = computeCacheSizeBytes(context)
+                                                val subDir = File(context.cacheDir, "mythos_subs")
                                                 runCatching {
+                                                    subDir.deleteRecursively()
                                                     val loader = SingletonImageLoader.get(context)
                                                     loader.memoryCache?.clear()
                                                     loader.diskCache?.clear()
-                                                    app.mythos.MythosApplication.purgePersistentCaches(context)
                                                 }
                                                 val after = computeCacheSizeBytes(context)
                                                 val freed = ((before - after).coerceAtLeast(0L) / (1024.0 * 1024.0))
@@ -1983,16 +1984,9 @@ private fun SubtitleLivePreview(
 }
 
 private fun computeCacheSizeBytes(context: Context): Long = runCatching {
-    val dirs = listOf(
-        File(context.cacheDir, "mythos_subs"),
-        File(context.cacheDir, "mythos_http_cache"),
-        File(context.cacheDir, "mythos_image_cache"),
-    ) + context.cacheDir.listFiles()?.filter {
-        it.name.contains("image") || it.name.startsWith("mythos_home_snapshot")
-    }.orEmpty()
-    dirs.distinctBy { it.absolutePath }.sumOf { d ->
-        if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
-    }
+    val dirs = listOf(File(context.cacheDir, "mythos_subs")) +
+        context.cacheDir.listFiles()?.filter { it.name.contains("image") }.orEmpty()
+    dirs.sumOf { d -> if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L }
 }.getOrDefault(0L)
 
 private fun formatBytesLabel(bytes: Long): String =

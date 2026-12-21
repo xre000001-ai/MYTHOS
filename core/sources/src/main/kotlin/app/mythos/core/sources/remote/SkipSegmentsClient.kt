@@ -3,8 +3,6 @@ package app.mythos.core.sources.remote
 import app.mythos.core.model.SkipInterval
 import app.mythos.core.model.SkipIntervalRules
 import app.mythos.core.model.SkipSegmentType
-import app.mythos.core.network.isRetryableHttpStatus
-import app.mythos.core.network.isTransientTransportFailure
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -12,7 +10,6 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -72,20 +69,12 @@ class SkipSegmentsClient @Inject constructor(
         }
 
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
-        val baseKey = if (isMovie) {
-            "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}"
+        val cacheKey = if (isMovie) {
+            "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:$durBucket"
         } else {
-            "tv:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:S${seasonNumber ?: 0}E${episodeNumber ?: 0}"
+            "tv:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:S${seasonNumber ?: 0}E${episodeNumber ?: 0}:$durBucket"
         }
-        val cacheKey = "$baseKey:$durBucket"
         cache[cacheKey]?.let { return@coroutineScope it }
-        // Reuse non-empty segments fetched before player duration resolved (`durBucket = 0`) to avoid double-fetching.
-        if (durBucket > 0L) {
-            cache["$baseKey:0"]?.takeIf { it.isNotEmpty() }?.let { cached ->
-                cache[cacheKey] = cached
-                return@coroutineScope cached
-            }
-        }
 
         val theIntroDbJob = async {
             if ((imdbId != null || tmdbId != null) && (isMovie || (seasonNumber != null && episodeNumber != null))) {
@@ -137,7 +126,7 @@ class SkipSegmentsClient @Inject constructor(
         season: Int?,
         episode: Int?,
         durationMs: Long,
-    ): List<SkipInterval> = withTimeoutOrNull(8_000L) {
+    ): List<SkipInterval> = withTimeoutOrNull(4_500L) {
         val params = buildList {
             if (imdbId != null) add("imdb_id=$imdbId")
             else if (tmdbId != null) add("tmdb_id=$tmdbId")
@@ -156,7 +145,7 @@ class SkipSegmentsClient @Inject constructor(
         isMovie: Boolean,
         season: Int?,
         episode: Int?,
-    ): List<SkipInterval> = withTimeoutOrNull(8_000L) {
+    ): List<SkipInterval> = withTimeoutOrNull(4_500L) {
         val url = if (isMovie) {
             "https://api.introdb.app/segments?imdb_id=$imdbId&is_movie=true"
         } else {
@@ -168,7 +157,7 @@ class SkipSegmentsClient @Inject constructor(
     private suspend fun fetchFromAniSkip(
         malId: String,
         episode: Int,
-    ): List<SkipInterval> = withTimeoutOrNull(7_000L) {
+    ): List<SkipInterval> = withTimeoutOrNull(3_500L) {
         val url = "https://api.aniskip.com/v2/skip-times/$malId/$episode?types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed&episodeLength=0"
         fetchJsonText(url)?.let { parseAniSkipResponse(it, json) }
     }.orEmpty()
@@ -176,97 +165,38 @@ class SkipSegmentsClient @Inject constructor(
     private suspend fun resolveImdbToMal(imdbId: String): String? {
         val key = "imdb:$imdbId"
         malIdCache[key]?.let { return it.takeUnless { v -> v == NONE_MARKER } }
-        var transientFailure = false
-        val resolved = withTimeoutOrNull(9_000L) {
-            when (val res = fetchJsonOutcome("https://arm.haglund.dev/api/v2/imdb?id=$imdbId&include=myanimelist")) {
-                is FetchOutcome.Ok -> runCatching {
-                    json.decodeFromString<List<ArmIdEntry>>(res.text).firstOrNull()?.myanimelist?.toString()
-                }.getOrNull()
-                FetchOutcome.ConfirmedMissing -> null
-                FetchOutcome.TransientFailure -> {
-                    transientFailure = true
-                    null
-                }
-            }
-        } ?: run {
-            transientFailure = true
-            null
+        val resolved = withTimeoutOrNull(3_000L) {
+            val text = fetchJsonText("https://arm.haglund.dev/api/v2/imdb?id=$imdbId&include=myanimelist") ?: return@withTimeoutOrNull null
+            runCatching {
+                json.decodeFromString<List<ArmIdEntry>>(text).firstOrNull()?.myanimelist?.toString()
+            }.getOrNull()
         }
-        if (resolved != null) {
-            if (malIdCache.size > MAX_CACHE_ENTRIES) malIdCache.clear()
-            malIdCache[key] = resolved
-        } else if (!transientFailure) {
-            if (malIdCache.size > MAX_CACHE_ENTRIES) malIdCache.clear()
-            malIdCache[key] = NONE_MARKER
-        }
+        if (malIdCache.size > MAX_CACHE_ENTRIES) malIdCache.clear()
+        malIdCache[key] = resolved ?: NONE_MARKER
         return resolved
     }
 
     private suspend fun resolveKitsuToMal(kitsuId: String): String? {
         val key = "kitsu:$kitsuId"
         malIdCache[key]?.let { return it.takeUnless { v -> v == NONE_MARKER } }
-        var transientFailure = false
-        val resolved = withTimeoutOrNull(9_000L) {
-            when (val res = fetchJsonOutcome("https://arm.haglund.dev/api/v2/ids?source=kitsu&id=$kitsuId&include=myanimelist")) {
-                is FetchOutcome.Ok -> runCatching {
-                    json.decodeFromString<ArmIdEntry>(res.text).myanimelist?.toString()
-                }.getOrNull()
-                FetchOutcome.ConfirmedMissing -> null
-                FetchOutcome.TransientFailure -> {
-                    transientFailure = true
-                    null
-                }
-            }
-        } ?: run {
-            transientFailure = true
-            null
+        val resolved = withTimeoutOrNull(3_000L) {
+            val text = fetchJsonText("https://arm.haglund.dev/api/v2/ids?source=kitsu&id=$kitsuId&include=myanimelist") ?: return@withTimeoutOrNull null
+            runCatching {
+                json.decodeFromString<ArmIdEntry>(text).myanimelist?.toString()
+            }.getOrNull()
         }
-        if (resolved != null) {
-            if (malIdCache.size > MAX_CACHE_ENTRIES) malIdCache.clear()
-            malIdCache[key] = resolved
-        } else if (!transientFailure) {
-            if (malIdCache.size > MAX_CACHE_ENTRIES) malIdCache.clear()
-            malIdCache[key] = NONE_MARKER
-        }
+        if (malIdCache.size > MAX_CACHE_ENTRIES) malIdCache.clear()
+        malIdCache[key] = resolved ?: NONE_MARKER
         return resolved
     }
 
-    private sealed interface FetchOutcome {
-        data class Ok(val text: String) : FetchOutcome
-        data object ConfirmedMissing : FetchOutcome
-        data object TransientFailure : FetchOutcome
-    }
-
-    private suspend fun fetchJsonText(url: String): String? =
-        (fetchJsonOutcome(url) as? FetchOutcome.Ok)?.text
-
-    private suspend fun fetchJsonOutcome(url: String): FetchOutcome {
-        val backoffMs = longArrayOf(250L, 650L, 1_400L)
-        repeat(4) { attempt ->
-            try {
-                val resp = httpClient.get(url)
-                if (resp.status.isSuccess()) {
-                    return FetchOutcome.Ok(resp.bodyAsText())
-                }
-                val code = resp.status.value
-                if (!isRetryableHttpStatus(code)) {
-                    return if (code == 404 || code == 410 || code == 400) {
-                        FetchOutcome.ConfirmedMissing
-                    } else {
-                        FetchOutcome.TransientFailure
-                    }
-                }
-                if (attempt == 3) return FetchOutcome.TransientFailure
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                if (attempt == 3 || !isTransientTransportFailure(t)) {
-                    return FetchOutcome.TransientFailure
-                }
-            }
-            delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
-        }
-        return FetchOutcome.TransientFailure
+    private suspend fun fetchJsonText(url: String): String? = try {
+        val resp = httpClient.get(url)
+        if (!resp.status.isSuccess()) null else resp.bodyAsText()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
     }
 
     companion object {

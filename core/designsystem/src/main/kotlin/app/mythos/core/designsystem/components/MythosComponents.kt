@@ -33,14 +33,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -70,7 +67,6 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
 
@@ -436,20 +432,6 @@ fun ObsidianSectionCard(
     }
 }
 
-internal val PERMANENT_IMAGE_HTTP_REGEX = Regex("""^HTTP\s+(400|401|403|404|410)\b""", RegexOption.IGNORE_CASE)
-private val LANDSCAPE_UI_RETRY_DELAYS_MS = longArrayOf(800L)
-private val CARD_UI_RETRY_DELAYS_MS = longArrayOf(800L)
-private val LOGO_UI_RETRY_DELAYS_MS = longArrayOf(800L)
-private const val FALLBACK_UI_RETRY_DELAY_MS = 800L
-private const val ARTWORK_AUTO_RECOVERY_DELAY_MS = 8_000L
-private const val MAX_HERO_AUTO_RECOVERY_CYCLES = 0
-private const val MAX_CARD_AUTO_RECOVERY_CYCLES = 0
-
-internal fun isPermanentImageHttpError(throwable: Throwable?): Boolean {
-    val msg = throwable?.message?.trim() ?: return false
-    return PERMANENT_IMAGE_HTTP_REGEX.containsMatchIn(msg)
-}
-
 /**
  * Displays the official transparent title-logo artwork when provided by the addon,
  * gracefully falling back to bold Netflix-style editorial typography.
@@ -464,85 +446,40 @@ fun MythosTitleLogo(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+    var useRawFallback by remember(logoUrl) { mutableStateOf(false) }
     val rawLogo = remember(logoUrl) { logoUrl?.trim()?.takeIf { it.isNotEmpty() } }
     val upgradedLogo = remember(rawLogo) { ImageUrlUpgrader.upgrade(rawLogo) }
-    var logoFailed by remember(rawLogo) { mutableStateOf(false) }
-    var sawTransientLogoError by remember(rawLogo) { mutableStateOf(false) }
-    var logoRecoveryCycle by remember(rawLogo) { mutableIntStateOf(0) }
-    var useRawFallback by remember(rawLogo) { mutableStateOf(false) }
     val effectiveLogo = if (useRawFallback) rawLogo else upgradedLogo
-    var lastLoadedLogoKey by remember(rawLogo) { mutableStateOf<String?>(null) }
-    var retryAttempt by remember(effectiveLogo, logoRecoveryCycle) { mutableIntStateOf(0) }
-    var pendingRetry by remember(effectiveLogo, logoRecoveryCycle) { mutableStateOf(false) }
-    LaunchedEffect(pendingRetry, effectiveLogo, retryAttempt, logoRecoveryCycle) {
-        if (pendingRetry) {
-            delay(LOGO_UI_RETRY_DELAYS_MS.getOrElse(retryAttempt) { LOGO_UI_RETRY_DELAYS_MS.last() })
-            pendingRetry = false
-            retryAttempt += 1
-        }
-    }
-    LaunchedEffect(logoFailed, sawTransientLogoError, rawLogo, logoRecoveryCycle) {
-        if (logoFailed && sawTransientLogoError && logoRecoveryCycle < MAX_HERO_AUTO_RECOVERY_CYCLES) {
-            delay(ARTWORK_AUTO_RECOVERY_DELAY_MS)
-            logoRecoveryCycle += 1
-            useRawFallback = false
-            sawTransientLogoError = false
-            logoFailed = false
-        }
-    }
     val showLogo = !effectiveLogo.isNullOrBlank() && !logoFailed
-    val logoMemoryKey = effectiveLogo?.let { "logo:$it" }
-    val logoFallbacks = remember(effectiveLogo, rawLogo) {
-        MythosImageExtras.encodeFallbacks(listOfNotNull(rawLogo), excludeUrl = effectiveLogo)
-    }
-    val logoRequest = remember(effectiveLogo, logoMemoryKey, lastLoadedLogoKey, logoFallbacks, retryAttempt, logoRecoveryCycle) {
+    val logoRequest = remember(effectiveLogo) {
         effectiveLogo?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .memoryCacheKey(logoMemoryKey)
-                .placeholderMemoryCacheKey(lastLoadedLogoKey)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 512)
                 .precision(Precision.INEXACT)
-                .apply {
-                    if (logoFallbacks != null) {
-                        memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, logoFallbacks)
-                    }
-                    extras[MythosImageExtras.retryAttemptKey] = retryAttempt + logoRecoveryCycle * 10
-                }
                 .build()
         }
     }
 
     Box(modifier = modifier, contentAlignment = alignment) {
         if (showLogo) {
-            key(rawLogo) {
-                AsyncImage(
-                    model = logoRequest,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    alignment = alignment,
-                    onSuccess = {
-                        lastLoadedLogoKey = logoMemoryKey
-                        sawTransientLogoError = false
-                    },
-                    onError = { state ->
-                        val perm = isPermanentImageHttpError(state.result.throwable)
-                        if (!perm) sawTransientLogoError = true
-                        if (!perm && retryAttempt < LOGO_UI_RETRY_DELAYS_MS.size && !pendingRetry) {
-                            pendingRetry = true
-                        } else if (!useRawFallback && rawLogo != null && rawLogo != upgradedLogo) {
-                            useRawFallback = true
-                        } else {
-                            logoFailed = true
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(maxLogoHeight),
-                )
-            }
+            AsyncImage(
+                model = logoRequest,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                alignment = alignment,
+                onError = {
+                    if (!useRawFallback && rawLogo != null && rawLogo != upgradedLogo) {
+                        useRawFallback = true
+                    } else {
+                        logoFailed = true
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(maxLogoHeight),
+            )
         } else {
             Text(
                 text = title,
@@ -618,58 +555,20 @@ fun MythosHeroArtwork(
             }
         }
     }
-    val candidatesKey = remember(candidates) { candidates.joinToString("|") { "${it.first}:${it.second}" } }
-    var candidateIdx by remember(candidatesKey) { mutableIntStateOf(0) }
-    var recoveryCycle by remember(candidatesKey) { mutableIntStateOf(0) }
-    var exhaustedTransient by remember(candidatesKey) { mutableStateOf(false) }
-    var sawTransientError by remember(candidatesKey, recoveryCycle) { mutableStateOf(false) }
-    var lastLoadedKey by remember(mediaId ?: candidatesKey) { mutableStateOf<String?>(null) }
-    var backdropRetryAttempt by remember(candidatesKey, candidateIdx, recoveryCycle) { mutableIntStateOf(0) }
-    var pendingBackdropRetry by remember(candidatesKey, candidateIdx, recoveryCycle) { mutableStateOf(false) }
+    var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
     val resolvedUrl = activeCandidate?.first
-    val isPosterCandidate = activeCandidate?.second == true
-    val maxRetriesForCandidate = if (isPosterCandidate) 2 else LANDSCAPE_UI_RETRY_DELAYS_MS.size
     var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
-    LaunchedEffect(pendingBackdropRetry, candidateIdx, backdropRetryAttempt, recoveryCycle) {
-        if (pendingBackdropRetry) {
-            val waitMs = if (isPosterCandidate) {
-                FALLBACK_UI_RETRY_DELAY_MS
-            } else {
-                LANDSCAPE_UI_RETRY_DELAYS_MS.getOrElse(backdropRetryAttempt) { LANDSCAPE_UI_RETRY_DELAYS_MS.last() }
-            }
-            delay(waitMs)
-            pendingBackdropRetry = false
-            backdropRetryAttempt += 1
-        }
-    }
-    LaunchedEffect(exhaustedTransient, sawTransientError, candidatesKey, recoveryCycle) {
-        if (exhaustedTransient && sawTransientError && recoveryCycle < MAX_HERO_AUTO_RECOVERY_CYCLES) {
-            delay(ARTWORK_AUTO_RECOVERY_DELAY_MS)
-            recoveryCycle += 1
-            candidateIdx = 0
-            exhaustedTransient = false
-            sawTransientError = false
-        }
-    }
     val decodeW = if (isWideViewport) 1600 else 1280
     val decodeH = if (isWideViewport) 900 else 720
-    val memoryKey = resolvedUrl?.let { "img:${decodeW}x${decodeH}:$it" }
-    val request = remember(resolvedUrl, decodeW, decodeH, memoryKey, lastLoadedKey, backdropRetryAttempt, recoveryCycle) {
+    val request = remember(resolvedUrl, decodeW, decodeH) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .memoryCacheKey(memoryKey)
-                .placeholderMemoryCacheKey(lastLoadedKey)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(decodeW, decodeH)
                 .precision(Precision.INEXACT)
-                .apply {
-                    extras[MythosImageExtras.retryAttemptKey] = backdropRetryAttempt + recoveryCycle * 10
-                }
                 .build()
         }
     }
@@ -680,47 +579,32 @@ fun MythosHeroArtwork(
         modifier = modifier.background(MythosColors.Void),
     ) {
         if (request != null) {
-            key(resolvedUrl) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(effectiveBiasX, effectiveBiasY),
-                    onSuccess = { state ->
-                        exhaustedTransient = false
-                        sawTransientError = false
-                        val im = state.result.image
-                        if (im.width > 0 && im.height > 0) {
-                            val isPortrait = im.height > im.width
-                            // If a supposed "backdrop" URL actually returned a portrait poster image,
-                            // skip to the next real widescreen backdrop candidate if one exists!
-                            val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                            if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
-                                lastLoadedKey = memoryKey
-                                candidateIdx += 1
-                            } else {
-                                lastLoadedKey = memoryKey
-                                loadedIsPortrait = isPortrait
-                            }
-                        } else {
-                            lastLoadedKey = memoryKey
-                        }
-                    },
-                    onError = { state ->
-                        val perm = isPermanentImageHttpError(state.result.throwable)
-                        if (!perm) sawTransientError = true
-                        if (!perm && backdropRetryAttempt < maxRetriesForCandidate && !pendingBackdropRetry) {
-                            // Retry transient failures (e.g. Xperience 302 redirect hiccups) before moving to fallback.
-                            pendingBackdropRetry = true
-                        } else if (candidateIdx < candidates.lastIndex) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(effectiveBiasX, effectiveBiasY),
+                onSuccess = { state ->
+                    val im = state.result.image
+                    if (im.width > 0 && im.height > 0) {
+                        val isPortrait = im.height > im.width
+                        // If a supposed "backdrop" URL actually returned a portrait poster image,
+                        // skip to the next real widescreen backdrop candidate if one exists!
+                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
                             candidateIdx += 1
-                        } else if (sawTransientError) {
-                            exhaustedTransient = true
+                        } else {
+                            loadedIsPortrait = isPortrait
                         }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+                    }
+                },
+                onError = {
+                    if (candidateIdx < candidates.lastIndex) {
+                        candidateIdx += 1
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -776,56 +660,18 @@ fun PortraitSafeLandscapeArtwork(
         if (rawPrimary != null) addUnique(rawPrimary, true)
         list.toList()
     }
-    val candidatesKey = remember(candidates) { candidates.joinToString("|") { "${it.first}:${it.second}" } }
-    var candidateIdx by remember(candidatesKey) { mutableIntStateOf(0) }
-    var recoveryCycle by remember(candidatesKey) { mutableIntStateOf(0) }
-    var exhaustedTransient by remember(candidatesKey) { mutableStateOf(false) }
-    var sawTransientError by remember(candidatesKey, recoveryCycle) { mutableStateOf(false) }
-    var lastLoadedKey by remember(candidatesKey) { mutableStateOf<String?>(null) }
-    var retryAttempt by remember(candidatesKey, candidateIdx, recoveryCycle) { mutableIntStateOf(0) }
-    var pendingRetry by remember(candidatesKey, candidateIdx, recoveryCycle) { mutableStateOf(false) }
+    var candidateIdx by remember(candidates) { mutableIntStateOf(0) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
     val resolvedUrl = activeCandidate?.first
-    val isPosterCandidate = activeCandidate?.second == true
-    val maxRetriesForCandidate = if (isPosterCandidate) 2 else CARD_UI_RETRY_DELAYS_MS.size
     var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
-    LaunchedEffect(pendingRetry, candidateIdx, retryAttempt, recoveryCycle) {
-        if (pendingRetry) {
-            val waitMs = if (isPosterCandidate) {
-                FALLBACK_UI_RETRY_DELAY_MS
-            } else {
-                CARD_UI_RETRY_DELAYS_MS.getOrElse(retryAttempt) { CARD_UI_RETRY_DELAYS_MS.last() }
-            }
-            delay(waitMs)
-            pendingRetry = false
-            retryAttempt += 1
-        }
-    }
-    LaunchedEffect(exhaustedTransient, sawTransientError, candidatesKey, recoveryCycle) {
-        if (exhaustedTransient && sawTransientError && recoveryCycle < MAX_HERO_AUTO_RECOVERY_CYCLES) {
-            delay(ARTWORK_AUTO_RECOVERY_DELAY_MS)
-            recoveryCycle += 1
-            candidateIdx = 0
-            exhaustedTransient = false
-            sawTransientError = false
-        }
-    }
-    val memoryKey = resolvedUrl?.let { "img:1280x720:$it" }
-    val request = remember(resolvedUrl, memoryKey, lastLoadedKey, retryAttempt, recoveryCycle) {
+    val request = remember(resolvedUrl) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .memoryCacheKey(memoryKey)
-                .placeholderMemoryCacheKey(lastLoadedKey)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(1280, 720)
                 .precision(Precision.INEXACT)
-                .apply {
-                    extras[MythosImageExtras.retryAttemptKey] = retryAttempt + recoveryCycle * 10
-                }
                 .build()
         }
     }
@@ -838,44 +684,30 @@ fun PortraitSafeLandscapeArtwork(
         ),
     ) {
         if (request != null) {
-            key(resolvedUrl) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, if (loadedIsPortrait) -1.0f else -0.92f),
-                    onSuccess = { state ->
-                        exhaustedTransient = false
-                        sawTransientError = false
-                        val im = state.result.image
-                        if (im.width > 0 && im.height > 0) {
-                            val isPortrait = im.height > im.width
-                            val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                            if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
-                                lastLoadedKey = memoryKey
-                                candidateIdx += 1
-                            } else {
-                                lastLoadedKey = memoryKey
-                                loadedIsPortrait = isPortrait
-                            }
-                        } else {
-                            lastLoadedKey = memoryKey
-                        }
-                    },
-                    onError = { state ->
-                        val perm = isPermanentImageHttpError(state.result.throwable)
-                        if (!perm) sawTransientError = true
-                        if (!perm && retryAttempt < maxRetriesForCandidate && !pendingRetry) {
-                            pendingRetry = true
-                        } else if (candidateIdx < candidates.lastIndex) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, if (loadedIsPortrait) -1.0f else -0.92f),
+                onSuccess = { state ->
+                    val im = state.result.image
+                    if (im.width > 0 && im.height > 0) {
+                        val isPortrait = im.height > im.width
+                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
                             candidateIdx += 1
-                        } else if (sawTransientError) {
-                            exhaustedTransient = true
+                        } else {
+                            loadedIsPortrait = isPortrait
                         }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+                    }
+                },
+                onError = {
+                    if (candidateIdx < candidates.lastIndex) {
+                        candidateIdx += 1
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -907,48 +739,17 @@ fun MythosPosterCard(
     }
     var useRawFallback by remember(rawUrl, landscape) { mutableStateOf(false) }
     var imageFailed by remember(rawUrl, landscape) { mutableStateOf(false) }
-    var sawTransientError by remember(rawUrl, landscape) { mutableStateOf(false) }
-    var recoveryCycle by remember(rawUrl, landscape) { mutableIntStateOf(0) }
-    var lastLoadedCardKey by remember(rawUrl, landscape) { mutableStateOf<String?>(null) }
     val activeUrl = if (useRawFallback) rawUrl else upgradedUrl
-    val hasRawFallback = !useRawFallback && rawUrl != null && rawUrl != upgradedUrl
-    val maxCardRetries = if (hasRawFallback) 1 else CARD_UI_RETRY_DELAYS_MS.size
-    var retryAttempt by remember(activeUrl, recoveryCycle) { mutableIntStateOf(0) }
-    var pendingRetry by remember(activeUrl, recoveryCycle) { mutableStateOf(false) }
-    LaunchedEffect(pendingRetry, activeUrl, retryAttempt, recoveryCycle) {
-        if (pendingRetry) {
-            delay(CARD_UI_RETRY_DELAYS_MS.getOrElse(retryAttempt) { CARD_UI_RETRY_DELAYS_MS.last() })
-            pendingRetry = false
-            retryAttempt += 1
-        }
-    }
-    LaunchedEffect(imageFailed, sawTransientError, rawUrl, landscape, recoveryCycle) {
-        if (imageFailed && sawTransientError && recoveryCycle < MAX_CARD_AUTO_RECOVERY_CYCLES) {
-            delay(ARTWORK_AUTO_RECOVERY_DELAY_MS)
-            recoveryCycle += 1
-            useRawFallback = false
-            sawTransientError = false
-            imageFailed = false
-        }
-    }
     var loadedIsPortrait by remember(activeUrl, landscape) {
         mutableStateOf(landscape && ArtworkPolicy.isLikelyPosterUrl(activeUrl))
     }
     val shape = RoundedCornerShape(if (landscape) 10.dp else 9.dp)
     val showImage = !activeUrl.isNullOrBlank() && !imageFailed
     val isSquare = aspectRatioOverride != null && aspectRatioOverride in 0.9f..1.1f
-    val cardMemoryKey = activeUrl?.let { "card:${if (landscape) "l" else if (isSquare) "s" else "p"}:$it" }
-    val cardFallbacks = remember(activeUrl, rawUrl) {
-        MythosImageExtras.encodeFallbacks(listOfNotNull(rawUrl), excludeUrl = activeUrl)
-    }
-    val imageRequest = remember(activeUrl, landscape, isSquare, cardMemoryKey, lastLoadedCardKey, cardFallbacks, retryAttempt, recoveryCycle) {
+    val imageRequest = remember(activeUrl, landscape, isSquare) {
         activeUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .memoryCacheKey(cardMemoryKey)
-                .placeholderMemoryCacheKey(lastLoadedCardKey)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(
                     when {
                         landscape -> 720
@@ -962,12 +763,6 @@ fun MythosPosterCard(
                     },
                 )
                 .precision(Precision.INEXACT)
-                .apply {
-                    if (cardFallbacks != null) {
-                        memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, cardFallbacks)
-                    }
-                    extras[MythosImageExtras.retryAttemptKey] = retryAttempt + recoveryCycle * 10
-                }
                 .build()
         }
     }
@@ -991,43 +786,35 @@ fun MythosPosterCard(
             ),
     ) {
         if (showImage && imageRequest != null) {
-            key(rawUrl) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(
-                        0f,
-                        when {
-                            landscape && loadedIsPortrait -> -1.0f
-                            landscape -> -0.92f
-                            else -> -0.75f
-                        },
-                    ),
-                    onSuccess = { state ->
-                        lastLoadedCardKey = cardMemoryKey
-                        sawTransientError = false
-                        if (landscape) {
-                            val im = state.result.image
-                            if (im.width > 0 && im.height > 0) {
-                                loadedIsPortrait = im.height > im.width
-                            }
-                        }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(
+                    0f,
+                    when {
+                        landscape && loadedIsPortrait -> -1.0f
+                        landscape -> -0.92f
+                        else -> -0.75f
                     },
-                    onError = { state ->
-                        val perm = isPermanentImageHttpError(state.result.throwable)
-                        if (!perm) sawTransientError = true
-                        if (!perm && retryAttempt < maxCardRetries && !pendingRetry) {
-                            pendingRetry = true
-                        } else if (hasRawFallback) {
-                            useRawFallback = true
-                        } else {
-                            imageFailed = true
+                ),
+                onSuccess = { state ->
+                    if (landscape) {
+                        val im = state.result.image
+                        if (im.width > 0 && im.height > 0) {
+                            loadedIsPortrait = im.height > im.width
                         }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+                    }
+                },
+                onError = {
+                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
+                        useRawFallback = true
+                    } else {
+                        imageFailed = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         } else {
             Box(
                 modifier = Modifier

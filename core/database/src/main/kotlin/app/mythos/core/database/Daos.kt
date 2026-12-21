@@ -23,9 +23,6 @@ interface WatchProgressDao {
     @Query("SELECT * FROM watch_progress WHERE profileId = :profileId ORDER BY updatedAtEpochMs DESC")
     fun observeHistory(profileId: String): Flow<List<WatchProgressEntity>>
 
-    @Query("SELECT * FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId ORDER BY updatedAtEpochMs DESC")
-    suspend fun getHistoryForMedia(profileId: String, mediaId: String): List<WatchProgressEntity>
-
     @Query(
         "SELECT * FROM watch_progress WHERE profileId = :profileId AND isWatched = 0 AND positionMs >= 15000 " +
             "ORDER BY updatedAtEpochMs DESC LIMIT :limit",

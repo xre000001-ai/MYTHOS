@@ -60,8 +60,6 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.EpgProgram
 import app.mythos.core.model.LiveSourceConfig
-import app.mythos.core.network.isRetryableHttpStatus
-import app.mythos.core.network.isTransientTransportFailure
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.core.sources.livetv.M3uParser
@@ -141,7 +139,9 @@ class LiveTvViewModel @Inject constructor(
             _busy.value = true
             _message.value = "Fetching playlist..."
             runCatching {
-                val raw = fetchPlaylistWithRetry(clean, "Playlist") { it.bodyAsText() }
+                val resp = httpClient.get(clean)
+                check(resp.status.isSuccess()) { "Playlist HTTP ${resp.status.value}" }
+                val raw = resp.bodyAsText()
                 val parsed = withContext(Dispatchers.Default) {
                     M3uParser.parse(raw, sourceId = clean)
                 }
@@ -236,34 +236,10 @@ class LiveTvViewModel @Inject constructor(
         }
     }
 
-    private suspend fun <T> fetchPlaylistWithRetry(
-        url: String,
-        label: String,
-        readBody: suspend (io.ktor.client.statement.HttpResponse) -> T,
-    ): T {
-        val backoffMs = longArrayOf(350L, 850L, 1_600L)
-        repeat(4) { attempt ->
-            try {
-                val resp = httpClient.get(url)
-                if (resp.status.isSuccess()) {
-                    return readBody(resp)
-                }
-                val code = resp.status.value
-                if (!isRetryableHttpStatus(code) || attempt == 3) {
-                    error("$label HTTP $code")
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                if (attempt == 3 || !isTransientTransportFailure(t)) throw t
-            }
-            delay(backoffMs[attempt])
-        }
-        error("$label fetch failed")
-    }
-
     private suspend fun loadEpgInternal(epgUrl: String): Int = withContext(Dispatchers.IO) {
-        val bytes = fetchPlaylistWithRetry(epgUrl, "EPG") { it.bodyAsBytes() }
+        val resp = httpClient.get(epgUrl)
+        check(resp.status.isSuccess()) { "EPG HTTP ${resp.status.value}" }
+        val bytes = resp.bodyAsBytes()
         require(bytes.size <= 25 * 1024 * 1024) { "EPG file exceeds 25 MB limit." }
         val isGz = epgUrl.substringBefore('?').endsWith(".gz", ignoreCase = true) ||
             (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())

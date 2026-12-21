@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 203
-        versionName = "1.8.23"
+        versionCode = 204
+        versionName = "1.8.24"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -111,9 +111,6 @@ dependencies {
     implementation(libs.hilt.navigation.compose)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.coil.network.cache.control)
-    implementation(libs.coil.svg)
-    implementation(libs.coil.gif)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

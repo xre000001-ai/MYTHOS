@@ -124,13 +124,9 @@ import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.PlayerToolbarPlacement
 import coil3.BitmapImage
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
-import app.mythos.core.designsystem.components.MythosImageExtras
 import coil3.size.Precision
-import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 
@@ -228,57 +224,16 @@ internal fun NuvioOpeningOverlay(
                 if (raw != null && none { it.first == raw }) add(raw to true)
             }
         }
-        val candidatesKey = remember(backdropCandidates) { backdropCandidates.joinToString("|") { "${it.first}:${it.second}" } }
-        var backdropIdx by remember(candidatesKey) { mutableIntStateOf(0) }
-        var backdropLastLoadedKey by remember(candidatesKey) { mutableStateOf<String?>(null) }
-        var backdropRetry by remember(candidatesKey, backdropIdx) { mutableIntStateOf(0) }
-        var pendingBackdropRetry by remember(candidatesKey, backdropIdx) { mutableStateOf(false) }
+        var backdropIdx by remember(backdropCandidates) { mutableIntStateOf(0) }
         val activeBg = backdropCandidates.getOrNull(backdropIdx)
-        val activeBgMemoryKey = activeBg?.first?.let { "img:1280x720:$it" }
-        val backdropReq = remember(activeBg?.first, activeBgMemoryKey, backdropLastLoadedKey, backdropRetry) {
+        val backdropReq = remember(activeBg?.first) {
             activeBg?.first?.let {
-                ImageRequest.Builder(context)
-                    .data(it)
-                    .memoryCacheKey(activeBgMemoryKey)
-                    .placeholderMemoryCacheKey(backdropLastLoadedKey)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(1280, 720)
-                    .precision(Precision.INEXACT)
-                    .apply {
-                        extras[MythosImageExtras.retryAttemptKey] = backdropRetry
-                    }
-                    .build()
+                ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
             }
         }
-        LaunchedEffect(pendingBackdropRetry, backdropIdx, backdropRetry, candidatesKey) {
-            if (!pendingBackdropRetry) return@LaunchedEffect
-            delay(800L)
-            pendingBackdropRetry = false
-            backdropRetry += 1
-        }
-        var logoRetry by remember(cleanLogo) { mutableIntStateOf(0) }
-        var logoPendingRetry by remember(cleanLogo) { mutableStateOf(false) }
-        LaunchedEffect(logoPendingRetry, logoRetry, cleanLogo) {
-            if (!logoPendingRetry) return@LaunchedEffect
-            delay(if (logoRetry == 0) 700L else 1_500L)
-            logoPendingRetry = false
-            logoRetry += 1
-        }
-        val logoReq = remember(cleanLogo, logoRetry) {
+        val logoReq = remember(cleanLogo) {
             ImageUrlUpgrader.upgrade(cleanLogo)?.let {
-                val fb = MythosImageExtras.encodeFallbacks(listOfNotNull(cleanLogo), excludeUrl = it)
-                ImageRequest.Builder(context)
-                    .data(it)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(1024, 384)
-                    .precision(Precision.INEXACT)
-                    .apply {
-                        if (fb != null) memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, fb)
-                        extras[MythosImageExtras.retryAttemptKey] = logoRetry
-                    }
-                    .build()
+                ImageRequest.Builder(context).data(it).size(1024, 384).precision(Precision.INEXACT).build()
             }
         }
 
@@ -292,40 +247,25 @@ internal fun NuvioOpeningOverlay(
             val titleFontSize = if (maxWidth < 600.dp) 28.sp else 38.sp
 
             if (backdropReq != null) {
-                key(activeBg?.first) {
-                    AsyncImage(
-                        model = backdropReq,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
-                        onSuccess = { state ->
-                            pendingBackdropRetry = false
-                            backdropLastLoadedKey = activeBgMemoryKey
-                            val im = state.result.image
-                            val hasLaterBg = (backdropIdx + 1 until backdropCandidates.size).any { !backdropCandidates[it].second }
-                            if (im.height > im.width && activeBg?.second == false && hasLaterBg) {
-                                backdropIdx += 1
-                            }
-                        },
-                        onError = { errState ->
-                            val msg = errState.result.throwable.message?.trim().orEmpty()
-                            val permanent = msg.startsWith("HTTP 400", true) ||
-                                msg.startsWith("HTTP 401", true) ||
-                                msg.startsWith("HTTP 403", true) ||
-                                msg.startsWith("HTTP 404", true) ||
-                                msg.startsWith("HTTP 410", true)
-                            if (!permanent && backdropRetry < 1) {
-                                pendingBackdropRetry = true
-                            } else {
-                                pendingBackdropRetry = false
-                                if (backdropIdx < backdropCandidates.lastIndex) {
-                                    backdropIdx += 1
-                                }
-                            }
-                        },
-                    )
-                }
+                AsyncImage(
+                    model = backdropReq,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    onSuccess = { state ->
+                        val im = state.result.image
+                        val hasLaterBg = (backdropIdx + 1 until backdropCandidates.size).any { !backdropCandidates[it].second }
+                        if (im.height > im.width && activeBg?.second == false && hasLaterBg) {
+                            backdropIdx += 1
+                        }
+                    },
+                    onError = {
+                        if (backdropIdx < backdropCandidates.lastIndex) {
+                            backdropIdx += 1
+                        }
+                    },
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -373,33 +313,19 @@ internal fun NuvioOpeningOverlay(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (logoReq != null && !logoError) {
-                        key(cleanLogo) {
-                            AsyncImage(
-                                model = logoReq,
-                                contentDescription = title,
-                                contentScale = ContentScale.Fit,
-                                colorFilter = if (lightenLogo) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
-                                onSuccess = { state ->
-                                    lightenLogo = detectDarkBitmapLogo(state.result.image)
-                                },
-                                onError = { errState ->
-                                    val msg = errState.result.throwable.message?.trim().orEmpty()
-                                    val permanent = msg.startsWith("HTTP 400", true) ||
-                                        msg.startsWith("HTTP 401", true) ||
-                                        msg.startsWith("HTTP 403", true) ||
-                                        msg.startsWith("HTTP 404", true) ||
-                                        msg.startsWith("HTTP 410", true)
-                                    if (!permanent && logoRetry < 2 && !logoPendingRetry) {
-                                        logoPendingRetry = true
-                                    } else {
-                                        logoError = true
-                                    }
-                                },
-                                modifier = Modifier
-                                    .width(logoWidth)
-                                    .height(logoHeight),
-                            )
-                        }
+                        AsyncImage(
+                            model = logoReq,
+                            contentDescription = title,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = if (lightenLogo) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
+                            onSuccess = { state ->
+                                lightenLogo = detectDarkBitmapLogo(state.result.image)
+                            },
+                            onError = { logoError = true },
+                            modifier = Modifier
+                                .width(logoWidth)
+                                .height(logoHeight),
+                        )
                     } else {
                         Text(
                             text = title,
@@ -463,29 +389,10 @@ internal fun NuvioPauseMetadataOverlay(
         var logoError by remember(logoUrl) { mutableStateOf(false) }
         var lightenLogo by remember(logoUrl) { mutableStateOf(false) }
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
-        var logoRetry by remember(cleanLogo) { mutableIntStateOf(0) }
-        var logoPendingRetry by remember(cleanLogo) { mutableStateOf(false) }
-        LaunchedEffect(logoPendingRetry, logoRetry, cleanLogo) {
-            if (!logoPendingRetry) return@LaunchedEffect
-            delay(if (logoRetry == 0) 700L else 1_500L)
-            logoPendingRetry = false
-            logoRetry += 1
-        }
         val context = LocalContext.current
-        val pauseLogoReq = remember(cleanLogo, logoRetry) {
-            ImageUrlUpgrader.upgrade(cleanLogo)?.let {
-                val fb = MythosImageExtras.encodeFallbacks(listOfNotNull(cleanLogo), excludeUrl = it)
-                ImageRequest.Builder(context)
-                    .data(it)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(640, 256)
-                    .precision(Precision.INEXACT)
-                    .apply {
-                        if (fb != null) memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, fb)
-                        extras[MythosImageExtras.retryAttemptKey] = logoRetry
-                    }
-                    .build()
+        val pauseLogoReq = remember(cleanLogo) {
+            cleanLogo?.let {
+                ImageRequest.Builder(context).data(it).size(640, 256).precision(Precision.INEXACT).build()
             }
         }
 
@@ -531,34 +438,20 @@ internal fun NuvioPauseMetadataOverlay(
                 )
                 Spacer(Modifier.height(if (compactHeight) 8.dp else 12.dp))
                 if (pauseLogoReq != null && !logoError) {
-                    key(cleanLogo) {
-                        AsyncImage(
-                            model = pauseLogoReq,
-                            contentDescription = title,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.BottomStart,
-                            colorFilter = if (lightenLogo) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
-                            onSuccess = { state ->
-                                lightenLogo = detectDarkBitmapLogo(state.result.image)
-                            },
-                            onError = { errState ->
-                                val msg = errState.result.throwable.message?.trim().orEmpty()
-                                val permanent = msg.startsWith("HTTP 400", true) ||
-                                    msg.startsWith("HTTP 401", true) ||
-                                    msg.startsWith("HTTP 403", true) ||
-                                    msg.startsWith("HTTP 404", true) ||
-                                    msg.startsWith("HTTP 410", true)
-                                if (!permanent && logoRetry < 2 && !logoPendingRetry) {
-                                    logoPendingRetry = true
-                                } else {
-                                    logoError = true
-                                }
-                            },
-                            modifier = Modifier
-                                .height(logoHeight)
-                                .widthIn(max = 320.dp),
-                        )
-                    }
+                    AsyncImage(
+                        model = pauseLogoReq,
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.BottomStart,
+                        colorFilter = if (lightenLogo) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
+                        onSuccess = { state ->
+                            lightenLogo = detectDarkBitmapLogo(state.result.image)
+                        },
+                        onError = { logoError = true },
+                        modifier = Modifier
+                            .height(logoHeight)
+                            .widthIn(max = 320.dp),
+                    )
                 } else {
                     Text(
                         text = title,
@@ -632,29 +525,10 @@ internal fun NuvioTitleLogo(
     var loaded by remember(cleanUrl) { mutableStateOf(false) }
     var failed by remember(cleanUrl) { mutableStateOf(false) }
     var lighten by remember(cleanUrl) { mutableStateOf(false) }
-    var retry by remember(cleanUrl) { mutableIntStateOf(0) }
-    var pendingRetry by remember(cleanUrl) { mutableStateOf(false) }
-    LaunchedEffect(pendingRetry, retry, cleanUrl) {
-        if (!pendingRetry) return@LaunchedEffect
-        delay(if (retry == 0) 700L else 1_500L)
-        pendingRetry = false
-        retry += 1
-    }
     val context = LocalContext.current
-    val titleLogoReq = remember(cleanUrl, retry) {
-        ImageUrlUpgrader.upgrade(cleanUrl)?.let {
-            val fb = MythosImageExtras.encodeFallbacks(listOfNotNull(cleanUrl), excludeUrl = it)
-            ImageRequest.Builder(context)
-                .data(it)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(512, 192)
-                .precision(Precision.INEXACT)
-                .apply {
-                    if (fb != null) memoryCacheKeyExtra(MythosImageExtras.FALLBACK_URLS_KEY, fb)
-                    extras[MythosImageExtras.retryAttemptKey] = retry
-                }
-                .build()
+    val titleLogoReq = remember(cleanUrl) {
+        cleanUrl?.let {
+            ImageRequest.Builder(context).data(it).size(512, 192).precision(Precision.INEXACT).build()
         }
     }
 
@@ -672,41 +546,27 @@ internal fun NuvioTitleLogo(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            key(cleanUrl) {
-                AsyncImage(
-                    model = titleLogoReq,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    colorFilter = if (lighten) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
-                    onSuccess = { state ->
-                        lighten = detectDarkBitmapLogo(state.result.image)
-                        loaded = true
-                    },
-                    onError = { errState ->
-                        val msg = errState.result.throwable.message?.trim().orEmpty()
-                        val permanent = msg.startsWith("HTTP 400", true) ||
-                            msg.startsWith("HTTP 401", true) ||
-                            msg.startsWith("HTTP 403", true) ||
-                            msg.startsWith("HTTP 404", true) ||
-                            msg.startsWith("HTTP 410", true)
-                        if (!permanent && retry < 2 && !pendingRetry) {
-                            pendingRetry = true
-                        } else {
-                            failed = true
-                        }
-                    },
-                    modifier = if (loaded) {
-                        Modifier
-                            .height(maxLogoHeight)
-                            .widthIn(max = maxLogoWidth)
-                    } else {
-                        Modifier
-                            .size(1.dp)
-                            .alpha(0f)
-                    },
-                )
-            }
+            AsyncImage(
+                model = titleLogoReq,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                colorFilter = if (lighten) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
+                onSuccess = { state ->
+                    lighten = detectDarkBitmapLogo(state.result.image)
+                    loaded = true
+                },
+                onError = { failed = true },
+                modifier = if (loaded) {
+                    Modifier
+                        .height(maxLogoHeight)
+                        .widthIn(max = maxLogoWidth)
+                } else {
+                    Modifier
+                        .size(1.dp)
+                        .alpha(0f)
+                },
+            )
         }
     } else {
         Text(

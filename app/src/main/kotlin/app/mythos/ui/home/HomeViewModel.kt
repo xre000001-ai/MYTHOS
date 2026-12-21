@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -77,22 +76,15 @@ class HomeViewModel @Inject constructor(
 
     private var catalogConfigInitialized = false
     private var latestEnabledAddonsSignature: List<String>? = null
-    private var lastObservedCacheRevision: Long = 0L
 
     init {
         viewModelScope.launch {
-            combine(
-                addonRepo.installedAddons
-                    .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
-                    .distinctUntilChanged(),
-                addonRepo.cacheRevision,
-            ) { sig, rev -> sig to rev }
+            addonRepo.installedAddons
+                .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
                 .distinctUntilChanged()
-                .collect { (sig, rev) ->
-                    val cacheCleared = rev != lastObservedCacheRevision
-                    lastObservedCacheRevision = rev
+                .collect { sig ->
                     latestEnabledAddonsSignature = sig
-                    if (catalogConfigInitialized) refresh(forceRefresh = cacheCleared)
+                    if (catalogConfigInitialized) refresh()
                 }
         }
     }
@@ -156,7 +148,6 @@ class HomeViewModel @Inject constructor(
 
     private val _exhaustedRails = MutableStateFlow<Set<String>>(emptySet())
     val exhaustedRails: StateFlow<Set<String>> = _exhaustedRails.asStateFlow()
-    private val loadMoreCooldownUntilMs = mutableMapOf<String, Long>()
 
     fun setFilter(filter: HomeFilter) {
         if (filter == _state.value.filter) return
@@ -168,8 +159,6 @@ class HomeViewModel @Inject constructor(
         if (_catalogConfig.value.maxItemsPerRail > 0) return
         val ref = railSources[railId] ?: return
         if (railId in _loadingMoreRails.value || railId in _exhaustedRails.value) return
-        val retryAfter = loadMoreCooldownUntilMs[railId]
-        if (retryAfter != null && System.currentTimeMillis() < retryAfter) return
         val curOffset = rawOffsets[railId] ?: return
         if (curOffset <= 0 || curOffset >= 5_000) {
             _exhaustedRails.value = _exhaustedRails.value + railId
@@ -188,7 +177,6 @@ class HomeViewModel @Inject constructor(
             if (gen != refreshGeneration) return@launch
             res.fold(
                 onSuccess = { page ->
-                    loadMoreCooldownUntilMs.remove(railId)
                     if (page.isEmpty()) {
                         _exhaustedRails.value = _exhaustedRails.value + railId
                     } else {
@@ -210,13 +198,7 @@ class HomeViewModel @Inject constructor(
                 },
                 onFailure = { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
-                    val msg = err.message.orEmpty()
-                    val permanent = msg.contains("HTTP 400") || msg.contains("HTTP 404") || msg.contains("HTTP 410")
-                    if (permanent) {
-                        _exhaustedRails.value = _exhaustedRails.value + railId
-                    } else {
-                        loadMoreCooldownUntilMs[railId] = System.currentTimeMillis() + 3_000L
-                    }
+                    _exhaustedRails.value = _exhaustedRails.value + railId
                 },
             )
             _loadingMoreRails.value = _loadingMoreRails.value - railId
@@ -256,9 +238,6 @@ class HomeViewModel @Inject constructor(
         _exhaustedRails.value = emptySet()
         rawOffsets.clear()
         refreshJob = viewModelScope.launch {
-            if (forceRefresh) {
-                addonRepo.resetNetworkConnections()
-            }
             val f = _state.value.filter
             val cfg = _catalogConfig.value
             var shownSnapshot = false
@@ -341,15 +320,7 @@ class HomeViewModel @Inject constructor(
                 filter = f,
                 heroes = heroes,
                 rails = styledRails,
-                errorMessage = when {
-                    result.errors.isEmpty() -> null
-                    result.rails.isNotEmpty() -> {
-                        val count = result.errors.size
-                        val noun = if (count == 1) "catalog" else "catalogs"
-                        "$count $noun failed to load · ${result.errors.first()} · Tap to retry"
-                    }
-                    else -> result.errors.first()
-                },
+                errorMessage = result.errors.firstOrNull(),
             )
             scheduleHeroMetaRefresh(gen, heroes)
         }
@@ -431,7 +402,7 @@ class HomeViewModel @Inject constructor(
     }
 
     companion object {
-        private const val HERO_META_DEBOUNCE_MS = 120L
+        private const val HERO_META_DEBOUNCE_MS = 400L
         private const val HERO_META_MAX_ITEMS = 4
     }
 }

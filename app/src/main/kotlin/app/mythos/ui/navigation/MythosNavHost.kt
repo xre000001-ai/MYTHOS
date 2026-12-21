@@ -24,12 +24,9 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -52,10 +49,8 @@ import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.MythosColors
-import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
-import app.mythos.core.sources.remote.MetaCachePolicy
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
 import app.mythos.ui.addons.AddonsScreen
@@ -70,7 +65,6 @@ import app.mythos.ui.profiles.ProfilesScreen
 import app.mythos.ui.settings.SettingsScreen
 import app.mythos.ui.streams.StreamsScreen
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -199,13 +193,9 @@ fun MythosNavHost(
         episodeId: String = "",
         sourceAddonId: String = "",
     ) {
-        val cleanId = id.trim()
-        val cleanEpisodeId = episodeId.trim()
-        val cleanType = MetaCachePolicy.normalizeRouteMediaType(type, cleanId, cleanEpisodeId)
-        val cleanSourceAddon = sourceAddonId.trim()
-        val epParam = if (cleanEpisodeId.isNotBlank()) "&episode=${Uri.encode(cleanEpisodeId)}" else ""
-        val srcParam = if (cleanSourceAddon.isNotBlank()) "&sourceAddon=${Uri.encode(cleanSourceAddon)}" else ""
-        navController.navigate("details/${Uri.encode(cleanType)}/${Uri.encode(cleanId)}?autoSources=$autoSources$epParam$srcParam")
+        val epParam = if (episodeId.isNotBlank()) "&episode=${Uri.encode(episodeId)}" else ""
+        val srcParam = if (sourceAddonId.isNotBlank()) "&sourceAddon=${Uri.encode(sourceAddonId)}" else ""
+        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources$epParam$srcParam")
     }
 
     fun openStreams(
@@ -218,11 +208,8 @@ fun MythosNavHost(
         restart: Boolean = false,
         autoPlay: Boolean = false,
     ) {
-        val cleanId = mediaId.trim()
-        val cleanStreamId = streamId.trim()
-        val cleanType = MetaCachePolicy.normalizeRouteMediaType(type, cleanId, cleanStreamId)
-        val routeUrl = "streams/${Uri.encode(cleanType)}/${Uri.encode(cleanId)}" +
-            "?streamId=${Uri.encode(cleanStreamId)}" +
+        val routeUrl = "streams/${Uri.encode(type)}/${Uri.encode(mediaId)}" +
+            "?streamId=${Uri.encode(streamId)}" +
             "&label=${Uri.encode(label)}" +
             "&season=$seasonNumber" +
             "&episodeNum=$episodeNumber" +
@@ -246,71 +233,24 @@ fun MythosNavHost(
             .background(MythosColors.Void),
     ) {
         val context = LocalContext.current
-        val bgUrl = remember(prefs.appBackgroundUrl) {
-            val raw = prefs.appBackgroundUrl.takeIf { it.isNotBlank() }
-            if (ArtworkPolicy.isMetahubMediumBackdrop(raw)) {
-                raw
-            } else {
-                ImageUrlUpgrader.upgrade(
-                    raw,
-                    preferHighResBackdrop = true,
-                    preferOriginalBackdrop = false,
-                )
-            }
-        }
-        val bgMemoryKey = bgUrl?.let { "app_bg:$it" }
-        var bgLastLoadedKey by remember(bgUrl) { mutableStateOf<String?>(null) }
-        var bgRetry by remember(prefs.appBackgroundUrl) { mutableIntStateOf(0) }
-        var bgPendingRetry by remember(prefs.appBackgroundUrl) { mutableStateOf(false) }
-        val bgRequest = remember(bgUrl, bgMemoryKey, bgLastLoadedKey, bgRetry) {
-            bgUrl?.let {
-                ImageRequest.Builder(context)
-                    .data(it)
-                    .memoryCacheKey(bgMemoryKey)
-                    .placeholderMemoryCacheKey(bgLastLoadedKey)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(1280, 720)
-                    .precision(Precision.INEXACT)
-                    .apply {
-                        extras[app.mythos.core.designsystem.components.MythosImageExtras.retryAttemptKey] = bgRetry
-                    }
-                    .build()
+        val bgRequest = remember(prefs.appBackgroundUrl) {
+            ImageUrlUpgrader.upgrade(
+                prefs.appBackgroundUrl.takeIf { it.isNotBlank() },
+                preferHighResBackdrop = true,
+                preferOriginalBackdrop = false,
+            )?.let {
+                ImageRequest.Builder(context).data(it).size(1280, 720).precision(Precision.INEXACT).build()
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {
-            LaunchedEffect(bgPendingRetry, bgRetry, prefs.appBackgroundUrl) {
-                if (!bgPendingRetry) return@LaunchedEffect
-                val waitMs = if (bgRetry == 0) 1_200L else 2_800L
-                delay(waitMs)
-                bgPendingRetry = false
-                bgRetry += 1
-            }
-            key(bgUrl) {
-                AsyncImage(
-                    model = bgRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    onSuccess = {
-                        bgPendingRetry = false
-                        bgLastLoadedKey = bgMemoryKey
-                    },
-                    onError = { errState ->
-                        val msg = errState.result.throwable.message?.trim().orEmpty()
-                        val permanent = msg.startsWith("HTTP 400", true) ||
-                            msg.startsWith("HTTP 401", true) ||
-                            msg.startsWith("HTTP 403", true) ||
-                            msg.startsWith("HTTP 404", true) ||
-                            msg.startsWith("HTTP 410", true)
-                        if (!permanent && bgRetry < 2) {
-                            bgPendingRetry = true
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(0.24f),
-                )
-            }
+            AsyncImage(
+                model = bgRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.24f),
+            )
         }
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -478,14 +418,11 @@ fun MythosNavHost(
                         onBack = { navController.popBackStack() },
                         onEnterPip = onEnterPip,
                         onPlayNextEpisode = { nextMediaId, nextMediaType, nextEpisodeVideoId ->
-                            val cleanNextId = nextMediaId.trim()
-                            val cleanNextEp = nextEpisodeVideoId.trim()
-                            val cleanNextType = MetaCachePolicy.normalizeRouteMediaType(nextMediaType, cleanNextId, cleanNextEp)
-                            val originAddon = navSessionViewModel.currentSourceAddonId().trim()
+                            val originAddon = navSessionViewModel.currentSourceAddonId()
                             val srcParam = if (originAddon.isNotBlank()) "&sourceAddon=${Uri.encode(originAddon)}" else ""
                             navController.popBackStack(MythosRoutes.PLAYER, inclusive = true)
                             navController.navigate(
-                                "details/${Uri.encode(cleanNextType)}/${Uri.encode(cleanNextId)}?autoSources=true&episode=${Uri.encode(cleanNextEp)}$srcParam",
+                                "details/${Uri.encode(nextMediaType)}/${Uri.encode(nextMediaId)}?autoSources=true&episode=${Uri.encode(nextEpisodeVideoId)}$srcParam",
                             ) {
                                 popUpTo(MythosRoutes.DETAILS) { inclusive = true }
                                 launchSingleTop = true

@@ -186,9 +186,9 @@ object HedgedMetaResolver {
         bestValue to errors.toList()
     }
 
-    const val DEFAULT_HEDGE_DELAY_MS = 1_500L
-    const val BACKGROUND_HEDGE_DELAY_MS = 3_000L
-    const val DEFAULT_ENRICH_TIMEOUT_MS = 4_500L
+    const val DEFAULT_HEDGE_DELAY_MS = 1_800L
+    const val BACKGROUND_HEDGE_DELAY_MS = 3_500L
+    const val DEFAULT_ENRICH_TIMEOUT_MS = 6_000L
     const val DEFAULT_MAX_ACTIVE = 2
     const val DEFAULT_MAX_ENRICH_FALLBACKS = 3
 }

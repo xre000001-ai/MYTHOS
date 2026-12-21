@@ -5,8 +5,6 @@ import app.mythos.core.model.MediaKind
 import app.mythos.core.model.SourceReleaseType
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoResolution
-import app.mythos.core.network.isRetryableHttpStatus
-import app.mythos.core.network.isTransientTransportFailure
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -14,7 +12,6 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -54,36 +51,16 @@ class JellyfinClient(
 
     suspend fun fetchLibrary(searchTerm: String? = null, limit: Int = 60): Result<List<MediaItem>> = try {
         val encUserId = URLEncoder.encode(userId, "UTF-8").replace("+", "%20")
-        val backoffMs = longArrayOf(300L, 700L, 1_400L, 2_400L, 3_800L)
-        var rawText: String? = null
-        repeat(6) { attempt ->
-            if (rawText != null) return@repeat
-            try {
-                val resp = httpClient.get("$base/Users/$encUserId/Items") {
-                    header("X-Emby-Token", accessToken)
-                    parameter("IncludeItemTypes", "Movie,Series")
-                    parameter("Recursive", true)
-                    parameter("Fields", "Overview,Genres,RunTimeTicks")
-                    parameter("Limit", limit)
-                    if (!searchTerm.isNullOrBlank()) parameter("SearchTerm", searchTerm)
-                }
-                if (resp.status.isSuccess()) {
-                    rawText = resp.bodyAsText()
-                } else {
-                    val code = resp.status.value
-                    if (!isRetryableHttpStatus(code) || attempt == 5) {
-                        error("Jellyfin HTTP $code")
-                    }
-                    delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                if (attempt == 5 || !isTransientTransportFailure(t)) throw t
-                delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
-            }
+        val resp = httpClient.get("$base/Users/$encUserId/Items") {
+            header("X-Emby-Token", accessToken)
+            parameter("IncludeItemTypes", "Movie,Series")
+            parameter("Recursive", true)
+            parameter("Fields", "Overview,Genres,RunTimeTicks")
+            parameter("Limit", limit)
+            if (!searchTerm.isNullOrBlank()) parameter("SearchTerm", searchTerm)
         }
-        val parsed = json.decodeFromString<JellyfinItemsResponse>(rawText ?: error("Jellyfin returned empty response"))
+        check(resp.status.isSuccess()) { "Jellyfin HTTP ${resp.status.value}" }
+        val parsed = json.decodeFromString<JellyfinItemsResponse>(resp.bodyAsText())
 
         Result.success(
             parsed.items.map { dto ->

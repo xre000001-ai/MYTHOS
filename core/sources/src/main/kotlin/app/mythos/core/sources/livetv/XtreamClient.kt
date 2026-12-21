@@ -3,9 +3,6 @@ package app.mythos.core.sources.livetv
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.LiveChannel
 import app.mythos.core.model.LiveSourceConfig
-import app.mythos.core.network.isRetryableHttpStatus
-import app.mythos.core.network.isTransientTransportFailure
-import app.mythos.core.sources.remote.RetryPolicy
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -14,7 +11,6 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -59,13 +55,20 @@ class XtreamClient @Inject constructor(
         val (categories, rawText) = coroutineScope {
             val catDeferred = async {
                 try {
-                    val catText = fetchActionText(base, config.username, config.password, "get_live_categories", allowEmpty = true)
-                        ?: return@async emptyMap()
-                    json.decodeFromString<List<XtreamCategoryDto>>(catText)
-                        .mapNotNull { dto ->
-                            val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-                            cid to dto.categoryName
-                        }.toMap()
+                    val catResp = httpClient.get("$base/player_api.php") {
+                        parameter("username", config.username)
+                        parameter("password", config.password)
+                        parameter("action", "get_live_categories")
+                    }
+                    if (!catResp.status.isSuccess()) {
+                        emptyMap()
+                    } else {
+                        json.decodeFromString<List<XtreamCategoryDto>>(catResp.bodyAsText())
+                            .mapNotNull { dto ->
+                                val cid = (dto.categoryId as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                                cid to dto.categoryName
+                            }.toMap()
+                    }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -73,9 +76,13 @@ class XtreamClient @Inject constructor(
                 }
             }
             val streamsDeferred = async {
-                fetchActionText(base, config.username, config.password, "get_live_streams", allowEmpty = false)
-                    .orEmpty()
-                    .trim()
+                val streamResp = httpClient.get("$base/player_api.php") {
+                    parameter("username", config.username)
+                    parameter("password", config.password)
+                    parameter("action", "get_live_streams")
+                }
+                check(streamResp.status.isSuccess()) { "Xtream HTTP ${streamResp.status.value}" }
+                streamResp.bodyAsText().trim()
             }
             val text = streamsDeferred.await()
             val cats = catDeferred.await()
@@ -104,42 +111,6 @@ class XtreamClient @Inject constructor(
         throw ce
     } catch (t: Throwable) {
         Result.failure(t)
-    }
-
-    private suspend fun fetchActionText(
-        base: String,
-        username: String,
-        password: String,
-        action: String,
-        allowEmpty: Boolean,
-    ): String? {
-        val backoffMs = longArrayOf(300L, 700L, 1_400L, 2_400L, 3_800L)
-        repeat(6) { attempt ->
-            try {
-                val resp = httpClient.get("$base/player_api.php") {
-                    parameter("username", username)
-                    parameter("password", password)
-                    parameter("action", action)
-                }
-                if (resp.status.isSuccess()) {
-                    return resp.bodyAsText()
-                }
-                val code = resp.status.value
-                if (!isRetryableHttpStatus(code) || attempt == 5) {
-                    if (allowEmpty) return null
-                    error("Xtream HTTP $code")
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                if (attempt == 5 || !isTransientTransportFailure(t)) {
-                    if (allowEmpty) return null
-                    throw t
-                }
-            }
-            delay(RetryPolicy.jitterDelayMs(backoffMs[attempt]))
-        }
-        return null
     }
 
     fun xmltvUrl(config: LiveSourceConfig.XtreamServer): String {

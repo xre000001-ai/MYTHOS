@@ -21,13 +21,10 @@ import app.mythos.core.designsystem.theme.MythosTheme
 import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
-import app.mythos.data.InstalledAddonRepository
 import app.mythos.ui.navigation.MythosNavHost
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface PlayerKeyCommand {
@@ -41,7 +38,6 @@ sealed interface PlayerKeyCommand {
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var preferencesRepository: MythosPreferencesRepository
-    @Inject lateinit var addonRepository: InstalledAddonRepository
     val keyCommands = MutableSharedFlow<PlayerKeyCommand>(extraBufferCapacity = 8)
     @Volatile var isPlayerActive: Boolean = false
     @Volatile var autoPipEnabled: Boolean = true
@@ -51,7 +47,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
-        val splashDeadlineMs = android.os.SystemClock.elapsedRealtime() + 250L
+        val splashDeadlineMs = android.os.SystemClock.elapsedRealtime() + 600L
         splashScreen.setKeepOnScreenCondition {
             !prefsLoaded && android.os.SystemClock.elapsedRealtime() < splashDeadlineMs
         }
@@ -61,16 +57,16 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        val prefsFlow = preferencesRepository.preferences.onEach {
+        val prefsFlow = preferencesRepository.preferences.onEach { loaded ->
+            // Apply DoH provider BEFORE Home fires its first catalog burst to avoid mid-flight dnsCache.clear().
+            DynamicDohResolver.setProvider(loaded.dohProvider)
             prefsLoaded = true
         }
         setContent {
             val prefs by prefsFlow.collectAsStateWithLifecycle(initialValue = MythosAppPreferences())
             val inPipMode by inPipModeState
             LaunchedEffect(prefs.dohProvider) {
-                withContext(Dispatchers.IO) {
-                    DynamicDohResolver.setProvider(prefs.dohProvider)
-                }
+                DynamicDohResolver.setProvider(prefs.dohProvider)
             }
             LaunchedEffect(prefs.player.autoPipOnMinimize) {
                 autoPipEnabled = prefs.player.autoPipOnMinimize
@@ -95,16 +91,6 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
-        }
-    }
-
-    override fun onDestroy() {
-        val exitingApp = isFinishing && !isChangingConfigurations
-        super.onDestroy()
-        if (exitingApp) {
-            // Clear ONLY metadata caches on app exit; keep Coil image cache and non-meta HTTP cache intact.
-            runCatching { addonRepository.clearMetadataCaches() }
-            MythosApplication.purgePersistentMetadataCachesAsync(applicationContext)
         }
     }
 
