@@ -572,4 +572,10 @@ class AddonManifestClientTest {
         assertThat(kitsu.hasExplicitPrefixMatch("meta", "movie", "tt1160419")).isFalse()
         assertThat(cinemeta.supportsResource("meta", "series", "kitsu:7442")).isFalse()
     }
+
+    @Test
+    fun parseMetaEnvelopeJson_rejectsEmptyCinemetaShellStub() {
+        val raw = """{"meta":{"id":"tt99999999","type":"movie","behaviorHints":{"hasScheduledVideos":false}}}"""
+        assertThat(AddonManifestClient.parseMetaEnvelopeJson(raw, "cinemeta", "Cinemeta", json)).isNull()
+    }
 }

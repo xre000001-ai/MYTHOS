@@ -610,6 +610,24 @@ class AddonManifestClient(
             manifestUrl: String = "",
         ): String? = cleanHttpUrl(manifestUrl)
 
+        /**
+         * Resolves TMDB-specific `*_path` JSON keys returned by user-installed TMDB addons
+         * (e.g. `backdrop_path: "/abc.jpg"`, `still_path: "/ep.jpg"`, `profile_path: "/actor.jpg"`).
+         * Makes zero API calls — purely turns a relative TMDB CDN path already supplied by the addon into HTTPS.
+         */
+        private fun String?.cleanTmdbPathOrUrl(size: String, manifestUrl: String = ""): String? {
+            val trimmed = this?.trim() ?: return null
+            if (trimmed.isEmpty() || trimmed.equals("null", true) || trimmed.equals("false", true)) return null
+            if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+                return trimmed
+            }
+            if (trimmed.startsWith("//")) return "https:$trimmed"
+            if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+                return "https://image.tmdb.org/t/p/$size$trimmed"
+            }
+            return cleanHttpUrl(manifestUrl)
+        }
+
         private fun JsonElement?.asTrimmedString(): String? = when (this) {
             is JsonPrimitive -> {
                 if (this.isString) contentOrNull?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
@@ -687,6 +705,16 @@ class AddonManifestClient(
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
                 ?: throw IllegalStateException("Malformed meta JSON")
             val metaObj = extractMetaObject(root) ?: return null
+            // Reject empty shell stubs returned with HTTP 200 by Cinemeta (e.g. `{"meta":{"id":"tt99999999","type":"movie"}}`).
+            val hasName = metaObj["name"].asTrimmedString() != null || metaObj["title"].asTrimmedString() != null
+            val hasBody = metaObj["poster"].asTrimmedString() != null ||
+                metaObj["poster_path"].asTrimmedString() != null ||
+                metaObj["background"].asTrimmedString() != null ||
+                metaObj["backdrop_path"].asTrimmedString() != null ||
+                metaObj["description"].asTrimmedString() != null ||
+                metaObj["overview"].asTrimmedString() != null ||
+                (metaObj["videos"] as? JsonArray)?.isNotEmpty() == true
+            if (!hasName && !hasBody) return null
             return runCatching { parseMetaObject(metaObj, sourceId, sourceName, manifestUrl = manifestUrl) }.getOrNull()
         }
 
@@ -778,12 +806,12 @@ class AddonManifestClient(
             val stillCandidates = listOfNotNull(
                 vObj["thumbnail"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["still"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
-                vObj["still_path"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["still_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
                 vObj["image"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["background"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 vObj["seasonPoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
-                vObj["season_poster_path"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                vObj["season_poster_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
             )
             val still = stillCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it) }
                 ?: stillCandidates.firstOrNull { !ArtworkPolicy.isBrokenRpdbFreeBackdrop(it) }
@@ -854,10 +882,7 @@ class AddonManifestClient(
             val arr = el as? JsonArray ?: return emptyList()
             return arr.mapNotNull { entry ->
                 val obj = entry as? JsonObject ?: return@mapNotNull null
-                val url = obj["url"].asTrimmedString() ?: return@mapNotNull null
-                if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
-                    return@mapNotNull null
-                }
+                val url = obj["url"].asTrimmedString().cleanHttpUrl() ?: return@mapNotNull null
                 val lang = obj["lang"].asTrimmedString()
                     ?: obj["language"].asTrimmedString()
                     ?: obj["languageCode"].asTrimmedString()
@@ -1012,19 +1037,19 @@ class AddonManifestClient(
             val parsedRating = obj["imdbRating"].asFloatOrNull() ?: obj["rating"].asFloatOrNull() ?: 0f
 
             val cleanPoster = obj["poster"].asTrimmedString().cleanImageUrl("w780", manifestUrl)
-                ?: obj["poster_path"].asTrimmedString().cleanImageUrl("w780", manifestUrl)
+                ?: obj["poster_path"].asTrimmedString().cleanTmdbPathOrUrl("w780", manifestUrl)
             val extrasObj = obj["app_extras"] as? JsonObject
             val arrayBackdrops = buildList {
                 listOf("backgrounds", "backdrops").forEach { key ->
                     (obj[key] as? JsonArray)?.forEach { entry ->
                         val rawUrl = when (entry) {
-                            is JsonPrimitive -> entry.asTrimmedString()
-                            is JsonObject -> entry["url"].asTrimmedString()
-                                ?: entry["file_path"].asTrimmedString()
-                                ?: entry["src"].asTrimmedString()
+                            is JsonPrimitive -> entry.asTrimmedString().cleanImageUrl("w1280", manifestUrl)
+                            is JsonObject -> entry["url"].asTrimmedString().cleanImageUrl("w1280", manifestUrl)
+                                ?: entry["file_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl)
+                                ?: entry["src"].asTrimmedString().cleanImageUrl("w1280", manifestUrl)
                             else -> null
                         }
-                        rawUrl.cleanImageUrl("w1280", manifestUrl)?.let { add(it) }
+                        rawUrl?.let { add(it) }
                     }
                 }
             }
@@ -1033,7 +1058,7 @@ class AddonManifestClient(
                 obj["landscapePoster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["landscape_poster"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["backdrop"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
-                obj["backdrop_path"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
+                obj["backdrop_path"].asTrimmedString().cleanTmdbPathOrUrl("w1280", manifestUrl),
                 obj["fanart"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 obj["banner"].asTrimmedString().cleanImageUrl("w1280", manifestUrl),
                 extrasObj?.get("background").asTrimmedString().cleanImageUrl("w1280", manifestUrl),
@@ -1045,7 +1070,7 @@ class AddonManifestClient(
             val cleanBg = bgCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it, cleanPoster) }
                 ?.takeIf { !(isCatalogPreview && it.isBlank()) }
             val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
-                ?: obj["logo_path"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
+                ?: obj["logo_path"].asTrimmedString().cleanTmdbPathOrUrl("w500", manifestUrl)
                 ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
             val parsedShape = PosterShape.fromRaw(obj["posterShape"].asTrimmedString())
 
@@ -1172,7 +1197,7 @@ class AddonManifestClient(
                         avatar = obj["photo"].asTrimmedString()
                             ?: obj["image"].asTrimmedString()
                             ?: obj["avatar"].asTrimmedString()
-                            ?: obj["profile_path"].asTrimmedString().cleanHttpUrl(manifestUrl),
+                            ?: obj["profile_path"].asTrimmedString().cleanTmdbPathOrUrl("w342", manifestUrl),
                     )
                 }
             }
