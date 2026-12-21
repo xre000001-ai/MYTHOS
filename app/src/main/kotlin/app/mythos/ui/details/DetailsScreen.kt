@@ -122,10 +122,8 @@ import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
-import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
-import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
@@ -1111,7 +1109,7 @@ fun DetailsScreen(
                                     FilterChipPill(
                                         label = "All (${ui.rankedStreams.size})",
                                         selected = ui.selectedProviderId == null,
-                                        accent = tokens.accent,
+                                        activeBg = tokens.accent,
                                         glassPill = true,
                                     ) {
                                         viewModel.setProviderFilter(null, prefs)
@@ -1128,7 +1126,7 @@ fun DetailsScreen(
                                     FilterChipPill(
                                         label = label,
                                         selected = ui.selectedProviderId == pId,
-                                        accent = tokens.accent,
+                                        activeBg = tokens.accent,
                                         glassPill = true,
                                     ) {
                                         viewModel.setProviderFilter(pId, prefs)
