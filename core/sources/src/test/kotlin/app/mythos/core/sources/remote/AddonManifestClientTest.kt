@@ -903,8 +903,8 @@ class AddonManifestClientTest {
     @Test
     fun fetchMeta_recoversOnThirdAttemptAfterTwoTransient503s() {
         val attempts = AtomicInteger(0)
-        withMiniServer(
-            handler = {
+        withMiniHttpServer(
+            handler = { _, _ ->
                 if (attempts.incrementAndGet() <= 2) {
                     MiniHttpResponse(503, "Service Unavailable", "temporarily unavailable")
                 } else {
@@ -912,18 +912,19 @@ class AddonManifestClientTest {
                         statusCode = 200,
                         reason = "OK",
                         body = """{"meta":{"id":"ttretry3","type":"movie","name":"Recovered On 3rd"}}""",
+                        headers = mapOf("Content-Type" to "application/json"),
                     )
                 }
             },
         ) { port ->
-            val http = HttpClient(OkHttp) { expectSuccess = false }
+            val http = HttpClient(OkHttp)
             try {
                 val client = AddonManifestClient(
                     httpClient = http,
                     manifestUrl = "http://127.0.0.1:$port/manifest.json",
                     json = json,
                 )
-                val res = runBlocking { client.fetchMeta("movie", "ttretry3") }
+                val res = client.fetchMeta("movie", "ttretry3")
                 assertThat(res.isSuccess).isTrue()
                 assertThat(res.getOrThrow().title).isEqualTo("Recovered On 3rd")
                 assertThat(attempts.get()).isEqualTo(3)
