@@ -43,3 +43,7 @@
 # Ktor / OkHttp release shrink safety
 -dontwarn org.slf4j.**
 -dontwarn io.ktor.**
+
+# Keep AndroidSVG decoder classes (Coil coil-svg) under R8 full mode
+-keep class com.caverock.androidsvg.** { *; }
+-dontwarn com.caverock.androidsvg.**

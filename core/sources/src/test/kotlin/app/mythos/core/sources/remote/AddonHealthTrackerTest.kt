@@ -66,4 +66,20 @@ class AddonHealthTrackerTest {
         tracker.reset()
         assertThat(tracker.isInCooldown("tmdb")).isFalse()
     }
+
+    @Test
+    fun resourceScopedCooldown_isolatesCatalogFailuresFromMeta() {
+        val now = 20_000L
+        val tracker = AddonHealthTracker { now }
+
+        tracker.recordFailure("xperience", AddonHttpException(503), now, AddonHealthTracker.RESOURCE_CATALOG)
+        tracker.recordFailure("xperience", SocketTimeoutException("timeout"), now, AddonHealthTracker.RESOURCE_CATALOG)
+
+        assertThat(tracker.isInCooldown("xperience", now, AddonHealthTracker.RESOURCE_CATALOG)).isTrue()
+        assertThat(tracker.isInCooldown("xperience", now, AddonHealthTracker.RESOURCE_META)).isFalse()
+        assertThat(tracker.isInCooldown("xperience", now, AddonHealthTracker.RESOURCE_STREAM)).isFalse()
+
+        tracker.recordSuccess("xperience", AddonHealthTracker.RESOURCE_CATALOG)
+        assertThat(tracker.isInCooldown("xperience", now, AddonHealthTracker.RESOURCE_CATALOG)).isFalse()
+    }
 }

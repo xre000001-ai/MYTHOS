@@ -1,14 +1,23 @@
 package app.mythos
 
 import android.app.Application
+import android.os.Build
+import app.mythos.image.ArtworkFallbackInterceptor
+import app.mythos.image.StaleWhileRevalidateCacheStrategy
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.disk.DiskCache
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
+import coil3.network.ConnectivityChecker
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowHardware
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import coil3.svg.SvgDecoder
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -21,9 +30,11 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject lateinit var okHttpClient: OkHttpClient
 
+    @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Dedicated Dispatcher prevents poster bursts from starving addon/stream/TMDB JSON calls
-        // while still sharing the warm ConnectionPool and DynamicDohResolver.
+        // Dedicated Dispatcher on v1.8.15's proven okHttpClient (default SocketFactory, no H2
+        // pingInterval, no NetworkChangeMonitor) so poster bursts never starve addon/meta JSON
+        // while keeping the warm ConnectionPool and DynamicDohResolver.
         // Disable OkHttp disk cache here so Coil's 150MB DiskCache handles images and the 40MB HTTP
         // disk cache stays strictly reserved for addon manifest/catalog/meta/subtitle JSON.
         val imageClient = okHttpClient.newBuilder()
@@ -35,13 +46,33 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                 },
             )
             .build()
+        val imageLoaderRef: () -> ImageLoader = { SingletonImageLoader.get(this) }
         return ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
+                add(ArtworkFallbackInterceptor())
+                if (Build.VERSION.SDK_INT >= 28) {
+                    add(AnimatedImageDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+                add(SvgDecoder.Factory())
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { imageClient },
+                        cacheStrategy = {
+                            StaleWhileRevalidateCacheStrategy(
+                                revalidationClient = { imageClient },
+                                imageLoaderProvider = imageLoaderRef,
+                            )
+                        },
+                        // Prevent phantom HTTP 504 only-if-cached misses during brief OS connectivity flaps / VPNs.
+                        connectivityChecker = { ConnectivityChecker.ONLINE },
+                    ),
+                )
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    // 15% cap prevents 256MB Android ART heap OOM during Hero + Video playback (matches Nuvio PR #7).
+                    // Keep v1.8.15 OOM-safe 15% cap during Hero + Video playback.
                     .maxSizePercent(context, 0.15)
                     .build()
             }
@@ -51,7 +82,8 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
-            // Full 32-bit ARGB_8888 prevents 16-bit RGB_565 banding on dark cinematic posters, backdrops, and OLED displays.
+            // Keep hardware bitmaps enabled (v1.8.15 OOM-safe baseline) and 32-bit ARGB_8888 quality.
+            .allowHardware(true)
             .allowRgb565(false)
             // Disable global crossfade so rapid flinging across 60/90/120Hz LazyRows/Grids recycles frames cleanly.
             .crossfade(false)
