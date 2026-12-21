@@ -1,5 +1,6 @@
 package app.mythos.ui.discover
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
@@ -120,7 +122,7 @@ data class AddonChipOption(
     val name: String,
 )
 
-private enum class ExpandedGroup {
+enum class ExpandedGroup {
     NONE,
     MOVIES,
     SERIES,
@@ -129,11 +131,170 @@ private enum class ExpandedGroup {
     ALL_GRID,
 }
 
+data class DiscoverFilterState(
+    val query: String = "",
+    val selectedType: String? = null,
+    val selectedGenre: String? = null,
+    val selectedAddonId: String? = null,
+    val selectedCatalogKey: String? = null,
+    val expandedGroup: ExpandedGroup = ExpandedGroup.NONE,
+    val expandedSectionId: String? = null,
+    val forcedShortQuery: String? = null,
+)
+
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
     private val prefsRepo: MythosPreferencesRepository,
 ) : ViewModel() {
+    // Persistent UI filter/search/expansion state scoped to the Search NavBackStackEntry
+    // so opening Details/Player and returning NEVER resets search query, tabs, filters, or scroll!
+    private val _filterState = MutableStateFlow(DiscoverFilterState())
+    val filterState: StateFlow<DiscoverFilterState> = _filterState.asStateFlow()
+
+    var browseScrollIndex: Int = 0
+    var browseScrollOffset: Int = 0
+    var unifiedScrollIndex: Int = 0
+    var unifiedScrollOffset: Int = 0
+    var gridScrollIndex: Int = 0
+    var gridScrollOffset: Int = 0
+    private val rowScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
+
+    fun getRowScroll(sectionId: String): Pair<Int, Int> = rowScrollPositions[sectionId] ?: (0 to 0)
+    fun saveRowScroll(sectionId: String, index: Int, offset: Int) {
+        rowScrollPositions[sectionId] = index to offset
+    }
+
+    private fun resetScrollPositions() {
+        browseScrollIndex = 0
+        browseScrollOffset = 0
+        unifiedScrollIndex = 0
+        unifiedScrollOffset = 0
+        gridScrollIndex = 0
+        gridScrollOffset = 0
+        rowScrollPositions.clear()
+    }
+
+    fun updateQuery(next: String) {
+        val cur = _filterState.value
+        val nextTrim = next.trim()
+        val changedTrim = nextTrim != cur.query.trim()
+        _filterState.value = cur.copy(
+            query = next,
+            selectedGenre = if (nextTrim.isNotEmpty()) null else cur.selectedGenre,
+            selectedCatalogKey = if (nextTrim.isNotEmpty()) null else cur.selectedCatalogKey,
+            forcedShortQuery = if (nextTrim != cur.forcedShortQuery) null else cur.forcedShortQuery,
+            expandedGroup = if (changedTrim) ExpandedGroup.NONE else cur.expandedGroup,
+            expandedSectionId = if (changedTrim) null else cur.expandedSectionId,
+        )
+        if (changedTrim) resetScrollPositions()
+    }
+
+    fun clearQuery() {
+        val cur = _filterState.value
+        _filterState.value = cur.copy(
+            query = "",
+            forcedShortQuery = null,
+            expandedGroup = ExpandedGroup.NONE,
+            expandedSectionId = null,
+        )
+        resetScrollPositions()
+    }
+
+    fun selectRecentSearch(recent: String) {
+        _filterState.value = _filterState.value.copy(
+            query = recent,
+            selectedGenre = null,
+            selectedCatalogKey = null,
+            forcedShortQuery = null,
+            expandedGroup = ExpandedGroup.NONE,
+            expandedSectionId = null,
+        )
+        resetScrollPositions()
+    }
+
+    fun setSelectedType(type: String?) {
+        val cur = _filterState.value
+        if (cur.selectedType == type) return
+        _filterState.value = cur.copy(
+            selectedType = type,
+            selectedCatalogKey = null,
+            expandedGroup = ExpandedGroup.NONE,
+            expandedSectionId = null,
+        )
+        resetScrollPositions()
+    }
+
+    fun setSelectedCatalogKey(key: String?, autoAdjust: Boolean = false) {
+        val cur = _filterState.value
+        if (cur.selectedCatalogKey == key) return
+        _filterState.value = cur.copy(
+            selectedCatalogKey = key,
+            expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
+            expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
+        )
+        if (!autoAdjust) {
+            gridScrollIndex = 0
+            gridScrollOffset = 0
+        }
+    }
+
+    fun setSelectedGenre(genre: String?, autoAdjust: Boolean = false) {
+        val cur = _filterState.value
+        if (cur.selectedGenre == genre) return
+        _filterState.value = cur.copy(
+            selectedGenre = genre,
+            expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
+            expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
+        )
+        if (!autoAdjust) resetScrollPositions()
+    }
+
+    fun setSelectedAddonId(addonId: String?, autoAdjust: Boolean = false) {
+        val cur = _filterState.value
+        if (cur.selectedAddonId == addonId) return
+        _filterState.value = cur.copy(
+            selectedAddonId = addonId,
+            expandedSectionId = if (autoAdjust) cur.expandedSectionId else null,
+            selectedCatalogKey = if (autoAdjust) cur.selectedCatalogKey else null,
+            expandedGroup = if (autoAdjust) cur.expandedGroup else ExpandedGroup.NONE,
+        )
+        if (!autoAdjust) resetScrollPositions()
+    }
+
+    fun setExpanded(group: ExpandedGroup, sectionId: String? = null) {
+        val cur = _filterState.value
+        if (cur.expandedGroup != group || cur.expandedSectionId != sectionId) {
+            gridScrollIndex = 0
+            gridScrollOffset = 0
+        }
+        _filterState.value = cur.copy(expandedGroup = group, expandedSectionId = sectionId)
+    }
+
+    fun collapseExpanded() {
+        val cur = _filterState.value
+        _filterState.value = cur.copy(
+            expandedGroup = ExpandedGroup.NONE,
+            expandedSectionId = null,
+        )
+    }
+
+    fun setForcedShortQuery(q: String?) {
+        _filterState.value = _filterState.value.copy(forcedShortQuery = q)
+    }
+
+    fun clearAllFilters() {
+        _filterState.value = _filterState.value.copy(
+            selectedType = null,
+            selectedGenre = null,
+            selectedAddonId = null,
+            selectedCatalogKey = null,
+            expandedGroup = ExpandedGroup.NONE,
+            expandedSectionId = null,
+        )
+        resetScrollPositions()
+    }
+
     val activeAddons: StateFlow<List<AddonChipOption>> = addonRepo.installedAddons
         .map { list -> list.filter { it.enabled }.map { AddonChipOption(it.id, it.manifest.name) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -177,6 +338,7 @@ class DiscoverViewModel @Inject constructor(
 
     private var loadJob: Job? = null
     private var loadGeneration: Int = 0
+    private var lastRequestSignature: String? = null
     private var activeQueryForPaging: String? = null
     private var activeGenreForPaging: String? = null
     private val rawSectionOffsets = mutableMapOf<String, Int>()
@@ -196,6 +358,7 @@ class DiscoverViewModel @Inject constructor(
     fun clear() {
         loadJob?.cancel()
         loadGeneration++
+        lastRequestSignature = null
         rawSectionOffsets.clear()
         _loadingMoreSectionIds.value = emptySet()
         _exhaustedSectionIds.value = emptySet()
@@ -263,17 +426,26 @@ class DiscoverViewModel @Inject constructor(
         genre: String?,
         catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
         selectedCatalogRef: CatalogRef? = null,
+        addonSignature: String = "",
         forceRefresh: Boolean = false,
     ) {
+        val cleanQuery = query.trim()
+        val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() }
+        val signature = "${cleanQuery}|${typeFilter.orEmpty()}|${cleanGenre.orEmpty()}|${selectedCatalogRef?.key.orEmpty()}|$addonSignature|${catalogConfig.hashCode()}"
+        // Returning from Details/Player with identical query/filters MUST preserve existing sections,
+        // pagination pages, expanded "See All" view, and scroll offsets instead of re-fetching!
+        if (!forceRefresh && lastRequestSignature == signature && (_hasLoadedOnce.value || _loading.value)) {
+            return
+        }
         // Cancel any in-flight request so slower earlier responses never overwrite newer results.
         loadJob?.cancel()
+        lastRequestSignature = signature
         val gen = ++loadGeneration
         rawSectionOffsets.clear()
         _loadingMoreSectionIds.value = emptySet()
         _exhaustedSectionIds.value = emptySet()
-        val cleanQuery = query.trim()
         activeQueryForPaging = cleanQuery.takeIf { it.isNotEmpty() }
-        activeGenreForPaging = genre?.trim()?.takeIf { it.isNotEmpty() }
+        activeGenreForPaging = cleanGenre
         loadJob = viewModelScope.launch {
             _loading.value = true
             _errors.value = emptyList()
@@ -365,7 +537,7 @@ class DiscoverViewModel @Inject constructor(
 fun DiscoverScreen(
     prefs: MythosAppPreferences,
     searchReselectTick: Int = 0,
-    onOpenDetails: (type: String, id: String) -> Unit,
+    onOpenDetails: (type: String, id: String, sourceAddonId: String) -> Unit,
     onOpenAddons: () -> Unit,
     viewModel: DiscoverViewModel = hiltViewModel(),
 ) {
@@ -382,16 +554,21 @@ fun DiscoverScreen(
         }
     }
 
-    var query by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf<String?>(null) }
-    var selectedGenre by remember { mutableStateOf<String?>(null) }
-    var selectedAddonId by remember { mutableStateOf<String?>(null) }
-    var selectedCatalogKey by remember { mutableStateOf<String?>(null) }
-    var expandedGroup by remember { mutableStateOf(ExpandedGroup.NONE) }
-    var expandedSectionId by remember { mutableStateOf<String?>(null) }
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val query = filterState.query
+    val selectedType = filterState.selectedType
+    val selectedGenre = filterState.selectedGenre
+    val selectedAddonId = filterState.selectedAddonId
+    val selectedCatalogKey = filterState.selectedCatalogKey
+    val expandedGroup = filterState.expandedGroup
+    val expandedSectionId = filterState.expandedSectionId
+    val forcedShortQuery = filterState.forcedShortQuery
     var retryTick by remember { mutableIntStateOf(0) }
     var handledRetryTick by remember { mutableIntStateOf(0) }
-    var forcedShortQuery by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = expandedGroup != ExpandedGroup.NONE) {
+        viewModel.collapseExpanded()
+    }
 
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val errors by viewModel.errors.collectAsStateWithLifecycle()
@@ -403,6 +580,7 @@ fun DiscoverScreen(
     val activeAddons by viewModel.activeAddons.collectAsStateWithLifecycle()
     val allCatalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
+    val activeAddonSignature = remember(activeAddons) { activeAddons.joinToString(",") { it.id } }
 
     val trimmedQuery = query.trim()
     val isSearchMode = trimmedQuery.isNotEmpty()
@@ -422,48 +600,49 @@ fun DiscoverScreen(
         else browseCatalogPills.firstOrNull { it.key == selectedCatalogKey }
     }
 
-    // Keep filters valid & scope Genre dropdown accurately to the active catalog/type!
+    // Keep filters valid & scope Genre dropdown accurately (guard against transient empty lists on return!)
     LaunchedEffect(activeAddons, selectedType, selectedCatalogRef) {
-        if (selectedAddonId != null && activeAddons.none { it.id == selectedAddonId }) {
-            selectedAddonId = null
-        }
         if (activeAddons.isNotEmpty()) {
+            if (selectedAddonId != null && activeAddons.none { it.id == selectedAddonId }) {
+                viewModel.setSelectedAddonId(null, autoAdjust = true)
+            }
             viewModel.refreshGenres(selectedType, selectedCatalogRef)
         }
     }
     LaunchedEffect(selectedCatalogRef) {
         if (selectedCatalogRef != null && selectedCatalogRef.requiresGenreOnly && selectedGenre == null) {
-            selectedCatalogRef.genres.firstOrNull()?.let { selectedGenre = it }
+            selectedCatalogRef.genres.firstOrNull()?.let { viewModel.setSelectedGenre(it, autoAdjust = true) }
         }
     }
     LaunchedEffect(genres, selectedGenre, selectedCatalogRef) {
         if (selectedGenre != null && genres.isNotEmpty() && genres.none { it.equals(selectedGenre, ignoreCase = true) }) {
-            selectedGenre = if (selectedCatalogRef?.requiresGenreOnly == true) genres.firstOrNull() else null
+            val fallback = if (selectedCatalogRef?.requiresGenreOnly == true) genres.firstOrNull() else null
+            viewModel.setSelectedGenre(fallback, autoAdjust = true)
         } else if (selectedGenre != null && selectedCatalogRef != null && !selectedCatalogRef.supportsGenre) {
-            selectedGenre = null
+            viewModel.setSelectedGenre(null, autoAdjust = true)
         }
     }
-    LaunchedEffect(selectedCatalogKey, browseCatalogPills) {
-        if (selectedCatalogKey != null && browseCatalogPills.none { it.key == selectedCatalogKey }) {
-            selectedCatalogKey = null
+    LaunchedEffect(selectedCatalogKey, browseCatalogPills, allCatalogRefs) {
+        if (allCatalogRefs.isNotEmpty() && selectedCatalogKey != null && browseCatalogPills.none { it.key == selectedCatalogKey }) {
+            viewModel.setSelectedCatalogKey(null, autoAdjust = true)
         }
     }
 
-    // Main fetch effect with 2-char guard + 280ms debounce for typing
+    // Main fetch effect with 2-char guard + debounce for typing.
+    // ViewModel deduplicates identical request signatures so returning from Details keeps results,
+    // expanded "See All" grids, paginated rows, and scroll positions 100% intact!
     LaunchedEffect(
         trimmedQuery,
         selectedType,
         selectedGenre,
         selectedCatalogKey,
-        activeAddonCount,
+        activeAddonSignature,
         prefs.catalogConfig,
         retryTick,
         forcedShortQuery,
     ) {
-        expandedGroup = ExpandedGroup.NONE
-        expandedSectionId = null
         if (activeAddonCount <= 0) {
-            viewModel.clear()
+            if (hasLoadedOnce) viewModel.clear()
             return@LaunchedEffect
         }
         if (trimmedQuery.length == 1 && forcedShortQuery != trimmedQuery) {
@@ -480,6 +659,7 @@ fun DiscoverScreen(
             genre = if (trimmedQuery.isEmpty()) selectedGenre else null,
             catalogConfig = prefs.catalogConfig,
             selectedCatalogRef = if (trimmedQuery.isEmpty()) selectedCatalogRef else null,
+            addonSignature = activeAddonSignature,
             forceRefresh = forceRefresh,
         )
     }
@@ -493,7 +673,7 @@ fun DiscoverScreen(
             MediaKind.SERIES -> "series"
             else -> "movie"
         }
-        onOpenDetails(type, item.id)
+        onOpenDetails(type, item.id, item.sourceId)
     }
 
     val visibleSections = remember(sections, selectedAddonId, expandedSectionId) {
@@ -528,12 +708,7 @@ fun DiscoverScreen(
     val hasActiveFilters = selectedType != null || selectedGenre != null || selectedAddonId != null || selectedCatalogKey != null
 
     val clearFilters: () -> Unit = {
-        selectedType = null
-        selectedGenre = null
-        selectedAddonId = null
-        selectedCatalogKey = null
-        expandedGroup = ExpandedGroup.NONE
-        expandedSectionId = null
+        viewModel.clearAllFilters()
     }
 
     val effectiveGridMode = when {
@@ -585,8 +760,7 @@ fun DiscoverScreen(
                                 selected = isUnified,
                                 accent = tokens.accent,
                                 onClick = {
-                                    expandedGroup = ExpandedGroup.NONE
-                                    expandedSectionId = null
+                                    viewModel.collapseExpanded()
                                     viewModel.setSearchGroupingMode(SearchGroupingMode.UNIFIED)
                                 },
                             )
@@ -595,8 +769,7 @@ fun DiscoverScreen(
                                 selected = !isUnified,
                                 accent = tokens.accent,
                                 onClick = {
-                                    expandedGroup = ExpandedGroup.NONE
-                                    expandedSectionId = null
+                                    viewModel.collapseExpanded()
                                     viewModel.setSearchGroupingMode(SearchGroupingMode.PER_ADDON)
                                 },
                             )
@@ -614,8 +787,7 @@ fun DiscoverScreen(
                                     CircleShape,
                                 )
                                 .clickable {
-                                    expandedGroup = ExpandedGroup.NONE
-                                    expandedSectionId = null
+                                    viewModel.collapseExpanded()
                                     viewModel.setDiscoverLayoutMode(
                                         if (isGrid) DiscoverLayoutMode.ROWS else DiscoverLayoutMode.GRID,
                                     )
@@ -648,14 +820,7 @@ fun DiscoverScreen(
             )
         MythosInputField(
             value = query,
-            onValueChange = { next ->
-                query = next
-                if (next.trim().isNotEmpty()) {
-                    if (selectedGenre != null) selectedGenre = null
-                    if (selectedCatalogKey != null) selectedCatalogKey = null
-                }
-                if (next.trim() != forcedShortQuery) forcedShortQuery = null
-            },
+            onValueChange = { next -> viewModel.updateQuery(next) },
             placeholder = "Search movies, series, anime across your addons…",
             shape = RoundedCornerShape(14.dp),
             leadingIcon = {
@@ -675,12 +840,7 @@ fun DiscoverScreen(
                         modifier = Modifier
                             .size(19.dp)
                             .clip(CircleShape)
-                            .clickable {
-                                query = ""
-                                forcedShortQuery = null
-                                expandedGroup = ExpandedGroup.NONE
-                                expandedSectionId = null
-                            },
+                            .clickable { viewModel.clearQuery() },
                     )
                 }
             } else null,
@@ -692,7 +852,7 @@ fun DiscoverScreen(
                         if (forcedShortQuery == trimmedQuery) {
                             retryTick++
                         } else {
-                            forcedShortQuery = trimmedQuery
+                            viewModel.setForcedShortQuery(trimmedQuery)
                         }
                     }
                 },
@@ -744,9 +904,7 @@ fun DiscoverScreen(
                                 .background(MythosColors.Abyss)
                                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
                                 .clickable {
-                                    query = recent
-                                    selectedGenre = null
-                                    selectedCatalogKey = null
+                                    viewModel.selectRecentSearch(recent)
                                 }
                                 .padding(start = 11.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -830,10 +988,7 @@ fun DiscoverScreen(
                                         { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                     } else null,
                                     onClick = {
-                                        selectedType = id
-                                        selectedCatalogKey = null
-                                        expandedGroup = ExpandedGroup.NONE
-                                        expandedSectionId = null
+                                        viewModel.setSelectedType(id)
                                         showTypeMenu = false
                                     },
                                 )
@@ -870,7 +1025,7 @@ fun DiscoverScreen(
                                         { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                     } else null,
                                     onClick = {
-                                        selectedCatalogKey = null
+                                        viewModel.setSelectedCatalogKey(null)
                                         showCatalogMenu = false
                                     },
                                 )
@@ -899,7 +1054,7 @@ fun DiscoverScreen(
                                             { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                         } else null,
                                         onClick = {
-                                            selectedCatalogKey = ref.key
+                                            viewModel.setSelectedCatalogKey(ref.key)
                                             showCatalogMenu = false
                                         },
                                     )
@@ -937,7 +1092,7 @@ fun DiscoverScreen(
                                         { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                     } else null,
                                     onClick = {
-                                        selectedGenre = null
+                                        viewModel.setSelectedGenre(null)
                                         showGenreMenu = false
                                     },
                                 )
@@ -957,7 +1112,7 @@ fun DiscoverScreen(
                                             { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                         } else null,
                                         onClick = {
-                                            selectedGenre = g
+                                            viewModel.setSelectedGenre(g)
                                             showGenreMenu = false
                                         },
                                     )
@@ -995,9 +1150,7 @@ fun DiscoverScreen(
                                         { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                     } else null,
                                     onClick = {
-                                        selectedAddonId = null
-                                        expandedSectionId = null
-                                        selectedCatalogKey = null
+                                        viewModel.setSelectedAddonId(null)
                                         showAddonMenu = false
                                     },
                                 )
@@ -1017,9 +1170,7 @@ fun DiscoverScreen(
                                             { Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp)) }
                                         } else null,
                                         onClick = {
-                                            selectedAddonId = addon.id
-                                            expandedSectionId = null
-                                            selectedCatalogKey = null
+                                            viewModel.setSelectedAddonId(addon.id)
                                             showAddonMenu = false
                                         },
                                     )
@@ -1155,7 +1306,7 @@ fun DiscoverScreen(
                         Button(
                             onClick = {
                                 keyboardController?.hide()
-                                forcedShortQuery = trimmedQuery
+                                viewModel.setForcedShortQuery(trimmedQuery)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White),
                             shape = RoundedCornerShape(8.dp),
@@ -1202,7 +1353,7 @@ fun DiscoverScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (addonMatchedElsewhere) {
                                 Button(
-                                    onClick = { selectedAddonId = null },
+                                    onClick = { viewModel.setSelectedAddonId(null) },
                                     colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
@@ -1264,9 +1415,8 @@ fun DiscoverScreen(
                                     .background(MythosColors.Mist)
                                     .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
                                     .clickable {
-                                        expandedGroup = ExpandedGroup.NONE
-                                        expandedSectionId = null
-                                        if (selectedCatalogRef != null) selectedCatalogKey = null
+                                        viewModel.collapseExpanded()
+                                        if (selectedCatalogRef != null) viewModel.setSelectedCatalogKey(null)
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1288,7 +1438,16 @@ fun DiscoverScreen(
                     val gridIsSquare = !gridIsLandscape &&
                         ((visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.SQUARE) ||
                             (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.SQUARE } >= (gridItems.size * 0.55f)))
-                    val gridState = rememberLazyGridState()
+                    val gridState = rememberLazyGridState(
+                        initialFirstVisibleItemIndex = viewModel.gridScrollIndex,
+                        initialFirstVisibleItemScrollOffset = viewModel.gridScrollOffset,
+                    )
+                    DisposableEffect(gridState) {
+                        onDispose {
+                            viewModel.gridScrollIndex = gridState.firstVisibleItemIndex
+                            viewModel.gridScrollOffset = gridState.firstVisibleItemScrollOffset
+                        }
+                    }
                     val singlePagingSection = remember(expandedGroup, visibleSections) {
                         when {
                             expandedGroup == ExpandedGroup.SECTION || visibleSections.size == 1 -> visibleSections.firstOrNull()
@@ -1376,7 +1535,18 @@ fun DiscoverScreen(
             // === NUVIO UNIFIED SEARCH VIEW (Top Result Hero + Movies Row + Series Row) ===
             isSearchMode && prefs.searchGroupingMode == SearchGroupingMode.UNIFIED -> {
                 val cardWidth = if (prefs.landscapeGrid) layout.landscapeCardWidth else layout.posterWidth
+                val unifiedListState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = viewModel.unifiedScrollIndex,
+                    initialFirstVisibleItemScrollOffset = viewModel.unifiedScrollOffset,
+                )
+                DisposableEffect(unifiedListState) {
+                    onDispose {
+                        viewModel.unifiedScrollIndex = unifiedListState.firstVisibleItemIndex
+                        viewModel.unifiedScrollOffset = unifiedListState.firstVisibleItemScrollOffset
+                    }
+                }
                 LazyColumn(
+                    state = unifiedListState,
                     contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
@@ -1393,12 +1563,14 @@ fun DiscoverScreen(
                     if (unifiedMovies.isNotEmpty()) {
                         item(key = "unified_movies_row") {
                             UnifiedMediaRow(
+                                rowKey = "unified_movies",
                                 title = "Movies",
                                 items = unifiedMovies,
                                 landscape = prefs.landscapeGrid,
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
-                                onSeeAll = { expandedGroup = ExpandedGroup.MOVIES },
+                                viewModel = viewModel,
+                                onSeeAll = { viewModel.setExpanded(ExpandedGroup.MOVIES) },
                                 onOpenItem = openResult,
                             )
                         }
@@ -1406,12 +1578,14 @@ fun DiscoverScreen(
                     if (unifiedSeries.isNotEmpty()) {
                         item(key = "unified_series_row") {
                             UnifiedMediaRow(
+                                rowKey = "unified_series",
                                 title = "Series",
                                 items = unifiedSeries,
                                 landscape = prefs.landscapeGrid,
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
-                                onSeeAll = { expandedGroup = ExpandedGroup.SERIES },
+                                viewModel = viewModel,
+                                onSeeAll = { viewModel.setExpanded(ExpandedGroup.SERIES) },
                                 onOpenItem = openResult,
                             )
                         }
@@ -1419,12 +1593,14 @@ fun DiscoverScreen(
                     if (unifiedAnime.isNotEmpty()) {
                         item(key = "unified_anime_row") {
                             UnifiedMediaRow(
+                                rowKey = "unified_anime",
                                 title = "Anime",
                                 items = unifiedAnime,
                                 landscape = prefs.landscapeGrid,
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
-                                onSeeAll = { expandedGroup = ExpandedGroup.ANIME },
+                                viewModel = viewModel,
+                                onSeeAll = { viewModel.setExpanded(ExpandedGroup.ANIME) },
                                 onOpenItem = openResult,
                             )
                         }
@@ -1435,7 +1611,18 @@ fun DiscoverScreen(
             // === PER-ADDON / BROWSE ROWS VIEW (Strictly grouped per Addon + Catalog) ===
             else -> {
                 val cardWidth = if (prefs.landscapeGrid) layout.landscapeCardWidth else layout.posterWidth
+                val browseListState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = viewModel.browseScrollIndex,
+                    initialFirstVisibleItemScrollOffset = viewModel.browseScrollOffset,
+                )
+                DisposableEffect(browseListState) {
+                    onDispose {
+                        viewModel.browseScrollIndex = browseListState.firstVisibleItemIndex
+                        viewModel.browseScrollOffset = browseListState.firstVisibleItemScrollOffset
+                    }
+                }
                 LazyColumn(
+                    state = browseListState,
                     contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
@@ -1475,14 +1662,26 @@ fun DiscoverScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable {
-                                            expandedSectionId = section.id
-                                            expandedGroup = ExpandedGroup.SECTION
+                                            viewModel.setExpanded(ExpandedGroup.SECTION, section.id)
                                         }
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
-                            val rowState = rememberLazyListState()
+                            val savedRowScroll = remember(section.id) { viewModel.getRowScroll(section.id) }
+                            val rowState = rememberLazyListState(
+                                initialFirstVisibleItemIndex = savedRowScroll.first,
+                                initialFirstVisibleItemScrollOffset = savedRowScroll.second,
+                            )
+                            DisposableEffect(rowState, section.id) {
+                                onDispose {
+                                    viewModel.saveRowScroll(
+                                        section.id,
+                                        rowState.firstVisibleItemIndex,
+                                        rowState.firstVisibleItemScrollOffset,
+                                    )
+                                }
+                            }
                             val rowLoadingMore = section.id in loadingMoreSectionIds
                             val rowCanLoadMore = section.id !in exhaustedSectionIds && section.items.size >= 10
                             LaunchedEffect(rowState, section.id, rowCanLoadMore, section.items.size) {
@@ -1622,9 +1821,9 @@ private fun TopResultHeroCard(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.14f),
-                            0.45f to Color.Black.copy(alpha = 0.42f),
-                            1.0f to Color.Black.copy(alpha = 0.94f),
+                            0.0f to Color.Transparent,
+                            0.50f to Color.Black.copy(alpha = 0.24f),
+                            1.0f to Color.Black.copy(alpha = 0.78f),
                         ),
                     ),
             )
@@ -1704,14 +1903,30 @@ private fun TopResultHeroCard(
 
 @Composable
 private fun UnifiedMediaRow(
+    rowKey: String,
     title: String,
     items: List<MediaItem>,
     landscape: Boolean,
     cardWidth: androidx.compose.ui.unit.Dp,
     accent: Color,
+    viewModel: DiscoverViewModel,
     onSeeAll: () -> Unit,
     onOpenItem: (MediaItem) -> Unit,
 ) {
+    val savedRowScroll = remember(rowKey) { viewModel.getRowScroll(rowKey) }
+    val rowState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedRowScroll.first,
+        initialFirstVisibleItemScrollOffset = savedRowScroll.second,
+    )
+    DisposableEffect(rowState, rowKey) {
+        onDispose {
+            viewModel.saveRowScroll(
+                rowKey,
+                rowState.firstVisibleItemIndex,
+                rowState.firstVisibleItemScrollOffset,
+            )
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1734,7 +1949,7 @@ private fun UnifiedMediaRow(
             )
         }
         Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(items, key = { idx, it -> "${title}_${it.id}_$idx" }) { _, item ->
                 val itemLandscape = landscape || item.posterShape == PosterShape.LANDSCAPE ||
                     (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))

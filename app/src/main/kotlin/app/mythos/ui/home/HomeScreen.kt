@@ -99,7 +99,7 @@ import java.util.Locale
 fun HomeScreen(
     prefs: MythosAppPreferences,
     homeReselectTick: Int = 0,
-    onOpenDetails: (type: String, id: String, autoOpenSources: Boolean) -> Unit,
+    onOpenDetails: (type: String, id: String, autoOpenSources: Boolean, sourceAddonId: String) -> Unit,
     onOpenAddons: () -> Unit,
     onOpenSearch: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -338,13 +338,13 @@ fun HomeScreen(
                                     HeroPrimaryButton(
                                         label = "Play",
                                         icon = Icons.Rounded.PlayArrow,
-                                        onClick = { onOpenDetails(activeType, active.id, true) },
+                                        onClick = { onOpenDetails(activeType, active.id, true, active.sourceId) },
                                         modifier = Modifier.widthIn(min = 136.dp),
                                     )
                                     HeroSecondaryButton(
                                         label = "More Info",
                                         icon = Icons.Rounded.Info,
-                                        onClick = { onOpenDetails(activeType, active.id, false) },
+                                        onClick = { onOpenDetails(activeType, active.id, false, active.sourceId) },
                                         modifier = Modifier.widthIn(min = 148.dp),
                                     )
                                 }
@@ -453,13 +453,13 @@ fun HomeScreen(
                                     HeroPrimaryButton(
                                         label = "Play",
                                         icon = Icons.Rounded.PlayArrow,
-                                        onClick = { onOpenDetails(activeType, active.id, true) },
+                                        onClick = { onOpenDetails(activeType, active.id, true, active.sourceId) },
                                         modifier = Modifier.weight(1f),
                                     )
                                     HeroSecondaryButton(
                                         label = "More Info",
                                         icon = Icons.Rounded.Info,
-                                        onClick = { onOpenDetails(activeType, active.id, false) },
+                                        onClick = { onOpenDetails(activeType, active.id, false, active.sourceId) },
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -575,7 +575,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .width(layout.cwCardWidth)
                                         .aspectRatio(16f / 9f)
-                                        .netflixPress { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false) }
+                                        .netflixPress { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false, "") }
                                         .clip(cwShape)
                                         .background(MythosColors.Abyss)
                                         .border(0.75.dp, MythosColors.HairlineSubtle, cwShape),
@@ -670,7 +670,7 @@ fun HomeScreen(
                             MediaKind.SERIES -> "series"
                             else -> "movie"
                         }
-                        onOpenDetails(t, item.id, false)
+                        onOpenDetails(t, item.id, false, item.sourceId)
                     },
                 )
             }

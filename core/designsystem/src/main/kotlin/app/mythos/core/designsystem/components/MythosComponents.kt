@@ -827,13 +827,13 @@ fun MythosPosterCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(50.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.5f to Color.Black.copy(alpha = 0.56f),
-                            1f to Color.Black.copy(alpha = 0.92f),
+                            0.55f to Color.Black.copy(alpha = 0.34f),
+                            1f to Color.Black.copy(alpha = 0.76f),
                         ),
                     ),
             )

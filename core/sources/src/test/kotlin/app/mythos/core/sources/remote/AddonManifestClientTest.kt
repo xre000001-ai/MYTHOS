@@ -489,6 +489,35 @@ class AddonManifestClientTest {
     }
 
     @Test
+    fun parseStreamBundle_resolvesRelativeUrlsAgainstManifestUrl() {
+        val raw = """
+            {
+              "streams": [
+                {
+                  "name": "Relative Direct",
+                  "url": "/media/1080p.m3u8",
+                  "subtitles": [{ "url": "subs/en.vtt", "lang": "en" }]
+                },
+                {
+                  "name": "Relative External",
+                  "externalUrl": "/watch/item-1"
+                }
+              ]
+            }
+        """.trimIndent()
+        val bundle = AddonManifestClient.parseStreamsJson(
+            rawJson = raw,
+            providerId = "ex",
+            addonName = "Example",
+            json = json,
+            manifestUrl = "https://addon.example.invalid/v1/manifest.json",
+        )
+        assertThat(bundle.directPlayable.single().url).isEqualTo("https://addon.example.invalid/media/1080p.m3u8")
+        assertThat(bundle.directPlayable.single().subtitles.single().url).isEqualTo("https://addon.example.invalid/v1/subs/en.vtt")
+        assertThat(bundle.externalLinks.single().url).isEqualTo("https://addon.example.invalid/watch/item-1")
+    }
+
+    @Test
     fun parseMetaEnvelopeJson_omitsFabricatedDefaultsAndParsesSeasonPosterAndExtrasCertification() {
         val raw = """
             {

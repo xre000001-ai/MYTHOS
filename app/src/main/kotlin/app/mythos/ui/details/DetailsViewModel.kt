@@ -133,9 +133,16 @@ class DetailsViewModel @Inject constructor(
     private var streamFetchJob: Job? = null
     private var inFlightStreamKey: String? = null
 
-    fun load(mediaId: String, mediaType: String, prefs: MythosAppPreferences, forceRefresh: Boolean = false) {
+    fun load(
+        mediaId: String,
+        mediaType: String,
+        prefs: MythosAppPreferences,
+        forceRefresh: Boolean = false,
+        sourceAddonId: String = "",
+    ) {
         val profileId = prefs.activeProfileId.ifBlank { "default" }
-        val mediaKey = "$mediaType::$mediaId"
+        val cleanSourceAddon = sourceAddonId.trim()
+        val mediaKey = "$mediaType::$mediaId::$cleanSourceAddon"
         val isSameMedia = loadedMediaKey == mediaKey
         loadedMediaKey = mediaKey
         loadedMediaType = mediaType
@@ -230,6 +237,7 @@ class DetailsViewModel @Inject constructor(
                 type = mediaType,
                 id = mediaId,
                 forceRefresh = forceRefresh,
+                preferredAddonId = cleanSourceAddon.takeIf { it.isNotEmpty() },
                 onErrors = { errs ->
                     metaAddonErrors.clear()
                     metaAddonErrors += errs
@@ -435,7 +443,14 @@ class DetailsViewModel @Inject constructor(
     ) {
         val cacheKey = "$mediaType::$streamId"
         val currentItem = _state.value.item
-        val effectiveType = if (mediaType.equals("anime", true) && currentItem?.kind == MediaKind.MOVIE) "movie" else mediaType
+        // Exact Nuvio `MetaDetailsScreen` behavior: prefer resolved `meta.type` while keeping `anime`
+        // (resolveAddonTargets checks `anime` first and falls back to `series` automatically).
+        val effectiveType = when {
+            currentItem?.kind == MediaKind.MOVIE -> "movie"
+            currentItem?.kind == MediaKind.SERIES -> "series"
+            mediaType.equals("tv", true) -> "series"
+            else -> mediaType
+        }
         val altIds = buildAlternateStreamIds(streamId, currentItem)
         val embeddedStreams = findEmbeddedStreams(currentItem, streamId)
 
@@ -505,6 +520,7 @@ class DetailsViewModel @Inject constructor(
                     id = streamId,
                     altIds = altIds,
                     forceRefresh = forceRefresh,
+                    profileId = prefs.activeProfileId,
                 ) { partial ->
                     if (inFlightStreamKey == cacheKey) {
                         val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.providerId to it.url }

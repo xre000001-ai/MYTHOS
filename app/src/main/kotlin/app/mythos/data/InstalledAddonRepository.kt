@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
@@ -117,6 +119,22 @@ class InstalledAddonRepository @Inject constructor(
     private val metaCache = ConcurrentHashMap<String, TimedEntry<MediaItem>>()
     private val subtitleCache = ConcurrentHashMap<String, TimedEntry<List<AddonSubtitleDto>>>()
 
+    // Exact Nuvio `StreamSearchSessions` memory cache (15 min TTL, max 12 sessions):
+    // keeps finished stream results alive across Details <-> Search/Home/Player so reopening
+    // an episode never redundantly re-queries addons unless the user taps Refresh.
+    private data class StreamSessionKey(
+        val profileId: String,
+        val type: String,
+        val videoId: String,
+        val altIdsKey: String,
+        val sourceConfig: String,
+    )
+    private val streamSessionsMutex = Mutex()
+    private val streamSessions = object : LinkedHashMap<StreamSessionKey, TimedEntry<AddonStreamsFetchResult>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StreamSessionKey, TimedEntry<AddonStreamsFetchResult>>?): Boolean =
+            size > MAX_STREAM_SESSIONS
+    }
+
     private fun addonSignature(addons: List<InstalledAddon>): String =
         addons.joinToString("|") { "${it.id}@${it.manifestUrl}" }
 
@@ -146,6 +164,7 @@ class InstalledAddonRepository @Inject constructor(
         searchCache.clear()
         metaCache.clear()
         subtitleCache.clear()
+        synchronized(streamSessions) { streamSessions.clear() }
         synchronized(itemCacheLock) { itemCache.clear() }
     }
 
@@ -699,26 +718,31 @@ class InstalledAddonRepository @Inject constructor(
             .flatMap { it.items }
             .distinctBy { "${it.kind}_${it.id}" }
 
-    suspend fun fetchMeta(type: String, id: String): MediaItem? =
-        fetchMetaProgressive(type = type, id = id, onPartial = {})
+    suspend fun fetchMeta(type: String, id: String, preferredAddonId: String? = null): MediaItem? =
+        fetchMetaProgressive(type = type, id = id, preferredAddonId = preferredAddonId, onPartial = {})
 
     /**
      * Strict addon-only metadata resolution across movies, series, and anime:
      * - App supplies ZERO metadata (never falls back to catalog stubs or TMDB).
-     * - Queries matching enabled addons concurrently in user priority order (`isPinned DESC, name ASC`).
-     * - Preserves the #1 addon's `/meta/` response untouched. For series/anime, if the #1 addon returned
+     * - Priority #0 is ALWAYS the addon whose catalog the item came from ([preferredAddonId]),
+     *   NOT whichever addon happens to be pinned/at the top.
+     * - Pinned addons take Priority #1 when no catalog origin is known or if the origin addon fails/lacks meta.
+     * - Preserves the winning addon's `/meta/` response untouched. For series/anime, if the #1 addon returned
      *   0 episodes, fills missing episodes strictly from the next enabled user addon that provides them.
      */
     suspend fun fetchMetaProgressive(
         type: String,
         id: String,
         forceRefresh: Boolean = false,
+        preferredAddonId: String? = null,
         onErrors: (List<String>) -> Unit = {},
         onPartial: suspend (MediaItem) -> Unit,
     ): MediaItem? {
         val addons = installedAddons.first().filter { it.enabled }
-        val metaKey = "${addonSignature(addons)}::$type::$id"
         val cached = getCachedItem(id)
+        val effectivePreferredAddonId = preferredAddonId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: cached?.sourceId?.trim()?.takeIf { it.isNotEmpty() }
+        val metaKey = "${addonSignature(addons)}::$type::$id::${effectivePreferredAddonId.orEmpty()}"
         if (!forceRefresh) {
             getValid(metaCache, metaKey)?.let { hit ->
                 onPartial(hit)
@@ -741,7 +765,7 @@ class InstalledAddonRepository @Inject constructor(
         }
         val unsortedTargets = (directTargets + seriesFallbackTargets).ifEmpty {
             // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
-            addons.filter { it.id == cached?.sourceId && it.manifest.supportsResource("meta") }
+            addons.filter { it.id == effectivePreferredAddonId && it.manifest.supportsResource("meta") }
                 .map { addon ->
                     val fallbackType = when {
                         normalizedSeriesType != null && !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", normalizedSeriesType) ->
@@ -751,17 +775,17 @@ class InstalledAddonRepository @Inject constructor(
                     Triple(addon, fallbackType, fallbackType == type)
                 }
         }
-        // Strict addon priority matching Nuvio:
-        // 0) User-pinned addons always win first.
-        // 1) Catalog addon the user actually tapped (`cached.sourceId`).
+        // Strict addon metadata priority:
+        // 0) The catalog addon the user actually selected (`effectivePreferredAddonId`).
+        // 1) User-pinned addons (only when no catalog addon is known or it does not serve/failed meta).
         // 2) Explicit matching `idPrefixes` (e.g. Cinemeta `["tt"]`, TMDB `["tmdb:"]`) before catch-all
         //    addons with empty `idPrefixes` (e.g. Anime Kitsu, which 404s on non-anime `tt...`/`tmdb:...`).
         // 3) Direct resource type match before `anime`/`tv` -> `series` fallback.
         // 4) Alphabetical tiebreaker.
         val targets = unsortedTargets.sortedWith(
             compareBy<Triple<InstalledAddon, String, Boolean>>(
+                { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
                 { if (it.first.isPinned) 0 else 1 },
-                { if (cached != null && it.first.id == cached.sourceId) 0 else 1 },
                 { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, id)) 0 else 1 },
                 { if (it.third) 0 else 1 },
                 { it.first.manifest.name.lowercase(Locale.ROOT) },
@@ -891,16 +915,17 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     /**
-     * Exact Nuvio `StreamsRepository` progressive stream fetching:
-     * Launches all compatible stream addons concurrently and emits snapshots via [onPartial]
-     * the instant each addon responds, so fast addons (0.3s) appear immediately without
-     * waiting 12–18s for slow or timed-out addons.
+     * Exact Nuvio `StreamsRepository` + `StreamSearchSessions` progressive stream fetching:
+     * - Reuses completed sessions within 15 min TTL (max 12) unless [forceRefresh] is true.
+     * - Launches all compatible stream addons concurrently and emits snapshots via [onPartial]
+     *   the instant each addon responds, so fast addons appear immediately without waiting for slow ones.
      */
     suspend fun fetchStreamsProgressive(
         type: String,
         id: String,
         altIds: List<String> = emptyList(),
         forceRefresh: Boolean = false,
+        profileId: String = "default",
         onPartial: suspend (AddonStreamsFetchResult) -> Unit,
     ): AddonStreamsFetchResult {
         val addons = installedAddons.first().filter { it.enabled }
@@ -913,6 +938,30 @@ class InstalledAddonRepository @Inject constructor(
                 queriedAddonCount = 0,
                 enabledStreamAddonCount = enabledStreamAddons,
             )
+        }
+        val sessionKey = StreamSessionKey(
+            profileId = profileId.ifBlank { "default" },
+            type = type,
+            videoId = id,
+            altIdsKey = altIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(","),
+            sourceConfig = targets.joinToString("|") { "${it.addon.id}@${it.addon.manifestUrl}:${it.effectiveType}:${it.effectiveId}" },
+        )
+        if (forceRefresh) {
+            streamSessionsMutex.withLock {
+                synchronized(streamSessions) { streamSessions.remove(sessionKey) }
+            }
+        } else {
+            val cached = streamSessionsMutex.withLock {
+                synchronized(streamSessions) {
+                    val now = System.nanoTime()
+                    streamSessions.entries.removeAll { it.value.expiresAtNs <= now }
+                    streamSessions[sessionKey]?.value
+                }
+            }
+            if (cached != null) {
+                onPartial(cached)
+                return cached
+            }
         }
         val queriedAddons = targets.map { it.addon.id to it.addon.manifest.name }
         val remainingAddonIds = targets.mapTo(linkedSetOf()) { it.addon.id }
@@ -978,7 +1027,7 @@ class InstalledAddonRepository @Inject constructor(
             }
         }
         channel.close()
-        return AddonStreamsFetchResult(
+        val finalResult = AddonStreamsFetchResult(
             bundle = AddonStreamBundle(
                 directPlayable = accumulatedPlayable.toList(),
                 externalLinks = accumulatedExternal.toList(),
@@ -990,6 +1039,16 @@ class InstalledAddonRepository @Inject constructor(
             queriedAddons = queriedAddons,
             loadingAddonIds = emptySet(),
         )
+        // Exact Nuvio `StreamSearchSessions.complete()`: cache only searches with actual results.
+        val hasResults = finalResult.bundle.directPlayable.isNotEmpty() || finalResult.bundle.externalLinks.isNotEmpty()
+        if (hasResults) {
+            streamSessionsMutex.withLock {
+                synchronized(streamSessions) {
+                    streamSessions[sessionKey] = TimedEntry(finalResult, System.nanoTime() + STREAM_SESSION_TTL_NS)
+                }
+            }
+        }
+        return finalResult
     }
 
     suspend fun fetchStreamsWithErrors(
@@ -1042,6 +1101,8 @@ class InstalledAddonRepository @Inject constructor(
 
     companion object {
         private const val MAX_CACHE_ITEMS = 400
+        private const val MAX_STREAM_SESSIONS = 12
+        private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val CATALOG_TTL_NS = 5L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 3L * 60L * 1_000_000_000L
         private const val META_TTL_NS = 10L * 60L * 1_000_000_000L

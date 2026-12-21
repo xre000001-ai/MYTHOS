@@ -30,19 +30,19 @@ fun HeroAtmosphericScrim(
     modifier: Modifier = Modifier,
 ) {
     val dynamicEnabled = LocalMythosTokens.current.dynamicBackgroundEnabled
-    val tintWash = if (dynamicEnabled) ambientTint.copy(alpha = 0.22f) else Color.Transparent
+    val tintWash = if (dynamicEnabled) ambientTint.copy(alpha = 0.12f) else Color.Transparent
 
     Box(modifier = modifier.fillMaxSize()) {
         // Subtle top vignette keeping the top edge of the backdrop bright, unclipped & clean
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.16f)
+                .fillMaxHeight(0.14f)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        0f to MythosColors.Void.copy(alpha = 0.36f),
-                        0.55f to MythosColors.Void.copy(alpha = 0.06f),
+                        0f to MythosColors.Void.copy(alpha = 0.24f),
+                        0.55f to MythosColors.Void.copy(alpha = 0.04f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -55,10 +55,10 @@ fun HeroAtmosphericScrim(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to MythosColors.Void.copy(alpha = 0.90f),
-                            0.28f to MythosColors.Void.copy(alpha = 0.68f),
-                            0.52f to MythosColors.Void.copy(alpha = 0.22f),
-                            0.76f to Color.Transparent,
+                            0f to MythosColors.Void.copy(alpha = 0.80f),
+                            0.26f to MythosColors.Void.copy(alpha = 0.50f),
+                            0.48f to MythosColors.Void.copy(alpha = 0.14f),
+                            0.72f to Color.Transparent,
                             1f to Color.Transparent,
                         ),
                     ),
@@ -69,27 +69,27 @@ fun HeroAtmosphericScrim(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to MythosColors.Void.copy(alpha = 0.42f),
-                            0.35f to Color.Transparent,
-                            0.65f to Color.Transparent,
-                            1f to MythosColors.Void.copy(alpha = 0.42f),
+                            0f to MythosColors.Void.copy(alpha = 0.22f),
+                            0.30f to Color.Transparent,
+                            0.70f to Color.Transparent,
+                            1f to MythosColors.Void.copy(alpha = 0.22f),
                         ),
                     ),
             )
         }
 
-        // Smooth OLED bottom melt proportional to hero height (never swallows short landscape posters)
+        // Light, clean bottom melt into pure #000000 OLED canvas without darkening the lower half of the artwork
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(if (isWideBillboard) 0.50f else 0.52f)
+                .fillMaxHeight(if (isWideBillboard) 0.34f else 0.36f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        0.32f to tintWash,
-                        0.68f to MythosColors.Void.copy(alpha = 0.78f),
-                        0.92f to MythosColors.Void.copy(alpha = 0.97f),
+                        0.36f to tintWash,
+                        0.68f to MythosColors.Void.copy(alpha = 0.38f),
+                        0.90f to MythosColors.Void.copy(alpha = 0.78f),
                         1f to MythosColors.Void,
                     ),
                 ),

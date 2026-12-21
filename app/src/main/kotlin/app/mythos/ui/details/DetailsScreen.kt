@@ -141,6 +141,7 @@ fun DetailsScreen(
     mediaType: String,
     autoOpenSources: Boolean,
     autoEpisodeId: String = "",
+    sourceAddonId: String = "",
     prefs: MythosAppPreferences,
     onBack: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -162,8 +163,8 @@ fun DetailsScreen(
     // rememberSaveable prevents returning from PlayerScreen from re-opening Sources & re-fetching addons!
     var autoSourcesRequested by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(mediaId, mediaType, prefs.activeProfileId) {
-        viewModel.load(mediaId, mediaType, prefs)
+    LaunchedEffect(mediaId, mediaType, prefs.activeProfileId, sourceAddonId) {
+        viewModel.load(mediaId, mediaType, prefs, sourceAddonId = sourceAddonId)
     }
 
     LaunchedEffect(ui.item, ui.loading, ui.metaFinalized, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
@@ -287,7 +288,7 @@ fun DetailsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true) },
+                        onClick = { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId) },
                         colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
                     ) {
@@ -830,7 +831,10 @@ fun DetailsScreen(
                                     progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                                     accent = tokens.accent,
                                     compactWide = true,
-                                    onClick = { openSourcesFor(ep.id, epKey) },
+                                    onClick = {
+                                        val epStreamId = ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
+                                        openSourcesFor(epStreamId, epKey)
+                                    },
                                     onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -848,7 +852,10 @@ fun DetailsScreen(
                             progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                             accent = tokens.accent,
                             compactWide = false,
-                            onClick = { openSourcesFor(ep.id, epKey) },
+                            onClick = {
+                                val epStreamId = ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
+                                openSourcesFor(epStreamId, epKey)
+                            },
                             onLongClick = { viewModel.toggleWatched(prefs.activeProfileId, item, mediaType, epKey) },
                             modifier = Modifier.padding(horizontal = layout.edgePadding, vertical = 6.dp),
                         )
@@ -939,18 +946,26 @@ fun DetailsScreen(
                 id in ui.loadingAddonIds || (rawCountsByProvider[id] ?: 0) > 0
             }
         }
-        val groupedStreams = remember(ui.rankedStreams, distinctProviders, ui.selectedProviderId) {
+        // Exact Nuvio `ProviderFilterRow` behavior: auto-reset tab if selected addon vanished (e.g. returned 0 streams).
+        LaunchedEffect(visibleAddonTabs, ui.selectedProviderId) {
+            if (ui.selectedProviderId != null && visibleAddonTabs.none { it.first == ui.selectedProviderId }) {
+                viewModel.setProviderFilter(null, prefs)
+            }
+        }
+        val groupedStreams = remember(ui.rankedStreams, distinctProviders, ui.loadingAddonIds, ui.selectedProviderId) {
             val providerNames = distinctProviders.toMap()
             val byAddon = ui.rankedStreams.groupBy { it.candidate.providerId }
             val orderedIds = buildList {
-                distinctProviders.forEach { (id, _) -> if (id in byAddon) add(id) }
+                distinctProviders.forEach { (id, _) ->
+                    if (id in byAddon || id in ui.loadingAddonIds) add(id)
+                }
                 byAddon.keys.forEach { id -> if (id !in this) add(id) }
             }
             orderedIds.map { id ->
                 Triple(id, providerNames[id] ?: byAddon[id]?.firstOrNull()?.candidate?.providerName ?: id, byAddon[id].orEmpty())
             }
         }
-        val showAddonSectionHeaders = ui.selectedProviderId == null && groupedStreams.size > 1
+        val showAddonSectionHeaders = ui.selectedProviderId == null && (groupedStreams.size > 1 || distinctProviders.size > 1)
         val keyedStreams = remember(ui.rankedStreams) {
             val seen = mutableMapOf<String, Int>()
             ui.rankedStreams.map { ranked ->
@@ -1270,8 +1285,9 @@ fun DetailsScreen(
                             if (showAddonSectionHeaders) {
                                 val overallBest = if (ui.rankedStreams.size > 1) ui.rankedStreams.firstOrNull() else null
                                 groupedStreams.forEach { (addonId, addonName, addonStreams) ->
+                                    val isAddonLoading = addonId in ui.loadingAddonIds
+                                    if (addonStreams.isEmpty() && !isAddonLoading) return@forEach
                                     item(key = "addon_hdr_$addonId", contentType = "addon_header") {
-                                        val isAddonLoading = addonId in ui.loadingAddonIds
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1280,7 +1296,7 @@ fun DetailsScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                text = "$addonName · ${addonStreams.size}",
+                                                text = if (addonStreams.isNotEmpty()) "$addonName · ${addonStreams.size}" else addonName,
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                 color = Color.White.copy(alpha = 0.92f),
                                                 maxLines = 1,
@@ -1288,7 +1304,7 @@ fun DetailsScreen(
                                             )
                                             if (isAddonLoading) {
                                                 Text(
-                                                    text = "Loading…",
+                                                    text = "Fetching…",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = tokens.accent,
                                                 )
@@ -1305,7 +1321,7 @@ fun DetailsScreen(
                                         val s = ranked.candidate
                                         val isBest = overallBest === ranked
                                         StreamGlassCardItem(
-                                            header = s.addonDisplayName.ifBlank { s.providerName },
+                                            header = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" },
                                             body = s.rawDescription.ifBlank { s.title },
                                             providerName = s.providerName,
                                             subtitlesCount = s.subtitles.size,
@@ -1339,7 +1355,7 @@ fun DetailsScreen(
                                     val s = ranked.candidate
                                     val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
                                     StreamGlassCardItem(
-                                        header = s.addonDisplayName.ifBlank { s.providerName },
+                                        header = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" },
                                         body = s.rawDescription.ifBlank { s.title },
                                         providerName = s.providerName,
                                         subtitlesCount = s.subtitles.size,

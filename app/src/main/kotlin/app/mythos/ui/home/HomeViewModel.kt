@@ -262,7 +262,11 @@ class HomeViewModel @Inject constructor(
                                     MediaKind.ANIME -> "anime"
                                     else -> "movie"
                                 }
-                                val addonMeta = addonRepo.fetchMetaProgressive(heroType, hero.id) {} ?: return@withPermit
+                                val addonMeta = addonRepo.fetchMetaProgressive(
+                                    type = heroType,
+                                    id = hero.id,
+                                    preferredAddonId = hero.sourceId.takeIf { it.isNotBlank() },
+                                ) {} ?: return@withPermit
                                 if (gen != refreshGeneration) return@withPermit
                                 val cur = _state.value
                                 val idx = cur.heroes.indexOfFirst { it.id == hero.id }

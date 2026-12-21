@@ -95,7 +95,7 @@ object MythosRoutes {
     const val SETTINGS = "settings"
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
-    const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}&episode={episode}"
+    const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}&episode={episode}&sourceAddon={sourceAddon}"
     const val PLAYER = "player"
 }
 
@@ -155,11 +155,12 @@ fun MythosNavHost(
         }
         val startDestId = runCatching { navController.graph.findStartDestination().id }.getOrNull()
         if (dest == MythosRoutes.HOME) {
-            // Always unwind cleanly back to the root HOME destination; if missing from stack, reset graph root.
+            // Always unwind cleanly back to the root HOME destination while saving the leaving tab's
+            // state (so Search keeps its exact query, filters, expanded grid, and scroll offset).
             val popped = if (startDestId != null) {
-                navController.popBackStack(startDestId, inclusive = false)
+                navController.popBackStack(startDestId, inclusive = false, saveState = true)
             } else {
-                navController.popBackStack(MythosRoutes.HOME, inclusive = false)
+                navController.popBackStack(MythosRoutes.HOME, inclusive = false, saveState = true)
             }
             if (!popped) {
                 navController.navigate(MythosRoutes.HOME) {
@@ -180,9 +181,16 @@ fun MythosNavHost(
         }
     }
 
-    fun openDetails(type: String, id: String, autoSources: Boolean = false, episodeId: String = "") {
+    fun openDetails(
+        type: String,
+        id: String,
+        autoSources: Boolean = false,
+        episodeId: String = "",
+        sourceAddonId: String = "",
+    ) {
         val epParam = if (episodeId.isNotBlank()) "&episode=${Uri.encode(episodeId)}" else ""
-        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources$epParam")
+        val srcParam = if (sourceAddonId.isNotBlank()) "&sourceAddon=${Uri.encode(sourceAddonId)}" else ""
+        navController.navigate("details/${Uri.encode(type)}/${Uri.encode(id)}?autoSources=$autoSources$epParam$srcParam")
     }
 
     val topDockModifier = if (showDock && !showSideRail && prefs.navBarPosition == NavBarPosition.TOP) {
@@ -247,7 +255,7 @@ fun MythosNavHost(
                     HomeScreen(
                         prefs = prefs,
                         homeReselectTick = homeReselectTick,
-                        onOpenDetails = { type, id, auto -> openDetails(type, id, auto) },
+                        onOpenDetails = { type, id, auto, sourceAddon -> openDetails(type, id, auto, sourceAddonId = sourceAddon) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                         onOpenSearch = { navigateTab(MythosRoutes.SEARCH) },
                     )
@@ -256,7 +264,7 @@ fun MythosNavHost(
                     DiscoverScreen(
                         prefs = prefs,
                         searchReselectTick = searchReselectTick,
-                        onOpenDetails = { type, id -> openDetails(type, id, false) },
+                        onOpenDetails = { type, id, sourceAddon -> openDetails(type, id, false, sourceAddonId = sourceAddon) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                     )
                 }
@@ -303,17 +311,20 @@ fun MythosNavHost(
                         navArgument("mediaId") { type = NavType.StringType },
                         navArgument("autoSources") { type = NavType.BoolType; defaultValue = false },
                         navArgument("episode") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("sourceAddon") { type = NavType.StringType; defaultValue = "" },
                     ),
                 ) { entry ->
                     val type = entry.arguments?.getString("type") ?: "movie"
                     val mediaId = entry.arguments?.getString("mediaId").orEmpty()
                     val autoSources = entry.arguments?.getBoolean("autoSources") ?: false
                     val autoEpisodeId = entry.arguments?.getString("episode").orEmpty()
+                    val sourceAddonId = entry.arguments?.getString("sourceAddon").orEmpty()
                     DetailsScreen(
                         mediaId = mediaId,
                         mediaType = type,
                         autoOpenSources = autoSources,
                         autoEpisodeId = autoEpisodeId,
+                        sourceAddonId = sourceAddonId,
                         prefs = prefs,
                         onBack = { navController.popBackStack() },
                         onOpenPlayer = { navController.navigate(MythosRoutes.PLAYER) { launchSingleTop = true } },

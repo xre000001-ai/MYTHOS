@@ -363,7 +363,7 @@ class AddonManifestClient(
                 label = "Stream",
                 forceRefresh = forceRefresh,
             )
-            parseStreamsJson(raw, providerId, addonName, json)
+            parseStreamsJson(raw, providerId, addonName, json, manifestUrl = manifestUrl)
         }
     }
 
@@ -972,6 +972,7 @@ class AddonManifestClient(
             providerId: String,
             addonName: String,
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true },
+            manifestUrl: String = "",
         ): AddonStreamBundle {
             ensureJsonResponseBody(rawJson, contentType = null, label = "Stream")
             val root = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
@@ -981,7 +982,7 @@ class AddonManifestClient(
                 val obj = entry as? JsonObject ?: return@mapNotNull null
                 runCatching { parseStreamDtoFromObject(obj) }.getOrNull()
             }
-            return parseStreamBundle(AddonStreamResponse(dtos), providerId, addonName)
+            return parseStreamBundle(AddonStreamResponse(dtos), providerId, addonName, manifestUrl = manifestUrl)
         }
 
         private fun groupAndDedupeSeasons(episodes: List<Episode>): List<Season> {
@@ -1495,7 +1496,12 @@ class AddonManifestClient(
             )
         }
 
-        fun parseStreamBundle(resp: AddonStreamResponse, providerId: String, addonName: String): AddonStreamBundle {
+        fun parseStreamBundle(
+            resp: AddonStreamResponse,
+            providerId: String,
+            addonName: String,
+            manifestUrl: String = "",
+        ): AddonStreamBundle {
             val playable = mutableListOf<StreamCandidate>()
             val external = mutableListOf<AddonExternalLink>()
             val skipped = mutableListOf<String>()
@@ -1507,15 +1513,15 @@ class AddonManifestClient(
                     rawName.takeIf { it.isNotEmpty() },
                     rawDesc.takeIf { it.isNotEmpty() },
                 ).joinToString(" · ").ifBlank { "Stream ${idx + 1}" }
-                val streamUrl = dto.url.cleanHttpUrl()
-                val extUrl = dto.externalUrl.cleanHttpUrl()
+                val streamUrl = dto.url.cleanHttpUrl(manifestUrl)
+                val extUrl = dto.externalUrl.cleanHttpUrl(manifestUrl)
                 when {
                     !streamUrl.isNullOrBlank() -> {
                         val reqHeaders = dto.headers + dto.behaviorHints?.proxyHeaders?.request.orEmpty()
                         val filename = dto.behaviorHints?.filename.orEmpty()
                         val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
                         val streamSubs = dto.subtitles.mapNotNull { sub ->
-                            val subUrl = sub.url.cleanHttpUrl() ?: return@mapNotNull null
+                            val subUrl = sub.url.cleanHttpUrl(manifestUrl) ?: return@mapNotNull null
                             val resolvedLang = sub.lang.trim()
                                 .takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
                                 ?: sub.language?.trim()?.takeIf { it.isNotEmpty() }
