@@ -167,8 +167,9 @@ class InstalledAddonRepository @Inject constructor(
     fun cacheItem(item: MediaItem) {
         synchronized(itemCacheLock) {
             val existing = itemCache[item.id]
-            // Pure Stremio/Nuvio router rule: never blend fields across addons.
-            // Upgrade only when the newer item comes from the SAME addon and is richer (e.g. /meta/ over its own catalog card).
+            // Strict addon-only isolation: never blend items across different addons in memory!
+            // Only upgrade the cached entry if the newer copy comes from the SAME addon and is richer,
+            // or if nothing is cached yet.
             itemCache[item.id] = when {
                 existing == null -> item
                 existing.sourceId == item.sourceId && MetaMerger.scoreRichness(item) >= MetaMerger.scoreRichness(existing) -> item
@@ -785,10 +786,6 @@ class InstalledAddonRepository @Inject constructor(
                 val (item, error) = attempt.await()
                 if (error != null) metaErrors += error
                 if (item == null) continue
-                // Pure Stremio/Nuvio router: NO cross-addon merging/blending!
-                // First compatible addon that returns valid metadata wins 100% verbatim
-                // (for series/anime, wait for an addon returning episodes if earlier addon had none;
-                // if none returns episodes, keep the first valid meta response verbatim).
                 if (!isSeriesLike || item.kind == MediaKind.MOVIE) {
                     winningMeta = item
                     break
@@ -801,7 +798,13 @@ class InstalledAddonRepository @Inject constructor(
                     }
                     continue
                 }
-                winningMeta = item
+                val currentPreferred = preferred
+                winningMeta = if (currentPreferred == null) {
+                    item
+                } else {
+                    // Combine strictly between two user-installed addons when #1 lacked episodes.
+                    MetaMerger.mergePreservePrimary(currentPreferred, item)
+                }
                 break
             }
             if (winningMeta == null) winningMeta = preferred

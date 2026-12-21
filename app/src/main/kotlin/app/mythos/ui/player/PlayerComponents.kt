@@ -197,12 +197,31 @@ internal fun NuvioOpeningOverlay(
         val context = LocalContext.current
         val backdropCandidates = remember(artworkUrl, mediaId, posterUrl) {
             buildList {
-                // Strict addon-only backdrop: render ONLY the addon's real widescreen `background` URL verbatim.
-                // Never fall back to portrait `posterUrl` in the full-screen player opening backdrop!
                 val raw = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
                 if (raw != null && ArtworkPolicy.hasRealBackdrop(raw, posterUrl)) {
-                    add(raw to false)
+                    if (ArtworkPolicy.isMetahubMediumBackdrop(raw)) {
+                        add(raw to false)
+                    } else {
+                        val upgraded = ImageUrlUpgrader.upgrade(
+                            raw,
+                            preferHighResBackdrop = true,
+                            preferOriginalBackdrop = false,
+                        )
+                        if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                        if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                            val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                            if (none { it.first == w1280 }) add(w1280 to false)
+                        }
+                        if (none { it.first == raw }) add(raw to false)
+                    }
                 }
+                val cleanPoster = posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+                if (cleanPoster != null) {
+                    val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
+                    if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
+                    if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) add(cleanPoster to true)
+                }
+                if (raw != null && none { it.first == raw }) add(raw to true)
             }
         }
         var backdropIdx by remember(backdropCandidates) { mutableIntStateOf(0) }

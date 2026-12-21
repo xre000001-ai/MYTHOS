@@ -74,8 +74,10 @@ fun FloatingNavDock(
     ) {
         GlassSurface(
             shape = RoundedCornerShape(36.dp),
-            tint = Color(0xFF0E1A2C),
-            modifier = Modifier.widthIn(max = 500.dp),
+            tint = Color(0xFF0E0E13),
+            modifier = Modifier
+                .widthIn(max = 500.dp)
+                .border(0.75.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(36.dp)),
         ) {
             Row(
                 modifier = Modifier

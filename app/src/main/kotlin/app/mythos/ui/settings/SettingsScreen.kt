@@ -221,7 +221,7 @@ private enum class SettingsCategory(
         title = "Cloud & Integrations",
         icon = Icons.Rounded.Cloud,
         group = SettingsGroup.SOURCES,
-        searchKeywords = "webdav jellyfin emby trakt anilist wetrakr publicmetadb api key token cloud",
+        searchKeywords = "webdav jellyfin emby tmdb trakt anilist wetrakr publicmetadb api key token cloud",
     ),
     ABOUT(
         title = "Storage & About",
@@ -393,6 +393,7 @@ class SettingsViewModel @Inject constructor(
     fun updateSubtitles(cfg: SubtitleStyleConfig) = viewModelScope.launch { repo.updateSubtitleStyle(cfg) }
 
     // Integrations & Cloud
+    fun saveTmdbKey(k: String) = viewModelScope.launch { repo.setTmdbApiKey(k) }
     fun saveTraktClientId(k: String) = viewModelScope.launch { repo.setTraktClientId(k) }
     fun saveAnilistToken(k: String) = viewModelScope.launch { repo.setAnilistToken(k) }
     fun saveWetrakrKey(k: String) = viewModelScope.launch { repo.setWetrakrKey(k) }
@@ -454,6 +455,7 @@ fun SettingsScreen(
     var appBgDraft by remember(prefs.appBackgroundUrl) { mutableStateOf(prefs.appBackgroundUrl) }
     var subfolderDraft by remember(prefs.downloadSubfolder) { mutableStateOf(prefs.downloadSubfolder) }
     var epgDraft by remember(prefs.customEpgUrl) { mutableStateOf(prefs.customEpgUrl) }
+    var tmdbDraft by remember(prefs.tmdbApiKey) { mutableStateOf(prefs.tmdbApiKey) }
     var traktDraft by remember(prefs.traktClientId) { mutableStateOf(prefs.traktClientId) }
     var anilistDraft by remember(prefs.anilistToken) { mutableStateOf(prefs.anilistToken) }
     var wetrakrDraft by remember(prefs.wetrakrKey) { mutableStateOf(prefs.wetrakrKey) }
@@ -1733,6 +1735,17 @@ fun SettingsScreen(
                             item {
                                 SettingSectionLabel("BYO API Keys & Tracking")
                                 ObsidianSectionCard {
+                                    ByoKeyField(
+                                        label = "TMDB API Key (Disabled)",
+                                        value = tmdbDraft,
+                                        storedValue = prefs.tmdbApiKey,
+                                        placeholder = "Not used — strict addon-only metadata",
+                                        onValueChange = { tmdbDraft = it },
+                                        helperText = "Disabled by policy: metadata comes strictly from installed addons only (app zero). Any saved key is ignored.",
+                                    ) { cleaned ->
+                                        viewModel.saveTmdbKey(cleaned)
+                                        cacheNotice = if (cleaned.isBlank()) "TMDB API key cleared." else "Saved locally (ignored — addon-only metadata active)."
+                                    }
                                     ByoKeyField(
                                         label = "Trakt Client ID",
                                         value = traktDraft,

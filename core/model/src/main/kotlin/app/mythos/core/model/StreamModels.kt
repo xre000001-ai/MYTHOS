@@ -39,7 +39,6 @@ enum class SourceReleaseType(val label: String, val isLowQuality: Boolean = fals
     LOCAL("Local"),
     CAM("CAM", isLowQuality = true),
     TS("TS", isLowQuality = true),
-    UNKNOWN(""),
 }
 
 @Serializable
@@ -90,12 +89,12 @@ data class StreamCandidate(
     val addonDisplayName: String = "",
     val rawDescription: String = "",
     val filename: String = "",
-    val resolution: VideoResolution = VideoResolution.UNKNOWN,
+    val resolution: VideoResolution = VideoResolution.FHD_1080,
     val hdr: HdrFormat = HdrFormat.SDR,
-    val codec: VideoCodec = VideoCodec.UNKNOWN,
-    val audioLayout: String = "",
-    val audioLanguages: List<String> = emptyList(),
-    val releaseType: SourceReleaseType = SourceReleaseType.UNKNOWN,
+    val codec: VideoCodec = VideoCodec.HEVC,
+    val audioLayout: String = "5.1",
+    val audioLanguages: List<String> = listOf("en"),
+    val releaseType: SourceReleaseType = SourceReleaseType.WEB_DL,
     val fileSizeBytes: Long? = null,
     val bitrateMbps: Float? = null,
     val isInstantPlay: Boolean = true,

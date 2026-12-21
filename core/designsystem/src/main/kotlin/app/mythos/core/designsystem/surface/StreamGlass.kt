@@ -1,9 +1,5 @@
 package app.mythos.core.designsystem.surface
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,63 +52,52 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 
 /**
- * Nuvio-grade icy frosted liquid glass tokens for Smart Streams sheet, cards, pills, and search field.
- * Uses cool glacier highlights, multi-stop crystalline rims, and luminous frosted backdrop bleed.
+ * Soft polished clear glass tokens for Smart Streams sheet, cards, pills, and search field.
+ * Zero blur — lets the razor-sharp cover artwork sit cleanly behind silky translucent cards.
  */
 object StreamGlassTokens {
     val SheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val SheetBaseColor: Color = Color(0xFF070E1A)
-    val CardShape: Shape = RoundedCornerShape(18.dp)
+    val SheetBaseColor: Color = Color(0xFF070A12)
+    val CardShape: Shape = RoundedCornerShape(20.dp)
     val PillShape: Shape = RoundedCornerShape(50)
 
-    private val IceBlue = Color(0xFFCAE6FF)
+    private val CardGlassTint: Color = Color(0xFF0E1420).copy(alpha = 0.36f)
+    private val PillGlassTint: Color = Color(0xFF0E1420).copy(alpha = 0.30f)
 
-    private val NeutralRim = Brush.linearGradient(
+    private val NeutralRim = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.72f),
-            Color.White.copy(alpha = 0.22f),
-            IceBlue.copy(alpha = 0.16f),
-            IceBlue.copy(alpha = 0.44f),
-        ),
-    )
-
-    private val NeutralPillRim = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.64f),
-            Color.White.copy(alpha = 0.18f),
-            IceBlue.copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.44f),
+            Color.White.copy(alpha = 0.14f),
+            Color.White.copy(alpha = 0.24f),
         ),
     )
 
     private val NeutralFill = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.20f),
-            IceBlue.copy(alpha = 0.08f),
-            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.15f),
+            Color.White.copy(alpha = 0.05f),
+            Color.White.copy(alpha = 0.09f),
         ),
     )
 
     private val NeutralPillFill = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.22f),
-            IceBlue.copy(alpha = 0.09f),
+            Color.White.copy(alpha = 0.16f),
+            Color.White.copy(alpha = 0.06f),
         ),
     )
 
-    fun cardDarkBase(): Color = Color(0xFF0E1B2E).copy(alpha = 0.30f)
-    fun pillDarkBase(): Color = Color(0xFF0E1B2E).copy(alpha = 0.24f)
+    fun cardDarkBase(): Color = CardGlassTint
+    fun pillDarkBase(): Color = PillGlassTint
     fun neutralRim(): Brush = NeutralRim
-    fun neutralPillRim(): Brush = NeutralPillRim
     fun neutralFill(): Brush = NeutralFill
     fun neutralPillFill(): Brush = NeutralPillFill
 }
 
 /**
- * True Nuvio-inspired icy frosted glass modifier:
- * - Layered luminous white-to-glacier frost wash (no dull flat dark box!).
- * - Diagonal specular ice reflection sheen across the upper glass face.
- * - Bright crystalline multi-stop rim + crisp inner top frost hairline.
- * - Single cached `drawWithCache` pass per size for silky 120Hz scrolling!
+ * Soft polished clear glass modifier (zero blur, silky optical sheen, subtle refined rim):
+ * Uses `drawWithCache` to cache the outline, stroke, and gradient brushes once per size
+ * AND merges tint + sheen into a single fill pass (half the GPU overdraw while scrolling!).
  */
 fun Modifier.nuvioStreamGlass(
     shape: Shape = StreamGlassTokens.CardShape,
@@ -123,74 +108,56 @@ fun Modifier.nuvioStreamGlass(
     .clip(shape)
     .drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
-        val iceTint = Color(0xFFD6EAFF)
-        val strokeWidthPx = (if (isHighlighted) 1.15.dp else 0.95.dp).toPx()
-        val specWidthPx = 1.0.dp.toPx()
-        val specY = 0.85.dp.toPx()
-        val specStart = Offset(size.width * 0.08f, specY)
-        val specEnd = Offset(size.width * 0.92f, specY)
-
-        // Luminous icy base + frost sheen merged into 2 ultra-fast cached brushes
-        val baseFill = when {
+        val strokeWidthPx = (if (isHighlighted) 1.0.dp else 0.85.dp).toPx()
+        val specWidthPx = 0.85.dp.toPx()
+        val specY = 0.75.dp.toPx()
+        val specStart = Offset(size.width * 0.12f, specY)
+        val specEnd = Offset(size.width * 0.88f, specY)
+        val fillBrush = when {
             isHighlighted -> Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.22f),
-                0.28f to accent.copy(alpha = 0.28f),
-                0.70f to Color(0xFF0E1A2E).copy(alpha = 0.34f),
-                1f to accent.copy(alpha = 0.22f),
+                0f to accent.copy(alpha = 0.28f),
+                0.45f to Color(0xFF0E1420).copy(alpha = 0.40f),
+                1f to accent.copy(alpha = 0.18f),
                 endY = size.height,
             )
             isPill -> Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.24f),
-                0.55f to Color(0xFF1A2C46).copy(alpha = 0.30f),
-                1f to iceTint.copy(alpha = 0.14f),
+                0f to Color(0xFF1F2735).copy(alpha = 0.42f),
+                1f to Color(0xFF0E1420).copy(alpha = 0.36f),
                 endY = size.height,
             )
             else -> Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.20f),
-                0.24f to iceTint.copy(alpha = 0.12f),
-                0.55f to Color(0xFF122138).copy(alpha = 0.34f),
-                1f to iceTint.copy(alpha = 0.14f),
+                0f to Color(0xFF232C3C).copy(alpha = 0.46f),
+                0.45f to Color(0xFF101622).copy(alpha = 0.38f),
+                1f to Color(0xFF161E2D).copy(alpha = 0.42f),
                 endY = size.height,
             )
         }
-        val frostDiagonal = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (isHighlighted) 0.16f else 0.12f),
-                Color.Transparent,
-                iceTint.copy(alpha = if (isPill) 0.04f else 0.08f),
-            ),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
         val specularBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                Color.White.copy(alpha = if (isHighlighted) 0.85f else 0.72f),
-                iceTint.copy(alpha = if (isHighlighted) 0.48f else 0.34f),
+                Color.White.copy(alpha = if (isHighlighted) 0.60f else 0.44f),
+                Color.White.copy(alpha = if (isHighlighted) 0.28f else 0.18f),
                 Color.Transparent,
             ),
             startX = specStart.x,
             endX = specEnd.x,
         )
-        val rimBrush = when {
-            isHighlighted -> Brush.linearGradient(
+        val rimBrush = if (isHighlighted) {
+            Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.82f),
-                    accent.copy(alpha = 0.62f),
-                    iceTint.copy(alpha = 0.36f),
-                    accent.copy(alpha = 0.72f),
+                    Color.White.copy(alpha = 0.62f),
+                    accent.copy(alpha = 0.42f),
+                    accent.copy(alpha = 0.50f),
                 ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
+                endY = size.height,
             )
-            isPill -> StreamGlassTokens.neutralPillRim()
-            else -> StreamGlassTokens.neutralRim()
+        } else {
+            StreamGlassTokens.neutralRim()
         }
         val rimStroke = Stroke(width = strokeWidthPx)
 
         onDrawWithContent {
-            drawOutline(outline = outline, brush = baseFill)
-            drawOutline(outline = outline, brush = frostDiagonal)
+            drawOutline(outline = outline, brush = fillBrush)
             drawContent()
             drawLine(
                 brush = specularBrush,
@@ -203,7 +170,7 @@ fun Modifier.nuvioStreamGlass(
     }
 
 /**
- * Matching icy frosted glass search field for the Smart Streams sheet.
+ * Matching soft polished clear glass search field for the Smart Streams sheet.
  */
 @Composable
 fun StreamGlassSearchField(
@@ -231,7 +198,7 @@ fun StreamGlassSearchField(
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.78f),
+                    tint = Color.White.copy(alpha = 0.68f),
                     modifier = Modifier.size(18.dp),
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -239,7 +206,7 @@ fun StreamGlassSearchField(
                         Text(
                             text = placeholder,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.64f),
+                            color = Color.White.copy(alpha = 0.56f),
                             maxLines = 1,
                         )
                     }
@@ -249,7 +216,7 @@ fun StreamGlassSearchField(
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = "Clear search",
-                        tint = Color.White.copy(alpha = 0.86f),
+                        tint = Color.White.copy(alpha = 0.78f),
                         modifier = Modifier.size(17.dp).clickable { onValueChange("") },
                     )
                 }
@@ -260,13 +227,10 @@ fun StreamGlassSearchField(
 }
 
 /**
- * Nuvio-grade icy frosted glass sheet container:
- * - Strictly prefers the title's REAL widescreen backdrop (upgraded cleanly; Metahub `/medium/` stays crisp & fast).
- * - Renders a genuine luminous frosted blur behind the cards using a cached 256px 3-pass box-blur
- *   (Nuvio `ArtworkBackdrop` technique — works on ALL Android versions API 26–36 at 120 FPS)
- *   layered with API 31+ `RenderEffect` blur fallback while loading so the sheet NEVER looks flat or unblurred!
- * - Only touches `fallbackPosterUrl` as a deeply-blurred atmospheric color wash when NO real backdrop exists
- *   (never displays a cropped vertical portrait poster as a sharp sheet background!).
+ * Soft polished clear glass sheet container:
+ * - Zero blur, zero zoom distortion — displays the full-res cover picture crisply behind the cards.
+ * - Gentle translucent tint veil keeps card text super legible without hiding the artwork.
+ * - Subtle top specular rim + clean pill handle.
  */
 @Composable
 fun StreamGlassSheetContainer(
@@ -280,11 +244,30 @@ fun StreamGlassSheetContainer(
     val context = LocalContext.current
     val candidates = remember(artworkUrl, fallbackPosterUrl, mediaId) {
         buildList {
-            // Pure Stremio/Nuvio router: render ONLY the addon's real widescreen `background` URL verbatim.
-            // Never fall back to portrait `posterUrl` or rewrite CDN URLs!
             val cleanBg = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanBg != null && ArtworkPolicy.hasRealBackdrop(cleanBg, fallbackPosterUrl)) {
-                add(cleanBg to false)
+                if (ArtworkPolicy.isMetahubMediumBackdrop(cleanBg)) {
+                    // Sheet artwork is decoded at 1280x720; Metahub /medium/ is already crisp HD and avoids 3–10x heavier 4K /large/.
+                    add(cleanBg to false)
+                } else {
+                    val upgraded = ImageUrlUpgrader.upgrade(
+                        cleanBg,
+                        preferHighResBackdrop = true,
+                        preferOriginalBackdrop = false,
+                    )
+                    if (!upgraded.isNullOrBlank()) add(upgraded to false)
+                    if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
+                        val w1280 = upgraded.replace("/original/", "/w1280/", ignoreCase = true)
+                        if (none { it.first == w1280 }) add(w1280 to false)
+                    }
+                    if (none { it.first == cleanBg }) add(cleanBg to false)
+                }
+            }
+            val cleanPoster = fallbackPosterUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanPoster != null) {
+                val upgradedPoster = ImageUrlUpgrader.upgrade(cleanPoster, preferHighResBackdrop = false) ?: cleanPoster
+                if (none { it.first == upgradedPoster }) add(upgradedPoster to true)
+                if (upgradedPoster != cleanPoster && none { it.first == cleanPoster }) add(cleanPoster to true)
             }
         }
     }
@@ -292,23 +275,15 @@ fun StreamGlassSheetContainer(
     var hideArtwork by remember(candidates) { mutableStateOf(false) }
     val activeCandidate = candidates.getOrNull(candidateIdx)
     val effectiveUrl = activeCandidate?.first
-    val isPosterFallback = activeCandidate?.second ?: false
-    var isPortraitArtwork by remember(effectiveUrl, isPosterFallback) {
-        mutableStateOf(isPosterFallback)
+    var isPortraitArtwork by remember(effectiveUrl, activeCandidate?.second) {
+        mutableStateOf(activeCandidate?.second ?: false)
     }
 
-    // Genuine cached frosted box-blur bitmap (gives unmistakable silky icy glow across API 26–36!)
-    val frostedBitmap = rememberFrostedBackdrop(
-        imageUrl = effectiveUrl,
-        enabled = !hideArtwork,
-        passes = if (isPortraitArtwork) 4 else 3,
-    )
-
-    val liveRequest = remember(effectiveUrl) {
+    val backdropRequest = remember(effectiveUrl) {
         effectiveUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(640, 360)
+                .size(1280, 720)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -320,95 +295,69 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Layer 1: Luminous frosted blurred artwork backdrop (high brightness so movie colors glow through icy cards!)
-        if (!hideArtwork && effectiveUrl != null) {
-            Crossfade(
-                targetState = frostedBitmap,
-                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                label = "icySheetFrost",
-                modifier = Modifier.fillMaxSize(),
-            ) { bmp ->
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(0f, if (isPortraitArtwork) -0.4f else -0.5f),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(if (isPortraitArtwork) 0.72f else 0.90f),
-                    )
-                } else if (liveRequest != null) {
-                    AsyncImage(
-                        model = liveRequest,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(0f, if (isPortraitArtwork) -0.5f else -0.6f),
-                        onSuccess = { state ->
-                            val im = state.result.image
-                            if (im.width > 0 && im.height > 0) {
-                                val isPortrait = im.height > im.width
-                                val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
-                                if (isPortrait && !isPosterFallback && hasLaterBackdrop) {
-                                    candidateIdx += 1
-                                } else {
-                                    isPortraitArtwork = isPortrait
-                                }
-                            }
-                        },
-                        onError = {
-                            if (candidateIdx < candidates.lastIndex) {
-                                candidateIdx += 1
-                            } else {
-                                hideArtwork = true
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .platformArtworkBlur(26.dp)
-                            .alpha(if (isPortraitArtwork) 0.62f else 0.80f),
-                    )
-                }
-            }
+        // Layer 1: Sharp, unblurred cover picture decoded at fast HD resolution (1280x720) behind the scrolling cards
+        if (backdropRequest != null && !hideArtwork) {
+            AsyncImage(
+                model = backdropRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, if (isPortraitArtwork) -1.0f else -0.70f),
+                onSuccess = { state ->
+                    val im = state.result.image
+                    if (im.width > 0 && im.height > 0) {
+                        val isPortrait = im.height > im.width
+                        val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                        if (isPortrait && activeCandidate?.second == false && hasLaterBackdrop) {
+                            candidateIdx += 1
+                        } else {
+                            isPortraitArtwork = isPortrait
+                        }
+                    }
+                },
+                onError = {
+                    if (candidateIdx < candidates.lastIndex) {
+                        candidateIdx += 1
+                    } else {
+                        hideArtwork = true
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.92f),
+            )
         }
 
-        // Layers 2–4: Cool icy glacier frost veil + atmospheric accent glow + crisp top ice rim
+        // Layers 2–4 merged into a single cached draw pass (zero extra Box nodes, zero per-frame Brush allocations)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    val iceVeil = Brush.verticalGradient(
-                        0f to Color(0xFF0E1B30).copy(alpha = 0.24f),
-                        0.30f to Color(0xFF0B1424).copy(alpha = 0.36f),
-                        0.72f to Color(0xFF080E1A).copy(alpha = 0.52f),
-                        1f to Color(0xFF050A14).copy(alpha = 0.66f),
+                    val washBrush = Brush.verticalGradient(
+                        0f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.18f),
+                        0.28f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.34f),
+                        0.68f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.50f),
+                        1f to StreamGlassTokens.SheetBaseColor.copy(alpha = 0.68f),
                         endY = size.height,
                     )
-                    val topIceFrost = Brush.radialGradient(
-                        colors = listOf(Color(0xFFCDE7FF).copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.5f, 0f),
-                        radius = maxOf(size.width * 0.80f, 380f),
-                    )
-                    val accentBloom = Brush.radialGradient(
+                    val sheenBrush = Brush.radialGradient(
                         colors = listOf(accent.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(size.width * 0.16f, 60f),
-                        radius = maxOf(size.width * 0.64f, 360f),
+                        center = Offset(size.width * 0.2f, 40f),
+                        radius = maxOf(size.width * 0.72f, 420f),
                     )
                     val topEdgeBrush = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.White.copy(alpha = 0.78f),
-                            Color(0xFFBFE2FF).copy(alpha = 0.52f),
+                            Color.White.copy(alpha = 0.48f),
+                            Color.White.copy(alpha = 0.22f),
                             Color.Transparent,
                         ),
                         endX = size.width,
                     )
-                    val topStrokePx = 1.25.dp.toPx()
+                    val topStrokePx = 1.dp.toPx()
                     val topY = topStrokePx * 0.5f
                     onDrawBehind {
-                        drawRect(brush = iceVeil)
-                        drawRect(brush = topIceFrost)
-                        drawRect(brush = accentBloom)
+                        drawRect(brush = washBrush)
+                        drawRect(brush = sheenBrush)
                         drawLine(
                             brush = topEdgeBrush,
                             start = Offset(0f, topY),
@@ -424,10 +373,10 @@ fun StreamGlassSheetContainer(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .width(44.dp)
-                    .height(4.5.dp)
+                    .width(42.dp)
+                    .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.62f)),
+                    .background(Color.White.copy(alpha = 0.48f)),
             )
             Spacer(Modifier.height(8.dp))
             content()

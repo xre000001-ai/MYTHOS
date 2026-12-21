@@ -127,8 +127,6 @@ import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
-import app.mythos.core.model.SourceReleaseType
-import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
@@ -860,9 +858,9 @@ fun DetailsScreen(
                 }
             }
 
-            // Franchise Collection rail (strictly addon-provided only)
+            // Franchise Collection rail (TMDB optional, clean matte obsidian styling)
             if (ui.collectionItems.isNotEmpty()) {
-                item(key = "addon_collection_rail") {
+                item(key = "tmdb_collection_rail") {
                     DetailsPosterRail(
                         title = ui.collectionTitle.ifBlank { "Collection" },
                         items = ui.collectionItems,
@@ -878,9 +876,9 @@ fun DetailsScreen(
                 }
             }
 
-            // "More Like This" recommendations rail (strictly addon-provided only)
+            // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
             if (ui.recommendations.isNotEmpty()) {
-                item(key = "addon_recommendations_rail") {
+                item(key = "tmdb_recommendations_rail") {
                     DetailsPosterRail(
                         title = "More Like This",
                         items = ui.recommendations,
@@ -908,18 +906,18 @@ fun DetailsScreen(
         }
 
         val targetIdForRefresh = activeStreamId.ifBlank { defaultStreamId }
-        // Always keep the main title's real widescreen backdrop behind the Stream Glass sheet.
-        // Never treat a vertical portrait poster as the sharp sheet backdrop (`StreamGlassSheetContainer`
-        // handles missing backdrops gracefully via a deeply-blurred atmospheric wash using `fallbackPosterUrl`).
+        // Always keep the main title's high-resolution backdrop behind the Stream Glass sheet
+        // (never swap to a low-res episode still thumbnail when selecting an episode).
         val sheetArtworkUrl = remember(item.id, item.backdropUrl, item.posterUrl) {
             item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                ?: item.posterUrl?.takeIf { it.isNotBlank() }
         }
         val streamsListState = rememberLazyListState()
         val glassTextShadow = remember {
             Shadow(
-                color = Color.Black.copy(alpha = 0.62f),
-                offset = Offset(0f, 1.5f),
-                blurRadius = 6f,
+                color = Color.Black.copy(alpha = 0.50f),
+                offset = Offset(0f, 1f),
+                blurRadius = 0f,
             )
         }
         val keyedStreams = remember(ui.rankedStreams) {
@@ -985,7 +983,7 @@ fun DetailsScreen(
                 artworkUrl = sheetArtworkUrl,
                 accent = tokens.accent,
                 mediaId = item.id,
-                fallbackPosterUrl = null,
+                fallbackPosterUrl = item.posterUrl,
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(if (layout.isShortLandscape) 0.94f else 0.86f)
@@ -1248,7 +1246,6 @@ fun DetailsScreen(
                                 val s = ranked.candidate
                                 val isBest = ui.rankedStreams.size > 1 && ui.rankedStreams.firstOrNull() === ranked
                                 StreamGlassCardItem(
-                                    stream = s,
                                     header = s.addonDisplayName.ifBlank { s.providerName },
                                     body = s.rawDescription.ifBlank { s.title },
                                     providerName = s.providerName,
@@ -1324,7 +1321,6 @@ fun DetailsScreen(
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StreamGlassCardItem(
-    stream: StreamCandidate,
     header: String,
     body: String,
     providerName: String,
@@ -1342,252 +1338,128 @@ private fun StreamGlassCardItem(
     onDownloadClick: () -> Unit,
 ) {
     val isHighlighted = isBest || isPinned || isLastUsed
-    val sizeBadge = remember(stream.fileSizeBytes) {
-        val bytes = stream.fileSizeBytes ?: 0L
-        if (bytes <= 0L) null
-        else {
-            val gb = bytes / (1024.0 * 1024.0 * 1024.0)
-            if (gb >= 1.0) String.format(Locale.US, "%.1f GB", gb)
-            else String.format(Locale.US, "%.0f MB", bytes / (1024.0 * 1024.0))
-        }
-    }
-    val addonMonogram = remember(providerName, header) {
-        val src = (providerName.ifBlank { header }).trim()
-        val parts = src.split(Regex("[\\s._\\-/]+")).filter { it.isNotBlank() }
-        when {
-            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase(Locale.US)
-            src.length >= 2 -> src.take(2).uppercase(Locale.US)
-            src.isNotEmpty() -> src.uppercase(Locale.US)
-            else -> "ST"
-        }
-    }
-    val metaFooter = remember(providerName, subtitlesCount, smartSortingEnabled, totalScore) {
+    val metaLine = remember(isPinned, providerName, subtitlesCount, smartSortingEnabled, totalScore) {
         buildList {
+            if (isPinned) add("PINNED")
             if (providerName.isNotBlank()) add(providerName)
-            if (subtitlesCount > 0) add("$subtitlesCount subs")
+            if (subtitlesCount > 0) add("$subtitlesCount Subs")
             if (smartSortingEnabled) add("Score $totalScore")
         }.joinToString(" · ")
     }
-    val badgesScroll = rememberScrollState()
-    val iceBlue = Color(0xFFBCE2FF)
-    val lastGold = Color(0xFFF5C84C)
-
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .nuvioStreamGlass(
                 shape = StreamGlassTokens.CardShape,
                 isHighlighted = isHighlighted,
-                accent = if (isLastUsed && !isBest && !isPinned) lastGold else accent,
+                accent = accent,
             )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp)
+            .drawWithCache {
+                val dividerX = 102.dp.toPx() + 6.dp.toPx()
+                val padV = 2.dp.toPx()
+                val strokePx = 0.75.dp.toPx()
+                val dividerColor = Color.White.copy(alpha = 0.24f)
+                onDrawBehind {
+                    if (size.height > padV * 2f) {
+                        drawLine(
+                            color = dividerColor,
+                            start = Offset(dividerX, padV),
+                            end = Offset(dividerX, size.height - padV),
+                            strokeWidth = strokePx,
+                        )
+                    }
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Row 1: Crisp Nuvio-style icy frosted micro-badges (resolution, HDR, codec, release, size, status)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(badgesScroll),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Left column: Exact addon `name` vertically & horizontally centered (single measure pass)!
+        Column(
+            modifier = Modifier.width(102.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
+            Text(
+                text = header,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 17.sp,
+                    shadow = textShadow,
+                ),
+                textAlign = TextAlign.Center,
+                color = if (isBest) accent else Color.White,
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (isBest) {
-                IcyStreamBadge(label = "BEST", tint = accent, filled = true)
+                NetflixBadge(
+                    label = "BEST",
+                    backgroundColor = accent,
+                    borderColor = Color.Transparent,
+                )
             }
             if (isLastUsed) {
-                IcyStreamBadge(label = "LAST", tint = lastGold, filled = true)
-            }
-            if (isPinned) {
-                IcyStreamBadge(label = "PINNED", tint = iceBlue, filled = false)
-            }
-            if (stream.resolution != VideoResolution.UNKNOWN) {
-                val resTint = when (stream.resolution) {
-                    VideoResolution.UHD_4K -> Color(0xFFF4D37E)
-                    VideoResolution.FHD_1080 -> Color(0xFF9AD4FF)
-                    else -> Color.White.copy(alpha = 0.85f)
-                }
-                IcyStreamBadge(
-                    label = stream.resolution.label,
-                    tint = resTint,
-                    filled = stream.resolution == VideoResolution.UHD_4K,
+                NetflixBadge(
+                    label = "LAST",
+                    backgroundColor = Color.White.copy(alpha = 0.22f),
+                    borderColor = Color.White.copy(alpha = 0.42f),
                 )
-            }
-            if (stream.hdr != HdrFormat.SDR) {
-                val hdrTint = if (stream.hdr == HdrFormat.DOLBY_VISION) Color(0xFFD5B6FF) else Color(0xFF9BE7FF)
-                IcyStreamBadge(label = stream.hdr.label, tint = hdrTint, filled = false)
-            }
-            if (stream.codec != VideoCodec.UNKNOWN) {
-                IcyStreamBadge(label = stream.codec.label, tint = Color.White.copy(alpha = 0.88f), filled = false)
-            }
-            if (stream.releaseType != SourceReleaseType.LOCAL && stream.releaseType != SourceReleaseType.UNKNOWN) {
-                IcyStreamBadge(
-                    label = stream.releaseType.label.uppercase(Locale.US),
-                    tint = if (stream.releaseType.isLowQuality) Color(0xFFFF8E8E) else iceBlue,
-                    filled = false,
-                )
-            }
-            if (sizeBadge != null) {
-                IcyStreamBadge(label = sizeBadge, tint = Color.White.copy(alpha = 0.90f), filled = false)
-            }
-            if (stream.audioLayout.isNotBlank()) {
-                IcyStreamBadge(label = stream.audioLayout.uppercase(Locale.US), tint = Color(0xFFB5DCFF), filled = false)
-            }
-            if (stream.isInstantPlay) {
-                IcyStreamBadge(label = "INSTANT", tint = Color(0xFF8FF0C4), filled = false)
             }
         }
 
-        // Row 2: Crisp stream title + verbatim addon details on left, icy monogram & action pills on right
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        // Right column: Exact addon `description` / `title` preserved verbatim with all line breaks!
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    lineHeight = 19.sp,
+                    shadow = textShadow,
+                ),
+                color = Color.White.copy(alpha = 0.96f),
+                maxLines = 12,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = header,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 18.sp,
-                        shadow = textShadow,
-                    ),
-                    color = when {
-                        isBest -> Color.White
-                        isLastUsed -> lastGold
-                        else -> Color.White
-                    },
-                    maxLines = 2,
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                    color = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
-                if (body.isNotBlank() && !body.equals(header, ignoreCase = true)) {
-                    Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                            shadow = textShadow,
-                        ),
-                        color = Color.White.copy(alpha = 0.90f),
-                        maxLines = 10,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (metaFooter.isNotBlank()) {
-                    Text(
-                        text = metaFooter,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            shadow = textShadow,
-                        ),
-                        color = Color.White.copy(alpha = 0.68f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .nuvioStreamGlass(
-                            shape = RoundedCornerShape(10.dp),
-                            isHighlighted = isBest || isPinned,
-                            accent = accent,
-                            isPill = true,
-                        ),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = addonMonogram,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 10.5.sp,
-                            shadow = textShadow,
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
+                    Icon(
+                        Icons.Rounded.PushPin,
+                        contentDescription = "Pin addon",
+                        tint = if (isPinned) accent else Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(18.dp).clickable(onClick = onPinClick),
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .nuvioStreamGlass(
-                                shape = CircleShape,
-                                isHighlighted = isPinned,
-                                accent = accent,
-                                isPill = true,
-                            )
-                            .clickable(onClick = onPinClick),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.PushPin,
-                            contentDescription = "Pin addon",
-                            tint = if (isPinned) accent else Color.White.copy(alpha = 0.88f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .nuvioStreamGlass(shape = CircleShape, isPill = true)
-                            .clickable(onClick = onDownloadClick),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Download,
-                            contentDescription = "Download",
-                            tint = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
+                    Icon(
+                        Icons.Rounded.Download,
+                        contentDescription = "Download",
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(18.dp).clickable(onClick = onDownloadClick),
+                    )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun IcyStreamBadge(
-    label: String,
-    tint: Color,
-    filled: Boolean,
-) {
-    val shape = RoundedCornerShape(6.dp)
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.35.sp,
-        ),
-        color = if (filled) Color(0xFF0A0F1A) else tint,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(shape)
-            .background(
-                if (filled) tint.copy(alpha = 0.92f)
-                else Color.White.copy(alpha = 0.12f),
-            )
-            .border(
-                width = 0.75.dp,
-                color = if (filled) Color.White.copy(alpha = 0.55f) else tint.copy(alpha = 0.42f),
-                shape = shape,
-            )
-            .padding(horizontal = 6.dp, vertical = 2.5.dp),
-    )
 }
 
 @Composable
@@ -1704,11 +1576,10 @@ private fun EpisodeCardItem(
                 .background(MythosColors.Mist)
                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp)),
         ) {
-            // Strictly display the episode's own addon thumbnail (`ep.stillUrl`) — never copy the series poster!
             PortraitSafeLandscapeArtwork(
-                landscapeUrl = ep.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
-                fallbackBackdropUrl = null,
-                fallbackPosterUrl = null,
+                landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() },
+                fallbackBackdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
+                fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1746,39 +1617,27 @@ private fun EpisodeCardItem(
                 HairlineProgressBar(progress = progress, modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 "${ep.episodeNumber}. ${ep.title}",
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val metaParts = remember(ep.airDate, ep.rating, isWatched) {
-                buildList {
-                    if (ep.airDate.isNotBlank()) add(ep.airDate)
-                    if (ep.rating > 0f) add("★ ${String.format(Locale.US, "%.1f", ep.rating)}")
-                    if (isWatched) add("Watched")
-                }
-            }
-            if (metaParts.isNotEmpty()) {
+            if (ep.airDate.isNotBlank() || isWatched) {
                 Text(
-                    metaParts.joinToString(" · "),
+                    listOfNotNull(ep.airDate.takeIf { it.isNotBlank() }, if (isWatched) "Watched" else null).joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
-                    color = when {
-                        isWatched -> accent
-                        ep.rating >= 8f -> MythosColors.GoldRating
-                        else -> MythosColors.TextMuted
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = if (isWatched) accent else MythosColors.TextMuted,
                 )
             }
             if (ep.overview.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
                 Text(
                     ep.overview,
-                    style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MythosColors.TextSecondary,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

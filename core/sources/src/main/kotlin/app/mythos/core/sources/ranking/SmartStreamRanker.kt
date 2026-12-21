@@ -178,9 +178,8 @@ class SmartStreamRanker @Inject constructor() {
             SourceReleaseType.WEB_DL -> 12
             SourceReleaseType.WEB_RIP -> 6
             SourceReleaseType.CAM, SourceReleaseType.TS -> -45
-            SourceReleaseType.UNKNOWN -> 0
         }
-        factors += ScoreFactor("Release", sourceDelta, stream.releaseType.label.ifBlank { "Untagged" })
+        factors += ScoreFactor("Release", sourceDelta, stream.releaseType.label)
 
         if (stream.isInstantPlay) {
             factors += ScoreFactor("Instant", 12, "Ready for immediate playback")

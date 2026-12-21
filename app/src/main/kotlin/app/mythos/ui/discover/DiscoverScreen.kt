@@ -1334,9 +1334,9 @@ fun DiscoverScreen(
                                 title = item.title,
                                 imageUrl = if (itemLandscape) {
                                     item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                                        ?: item.posterUrl?.takeIf { item.posterShape == PosterShape.LANDSCAPE }
+                                        ?: item.posterUrl
                                 } else {
-                                    item.posterUrl
+                                    item.posterUrl ?: item.backdropUrl
                                 },
                                 landscape = itemLandscape,
                                 aspectRatioOverride = if (itemSquare) 1f else null,
@@ -1515,9 +1515,9 @@ fun DiscoverScreen(
                                         title = item.title,
                                         imageUrl = if (secLandscape) {
                                             item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                                                ?: item.posterUrl?.takeIf { item.posterShape == PosterShape.LANDSCAPE }
+                                                ?: item.posterUrl
                                         } else {
-                                            item.posterUrl
+                                            item.posterUrl ?: item.backdropUrl
                                         },
                                         landscape = secLandscape,
                                         aspectRatioOverride = if (secSquare) 1f else null,
@@ -1613,7 +1613,7 @@ private fun TopResultHeroCard(
             PortraitSafeLandscapeArtwork(
                 landscapeUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
                 fallbackBackdropUrl = null,
-                fallbackPosterUrl = null,
+                fallbackPosterUrl = item.posterUrl,
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1743,9 +1743,9 @@ private fun UnifiedMediaRow(
                     title = item.title,
                     imageUrl = if (itemLandscape) {
                         item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
-                            ?: item.posterUrl?.takeIf { item.posterShape == PosterShape.LANDSCAPE }
+                            ?: item.posterUrl
                     } else {
-                        item.posterUrl
+                        item.posterUrl ?: item.backdropUrl
                     },
                     landscape = itemLandscape,
                     aspectRatioOverride = if (itemSquare) 1f else null,

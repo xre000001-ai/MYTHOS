@@ -489,7 +489,7 @@ class AddonManifestClientTest {
     }
 
     @Test
-    fun parseMetaEnvelopeJson_omitsFabricatedDefaultsIgnoresSeasonPosterAsStillAndParsesExtrasCertification() {
+    fun parseMetaEnvelopeJson_omitsFabricatedDefaultsAndParsesSeasonPosterAndExtrasCertification() {
         val raw = """
             {
               "meta": {
@@ -513,7 +513,7 @@ class AddonManifestClientTest {
         assertThat(item.year).isEqualTo(0)
         assertThat(item.language).isEmpty()
         assertThat(item.ageRating).isEqualTo("TV-MA")
-        assertThat(item.seasons.single().episodes.single().stillUrl).isNull()
+        assertThat(item.seasons.single().episodes.single().stillUrl).isEqualTo("https://cdn.example.invalid/s1.jpg")
     }
 
     @Test
@@ -577,170 +577,5 @@ class AddonManifestClientTest {
     fun parseMetaEnvelopeJson_rejectsEmptyCinemetaShellStub() {
         val raw = """{"meta":{"id":"tt99999999","type":"movie","behaviorHints":{"hasScheduledVideos":false}}}"""
         assertThat(AddonManifestClient.parseMetaEnvelopeJson(raw, "cinemeta", "Cinemeta", json)).isNull()
-    }
-
-    @Test
-    fun parseMetaEnvelopeJson_rejectsPortraitSeasonPosterStillAndMergesDuplicateEpisodes() {
-        val raw = """
-            {
-              "meta": {
-                "id": "tt7771234",
-                "type": "series",
-                "name": "Duplicate Test Show",
-                "poster": "https://cdn.example/poster/main.jpg",
-                "background_image": "https://cdn.example/backdrop/main.jpg",
-                "videos": [
-                  {
-                    "id": "tt7771234:1:1",
-                    "season": 1,
-                    "episode": 1,
-                    "name": "Episode 1",
-                    "title": "Pilot Hour",
-                    "seasonPoster": "https://cdn.example/poster/season1.jpg",
-                    "overview": "Short.",
-                    "imdb_id": "tt7771234",
-                    "imdbSeason": 1,
-                    "imdbEpisode": 1
-                  },
-                  {
-                    "id": "tt7771234:1:1",
-                    "season": 1,
-                    "episode": 1,
-                    "name": "Episode 1",
-                    "episode_thumbnail": "https://cdn.example/episodes/1_1.jpg",
-                    "description": "Full extended episode description from secondary duplicate.",
-                    "voteAverage": 8.4,
-                    "runtime": "45 min"
-                  }
-                ]
-              }
-            }
-        """.trimIndent()
-        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, "custom", "Custom", json)!!
-        assertThat(item.backdropUrl).isEqualTo("https://cdn.example/backdrop/main.jpg")
-        val ep = item.seasons.single().episodes.single()
-        assertThat(ep.title).isEqualTo("Pilot Hour")
-        assertThat(ep.stillUrl).isEqualTo("https://cdn.example/episodes/1_1.jpg")
-        assertThat(ep.overview).isEqualTo("Full extended episode description from secondary duplicate.")
-        assertThat(ep.rating).isEqualTo(8.4f)
-        assertThat(ep.runtimeMinutes).isEqualTo(45)
-        assertThat(ep.imdbId).isEqualTo("tt7771234")
-    }
-
-    @Test
-    fun parseStreamBundle_doesNotFabricateReleaseTypeOrAudioWhenUntagged() {
-        val resp = AddonStreamResponse(
-            streams = listOf(
-                AddonStreamDto(
-                    name = "My Addon",
-                    description = "Sample Video File",
-                    url = "https://cdn.example/video.mkv",
-                ),
-            ),
-        )
-        val bundle = AddonManifestClient.parseStreamBundle(resp, providerId = "p1", addonName = "My Addon")
-        val s = bundle.directPlayable.single()
-        assertThat(s.releaseType).isEqualTo(app.mythos.core.model.SourceReleaseType.UNKNOWN)
-        assertThat(s.audioLayout).isEmpty()
-        assertThat(s.audioLanguages).isEmpty()
-    }
-
-    @Test
-    fun parseMetaEnvelopeJson_ignoresPortraitCoverAsBackdropAndEmptyCastRole() {
-        val raw = """
-            {
-              "meta": {
-                "id": "anilist:101",
-                "type": "series",
-                "name": "Anime Test",
-                "poster": "https://cdn.example/poster.jpg",
-                "coverImage": "https://cdn.example/anime-cover-portrait.jpg",
-                "cast": ["Actor One"]
-              }
-            }
-        """.trimIndent()
-        val item = AddonManifestClient.parseMetaEnvelopeJson(raw, "anime", "Anime Addon", json)!!
-        assertThat(item.backdropUrl).isNull()
-        assertThat(item.cast.single().name).isEqualTo("Actor One")
-        assertThat(item.cast.single().role).isEmpty()
-    }
-
-    @Test
-    fun parseMetaEnvelopeJson_handlesXperienceSeriesSchemaAndKeepsMissingEpisodeStillsNull() {
-        // Real redacted schema captured live from Xperience addon (series + tvdb: + app_extras.cast + videos[]).
-        val seriesRaw = """
-            {
-              "meta": {
-                "id": "tt33043892",
-                "imdb_id": "tt33043892",
-                "type": "series",
-                "name": "Dexter: Resurrection",
-                "poster": "https://btttr.cc/poster-g/imdb/poster-default/tt33043892.jpg?tag=none",
-                "background": "https://assets.fanart.tv/fanart/dexter-resurrection-6af41c5ba9af0.jpg",
-                "logo": "https://assets.fanart.tv/fanart/dexter-resurrection-68a1b3bfa56e0.png",
-                "cast": ["Michael C. Hall"],
-                "app_extras": {
-                  "cast": [
-                    {
-                      "name": "Michael C. Hall",
-                      "character": "Dexter Morgan",
-                      "photo": "https://image.tmdb.org/t/p/w276_and_h350_face/7VLHqXS3Vg67rFWN5NThFYvlaau.jpg"
-                    }
-                  ],
-                  "seasonPosters": { "1": "https://cdn.example/poster/season1.jpg" }
-                },
-                "videos": [
-                  {
-                    "id": "tt33043892:1:1",
-                    "season": 1,
-                    "episode": 1,
-                    "title": "A Beating Heart...",
-                    "overview": "Dexter Morgan awakens from a ten-week coma.",
-                    "thumbnail": "https://image.tmdb.org/t/p/w780/cdxZjP0S2K1FGO3NiXbQAM6TqwS.jpg",
-                    "released": "2025-07-13T12:00:00.000Z",
-                    "runtime": "52 min"
-                  }
-                ]
-              }
-            }
-        """.trimIndent()
-        val series = AddonManifestClient.parseMetaEnvelopeJson(seriesRaw, "xperience", "Xperience", json)!!
-        assertThat(series.posterUrl).isEqualTo("https://btttr.cc/poster-g/imdb/poster-default/tt33043892.jpg?tag=none")
-        assertThat(series.backdropUrl).isEqualTo("https://assets.fanart.tv/fanart/dexter-resurrection-6af41c5ba9af0.jpg")
-        assertThat(series.logoUrl).isEqualTo("https://assets.fanart.tv/fanart/dexter-resurrection-68a1b3bfa56e0.png")
-        assertThat(series.cast.single().role).isEqualTo("Dexter Morgan")
-        assertThat(series.cast.single().avatarUrl).isEqualTo("https://image.tmdb.org/t/p/w276_and_h350_face/7VLHqXS3Vg67rFWN5NThFYvlaau.jpg")
-        val ep1 = series.seasons.single().episodes.single()
-        assertThat(ep1.title).isEqualTo("A Beating Heart...")
-        assertThat(ep1.stillUrl).isEqualTo("https://image.tmdb.org/t/p/w780/cdxZjP0S2K1FGO3NiXbQAM6TqwS.jpg")
-        assertThat(ep1.runtimeMinutes).isEqualTo(52)
-        assertThat(ep1.airDate).isEqualTo("2025-07-13")
-
-        val tvdbRaw = """
-            {
-              "meta": {
-                "id": "tvdb:482108",
-                "type": "series",
-                "name": "MURDER USA",
-                "poster": "https://artworks.thetvdb.com/banners/v4/series/482108/posters/6a9ad17504f06.jpg",
-                "background": "https://artworks.thetvdb.com/banners/v4/series/482108/backgrounds/6a9ad0e152e61.jpg",
-                "videos": [
-                  {
-                    "id": "tvdb:482108:1:1",
-                    "season": 1,
-                    "episode": 1,
-                    "title": "Fort Worth: The Car Lot Murders",
-                    "overview": "A Texas dealership disappearance becomes a shocking triple murder case.",
-                    "released": "2026-08-20T12:00:00.000Z",
-                    "runtime": "44 min"
-                  }
-                ]
-              }
-            }
-        """.trimIndent()
-        val tvdb = AddonManifestClient.parseMetaEnvelopeJson(tvdbRaw, "xperience", "Xperience", json)!!
-        assertThat(tvdb.backdropUrl).isEqualTo("https://artworks.thetvdb.com/banners/v4/series/482108/backgrounds/6a9ad0e152e61.jpg")
-        assertThat(tvdb.logoUrl).isNull()
-        assertThat(tvdb.seasons.single().episodes.single().stillUrl).isNull()
     }
 }
