@@ -1,5 +1,6 @@
 package app.mythos.image
 
+import android.util.Log
 import app.mythos.core.designsystem.components.MythosImageExtras
 import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
@@ -61,7 +62,10 @@ class ArtworkFallbackInterceptor : Interceptor {
 
             val nextUrl = explicitQueue.firstOrNull()
                 ?: deriveCdnFallback(currentUrl, alreadyTried)
-                ?: return result
+                ?: run {
+                    Log.w("MythosImg", "Image load failed (exhausted): $currentUrl -> ${result.throwable.javaClass.simpleName}: ${result.throwable.message}")
+                    return result
+                }
 
             val remainingQueue = explicitQueue.dropWhile { it == nextUrl }.filter { it != nextUrl }
             val nextExtras = request.memoryCacheKeyExtras.toMutableMap().apply {

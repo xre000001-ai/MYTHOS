@@ -1325,8 +1325,8 @@ class InstalledAddonRepository @Inject constructor(
         return unsortedTargets.sortedWith(
             compareBy<Triple<InstalledAddon, String, Boolean>>(
                 { if (healthTracker.isInCooldown(it.first.id, nowMs, AddonHealthTracker.RESOURCE_META)) 1 else 0 },
-                { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
                 { if (it.first.isPinned) 0 else 1 },
+                { if (effectivePreferredAddonId != null && it.first.id == effectivePreferredAddonId) 0 else 1 },
                 { if (it.first.manifest.hasExplicitPrefixMatch("meta", it.second, queryId)) 0 else 1 },
                 { if (it.third) 0 else 1 },
                 { it.first.manifest.name.lowercase(Locale.ROOT) },
@@ -1413,19 +1413,26 @@ class InstalledAddonRepository @Inject constructor(
         fun hasRequiredEpisodes(item: MediaItem): Boolean =
             !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
 
+        fun isMetaComplete(item: MediaItem): Boolean {
+            val hasBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+            val hasLogo = !item.logoUrl.isNullOrBlank()
+            val hasCastPhotos = item.cast.isEmpty() || item.cast.any { !it.avatarUrl.isNullOrBlank() }
+            return hasBg && hasLogo && hasCastPhotos && hasRequiredEpisodes(item)
+        }
+
         suspend fun runSequentialPass(
             candidates: List<Triple<InstalledAddon, String, Boolean>>,
             queryId: String,
             existingBase: MediaItem?,
             existingTtlNs: Long,
         ): Pair<MediaItem?, Long> {
-            var metaWithoutEpisodes: MediaItem? = existingBase
-            var metaWithoutEpisodesTtlNs: Long = existingTtlNs
-            val addonsWithoutEpisodes = mutableSetOf<String>()
+            var bestBase: MediaItem? = existingBase
+            var bestTtlNs: Long = existingTtlNs
+            val triedAddonKeys = mutableSetOf<String>()
 
             for ((addon, effectiveType, _) in candidates) {
                 val addonKey = normalizeAddonKey(addon.manifestUrl)
-                if (addonKey in addonsWithoutEpisodes) continue
+                if (addonKey in triedAddonKeys) continue
                 val (meta, ttlNs, errorMsg) = fetchMetaWithAnimeSeriesFallback(
                     addon = addon,
                     effectiveType = effectiveType,
@@ -1433,33 +1440,35 @@ class InstalledAddonRepository @Inject constructor(
                     forceRefresh = forceRefresh,
                 )
                 if (meta != null) {
-                    if (isSeriesLike && !hasRequiredEpisodes(meta)) {
-                        if (metaWithoutEpisodes == null) {
-                            metaWithoutEpisodes = meta
-                            metaWithoutEpisodesTtlNs = ttlNs
-                            val partial = normalizeAnimeKind(type, meta)
-                            cacheItem(partial)
-                            emittedItem = partial
-                            onPartial(partial)
-                        }
-                        addonsWithoutEpisodes += addonKey
-                        continue
+                    val merged = when {
+                        bestBase == null -> meta
+                        !hasRequiredEpisodes(bestBase) && hasRequiredEpisodes(meta) ->
+                            MetaMerger.mergeSeriesFallbackLikeNuvio(bestBase, meta)
+                        else -> MetaMerger.mergePreservePrimary(bestBase, meta)
                     }
-                    val resolved = metaWithoutEpisodes?.let { preferred ->
-                        MetaMerger.mergeSeriesFallbackLikeNuvio(preferred, meta)
-                    } ?: meta
-                    val resolvedTtlNs = if (metaWithoutEpisodes != null && metaWithoutEpisodesTtlNs > 0L) {
-                        minOf(metaWithoutEpisodesTtlNs, ttlNs)
+                    val mergedTtlNs = if (bestBase != null && bestTtlNs > 0L) {
+                        minOf(bestTtlNs, ttlNs)
                     } else {
                         ttlNs
                     }
-                    return resolved to resolvedTtlNs
+                    bestBase = merged
+                    bestTtlNs = mergedTtlNs
+                    triedAddonKeys += addonKey
+                    // Strictly sequential & quota-safe: stop immediately once backdrop, logo, cast photos, and episodes exist.
+                    if (isMetaComplete(merged)) {
+                        return merged to mergedTtlNs
+                    }
+                    val partial = normalizeAnimeKind(type, merged)
+                    cacheItem(partial)
+                    emittedItem = partial
+                    onPartial(partial)
+                    continue
                 }
                 if (!errorMsg.isNullOrBlank()) {
                     allErrors += errorMsg
                 }
             }
-            return metaWithoutEpisodes to metaWithoutEpisodesTtlNs
+            return bestBase to bestTtlNs
         }
 
         var (bestWinner, bestTtlNs) = runSequentialPass(
@@ -1518,16 +1527,22 @@ class InstalledAddonRepository @Inject constructor(
             onPartial(finalMeta)
         }
         val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(finalMeta.backdropUrl, finalMeta.posterUrl)
+        val hasLogo = !finalMeta.logoUrl.isNullOrBlank()
+        val castPhotosCount = finalMeta.cast.count { !it.avatarUrl.isNullOrBlank() }
+        val hasCastPhotos = finalMeta.cast.isEmpty() || castPhotosCount > 0
         val hasEps = hasRequiredEpisodes(finalMeta)
-        if ((!hasDistinctBg || !hasEps) && allErrors.isNotEmpty()) {
+        if (!hasDistinctBg || !hasLogo || !hasCastPhotos || !hasEps) {
             Log.w(
                 "MythosMeta",
-                "Meta INCOMPLETE for $type/$id (hasBg=$hasDistinctBg, hasEps=$hasEps): ${allErrors.joinToString(" | ")}",
+                "Meta INCOMPLETE for $type/$id src=${finalMeta.sourceName} (hasBg=$hasDistinctBg, hasLogo=$hasLogo, cast=$castPhotosCount/${finalMeta.cast.size}, hasEps=$hasEps): ${allErrors.joinToString(" | ")}",
             )
         }
         val outcome = MetaFetchOutcome(finalMeta, allErrors.toList())
+        // Never lock sparse/missing-artwork responses into cache for 6 hours — cap at 5m (official NuvioTV floor).
         val ttl = when {
             !hasEps && allErrors.isNotEmpty() -> SHORT_META_ERROR_TTL_NS
+            !hasDistinctBg || !hasLogo || !hasCastPhotos || !hasEps ->
+                minOf(if (bestTtlNs > 0L) bestTtlNs else META_MIN_TTL_NS, META_MIN_TTL_NS)
             bestTtlNs > 0L -> bestTtlNs
             else -> META_TTL_NS
         }

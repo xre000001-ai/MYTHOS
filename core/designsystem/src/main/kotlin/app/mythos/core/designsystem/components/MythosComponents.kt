@@ -1,5 +1,6 @@
 package app.mythos.core.designsystem.components
 
+import android.util.Log
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -449,7 +450,14 @@ fun MythosTitleLogo(
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     var useRawFallback by remember(logoUrl) { mutableStateOf(false) }
     val rawLogo = remember(logoUrl) { logoUrl?.trim()?.takeIf { it.isNotEmpty() } }
-    val upgradedLogo = remember(rawLogo) { ImageUrlUpgrader.upgrade(rawLogo) }
+    // Keep Metahub `/logo/medium/` directly: `/logo/large/` frequently 404s or stalls on mobile networks.
+    val isMetahubLogoMedium = remember(rawLogo) {
+        val lower = rawLogo?.lowercase().orEmpty()
+        ("images.metahub.space/logo/medium/" in lower || "live.metahub.space/logo/medium/" in lower)
+    }
+    val upgradedLogo = remember(rawLogo, isMetahubLogoMedium) {
+        if (isMetahubLogoMedium) rawLogo else ImageUrlUpgrader.upgrade(rawLogo)
+    }
     val effectiveLogo = if (useRawFallback) rawLogo else upgradedLogo
     val showLogo = !effectiveLogo.isNullOrBlank() && !logoFailed
     val logoRequest = remember(effectiveLogo) {
@@ -469,7 +477,11 @@ fun MythosTitleLogo(
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 alignment = alignment,
-                onError = {
+                onError = { err ->
+                    Log.w(
+                        "MythosImg",
+                        "Logo failed: $effectiveLogo -> ${err.result.throwable.javaClass.simpleName}: ${err.result.throwable.message}",
+                    )
                     if (!useRawFallback && rawLogo != null && rawLogo != upgradedLogo) {
                         useRawFallback = true
                     } else {
@@ -515,6 +527,7 @@ fun MythosHeroArtwork(
     alignmentBiasY: Float = if (isWideViewport) -0.74f else -0.78f,
     modifier: Modifier = Modifier,
     mediaId: String? = null,
+    onBackdropLoadError: ((String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // Strict landscape-first chain:
@@ -595,10 +608,21 @@ fun MythosHeroArtwork(
                             candidateIdx += 1
                         } else {
                             loadedIsPortrait = isPortrait
+                            if (!isPortrait && activeCandidate?.second == false) {
+                                onBackdropLoadError?.invoke(null)
+                            }
                         }
                     }
                 },
-                onError = {
+                onError = { err ->
+                    val failedMsg = "${err.result.throwable.javaClass.simpleName}: ${err.result.throwable.message ?: "failed"}"
+                    if (activeCandidate?.second == false) {
+                        Log.w("MythosImg", "Backdrop candidate failed ($resolvedUrl): $failedMsg")
+                    }
+                    val hasLaterBackdrop = (candidateIdx + 1 until candidates.size).any { !candidates[it].second }
+                    if (activeCandidate?.second == false && !hasLaterBackdrop) {
+                        onBackdropLoadError?.invoke(failedMsg)
+                    }
                     if (candidateIdx < candidates.lastIndex) {
                         candidateIdx += 1
                     }

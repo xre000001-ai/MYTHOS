@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.Build
 import app.mythos.image.ArtworkFallbackInterceptor
 import app.mythos.image.StaleWhileRevalidateCacheStrategy
-import app.mythos.image.imageConnectivityChecker
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -13,6 +12,7 @@ import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
+import coil3.network.ConnectivityChecker
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowHardware
 import coil3.request.allowRgb565
@@ -23,6 +23,8 @@ import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -45,6 +47,16 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     maxRequestsPerHost = 16
                 },
             )
+            // Official NuvioTV 1-time SocketTimeoutException retry for flaky mobile/CDN image loads.
+            .addInterceptor { chain ->
+                try {
+                    chain.proceed(chain.request())
+                } catch (_: SocketTimeoutException) {
+                    chain.withConnectTimeout(10, TimeUnit.SECONDS)
+                        .withReadTimeout(15, TimeUnit.SECONDS)
+                        .proceed(chain.request())
+                }
+            }
             .build()
         val imageLoaderRef: () -> ImageLoader = { SingletonImageLoader.get(this) }
         return ImageLoader.Builder(context)
@@ -65,8 +77,9 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                                 imageLoaderProvider = imageLoaderRef,
                             )
                         },
-                        // Official NuvioTV checker: treats VPNs as online while avoiding offline hangs.
-                        connectivityChecker = { imageConnectivityChecker(context) },
+                        // Never emit phantom HTTP 504 only-if-cached on app resume / VPN / Private DNS flaps
+                        // where ConnectivityManager.getNetworkCapabilities() briefly returns null.
+                        connectivityChecker = { ConnectivityChecker.ONLINE },
                     ),
                 )
             }

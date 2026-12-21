@@ -347,6 +347,7 @@ fun DetailsScreen(
 
     val defaultSeasonNum = defaultEp?.seasonNumber ?: -1
     val defaultEpisodeNum = defaultEp?.episodeNumber ?: -1
+    var backdropLoadError by remember(item.id, item.backdropUrl) { mutableStateOf<String?>(null) }
 
     Box(modifier = Modifier.fillMaxSize().background(MythosColors.Void)) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 52.dp)) {
@@ -365,6 +366,7 @@ fun DetailsScreen(
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
+                        onBackdropLoadError = { backdropLoadError = it },
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
@@ -583,14 +585,20 @@ fun DetailsScreen(
                         mediaType.equals("series", true) || mediaType.equals("anime", true)
                     val missingEpisodes = isSeriesLikeItem && item.kind != MediaKind.MOVIE &&
                         item.seasons.none { it.episodes.isNotEmpty() }
-                    if (ui.metaFinalized && ui.metaAddonErrors.isNotEmpty() && (missingBackdrop || missingEpisodes)) {
+                    val backdropReason = when {
+                        backdropLoadError != null -> "Backdrop failed: $backdropLoadError"
+                        ui.metaAddonErrors.isNotEmpty() -> ui.metaAddonErrors.first()
+                        missingBackdrop -> "No backdrop returned by ${item.sourceName.ifBlank { "addon" }}"
+                        else -> null
+                    }
+                    if (ui.metaFinalized && backdropReason != null && (missingBackdrop || missingEpisodes || backdropLoadError != null)) {
                         val missingLabel = when {
+                            backdropLoadError != null -> "Artwork load error"
                             missingBackdrop && missingEpisodes -> "Missing artwork & episodes"
                             missingEpisodes -> "Missing episodes"
                             else -> "Missing backdrop artwork"
                         }
-                        val firstErr = ui.metaAddonErrors.first()
-                        val hint = friendlyMetaErrorHint(firstErr)
+                        val hint = friendlyMetaErrorHint(backdropReason)
                         Spacer(Modifier.height(12.dp))
                         Row(
                             modifier = Modifier
@@ -599,14 +607,17 @@ fun DetailsScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(MythosColors.Elevated.copy(alpha = 0.72f))
                                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
-                                .clickable { viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId) }
+                                .clickable {
+                                    backdropLoadError = null
+                                    viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId)
+                                }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(15.dp))
                             Text(
-                                text = "$missingLabel · $firstErr${if (hint != null) " ($hint)" else ""} · Tap to retry",
+                                text = "$missingLabel · $backdropReason${if (hint != null) " ($hint)" else ""} · Tap to retry",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MythosColors.TextSecondary,
                                 maxLines = 2,
@@ -648,16 +659,21 @@ fun DetailsScreen(
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        val castAvatarReq = remember(member.avatarUrl) {
-                                            ImageUrlUpgrader.upgrade(member.avatarUrl)?.let {
-                                                ImageRequest.Builder(context).data(it).size(320, 320).precision(Precision.INEXACT).build()
+                                        val rawAvatar = member.avatarUrl?.trim()?.takeIf { it.isNotEmpty() }
+                                        var avatarFailed by remember(rawAvatar) { mutableStateOf(false) }
+                                        // Load cast headshots at their original compact size (never bloat w185/w342 -> w780)
+                                        // and fall back to initials instead of rendering a blank circle on failure.
+                                        val castAvatarReq = remember(rawAvatar) {
+                                            rawAvatar?.let {
+                                                ImageRequest.Builder(context).data(it).size(192, 192).precision(Precision.INEXACT).build()
                                             }
                                         }
-                                        if (castAvatarReq != null) {
+                                        if (castAvatarReq != null && !avatarFailed) {
                                             AsyncImage(
                                                 model = castAvatarReq,
                                                 contentDescription = member.name,
                                                 contentScale = ContentScale.Crop,
+                                                onError = { avatarFailed = true },
                                                 modifier = Modifier.fillMaxSize().clip(CircleShape),
                                             )
                                         } else {

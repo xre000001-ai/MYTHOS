@@ -513,7 +513,7 @@ class AddonManifestClient(
         parseMetaDto(this, sourceId, sourceName)
 
     companion object {
-        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.26 (Stremio-Addon-Client)"
+        const val DEFAULT_USER_AGENT = "MYTHOS-Android/1.8.27 (Stremio-Addon-Client)"
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val TRANSIENT_IO_RETRY_DELAY_MS = 250L
         private const val MAX_INLINE_RETRY_DELAY_MS = 1_500L
@@ -1304,6 +1304,10 @@ class AddonManifestClient(
                         avatar = obj["photo"].asTrimmedString()
                             ?: obj["image"].asTrimmedString()
                             ?: obj["avatar"].asTrimmedString()
+                            ?: obj["profile"].asTrimmedString()
+                            ?: obj["profileImage"].asTrimmedString()
+                            ?: obj["headshot"].asTrimmedString()
+                            ?: obj["img"].asTrimmedString()
                             ?: obj["profile_path"].asTrimmedString().cleanTmdbPathOrUrl("w342", manifestUrl),
                     )
                 }
@@ -1315,7 +1319,14 @@ class AddonManifestClient(
                         is JsonObject -> addMember(
                             name = el["name"].asTrimmedString(),
                             role = el["character"].asTrimmedString() ?: el["role"].asTrimmedString(),
-                            avatar = el["photo"].asTrimmedString() ?: el["image"].asTrimmedString() ?: el["avatar"].asTrimmedString(),
+                            avatar = el["photo"].asTrimmedString()
+                                ?: el["image"].asTrimmedString()
+                                ?: el["avatar"].asTrimmedString()
+                                ?: el["profile"].asTrimmedString()
+                                ?: el["profileImage"].asTrimmedString()
+                                ?: el["headshot"].asTrimmedString()
+                                ?: el["img"].asTrimmedString()
+                                ?: el["profile_path"].asTrimmedString().cleanTmdbPathOrUrl("w342", manifestUrl),
                         )
                         else -> Unit
                     }
