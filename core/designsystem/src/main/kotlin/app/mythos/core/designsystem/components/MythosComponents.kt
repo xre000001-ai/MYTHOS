@@ -31,8 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import app.mythos.core.model.CardDepthCoverage
+import app.mythos.core.model.CardDepthEdge
+import app.mythos.core.model.CardDepthSheen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -768,8 +774,16 @@ fun MythosPosterCard(
     modifier: Modifier = Modifier,
     aspectRatioOverride: Float? = null,
     topEndOverlay: (@Composable () -> Unit)? = null,
+    cornerRadiusDp: Int? = null,
+    cardDepthEnabled: Boolean = true,
+    cardDepthEdge: CardDepthEdge = CardDepthEdge.SUBTLE,
+    cardDepthSheen: CardDepthSheen = CardDepthSheen.OFF,
+    cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
+    inLibraryBadge: Boolean = false,
+    hideLabel: Boolean = false,
 ) {
     val context = LocalContext.current
+    val tokens = LocalMythosTokens.current
     val rawUrl = remember(imageUrl) { imageUrl?.trim()?.takeIf { it.isNotEmpty() } }
     val upgradedUrl = remember(rawUrl, landscape) {
         if (landscape && ArtworkPolicy.isMetahubMediumBackdrop(rawUrl)) {
@@ -784,7 +798,8 @@ fun MythosPosterCard(
     var loadedIsPortrait by remember(activeUrl, landscape) {
         mutableStateOf(landscape && ArtworkPolicy.isLikelyPosterUrl(activeUrl))
     }
-    val shape = RoundedCornerShape(if (landscape) 10.dp else 9.dp)
+    val radiusDp = (cornerRadiusDp ?: if (landscape) 10 else 9).coerceIn(0, 28)
+    val shape = RoundedCornerShape(radiusDp.dp)
     val showImage = !activeUrl.isNullOrBlank() && !imageFailed
     val isSquare = aspectRatioOverride != null && aspectRatioOverride in 0.9f..1.1f
     val imageRequest = remember(activeUrl, landscape, isSquare) {
@@ -807,6 +822,23 @@ fun MythosPosterCard(
                 .build()
         }
     }
+    val edgeTopAlpha = when {
+        !cardDepthEnabled -> 0f
+        cardDepthEdge == CardDepthEdge.SUBTLE -> 0.16f
+        cardDepthEdge == CardDepthEdge.BALANCED -> 0.28f
+        else -> 0.42f
+    }
+    val edgeBottomAlpha = when {
+        !cardDepthEnabled -> 0f
+        cardDepthCoverage == CardDepthCoverage.FULL -> edgeTopAlpha * 0.78f
+        cardDepthCoverage == CardDepthCoverage.HALF -> edgeTopAlpha * 0.35f
+        else -> 0.03f
+    }
+    val sheenTopAlpha = when {
+        !cardDepthEnabled || cardDepthSheen == CardDepthSheen.OFF -> 0f
+        cardDepthSheen == CardDepthSheen.SOFT -> 0.09f
+        else -> 0.18f
+    }
 
     Box(
         modifier = modifier
@@ -818,12 +850,21 @@ fun MythosPosterCard(
                     listOf(Color(0xFF1D1D27), Color(0xFF0C0C11)),
                 ),
             )
-            .border(
-                0.75.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f)),
-                ),
-                shape,
+            .then(
+                if (cardDepthEnabled && edgeTopAlpha > 0f) {
+                    Modifier.border(
+                        width = if (cardDepthEdge == CardDepthEdge.BOLD) 1.dp else 0.75.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = edgeTopAlpha),
+                                Color.White.copy(alpha = edgeBottomAlpha),
+                            ),
+                        ),
+                        shape = shape,
+                    )
+                } else {
+                    Modifier
+                },
             ),
     ) {
         if (showImage && imageRequest != null) {
@@ -874,8 +915,24 @@ fun MythosPosterCard(
             }
         }
 
+        // Subtle card-depth top specular sheen when enabled
+        if (sheenTopAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = sheenTopAlpha),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
         // Landscape mode subtly shows title at bottom over a smooth dark scrim (Netflix Wide Rail style)
-        if (landscape && showImage) {
+        if (landscape && showImage && !hideLabel) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -899,6 +956,26 @@ fun MythosPosterCard(
                     .align(Alignment.BottomStart)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             )
+        }
+
+        if (inLibraryBadge) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.74f))
+                    .border(0.6.dp, tokens.accent.copy(alpha = 0.75f), RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bookmark,
+                    contentDescription = "In Library",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
         }
 
         if (topEndOverlay != null) {

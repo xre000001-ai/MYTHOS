@@ -230,6 +230,20 @@ class MythosPlayerController @Inject constructor(
     @Volatile private var streamGeneration: Long = 0L
     private var builtForMode: DecoderMode = DecoderMode.AUTO
     private var builtForBufferProfile: BufferProfile = BufferProfile.BALANCED
+    private var customBufferOverride: CustomBufferOverride? = null
+
+    data class CustomBufferOverride(
+        val minBufferMs: Int,
+        val maxBufferMs: Int,
+        val startPlaybackMs: Int,
+        val rebufferMs: Int,
+        val backBufferMs: Int,
+        val targetBufferBytes: Int,
+    )
+
+    fun setCustomBufferOverride(override: CustomBufferOverride?) {
+        customBufferOverride = override
+    }
     private var builtWithFallbackHttp: Boolean = false
     private var triedSoftwareFallbackForStream: Boolean = false
     private var triedManifestSniffForStream: Boolean = false
@@ -549,10 +563,16 @@ class MythosPlayerController @Inject constructor(
             mem.totalMem in 1L..(4_600L * 1024L * 1024L)
         }.getOrDefault(false)
         // Prioritize time over byte cap so retained back-buffer never starves 4K/HDR remux forward buffering.
-        val targetBufferBytes = if (isLowRamDevice) 128 * 1024 * 1024 else 256 * 1024 * 1024
+        val customBuf = customBufferOverride
+        val targetBufferBytes = customBuf?.targetBufferBytes ?: if (isLowRamDevice) 128 * 1024 * 1024 else 256 * 1024 * 1024
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(buf.minBufferMs, buf.maxBufferMs, buf.startPlaybackMs, buf.rebufferMs)
-            .setBackBuffer(buf.backBufferMs, true) // Instant zero-network rewinds inside cached window!
+            .setBufferDurationsMs(
+                customBuf?.minBufferMs ?: buf.minBufferMs,
+                customBuf?.maxBufferMs ?: buf.maxBufferMs,
+                customBuf?.startPlaybackMs ?: buf.startPlaybackMs,
+                customBuf?.rebufferMs ?: buf.rebufferMs,
+            )
+            .setBackBuffer(customBuf?.backBufferMs ?: buf.backBufferMs, true) // Instant zero-network rewinds inside cached window!
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()

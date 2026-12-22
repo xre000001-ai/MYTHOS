@@ -381,6 +381,7 @@ fun SettingsScreen(
     onOpenLiveTv: () -> Unit,
     onOpenProfiles: () -> Unit,
     onOpenAddons: () -> Unit = {},
+    onOpenCollectionFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -1241,6 +1242,7 @@ fun SettingsScreen(
                             isTablet = isTablet,
                             onUpdate = viewModel::updateExtended,
                             onNotice = { cacheNotice = it },
+                            onOpenFolder = onOpenCollectionFolder,
                         )
                     }
                 }

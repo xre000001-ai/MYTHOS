@@ -58,6 +58,7 @@ import app.mythos.ui.addons.AddonsScreen
 import app.mythos.ui.details.DetailsScreen
 import app.mythos.ui.details.DetailsViewModel
 import app.mythos.ui.discover.DiscoverScreen
+import app.mythos.ui.home.CollectionFolderScreen
 import app.mythos.ui.home.HomeScreen
 import app.mythos.ui.library.LibraryScreen
 import app.mythos.ui.livetv.LiveTvScreen
@@ -100,6 +101,7 @@ object MythosRoutes {
     const val SETTINGS = "settings"
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
+    const val COLLECTION_FOLDER = "collection/{collectionId}/{folderId}"
     const val DETAILS = "details/{type}/{mediaId}?autoSources={autoSources}&episode={episode}&sourceAddon={sourceAddon}"
     const val STREAMS = "streams/{type}/{mediaId}?streamId={streamId}&label={label}&season={season}&episodeNum={episodeNum}&restart={restart}&autoPlay={autoPlay}"
     const val PLAYER = "player"
@@ -284,6 +286,29 @@ fun MythosNavHost(
                         onOpenDetails = { type, id, auto, sourceAddon -> openDetails(type, id, auto, sourceAddonId = sourceAddon) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                         onOpenSearch = { navigateTab(MythosRoutes.SEARCH) },
+                        onOpenCollectionFolder = { colId, folId ->
+                            navController.navigate("collection/${Uri.encode(colId)}/${Uri.encode(folId)}") {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenSettings = { navigateTab(MythosRoutes.SETTINGS) },
+                    )
+                }
+                composable(
+                    route = MythosRoutes.COLLECTION_FOLDER,
+                    arguments = listOf(
+                        navArgument("collectionId") { type = NavType.StringType },
+                        navArgument("folderId") { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    val colId = entry.arguments?.getString("collectionId").orEmpty()
+                    val folId = entry.arguments?.getString("folderId").orEmpty()
+                    CollectionFolderScreen(
+                        collectionId = colId,
+                        folderId = folId,
+                        prefs = prefs,
+                        onBack = { navController.popBackStack() },
+                        onOpenDetails = { type, id, sourceAddon -> openDetails(type, id, false, sourceAddonId = sourceAddon) },
                     )
                 }
                 composable(MythosRoutes.SEARCH) {
@@ -328,6 +353,11 @@ fun MythosNavHost(
                         onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) { launchSingleTop = true } },
                         onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true } },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
+                        onOpenCollectionFolder = { colId, folId ->
+                            navController.navigate("collection/${Uri.encode(colId)}/${Uri.encode(folId)}") {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
                 composable(
@@ -445,6 +475,12 @@ fun MythosNavHost(
                 currentRoute = route,
                 onSelect = { navigateTab(it) },
                 modifier = dockMod,
+                floating = prefs.extended.navFloatingBar,
+                cornerRadiusDp = prefs.extended.navCornerRadiusDp,
+                tintOpacity = prefs.extended.navTintOpacity,
+                edgeHighlight = prefs.extended.navEdgeHighlight,
+                glowEnabled = prefs.extended.navBarGlow,
+                liquidGlass = prefs.extended.liquidGlassTabBar,
             )
         }
     }

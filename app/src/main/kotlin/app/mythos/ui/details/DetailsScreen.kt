@@ -62,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,6 +93,7 @@ import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.MetaBackgroundMode
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
@@ -393,7 +395,11 @@ fun DetailsScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
-                        ambientTint = tokens.accent.copy(alpha = 0.22f),
+                        ambientTint = if (prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC) {
+                            tokens.accent.copy(alpha = 0.22f)
+                        } else {
+                            Color.Transparent
+                        },
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
                     )
@@ -433,7 +439,7 @@ fun DetailsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(10.dp))
-                            DetailsMetaBadges(item = item)
+                            DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
                             if (item.tagline.isNotBlank() && !layout.isShortLandscape) {
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -488,7 +494,7 @@ fun DetailsScreen(
                             modifier = Modifier.fillMaxWidth(0.86f),
                         )
                         Spacer(Modifier.height(10.dp))
-                        DetailsMetaBadges(item = item)
+                        DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
                         if (item.tagline.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -539,7 +545,7 @@ fun DetailsScreen(
                                     ActionIcon(Icons.Rounded.Replay, "Start Over") { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = true) }
                                 }
                             }
-                            if (currentEpisodes.size > 1) {
+                            if (prefs.extended.metaShowShuffle && currentEpisodes.size > 1) {
                                 item {
                                     ActionIcon(Icons.Rounded.Shuffle, "Random") {
                                         val pick = currentEpisodes.random()
@@ -560,11 +566,13 @@ fun DetailsScreen(
                             item {
                                 ActionIcon(Icons.Rounded.Subtitles, "${ui.subtitles.size} Subs") { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum) }
                             }
-                            item.trailerUrl?.takeIf { it.isNotBlank() }?.let { trailer ->
-                                item {
-                                    ActionIcon(Icons.AutoMirrored.Rounded.OpenInNew, "Trailer") {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, trailer.toUri()))
+                            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleTrailers) {
+                                item.trailerUrl?.takeIf { it.isNotBlank() }?.let { trailer ->
+                                    item {
+                                        ActionIcon(Icons.AutoMirrored.Rounded.OpenInNew, "Trailer") {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, trailer.toUri()))
+                                            }
                                         }
                                     }
                                 }
@@ -835,6 +843,7 @@ fun DetailsScreen(
                                     item = item,
                                     ep = ep,
                                     isWatched = epKey in ui.watchedEpisodeKeys,
+                                    blurUnwatched = prefs.extended.metaBlurUnwatchedEpisodes && epKey !in ui.watchedEpisodeKeys,
                                     progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                                     accent = tokens.accent,
                                     compactWide = true,
@@ -860,6 +869,7 @@ fun DetailsScreen(
                             item = item,
                             ep = ep,
                             isWatched = epKey in ui.watchedEpisodeKeys,
+                            blurUnwatched = prefs.extended.metaBlurUnwatchedEpisodes && epKey !in ui.watchedEpisodeKeys,
                             progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                             accent = tokens.accent,
                             compactWide = false,
@@ -875,11 +885,13 @@ fun DetailsScreen(
             }
 
             // Franchise Collection rail (TMDB optional, clean matte obsidian styling)
-            if (ui.collectionItems.isNotEmpty()) {
+            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleCollections && ui.collectionItems.isNotEmpty()) {
                 item(key = "tmdb_collection_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = ui.collectionTitle.ifBlank { "Collection" },
                         items = ui.collectionItems,
+                        cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                        cardDepthEnabled = prefs.extended.cardDepthEnabled,
                         onItemClick = { rec ->
                             val nextType = when (rec.kind) {
                                 MediaKind.ANIME -> "anime"
@@ -893,11 +905,13 @@ fun DetailsScreen(
             }
 
             // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
-            if (ui.recommendations.isNotEmpty()) {
+            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && ui.recommendations.isNotEmpty()) {
                 item(key = "tmdb_recommendations_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = "More Like This",
                         items = ui.recommendations,
+                        cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                        cardDepthEnabled = prefs.extended.cardDepthEnabled,
                         onItemClick = { rec ->
                             val nextType = when (rec.kind) {
                                 MediaKind.ANIME -> "anime"
@@ -918,6 +932,8 @@ fun DetailsScreen(
 private fun DetailsPosterRail(
     title: String,
     items: List<MediaItem>,
+    cornerRadiusDp: Int? = null,
+    cardDepthEnabled: Boolean = true,
     onItemClick: (MediaItem) -> Unit,
 ) {
     val layout = LocalMythosLayout.current
@@ -939,6 +955,8 @@ private fun DetailsPosterRail(
                     imageUrl = rec.posterUrl ?: rec.backdropUrl,
                     landscape = false,
                     rating = rec.rating,
+                    cornerRadiusDp = cornerRadiusDp,
+                    cardDepthEnabled = cardDepthEnabled,
                     onClick = { onItemClick(rec) },
                     modifier = Modifier.width(if (layout.isWideBillboard) 142.dp else 116.dp),
                 )
@@ -954,7 +972,7 @@ private fun formatRuntimeMinutes(minutes: Int): String = when {
 }
 
 @Composable
-private fun DetailsMetaBadges(item: MediaItem) {
+private fun DetailsMetaBadges(item: MediaItem, showOverallRatings: Boolean = true) {
     val tokens = LocalMythosTokens.current
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -969,7 +987,7 @@ private fun DetailsMetaBadges(item: MediaItem) {
             )
         }
         val facts = buildList {
-            if (item.rating > 0f) add("★ ${String.format(Locale.US, "%.1f", item.rating)}")
+            if (showOverallRatings && item.rating > 0f) add("★ ${String.format(Locale.US, "%.1f", item.rating)}")
             if (item.year > 0) add(item.year.toString())
             item.runtimeMinutes?.takeIf { it > 0 }?.let { add(formatRuntimeMinutes(it)) }
             if (item.status.isNotBlank()) add(item.status)
@@ -1001,6 +1019,7 @@ private fun EpisodeCardItem(
     item: MediaItem,
     ep: Episode,
     isWatched: Boolean,
+    blurUnwatched: Boolean = false,
     progress: Float,
     accent: Color,
     compactWide: Boolean,
@@ -1036,8 +1055,13 @@ private fun EpisodeCardItem(
                 contentDescription = ep.title,
                 decodeWidthPx = 640,
                 decodeHeightPx = 360,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (blurUnwatched) Modifier.blur(12.dp) else Modifier),
             )
+            if (blurUnwatched) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+            }
             Box(
                 modifier = Modifier.align(Alignment.Center),
                 contentAlignment = Alignment.Center,

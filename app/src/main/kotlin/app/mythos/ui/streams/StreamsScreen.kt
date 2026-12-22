@@ -116,6 +116,8 @@ import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.RankedStream
+import app.mythos.core.model.StreamAutoSelectMode
+import app.mythos.core.model.StreamBadgePosition
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
@@ -251,9 +253,22 @@ fun StreamsScreen(
     }
 
     // Smart auto-play guard when launched with autoPlay=true (e.g. Next Episode / Continue Watching).
-    LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, prefs.smartAutoPlay, ui.streamsLoading, ui.rankedStreams, ui.smartAutoPlayTriggered, item) {
-        if (autoPlay && !autoPlayCancelled && !returnedFromPlayer && prefs.smartAutoPlay && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && item != null) {
-            val best = ui.rankedStreams.first()
+    LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, prefs.smartAutoPlay, prefs.extended.autoStreamSelectionMode, prefs.extended.streamRegexPattern, ui.streamsLoading, ui.rankedStreams, ui.smartAutoPlayTriggered, item) {
+        val autoMode = prefs.extended.autoStreamSelectionMode
+        val shouldAuto = (autoPlay && prefs.smartAutoPlay) || (autoPlay && autoMode != StreamAutoSelectMode.MANUAL)
+        if (shouldAuto && !autoPlayCancelled && !returnedFromPlayer && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && item != null) {
+            val best = if (autoMode == StreamAutoSelectMode.REGEX && prefs.extended.streamRegexPattern.isNotBlank()) {
+                val regex = runCatching { Regex(prefs.extended.streamRegexPattern, RegexOption.IGNORE_CASE) }.getOrNull()
+                if (regex != null) {
+                    ui.rankedStreams.firstOrNull { r ->
+                        regex.containsMatchIn("${r.candidate.title} ${r.candidate.rawDescription} ${r.candidate.providerName}")
+                    } ?: ui.rankedStreams.first()
+                } else {
+                    ui.rankedStreams.first()
+                }
+            } else {
+                ui.rankedStreams.first()
+            }
             viewModel.markSmartAutoPlayDone()
             returnedFromPlayer = true
             viewModel.preparePlaybackSession(
@@ -555,6 +570,8 @@ fun StreamsScreen(
                 showSectionHeaders = showSectionHeaders,
                 accent = tokens.accent,
                 listState = listState,
+                showSizeBadges = prefs.extended.streamSizeBadges,
+                badgePosition = prefs.extended.streamBadgePosition,
                 onFilterSelected = { viewModel.setProviderFilter(it, prefs) },
                 onTogglePinAddon = onTogglePinAddon,
                 onStreamClick = playStream,
@@ -590,6 +607,8 @@ fun StreamsScreen(
                 showSectionHeaders = showSectionHeaders,
                 accent = tokens.accent,
                 listState = listState,
+                showSizeBadges = prefs.extended.streamSizeBadges,
+                badgePosition = prefs.extended.streamBadgePosition,
                 onFilterSelected = { viewModel.setProviderFilter(it, prefs) },
                 onTogglePinAddon = onTogglePinAddon,
                 onStreamClick = playStream,
@@ -687,6 +706,8 @@ private fun MobileStreamsLayout(
     showSectionHeaders: Boolean,
     accent: Color,
     listState: LazyListState,
+    showSizeBadges: Boolean = true,
+    badgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
     onFilterSelected: (String?) -> Unit,
     onTogglePinAddon: (String, String) -> Unit,
     onStreamClick: (StreamCandidate) -> Unit,
@@ -762,6 +783,8 @@ private fun MobileStreamsLayout(
                 showSectionHeaders = showSectionHeaders,
                 accent = accent,
                 listState = listState,
+                showSizeBadges = showSizeBadges,
+                badgePosition = badgePosition,
                 onStreamClick = onStreamClick,
                 onStreamActionsClick = onStreamActionsClick,
                 onCancelFetch = onCancelFetch,
@@ -796,6 +819,8 @@ private fun TabletStreamsLayout(
     showSectionHeaders: Boolean,
     accent: Color,
     listState: LazyListState,
+    showSizeBadges: Boolean = true,
+    badgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
     onFilterSelected: (String?) -> Unit,
     onTogglePinAddon: (String, String) -> Unit,
     onStreamClick: (StreamCandidate) -> Unit,
@@ -981,6 +1006,8 @@ private fun TabletStreamsLayout(
                 showSectionHeaders = showSectionHeaders,
                 accent = accent,
                 listState = listState,
+                showSizeBadges = showSizeBadges,
+                badgePosition = badgePosition,
                 onStreamClick = onStreamClick,
                 onStreamActionsClick = onStreamActionsClick,
                 onCancelFetch = onCancelFetch,
@@ -1262,6 +1289,8 @@ private fun StreamList(
     showSectionHeaders: Boolean,
     accent: Color,
     listState: LazyListState,
+    showSizeBadges: Boolean = true,
+    badgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
     onStreamClick: (StreamCandidate) -> Unit,
     onStreamActionsClick: (RankedStream) -> Unit,
     onCancelFetch: () -> Unit,
@@ -1347,6 +1376,8 @@ private fun StreamList(
                         addonLogoUrl = ui.addonLogos[group.addonId],
                         bestRanked = bestRanked,
                         accent = accent,
+                        showSizeBadges = showSizeBadges,
+                        badgePosition = badgePosition,
                         onStreamClick = onStreamClick,
                         onStreamActionsClick = onStreamActionsClick,
                     )
@@ -1406,6 +1437,8 @@ private fun LazyListScope.streamSection(
     addonLogoUrl: String?,
     bestRanked: RankedStream?,
     accent: Color,
+    showSizeBadges: Boolean = true,
+    badgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
     onStreamClick: (StreamCandidate) -> Unit,
     onStreamActionsClick: (RankedStream) -> Unit,
 ) {
@@ -1432,6 +1465,8 @@ private fun LazyListScope.streamSection(
             addonLogoUrl = addonLogoUrl,
             isBest = isBest,
             accent = accent,
+            showSizeBadges = showSizeBadges,
+            badgePosition = badgePosition,
             onClick = { onStreamClick(ranked.candidate) },
             onMoreClick = { onStreamActionsClick(ranked) },
         )
@@ -1487,13 +1522,15 @@ private fun NuvioStreamCard(
     addonLogoUrl: String?,
     isBest: Boolean,
     accent: Color,
+    showSizeBadges: Boolean = true,
+    badgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
 ) {
     val s = ranked.candidate
     val isCurrent = s.isLastUsed
     val cardShape = RoundedCornerShape(12.dp)
-    val badges = remember(s) { buildStreamBadges(s) }
+    val badges = remember(s, showSizeBadges) { buildStreamBadges(s, showSizeBadges) }
     val titleText = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
     val subtitleText = s.rawDescription.ifBlank { s.title }.takeIf { it.isNotBlank() && it != titleText }
 
@@ -1524,6 +1561,23 @@ private fun NuvioStreamCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            if (badgePosition == StreamBadgePosition.TOP && badges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    badges.forEach { badge ->
+                        StreamTagPill(
+                            label = badge,
+                            bg = Color.White.copy(alpha = 0.08f),
+                            border = Color.White.copy(alpha = 0.12f),
+                            textColor = Color.White.copy(alpha = 0.88f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -1562,7 +1616,7 @@ private fun NuvioStreamCard(
                 )
             }
 
-            if (badges.isNotEmpty()) {
+            if (badgePosition == StreamBadgePosition.BOTTOM && badges.isNotEmpty()) {
                 Spacer(Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1939,15 +1993,17 @@ private fun findLastUsedItemIndex(
     return null
 }
 
-private fun buildStreamBadges(s: StreamCandidate): List<String> = buildList {
+private fun buildStreamBadges(s: StreamCandidate, includeSize: Boolean = true): List<String> = buildList {
     if (s.resolution != VideoResolution.UNKNOWN) add(s.resolution.label)
     if (s.hdr != HdrFormat.SDR) add(s.hdr.label)
     if (s.codec != VideoCodec.UNKNOWN) add(s.codec.label)
     if (s.audioLayout.isNotBlank() && !s.audioLayout.equals("2.0", true) && !s.audioLayout.equals("Stereo", true)) add(s.audioLayout)
-    s.fileSizeBytes?.takeIf { it > 0L }?.let { bytes ->
-        val gb = bytes / (1024f * 1024f * 1024f)
-        if (gb >= 1f) add(String.format(Locale.US, "%.1f GB", gb))
-        else add(String.format(Locale.US, "%.0f MB", bytes / (1024f * 1024f)))
+    if (includeSize) {
+        s.fileSizeBytes?.takeIf { it > 0L }?.let { bytes ->
+            val gb = bytes / (1024f * 1024f * 1024f)
+            if (gb >= 1f) add(String.format(Locale.US, "%.1f GB", gb))
+            else add(String.format(Locale.US, "%.0f MB", bytes / (1024f * 1024f)))
+        }
     }
     if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
 }

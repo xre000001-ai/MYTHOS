@@ -462,6 +462,112 @@ class TmdbClient @Inject constructor(
     }
 
     /**
+     * Resolves a user-configured Collection folder TMDB source (list, production company,
+     * TV network, franchise collection, actor/director person, or discover query/genre ID).
+     * Accepts raw numeric IDs or full TMDB URLs (e.g. `https://www.themoviedb.org/list/8504994-...`).
+     */
+    suspend fun fetchCollectionSource(
+        source: app.mythos.core.model.MythosCollectionTmdbSource,
+        apiKey: String,
+    ): List<MediaItem> {
+        val key = apiKey.trim()
+        val raw = source.value.trim()
+        if (key.isBlank() || raw.isBlank()) return emptyList()
+        val numericId = Regex("""(\d+)""").find(raw)?.groupValues?.getOrNull(1)
+        val cacheKey = "col_src::${source.type.name}::$raw"
+        val now = System.nanoTime()
+        synchronized(lock) {
+            topCatalogCache[cacheKey]?.takeIf { it.expiresAtNs > now }?.let { return it.items }
+        }
+        val todayIso = LocalDate.now().toString()
+        val items = when (source.type) {
+            app.mythos.core.model.CollectionTmdbSourceType.PUBLIC_LIST -> {
+                val id = numericId ?: return emptyList()
+                val obj = getJsonObject("/list/$id", key) ?: return emptyList()
+                TmdbParser.parseRecommendations(
+                    results = obj["items"] as? JsonArray,
+                    mediaType = "movie",
+                    todayIso = todayIso,
+                    limit = 40,
+                )
+            }
+            app.mythos.core.model.CollectionTmdbSourceType.COLLECTION -> {
+                val id = numericId ?: return emptyList()
+                val obj = getJsonObject("/collection/$id", key) ?: return emptyList()
+                TmdbParser.parseCollection(obj, todayIso).second
+            }
+            app.mythos.core.model.CollectionTmdbSourceType.PRODUCTION -> {
+                val id = numericId ?: return emptyList()
+                val movies = getJsonObject(
+                    path = "/discover/movie",
+                    apiKey = key,
+                    params = mapOf("with_companies" to id, "sort_by" to "popularity.desc"),
+                )?.let {
+                    TmdbParser.parseRecommendations(it["results"] as? JsonArray, "movie", todayIso, 20)
+                }.orEmpty()
+                val tv = getJsonObject(
+                    path = "/discover/tv",
+                    apiKey = key,
+                    params = mapOf("with_companies" to id, "sort_by" to "popularity.desc"),
+                )?.let {
+                    TmdbParser.parseRecommendations(it["results"] as? JsonArray, "series", todayIso, 20)
+                }.orEmpty()
+                (movies + tv).distinctBy { it.id }
+            }
+            app.mythos.core.model.CollectionTmdbSourceType.NETWORK -> {
+                val id = numericId ?: return emptyList()
+                val obj = getJsonObject(
+                    path = "/discover/tv",
+                    apiKey = key,
+                    params = mapOf("with_networks" to id, "sort_by" to "popularity.desc"),
+                ) ?: return emptyList()
+                TmdbParser.parseRecommendations(obj["results"] as? JsonArray, "series", todayIso, 30)
+            }
+            app.mythos.core.model.CollectionTmdbSourceType.PERSON,
+            app.mythos.core.model.CollectionTmdbSourceType.DIRECTOR -> {
+                val id = numericId ?: return emptyList()
+                val obj = getJsonObject("/person/$id/combined_credits", key) ?: return emptyList()
+                val arrKey = if (source.type == app.mythos.core.model.CollectionTmdbSourceType.DIRECTOR) "crew" else "cast"
+                val rawArr = obj[arrKey] as? JsonArray
+                val filtered = if (source.type == app.mythos.core.model.CollectionTmdbSourceType.DIRECTOR && rawArr != null) {
+                    JsonArray(
+                        rawArr.filter { el ->
+                            val job = ((el as? JsonObject)?.get("job") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            job.equals("Director", ignoreCase = true)
+                        },
+                    )
+                } else {
+                    rawArr
+                }
+                TmdbParser.parseRecommendations(filtered, "movie", todayIso, 40)
+            }
+            app.mythos.core.model.CollectionTmdbSourceType.CUSTOM -> {
+                if (numericId != null && raw.all { it.isDigit() || it == ',' }) {
+                    val obj = getJsonObject(
+                        path = "/discover/movie",
+                        apiKey = key,
+                        params = mapOf("with_genres" to raw, "sort_by" to "popularity.desc"),
+                    ) ?: return emptyList()
+                    TmdbParser.parseRecommendations(obj["results"] as? JsonArray, "movie", todayIso, 30)
+                } else {
+                    val obj = getJsonObject(
+                        path = "/search/multi",
+                        apiKey = key,
+                        params = mapOf("query" to raw),
+                    ) ?: return emptyList()
+                    TmdbParser.parseRecommendations(obj["results"] as? JsonArray, "movie", todayIso, 30)
+                }
+            }
+        }.distinctBy { it.id }
+        if (items.isNotEmpty()) {
+            synchronized(lock) {
+                topCatalogCache[cacheKey] = CachedTopEntry(items, System.nanoTime() + 15L * 60L * 1_000_000_000L)
+            }
+        }
+        return items
+    }
+
+    /**
      * Fetches a user-defined custom TMDB catalog by List ID, Collection ID, or Movie/TV Genre ID.
      */
     suspend fun fetchCustomCatalog(

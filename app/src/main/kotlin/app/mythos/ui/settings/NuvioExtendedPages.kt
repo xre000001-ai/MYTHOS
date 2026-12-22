@@ -647,12 +647,12 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• Fixed Settings scroll jumping by moving save notice to a floating bottom toast, adding persistent LazyListState per page, stable keys, imePadding & compact cached JSON")
-                        appendLine("• Wired App Font live into MythosTheme (Default / Clean Sans / Serif / Monospace)")
-                        appendLine("• Wired App Language live (9 languages + RTL Arabic layout + Locale formatting) across Settings navigation & headers")
-                        appendLine("• Added Paste JSON (with Append/Replace & Nuvio JSON compatibility) for both Collections and Settings Backup")
-                        appendLine("• Fixed Save/Update button and Switch thumb contrast on light accent themes (White / Gold)")
-                        appendLine("• All 14 Nuvio accent themes, Collections & Folders manager, Video, MDBList, OMDb, Notifications, Debug Logs & Node 24 CI workflows")
+                        appendLine("• Collections now appear live on Home (pinned above catalogs or below) with Poster / Square / Wide folder cards")
+                        appendLine("• New CollectionFolderScreen: tap any folder on Home (or ▶ in Settings → Collections) to browse resolved addon catalogs and TMDB lists in Rows or Tabbed Grid")
+                        appendLine("• Expanded Paste JSON to support real NuvioMobile-Enhanced \"sources\" format (addon + TMDB entries)")
+                        appendLine("• Wired Home settings live: Hero visibility, Continue Watching style/blur/sort/click action, Catalog Type badges, Hide Unreleased, Follow Addons Order")
+                        appendLine("• Wired Poster & Navigation Bar settings live: Poster width, corner radius, hide labels, landscape mode, In-Library badge, Card Depth, Floating/Glass Nav Bar styling")
+                        appendLine("• Wired Details, Streams & Player settings live: Meta background mode, Shuffle toggle, Blur unwatched episodes, TMDB module toggles, Stream size badges & position, Regex auto-select, Hold speed multiplier, Subtitle bold/outline/lift, Pause/Opening overlays & Custom buffers")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

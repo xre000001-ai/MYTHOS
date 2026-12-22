@@ -204,7 +204,35 @@ fun PlayerScreen(
     val skipIntervals by viewModel.skipIntervals.collectAsStateWithLifecycle()
     val activePlayer by viewModel.playerFlow.collectAsStateWithLifecycle()
 
-    val exoPlayer = remember(activePlayer) { activePlayer ?: viewModel.controller.getOrCreatePlayer() }
+    val exoPlayer = remember(
+        activePlayer,
+        prefs.extended.customBuffersEnabled,
+        prefs.extended.customMinBufferSec,
+        prefs.extended.customMaxBufferSec,
+        prefs.extended.customStartBufferMs,
+        prefs.extended.customRebufferMs,
+        prefs.extended.customBackBufferSec,
+        prefs.extended.customTargetBufferMb,
+    ) {
+        val ext = prefs.extended
+        viewModel.controller.setCustomBufferOverride(
+            if (ext.customBuffersEnabled) {
+                val minMs = (ext.customMinBufferSec.coerceIn(5, 120) * 1_000)
+                val maxMs = (ext.customMaxBufferSec.coerceIn(15, 300) * 1_000).coerceAtLeast(minMs)
+                app.mythos.core.player.MythosPlayerController.CustomBufferOverride(
+                    minBufferMs = minMs,
+                    maxBufferMs = maxMs,
+                    startPlaybackMs = ext.customStartBufferMs.coerceIn(250, 10_000),
+                    rebufferMs = ext.customRebufferMs.coerceIn(500, 15_000),
+                    backBufferMs = ext.customBackBufferSec.coerceIn(0, 120) * 1_000,
+                    targetBufferBytes = ext.customTargetBufferMb.coerceIn(32, 512) * 1024 * 1024,
+                )
+            } else {
+                null
+            },
+        )
+        activePlayer ?: viewModel.controller.getOrCreatePlayer()
+    }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -714,7 +742,7 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(isLocked, activeSheet, speedPopupVisible, showInfoHud, isTouchingTimeline, prefs.player.holdToSpeedEnabled) {
+            .pointerInput(isLocked, activeSheet, speedPopupVisible, showInfoHud, isTouchingTimeline, prefs.player.holdToSpeedEnabled, prefs.extended.holdSpeedMultiplier) {
                 // Dedicated hold-for-2x gesture:
                 // - Generous 320ms activation window and 1.8x touchSlop tolerance so natural thumb tremor never cancels 2x
                 // - Uses temporary boost speed (never mutates user's saved playbackSpeed or StateFlow)
@@ -766,8 +794,10 @@ fun PlayerScreen(
                             scrubPreviewMs == null &&
                             latestPlayer.playWhenReady
                         ) {
-                            val boostTarget = if (latestSelectedSpeed >= 2.0f) 2.5f else 2.0f
-                            holdBoostLabel = if (boostTarget == 2.5f) "2.5× Speed" else "2× Speed"
+                            val configuredBoost = prefs.extended.holdSpeedMultiplier.coerceIn(1.25f, 3.0f)
+                            val boostTarget = if (latestSelectedSpeed >= configuredBoost) (configuredBoost + 0.5f).coerceAtMost(3.5f) else configuredBoost
+                            val boostLabelNum = if (boostTarget % 1f == 0f) "${boostTarget.toInt()}" else String.format(Locale.US, "%.2g", boostTarget)
+                            holdBoostLabel = "${boostLabelNum}× Speed"
                             holdBoostActive = true
                             viewModel.setTemporaryBoostSpeed(boostTarget)
                             runCatching {
@@ -1008,7 +1038,12 @@ fun PlayerScreen(
                 pv.subtitleView?.apply {
                     val customPath = prefs.subtitles.customFontPath?.trim().orEmpty()
                     val shadowAlpha = (prefs.subtitles.shadowStrength.coerceIn(0f, 1f) * 255).roundToInt()
-                    val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|$subTextColorArgb|${prefs.subtitles.backgroundPerLine}|$subBottomFrac"
+                    val effectiveBottomFrac = if (controlsVisible && prefs.extended.subtitleLiftWithControls) {
+                        (subBottomFrac + 0.13f).coerceAtMost(0.36f)
+                    } else {
+                        subBottomFrac
+                    }
+                    val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|$subTextColorArgb|${prefs.subtitles.backgroundPerLine}|$effectiveBottomFrac|${prefs.extended.subtitleBold}|${prefs.extended.subtitleOutlineEnabled}|${prefs.extended.subtitleOutlineColorArgb}"
                     if (tag != styleKey) {
                         tag = styleKey
                         // Preserve embedded ASS/SSA/SRT styling (anime typesetting, signs, colors, italics)
@@ -1017,7 +1052,7 @@ fun PlayerScreen(
                         setApplyEmbeddedStyles(useEmbeddedStyles)
                         setApplyEmbeddedFontSizes(false)
                         setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, subFontSp)
-                        setBottomPaddingFraction(subBottomFrac)
+                        setBottomPaddingFraction(effectiveBottomFrac)
                         val bgAlpha = (subBgAlpha * 255).roundToInt().coerceIn(0, 255)
                         val bgColor = AndroidColor.argb(bgAlpha, 0, 0, 0)
                         val windowColor = if (prefs.subtitles.backgroundPerLine) AndroidColor.TRANSPARENT else bgColor
@@ -1030,19 +1065,37 @@ fun PlayerScreen(
                             AndroidColor.blue(rawFg),
                         )
                         val customTypeface = cachedCustomSubTypeface
-                        val typeface = customTypeface ?: when (subFontFamily) {
+                        val baseTypeface = customTypeface ?: when (subFontFamily) {
                             SubtitleFontFamily.SANS_SERIF -> Typeface.SANS_SERIF
                             SubtitleFontFamily.SERIF -> Typeface.SERIF
                             SubtitleFontFamily.MONOSPACE -> Typeface.MONOSPACE
-                            SubtitleFontFamily.DEFAULT -> null
+                            SubtitleFontFamily.DEFAULT -> Typeface.DEFAULT
                         }
-                        val edgeColor = AndroidColor.argb(shadowAlpha.coerceIn(0, 255), 0, 0, 0)
+                        val typeface = if (prefs.subtitles.customFontPath.isNullOrBlank() && prefs.extended.subtitleBold) {
+                            Typeface.create(baseTypeface, Typeface.BOLD)
+                        } else if (subFontFamily == SubtitleFontFamily.DEFAULT && customTypeface == null) {
+                            null
+                        } else {
+                            baseTypeface
+                        }
+                        val effectiveEdgeType = if (prefs.extended.subtitleOutlineEnabled) {
+                            edgeType
+                        } else {
+                            CaptionStyleCompat.EDGE_TYPE_NONE
+                        }
+                        val rawOutline = prefs.extended.subtitleOutlineColorArgb.toInt()
+                        val edgeColor = AndroidColor.argb(
+                            shadowAlpha.coerceIn(0, 255),
+                            AndroidColor.red(rawOutline),
+                            AndroidColor.green(rawOutline),
+                            AndroidColor.blue(rawOutline),
+                        )
                         setStyle(
                             CaptionStyleCompat(
                                 fgColor,
                                 if (prefs.subtitles.backgroundPerLine) bgColor else AndroidColor.TRANSPARENT,
                                 windowColor,
-                                edgeType,
+                                effectiveEdgeType,
                                 edgeColor,
                                 typeface,
                             ),
@@ -1056,7 +1109,7 @@ fun PlayerScreen(
         // Exact NuvioMobile-Enhanced OpeningOverlay (backdrop + pulsing logo + status + speed)
         if (!isInPipMode) {
             NuvioOpeningOverlay(
-                visible = !initialLoadCompleted && errorMsg == null,
+                visible = prefs.extended.loadingOverlayEnabled && !initialLoadCompleted && errorMsg == null,
                 artworkUrl = session?.backdropUrl,
                 logoUrl = session?.logoUrl,
                 title = title,
@@ -1073,7 +1126,7 @@ fun PlayerScreen(
         // Exact NuvioMobile-Enhanced PauseMetadataOverlay ("You're watching", logo/title, episode, overview)
         if (!isInPipMode) {
             NuvioPauseMetadataOverlay(
-                visible = initialLoadCompleted && !isPlaying && !isBuffering && !controlsVisible && !isLocked && errorMsg == null && activeSheet == PlayerSheet.NONE,
+                visible = prefs.extended.pauseOverlayEnabled && initialLoadCompleted && !isPlaying && !isBuffering && !controlsVisible && !isLocked && errorMsg == null && activeSheet == PlayerSheet.NONE,
                 title = title,
                 logoUrl = session?.logoUrl,
                 seasonNumber = session?.seasonNumber,

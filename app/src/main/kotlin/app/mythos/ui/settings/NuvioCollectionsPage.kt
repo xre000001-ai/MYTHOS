@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -129,6 +130,7 @@ internal fun parseCollectionsJsonFlexible(raw: String): Result<List<MythosCollec
         val parsedFolders = foldersArr?.mapNotNull { fEl ->
             val fObj = fEl as? JsonObject ?: return@mapNotNull null
             val fName = fObj.str("name", "title").orEmpty().trim().ifBlank { "Folder" }
+            val parsedTmdbFromSources = mutableListOf<MythosCollectionTmdbSource>()
             val catalogKeys = buildList {
                 (fObj["catalogKeys"] as? JsonArray)?.forEach { e ->
                     (e as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(::add)
@@ -145,8 +147,41 @@ internal fun parseCollectionsJsonFlexible(raw: String): Result<List<MythosCollec
                         else -> Unit
                     }
                 }
+                // Real NuvioMobile-Enhanced JSON stores mixed addon/tmdb entries under "sources"
+                (fObj["sources"] as? JsonArray)?.forEach { e ->
+                    val sObj = e as? JsonObject ?: return@forEach
+                    val provider = sObj.str("provider").orEmpty().lowercase()
+                    if (provider == "tmdb" || sObj["tmdbSourceType"] != null || sObj["tmdbId"] != null) {
+                        val rawType = sObj.str("tmdbSourceType", "type", "mode", "sourceType")
+                            .orEmpty().uppercase().replace("-", "_").replace(" ", "_")
+                        val mappedType = CollectionTmdbSourceType.entries.firstOrNull { it.name == rawType }
+                            ?: when {
+                                "LIST" in rawType -> CollectionTmdbSourceType.PUBLIC_LIST
+                                "PROD" in rawType || "COMP" in rawType -> CollectionTmdbSourceType.PRODUCTION
+                                "NET" in rawType -> CollectionTmdbSourceType.NETWORK
+                                "COL" in rawType -> CollectionTmdbSourceType.COLLECTION
+                                "DIR" in rawType -> CollectionTmdbSourceType.DIRECTOR
+                                "PERS" in rawType || "ACTOR" in rawType -> CollectionTmdbSourceType.PERSON
+                                else -> CollectionTmdbSourceType.CUSTOM
+                            }
+                        val v = sObj.str("tmdbId", "value", "id", "listId", "networkId", "collectionId", "companyId", "personId", "url").orEmpty().trim()
+                        if (v.isNotBlank()) {
+                            parsedTmdbFromSources += MythosCollectionTmdbSource(
+                                id = sObj.str("sourceId").orEmpty().ifBlank { UUID.randomUUID().toString() },
+                                type = mappedType,
+                                value = v,
+                                title = sObj.str("title", "name", "displayTitle").orEmpty().trim(),
+                            )
+                        }
+                    } else if (provider != "trakt") {
+                        val key = sObj.str("key", "catalogKey")
+                            ?: listOfNotNull(sObj.str("addonId"), sObj.str("type"), sObj.str("catalogId", "id"))
+                                .takeIf { it.size == 3 }?.joinToString(":")
+                        key?.takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
             }.distinct()
-            val tmdbSources = (fObj["tmdbSources"] as? JsonArray)?.mapNotNull { tEl ->
+            val tmdbSources = ((fObj["tmdbSources"] as? JsonArray)?.mapNotNull { tEl ->
                 val tObj = tEl as? JsonObject ?: return@mapNotNull null
                 val rawType = tObj.str("type", "mode", "sourceType").orEmpty().uppercase().replace("-", "_").replace(" ", "_")
                 val mappedType = CollectionTmdbSourceType.entries.firstOrNull { it.name == rawType }
@@ -167,9 +202,13 @@ internal fun parseCollectionsJsonFlexible(raw: String): Result<List<MythosCollec
                     value = value,
                     title = tObj.str("title", "name", "displayTitle").orEmpty().trim(),
                 )
-            }.orEmpty()
-            val fShapeRaw = fObj.str("tileShape", "shape").orEmpty().uppercase()
-            val fShape = CollectionTileShape.entries.firstOrNull { it.name == fShapeRaw } ?: CollectionTileShape.POSTER
+            }.orEmpty()) + parsedTmdbFromSources
+            val fShapeRaw = fObj.str("tileShape", "shape", "posterShape").orEmpty().uppercase()
+            val fShape = when (fShapeRaw) {
+                "LANDSCAPE", "WIDE" -> CollectionTileShape.WIDE
+                "SQUARE" -> CollectionTileShape.SQUARE
+                else -> CollectionTileShape.entries.firstOrNull { it.name == fShapeRaw } ?: CollectionTileShape.POSTER
+            }
             MythosCollectionFolder(
                 id = fObj.str("id").orEmpty().ifBlank { UUID.randomUUID().toString() },
                 name = fName,
@@ -178,14 +217,21 @@ internal fun parseCollectionsJsonFlexible(raw: String): Result<List<MythosCollec
                 coverEmoji = fObj.str("coverEmoji", "emoji").orEmpty(),
                 coverImageUrl = fObj.str("coverImageUrl", "coverImage", "imageUrl", "backdropUrl").orEmpty(),
                 catalogKeys = catalogKeys,
-                tmdbSources = tmdbSources,
+                tmdbSources = tmdbSources.distinctBy { "${it.type.name}_${it.value}" },
             )
         }.orEmpty()
         if (name.isBlank() && parsedFolders.isEmpty()) return@mapNotNull null
         val vModeRaw = obj.str("viewMode").orEmpty().uppercase()
-        val vMode = CollectionViewMode.entries.firstOrNull { it.name == vModeRaw } ?: CollectionViewMode.ROWS
-        val cShapeRaw = obj.str("tileShape", "shape").orEmpty().uppercase()
-        val cShape = CollectionTileShape.entries.firstOrNull { it.name == cShapeRaw } ?: CollectionTileShape.POSTER
+        val vMode = when (vModeRaw) {
+            "TABBED_GRID", "TABS", "GRID" -> CollectionViewMode.TABS
+            else -> CollectionViewMode.entries.firstOrNull { it.name == vModeRaw } ?: CollectionViewMode.ROWS
+        }
+        val cShapeRaw = obj.str("tileShape", "shape", "posterShape").orEmpty().uppercase()
+        val cShape = when (cShapeRaw) {
+            "LANDSCAPE", "WIDE" -> CollectionTileShape.WIDE
+            "SQUARE" -> CollectionTileShape.SQUARE
+            else -> CollectionTileShape.entries.firstOrNull { it.name == cShapeRaw } ?: CollectionTileShape.POSTER
+        }
         MythosCollectionSpec(
             id = obj.str("id").orEmpty().ifBlank { UUID.randomUUID().toString() },
             name = name.ifBlank { "Imported Collection" },
@@ -230,6 +276,7 @@ internal fun NuvioCollectionsContent(
     isTablet: Boolean,
     onUpdate: ((NuvioExtendedSettings) -> NuvioExtendedSettings) -> Unit,
     onNotice: (String) -> Unit,
+    onOpenFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -552,6 +599,12 @@ internal fun NuvioCollectionsContent(
                                                 val fp = if (folder.coverEmoji.isNotBlank()) "${folder.coverEmoji} " else ""
                                                 Text("$fp${folder.name}", style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text("$sourceCount source(s) · ${folder.tileShape.label}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                                            }
+                                            IconButton(
+                                                onClick = { onOpenFolder(col.id, folder.id) },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Open folder", tint = accent, modifier = Modifier.size(18.dp))
                                             }
                                             Icon(Icons.Rounded.Edit, contentDescription = "Edit folder", tint = MythosColors.TextMuted, modifier = Modifier.size(16.dp))
                                         }

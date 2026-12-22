@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -51,15 +53,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
@@ -78,14 +86,22 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogRail
+import app.mythos.core.model.CollectionTileShape
+import app.mythos.core.model.CwCardStyle
+import app.mythos.core.model.CwClickAction
+import app.mythos.core.model.CwSortMode
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.MythosCollectionFolder
+import app.mythos.core.model.MythosCollectionSpec
+import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.RailStyle
 import app.mythos.core.preferences.MythosAppPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import java.util.Locale
 
 /**
@@ -102,6 +118,8 @@ fun HomeScreen(
     onOpenDetails: (type: String, id: String, autoOpenSources: Boolean, sourceAddonId: String) -> Unit,
     onOpenAddons: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenCollectionFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
+    onOpenSettings: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
@@ -113,6 +131,38 @@ fun HomeScreen(
     val layout = LocalMythosLayout.current
     val heroScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val ext = prefs.extended
+    val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+    val pinnedCollections = remember(ext.collections) { ext.collections.filter { it.pinAboveCatalogs } }
+    val standardCollections = remember(ext.collections) { ext.collections.filterNot { it.pinAboveCatalogs } }
+    val sortedCwItems = remember(cwItems, ext.cwSortMode) {
+        when (ext.cwSortMode) {
+            CwSortMode.DEFAULT -> cwItems
+            CwSortMode.STREAMING -> cwItems.sortedByDescending {
+                if (it.durationMs > 0L) it.positionMs.toFloat() / it.durationMs.toFloat() else 0f
+            }
+            CwSortMode.SPLIT_UPCOMING -> cwItems.sortedByDescending { it.episodeKey.isNotBlank() && it.episodeKey != "main" }
+        }
+    }
+    val visibleRails = remember(ui.rails, ext.hideUnreleasedContent, ext.followAddonsOrder, prefs.addonOrder, currentYear) {
+        val base = if (ext.hideUnreleasedContent) {
+            ui.rails.mapNotNull { rail ->
+                val filtered = rail.items.filter { it.year <= 0 || it.year <= currentYear }
+                if (filtered.isEmpty()) null else rail.copy(items = filtered)
+            }
+        } else {
+            ui.rails
+        }
+        if (ext.followAddonsOrder && prefs.addonOrder.isNotEmpty()) {
+            val rank = prefs.addonOrder.withIndex().associate { (i, id) -> id to i }
+            base.sortedBy { rail ->
+                val aid = rail.items.firstOrNull()?.sourceId.orEmpty()
+                rank[aid] ?: Int.MAX_VALUE
+            }
+        } else {
+            base
+        }
+    }
 
     LaunchedEffect(prefs.activeProfileId) {
         viewModel.setProfile(prefs.activeProfileId)
@@ -146,7 +196,7 @@ fun HomeScreen(
             return@Box
         }
 
-        if (ui.installedAddonCount == 0) {
+        if (ui.installedAddonCount == 0 && ext.collections.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -200,7 +250,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
         ) {
-            if (ui.heroes.isNotEmpty()) {
+            if (ext.showHeroSection && ui.heroes.isNotEmpty()) {
                 item(key = "hero") {
                     val pagerState = rememberPagerState(pageCount = { ui.heroes.size })
                     val active = ui.heroes[pagerState.currentPage.coerceIn(ui.heroes.indices)]
@@ -499,7 +549,7 @@ fun HomeScreen(
                         }
                     }
                 }
-            } else {
+            } else if (ui.installedAddonCount > 0 && visibleRails.isEmpty() && ext.collections.isEmpty()) {
                 item {
                     Column(
                         modifier = Modifier
@@ -556,9 +606,9 @@ fun HomeScreen(
                 }
             }
 
-            if (cwItems.isNotEmpty()) {
+            if (ext.showContinueWatching && sortedCwItems.isNotEmpty()) {
                 item(key = "continue_watching") {
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(if (!ext.showHeroSection) 56.dp else 22.dp))
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Continue Watching",
@@ -566,11 +616,21 @@ fun HomeScreen(
                             modifier = Modifier.padding(horizontal = layout.edgePadding),
                         )
                         Spacer(Modifier.height(12.dp))
+                        val cwAspect = when (ext.cwCardStyle) {
+                            CwCardStyle.POSTER -> 2f / 3f
+                            CwCardStyle.WIDE -> 16f / 9f
+                            CwCardStyle.CARD -> 16f / 9f
+                        }
+                        val cwWidth = when (ext.cwCardStyle) {
+                            CwCardStyle.POSTER -> ext.posterWidthDp.coerceIn(96, 176).dp
+                            CwCardStyle.WIDE -> layout.cwCardWidth * 1.15f
+                            CwCardStyle.CARD -> layout.cwCardWidth
+                        }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = layout.edgePadding),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(cwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
+                            items(sortedCwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
                                 val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                                 val cachedMeta = viewModel.resolveCachedItem(rec.mediaId, libraryMap)
                                 val displayLabel = when {
@@ -578,24 +638,31 @@ fun HomeScreen(
                                     cachedMeta != null -> cachedMeta.title
                                     else -> rec.mediaId
                                 }
-                                val cwShape = RoundedCornerShape(10.dp)
+                                val cwShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(4, 24).dp)
+                                val directStream = ext.cwClickAction == CwClickAction.OPEN_STREAM
+                                val blurThumb = ext.cwBlurUnwatched && pct < 0.05f
                                 Box(
                                     modifier = Modifier
-                                        .width(layout.cwCardWidth)
-                                        .aspectRatio(16f / 9f)
-                                        .netflixPress { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false, "") }
+                                        .width(cwWidth)
+                                        .aspectRatio(cwAspect)
+                                        .netflixPress { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, directStream, "") }
                                         .clip(cwShape)
                                         .background(MythosColors.Abyss)
                                         .border(0.75.dp, MythosColors.HairlineSubtle, cwShape),
                                 ) {
                                     cachedMeta?.let { m ->
                                         PortraitSafeLandscapeArtwork(
-                                            landscapeUrl = m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
+                                            landscapeUrl = if (ext.cwCardStyle == CwCardStyle.POSTER) null else m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
                                             fallbackBackdropUrl = null,
                                             fallbackPosterUrl = m.posterUrl,
                                             contentDescription = m.title,
-                                            modifier = Modifier.fillMaxSize(),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(if (blurThumb) Modifier.blur(14.dp) else Modifier),
                                         )
+                                    }
+                                    if (blurThumb) {
+                                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                                     }
                                     Box(
                                         Modifier.fillMaxSize().background(
@@ -660,12 +727,27 @@ fun HomeScreen(
                 }
             }
 
-            items(ui.rails, key = { it.id }) { rail ->
+            // Pinned collections (pinAboveCatalogs == true) right above addon catalog rails
+            items(pinnedCollections, key = { "col_pin_${it.id}" }) { collection ->
+                Spacer(Modifier.height(if (!ext.showHeroSection && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 56.dp else 24.dp))
+                HomeCollectionRowSection(
+                    collection = collection,
+                    ext = ext,
+                    showAccentUnderline = prefs.catalogAccentUnderline,
+                    onFolderClick = { folder -> onOpenCollectionFolder(collection.id, folder.id) },
+                    onConfigureClick = onOpenSettings,
+                )
+            }
+
+            items(visibleRails, key = { it.id }) { rail ->
                 Spacer(Modifier.height(26.dp))
                 AddonCatalogRail(
                     rail = rail,
                     showAccentUnderline = prefs.catalogAccentUnderline,
-                    landscape = prefs.landscapeGrid,
+                    landscape = prefs.landscapeGrid || ext.posterLandscapeEnabled,
+                    showCatalogType = ext.showCatalogType,
+                    ext = ext,
+                    libraryIds = libraryMap.keys,
                     isLoadingMore = rail.id in loadingMoreRails,
                     canLoadMore = prefs.catalogConfig.maxItemsPerRail == 0 &&
                         rail.style != RailStyle.TOP_RANKED &&
@@ -681,6 +763,178 @@ fun HomeScreen(
                         onOpenDetails(t, item.id, false, item.sourceId)
                     },
                 )
+            }
+
+            // Standard collections below addon catalog rails (exact NuvioMobile-Enhanced placement)
+            items(standardCollections, key = { "col_std_${it.id}" }) { collection ->
+                Spacer(Modifier.height(if (!ext.showHeroSection && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 56.dp else 26.dp))
+                HomeCollectionRowSection(
+                    collection = collection,
+                    ext = ext,
+                    showAccentUnderline = prefs.catalogAccentUnderline,
+                    onFolderClick = { folder -> onOpenCollectionFolder(collection.id, folder.id) },
+                    onConfigureClick = onOpenSettings,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeCollectionRowSection(
+    collection: MythosCollectionSpec,
+    ext: NuvioExtendedSettings,
+    showAccentUnderline: Boolean,
+    onFolderClick: (MythosCollectionFolder) -> Unit,
+    onConfigureClick: () -> Unit,
+) {
+    val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
+    val context = LocalContext.current
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (!collection.hideTitle) {
+            Row(
+                modifier = Modifier.padding(horizontal = layout.edgePadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (collection.coverEmoji.isNotBlank()) {
+                    Text(collection.coverEmoji, fontSize = 18.sp)
+                }
+                Column {
+                    Text(
+                        text = collection.name,
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (showAccentUnderline) {
+                        Spacer(Modifier.height(4.dp))
+                        Box(modifier = Modifier.width(34.dp).height(2.dp).background(tokens.accent))
+                    }
+                }
+                NetflixBadge(
+                    label = "${collection.folders.size}",
+                    backgroundColor = MythosColors.Mist,
+                    borderColor = MythosColors.HairlineSubtle,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        if (collection.folders.isEmpty()) {
+            // Never silently hide a newly added collection — give an actionable card!
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = layout.edgePadding)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tokens.surfaceColor)
+                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onConfigureClick)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(22.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("No folders added to \"${collection.name}\" yet", style = MaterialTheme.typography.titleSmall)
+                    Text("Tap to add folders and link addon catalogs or TMDB lists in Settings → Collections.", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                }
+            }
+            return@Column
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = layout.edgePadding),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(collection.folders, key = { "col_${collection.id}_f_${it.id}" }) { folder ->
+                val shapeKind = if (ext.posterLandscapeEnabled) CollectionTileShape.WIDE else folder.tileShape
+                val baseW = ext.posterWidthDp.coerceIn(96, 176)
+                val (cardW, aspect) = when (shapeKind) {
+                    CollectionTileShape.WIDE -> (baseW * 1.55f).dp to (16f / 9f)
+                    CollectionTileShape.SQUARE -> baseW.dp to 1f
+                    CollectionTileShape.POSTER -> baseW.dp to (2f / 3f)
+                }
+                val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(4, 26).dp)
+                val sourceCount = folder.catalogKeys.size + folder.tmdbSources.size
+                Column(
+                    modifier = Modifier.width(cardW),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(aspect)
+                            .netflixPress { onFolderClick(folder) }
+                            .clip(corner)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF21212E), Color(0xFF101017)),
+                                ),
+                            )
+                            .border(
+                                if (ext.cardDepthEnabled) 0.85.dp else 0.dp,
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)),
+                                ),
+                                corner,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (folder.coverImageUrl.isNotBlank()) {
+                            val req = remember(folder.coverImageUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(folder.coverImageUrl)
+                                    .size(480, 480)
+                                    .precision(Precision.INEXACT)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = folder.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else if (folder.coverEmoji.isNotBlank()) {
+                            Text(folder.coverEmoji, fontSize = 36.sp)
+                        } else {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = tokens.accent.copy(alpha = 0.9f), modifier = Modifier.size(30.dp))
+                                Text(
+                                    folder.name.take(2).uppercase(Locale.ROOT),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                        if (sourceCount > 0) {
+                            Text(
+                                text = "$sourceCount",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (!folder.hideTitle && !ext.posterHideLabels) {
+                        Text(
+                            text = folder.name,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MythosColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -748,6 +1002,9 @@ private fun AddonCatalogRail(
     rail: CatalogRail,
     showAccentUnderline: Boolean,
     landscape: Boolean,
+    showCatalogType: Boolean = false,
+    ext: NuvioExtendedSettings = NuvioExtendedSettings(),
+    libraryIds: Set<String> = emptySet(),
     isLoadingMore: Boolean = false,
     canLoadMore: Boolean = false,
     onLoadMore: () -> Unit = {},
@@ -773,10 +1030,11 @@ private fun AddonCatalogRail(
     val isNativeSquare = rail.posterShape == PosterShape.SQUARE
     val effectiveLandscape = !isTopRanked && (isNativeLandscape || (landscape && !isNativeSquare))
     val effectiveSquare = !isTopRanked && isNativeSquare && !effectiveLandscape
+    val userPosterWidth = ext.posterWidthDp.coerceIn(96, 180).dp
     val cardWidth = when {
-        effectiveLandscape -> layout.landscapeCardWidth
-        effectiveSquare -> (layout.posterWidth * 1.12f)
-        else -> layout.posterWidth
+        effectiveLandscape -> (userPosterWidth * 1.65f)
+        effectiveSquare -> (userPosterWidth * 1.10f)
+        else -> userPosterWidth
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -792,7 +1050,7 @@ private fun AddonCatalogRail(
                     borderColor = Color.Transparent,
                 )
             }
-            Column {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     text = rail.title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -813,6 +1071,16 @@ private fun AddonCatalogRail(
                     Box(modifier = Modifier.width(34.dp).height(2.dp).background(tokens.accent))
                 }
             }
+            if (showCatalogType) {
+                val kindTag = rail.items.firstOrNull()?.kind?.name ?: ""
+                if (kindTag.isNotBlank()) {
+                    NetflixBadge(
+                        label = kindTag,
+                        backgroundColor = MythosColors.Mist,
+                        borderColor = MythosColors.HairlineSubtle,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(
@@ -830,6 +1098,7 @@ private fun AddonCatalogRail(
                 } else {
                     item.posterUrl ?: item.backdropUrl
                 }
+                val inLib = ext.posterShowInLibraryBadge && item.id in libraryIds
                 if (isTopRanked) {
                     Box(contentAlignment = Alignment.BottomStart) {
                         TopTenRankNumeral(
@@ -844,8 +1113,15 @@ private fun AddonCatalogRail(
                             imageUrl = img,
                             landscape = false,
                             rating = item.rating,
+                            cornerRadiusDp = ext.posterCornerRadiusDp,
+                            cardDepthEnabled = ext.cardDepthEnabled,
+                            cardDepthEdge = ext.cardDepthEdge,
+                            cardDepthSheen = ext.cardDepthSheen,
+                            cardDepthCoverage = ext.cardDepthCoverage,
+                            inLibraryBadge = inLib,
+                            hideLabel = ext.posterHideLabels,
                             onClick = { onItemClick(item) },
-                            topEndOverlay = if (item.rating > 0f) {
+                            topEndOverlay = if (ext.showOverallRatings && item.rating > 0f) {
                                 {
                                     Text(
                                         text = "★ ${String.format(Locale.US, "%.1f", item.rating)}",
@@ -872,8 +1148,15 @@ private fun AddonCatalogRail(
                         landscape = itemIsLandscape,
                         aspectRatioOverride = if (itemIsSquare) 1f else null,
                         rating = item.rating,
+                        cornerRadiusDp = ext.posterCornerRadiusDp,
+                        cardDepthEnabled = ext.cardDepthEnabled,
+                        cardDepthEdge = ext.cardDepthEdge,
+                        cardDepthSheen = ext.cardDepthSheen,
+                        cardDepthCoverage = ext.cardDepthCoverage,
+                        inLibraryBadge = inLib,
+                        hideLabel = ext.posterHideLabels,
                         onClick = { onItemClick(item) },
-                        modifier = Modifier.width(if (itemIsLandscape) layout.landscapeCardWidth else cardWidth),
+                        modifier = Modifier.width(if (itemIsLandscape) (userPosterWidth * 1.65f) else cardWidth),
                     )
                 }
             }

@@ -320,8 +320,14 @@ fun LibraryScreen(
                             MythosPosterCard(
                                 title = entry.title,
                                 imageUrl = entry.posterUrl,
-                                landscape = prefs.landscapeGrid,
+                                landscape = prefs.landscapeGrid || prefs.extended.posterLandscapeEnabled,
                                 rating = entry.userRating?.toFloat() ?: entry.rating,
+                                cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                                cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                                cardDepthEdge = prefs.extended.cardDepthEdge,
+                                cardDepthSheen = prefs.extended.cardDepthSheen,
+                                cardDepthCoverage = prefs.extended.cardDepthCoverage,
+                                hideLabel = prefs.extended.posterHideLabels,
                                 onClick = { onOpenDetails(entry.kind, entry.mediaId) },
                                 topEndOverlay = {
                                     Box(

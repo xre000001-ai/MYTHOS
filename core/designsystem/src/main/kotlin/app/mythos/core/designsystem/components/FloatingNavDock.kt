@@ -40,7 +40,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.mythos.core.designsystem.surface.GlassSurface
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -62,27 +61,49 @@ fun FloatingNavDock(
     currentRoute: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    floating: Boolean = true,
+    cornerRadiusDp: Int = 36,
+    tintOpacity: Float = 0.90f,
+    edgeHighlight: Boolean = true,
+    glowEnabled: Boolean = false,
+    liquidGlass: Boolean = true,
 ) {
     val accent = LocalMythosTokens.current.accent
     val compact = destinations.size > 5
+    val dockShape = if (floating) RoundedCornerShape(cornerRadiusDp.coerceIn(10, 40).dp) else RoundedCornerShape(0.dp)
+    val baseTint = Color(0xFF0E0E13).copy(alpha = if (liquidGlass) tintOpacity.coerceIn(0.45f, 0.98f) else 0.96f)
+    val borderColor = when {
+        glowEnabled -> accent.copy(alpha = 0.42f)
+        edgeHighlight -> Color.White.copy(alpha = 0.14f)
+        else -> Color.White.copy(alpha = 0.04f)
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (compact) 10.dp else 18.dp, vertical = 12.dp),
+            .then(
+                if (floating) {
+                    Modifier.padding(horizontal = if (compact) 10.dp else 18.dp, vertical = 12.dp)
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        GlassSurface(
-            shape = RoundedCornerShape(36.dp),
-            tint = Color(0xFF0E0E13),
-            modifier = Modifier
-                .widthIn(max = 500.dp)
-                .border(0.75.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(36.dp)),
+        Box(
+            modifier = (if (floating) Modifier.widthIn(max = 500.dp) else Modifier.fillMaxWidth())
+                .clip(dockShape)
+                .background(baseTint)
+                .border(if (glowEnabled) 1.dp else 0.75.dp, borderColor, dockShape),
         ) {
             Row(
-                modifier = Modifier
+                modifier = (if (floating) Modifier else Modifier.fillMaxWidth())
                     .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+                horizontalArrangement = if (floating) {
+                    Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
+                } else {
+                    Arrangement.SpaceEvenly
+                },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 destinations.forEach { dest ->
