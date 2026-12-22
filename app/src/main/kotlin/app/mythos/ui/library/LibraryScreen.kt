@@ -472,6 +472,7 @@ private fun ProgressGrid(
     onOpenDetails: (String, String) -> Unit,
     onRemove: (WatchProgressEntity) -> Unit,
 ) {
+    val tokens = LocalMythosTokens.current
     LazyVerticalGrid(
         columns = GridCells.Fixed(if (twoCol) 2 else 1),
         contentPadding = PaddingValues(bottom = bottomPad),

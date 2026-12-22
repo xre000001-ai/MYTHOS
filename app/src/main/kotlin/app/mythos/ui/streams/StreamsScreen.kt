@@ -1029,6 +1029,7 @@ private fun EpisodeHeroBlock(
     fallbackPosterUrl: String?,
     accent: Color,
 ) {
+    val tokens = LocalMythosTokens.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
