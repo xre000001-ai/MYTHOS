@@ -82,6 +82,7 @@ data class MythosAppPreferences(
 
     // Network & Live TV
     val dohProvider: DohProvider = DohProvider.SYSTEM,
+    val allowUnverifiedImageTls: Boolean = true,
     val epgAutoDetect: Boolean = true,
     val customEpgUrl: String = "",
 
@@ -149,6 +150,7 @@ class MythosPreferencesRepository @Inject constructor(
         val DL_SUBFOLDER = stringPreferencesKey("download_subfolder")
 
         val DOH_PROVIDER = stringPreferencesKey("doh_provider")
+        val ALLOW_UNVERIFIED_IMAGE_TLS = booleanPreferencesKey("allow_unverified_image_tls")
         val EPG_AUTO_DETECT = booleanPreferencesKey("epg_auto_detect")
         val CUSTOM_EPG_URL = stringPreferencesKey("custom_epg_url")
 
@@ -259,6 +261,7 @@ class MythosPreferencesRepository @Inject constructor(
             smartDownloads = p[Keys.SMART_DL] ?: false,
             downloadSubfolder = p[Keys.DL_SUBFOLDER]?.ifBlank { "MYTHOS" } ?: "MYTHOS",
             dohProvider = DohProvider.entries.firstOrNull { it.name == p[Keys.DOH_PROVIDER] } ?: DohProvider.SYSTEM,
+            allowUnverifiedImageTls = p[Keys.ALLOW_UNVERIFIED_IMAGE_TLS] ?: true,
             epgAutoDetect = p[Keys.EPG_AUTO_DETECT] ?: true,
             customEpgUrl = p[Keys.CUSTOM_EPG_URL] ?: "",
             activeProfileId = p[Keys.ACTIVE_PROFILE] ?: "default",
@@ -396,6 +399,7 @@ class MythosPreferencesRepository @Inject constructor(
     }
 
     suspend fun setDohProvider(provider: DohProvider) { context.mythosDataStore.edit { it[Keys.DOH_PROVIDER] = provider.name } }
+    suspend fun setAllowUnverifiedImageTls(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.ALLOW_UNVERIFIED_IMAGE_TLS] = enabled } }
     suspend fun setEpgAutoDetect(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.EPG_AUTO_DETECT] = enabled } }
     suspend fun setCustomEpgUrl(url: String) { context.mythosDataStore.edit { it[Keys.CUSTOM_EPG_URL] = url.trim() } }
 

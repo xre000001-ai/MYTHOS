@@ -34,9 +34,77 @@ import javax.inject.Inject
 @HiltAndroidApp
 class MythosApplication : Application(), SingletonImageLoader.Factory {
 
+    companion object {
+        @Volatile
+        var allowUnverifiedImageTls: Boolean = true
+
+        private val SENSITIVE_QUERY_KEYS = setOf(
+            "api_key",
+            "apikey",
+            "token",
+            "access_token",
+            "password",
+            "auth",
+            "secret",
+            "key",
+            "sig",
+            "signature",
+        )
+    }
+
     @Inject lateinit var okHttpClient: OkHttpClient
 
     @Volatile private var lastNetwork: Network? = null
+
+    /**
+     * Isolated, credential-free fallback client strictly for Coil image GETs (posters/backdrops/logos/cast)
+     * when BOTH strict TLS verification AND encrypted DoH recovery (`1.1.1.1` / `8.8.8.8` / `9.9.9.9`) fail
+     * with SSLPeerUnverifiedException / SSLHandshakeException (e.g. ISP/proxy middlebox or broken SNI).
+     * Never used for APIs, TMDB API keys, Trakt, AniList, WebDAV, Jellyfin, or authenticated endpoints.
+     */
+    @SuppressLint("TrustAllX509TrustManager", "CustomX509TrustManager", "BadHostnameVerifier")
+    private val imageTlsFallbackClient: OkHttpClient by lazy {
+        val trustAll = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val sslContext = SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+        }
+        OkHttpClient.Builder()
+            .cache(null)
+            .dns(DynamicDohResolver)
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 16
+                    maxRequestsPerHost = 8
+                },
+            )
+            .sslSocketFactory(sslContext.socketFactory, trustAll)
+            .hostnameVerifier { _, _ -> true }
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun isSafePublicImageRequest(request: Request): Boolean {
+        if (!request.method.equals("GET", ignoreCase = true)) return false
+        if (!request.url.scheme.equals("https", ignoreCase = true)) return false
+        if (request.header("Authorization") != null || request.header("Cookie") != null) return false
+        return request.url.queryParameterNames.none { it.lowercase() in SENSITIVE_QUERY_KEYS }
+    }
+
+    private fun stripSensitiveHeadersForFallback(request: Request): Request {
+        val builder = Request.Builder().url(request.url).get()
+        request.header("Accept")?.let { builder.header("Accept", it) }
+        request.header("User-Agent")?.let { builder.header("User-Agent", it) }
+        return builder.build()
+    }
 
     override fun onCreate() {
         super.onCreate()

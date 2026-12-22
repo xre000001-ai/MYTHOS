@@ -58,8 +58,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val prefsFlow = preferencesRepository.preferences.onEach { loaded ->
-            // Apply DoH provider BEFORE Home fires its first catalog burst to avoid mid-flight dnsCache.clear().
+            // Apply DoH provider & image-only TLS fallback policy BEFORE Home fires its first burst.
             DynamicDohResolver.setProvider(loaded.dohProvider)
+            MythosApplication.allowUnverifiedImageTls = loaded.allowUnverifiedImageTls
             prefsLoaded = true
         }
         setContent {
@@ -67,6 +68,9 @@ class MainActivity : ComponentActivity() {
             val inPipMode by inPipModeState
             LaunchedEffect(prefs.dohProvider) {
                 DynamicDohResolver.setProvider(prefs.dohProvider)
+            }
+            LaunchedEffect(prefs.allowUnverifiedImageTls) {
+                MythosApplication.allowUnverifiedImageTls = prefs.allowUnverifiedImageTls
             }
             LaunchedEffect(prefs.player.autoPipOnMinimize) {
                 autoPipEnabled = prefs.player.autoPipOnMinimize

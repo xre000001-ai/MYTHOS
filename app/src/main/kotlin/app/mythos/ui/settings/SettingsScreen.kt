@@ -340,6 +340,10 @@ class SettingsViewModel @Inject constructor(
 
     // Network & Live TV
     fun setDoh(p: DohProvider) = viewModelScope.launch { repo.setDohProvider(p) }
+    fun toggleAllowUnverifiedImageTls(v: Boolean) = viewModelScope.launch {
+        app.mythos.MythosApplication.allowUnverifiedImageTls = v
+        repo.setAllowUnverifiedImageTls(v)
+    }
     fun toggleEpgAutoDetect(v: Boolean) = viewModelScope.launch { repo.setEpgAutoDetect(v) }
     fun saveCustomEpgUrl(url: String) = viewModelScope.launch { repo.setCustomEpgUrl(url) }
 
@@ -1643,6 +1647,7 @@ fun SettingsScreen(
                                 SettingSectionLabel("Encrypted DNS & EPG")
                                 ObsidianSectionCard {
                                     SegmentedSettingBlock("DNS over HTTPS (DoH)", DohProvider.entries, prefs.dohProvider, { it.label }) { viewModel.setDoh(it) }
+                                    ToggleRow("Allow Unverified Image Certs (Images Only)", prefs.allowUnverifiedImageTls) { viewModel.toggleAllowUnverifiedImageTls(it) }
                                     ToggleRow("EPG Auto-Detect (M3U / Xtream)", prefs.epgAutoDetect) { viewModel.toggleEpgAutoDetect(it) }
                                     ByoKeyField("Custom XMLTV EPG URL", epgDraft, prefs.customEpgUrl, "https://.../epg.xml.gz", { epgDraft = it }) { cleaned ->
                                         val trimmed = cleaned.trim()
