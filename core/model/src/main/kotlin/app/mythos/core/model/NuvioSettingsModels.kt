@@ -208,6 +208,7 @@ data class MythosCollectionTmdbSource(
     val title: String = "",
     val mediaType: String = "",
     val sortBy: String = "",
+    val sortHow: String = "",
     val filters: TmdbCollectionFilters? = null,
 )
 

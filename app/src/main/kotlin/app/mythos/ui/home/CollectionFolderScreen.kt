@@ -58,6 +58,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.mythos.core.database.LibraryDao
+import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
@@ -66,20 +68,20 @@ import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CollectionTmdbSourceType
 import app.mythos.core.model.CollectionViewMode
 import app.mythos.core.model.MediaItem
-import app.mythos.core.model.MythosAppPreferences
+import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MythosCollectionAddonSource
 import app.mythos.core.model.MythosCollectionFolder
 import app.mythos.core.model.MythosCollectionSpec
 import app.mythos.core.model.MythosCollectionTmdbSource
 import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.model.NuvioCollectionCodec.toNuvioName
-import app.mythos.core.preferences.MythosPreferences
+import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.InstalledAddonRepository
-import app.mythos.data.LibraryRepository
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -87,7 +89,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -136,67 +138,76 @@ data class CollectionFolderUiState(
     val errorMessage: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class CollectionFolderViewModel @Inject constructor(
-    private val prefs: MythosPreferences,
     private val addonRepo: InstalledAddonRepository,
     private val tmdbClient: TmdbClient,
-    libraryRepo: LibraryRepository,
+    private val libraryDao: LibraryDao,
 ) : ViewModel() {
 
-    val preferences: StateFlow<MythosAppPreferences> = prefs.preferences
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MythosAppPreferences())
-
-    val libraryIds: StateFlow<Set<String>> = libraryRepo.library
-        .map { entries -> entries.map { it.mediaId }.toSet() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+    private val _profileId = MutableStateFlow("default")
+    val libraryByMediaId: StateFlow<Map<String, LibraryItemEntity>> = _profileId
+        .flatMapLatest { pid -> libraryDao.observeLibrary(pid) }
+        .map { list -> list.associateBy { it.mediaId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val _uiState = MutableStateFlow(CollectionFolderUiState())
     val uiState: StateFlow<CollectionFolderUiState> = _uiState.asStateFlow()
 
-    private var loadedPair: Pair<String, String>? = null
+    private var lastSignature: String = ""
 
-    fun load(collectionId: String, folderId: String, force: Boolean = false) {
-        if (!force && loadedPair == (collectionId to folderId) && !_uiState.value.isLoading) return
-        loadedPair = collectionId to folderId
+    fun setProfile(profileId: String) {
+        _profileId.value = profileId.ifBlank { "default" }
+    }
+
+    fun load(
+        collectionId: String,
+        folderId: String,
+        prefs: MythosAppPreferences,
+        force: Boolean = false,
+    ) {
+        val col = prefs.extended.collections.firstOrNull { it.id == collectionId }
+        val folder = col?.folders?.firstOrNull { it.id == folderId }
+        val sig = "$collectionId|$folderId|${folder.hashCode()}|${prefs.tmdbApiKey.isNotBlank()}|${prefs.extended.hideUnreleasedContent}|${prefs.extended.showCatalogType}"
+        if (!force && sig == lastSignature && !_uiState.value.isLoading) return
+        lastSignature = sig
+
+        if (col == null || folder == null) {
+            _uiState.value = CollectionFolderUiState(
+                collection = col,
+                folder = null,
+                isLoading = false,
+                errorMessage = "This collection folder no longer exists.",
+            )
+            return
+        }
+
+        val addonSources = folder.resolvedAddonSources()
+        val tmdbSources = folder.tmdbSources
+        if (addonSources.isEmpty() && tmdbSources.isEmpty()) {
+            _uiState.value = CollectionFolderUiState(
+                collection = col,
+                folder = folder,
+                sections = emptyList(),
+                isLoading = false,
+                errorMessage = "No sources added to this folder yet. Edit the folder in Settings > Collections.",
+            )
+            return
+        }
+
+        _uiState.value = CollectionFolderUiState(collection = col, folder = folder, isLoading = true)
+        val apiKey = prefs.tmdbApiKey.trim()
+        val hideUnreleased = prefs.extended.hideUnreleasedContent
+        val showCatalogType = prefs.extended.showCatalogType
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+
         viewModelScope.launch {
-            val currentPrefs = prefs.preferences.first()
-            val col = currentPrefs.extended.collections.firstOrNull { it.id == collectionId }
-            val folder = col?.folders?.firstOrNull { it.id == folderId }
-            if (col == null || folder == null) {
-                _uiState.value = CollectionFolderUiState(
-                    collection = col,
-                    folder = null,
-                    isLoading = false,
-                    errorMessage = "This collection folder no longer exists.",
-                )
-                return@launch
-            }
-
-            _uiState.value = CollectionFolderUiState(collection = col, folder = folder, isLoading = true)
             val allRefs = runCatching { addonRepo.getAllCatalogRefs() }.getOrDefault(emptyList())
-            val apiKey = currentPrefs.tmdbApiKey.trim()
-            val hideUnreleased = currentPrefs.extended.hideUnreleasedContent
-            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-
-            val addonSources = folder.resolvedAddonSources()
-            val tmdbSources = folder.tmdbSources
-
-            if (addonSources.isEmpty() && tmdbSources.isEmpty()) {
-                _uiState.value = CollectionFolderUiState(
-                    collection = col,
-                    folder = folder,
-                    sections = emptyList(),
-                    isLoading = false,
-                    errorMessage = "No sources added to this folder yet. Edit the folder in Settings > Collections.",
-                )
-                return@launch
-            }
-
             val loadedSections = coroutineScope {
                 val addonJobs = addonSources.mapIndexed { idx, src ->
                     async {
-                        loadAddonSection(idx, src, allRefs, currentPrefs.extended.showCatalogType, hideUnreleased, currentYear)
+                        loadAddonSection(idx, src, allRefs, showCatalogType, hideUnreleased, currentYear)
                     }
                 }
                 val tmdbJobs = tmdbSources.mapIndexed { idx, src ->
@@ -216,7 +227,7 @@ class CollectionFolderViewModel @Inject constructor(
         }
     }
 
-    fun loadMore(sectionKey: String) {
+    fun loadMore(sectionKey: String, prefs: MythosAppPreferences) {
         val current = _uiState.value
         val target = current.sections.firstOrNull { it.key == sectionKey } ?: return
         if (target.isLoadingMore || !target.canLoadMore) return
@@ -228,20 +239,27 @@ class CollectionFolderViewModel @Inject constructor(
             },
         )
 
+        val hideUnreleased = prefs.extended.hideUnreleasedContent
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val apiKey = prefs.tmdbApiKey.trim()
+
         viewModelScope.launch {
-            val currentPrefs = prefs.preferences.first()
-            val hideUnreleased = currentPrefs.extended.hideUnreleasedContent
-            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
             val updated: FolderSourceSection = when (descriptor) {
                 is FolderSourceDescriptor.Addon -> {
                     val skip = target.nextSkip ?: return@launch
-                    val res = addonRepo.fetchCatalogPage(
-                        addonId = descriptor.ref.addonId,
-                        type = descriptor.ref.type,
-                        catalogId = descriptor.ref.catalogId,
-                        skip = skip,
-                        genre = descriptor.genre,
-                    )
+                    val res = try {
+                        addonRepo.fetchCatalogPage(
+                            addonId = descriptor.ref.addonId,
+                            type = descriptor.ref.type,
+                            catalogId = descriptor.ref.catalogId,
+                            skip = skip,
+                            genre = descriptor.genre,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
                     val newItems = res.getOrDefault(emptyList()).filter { item ->
                         !hideUnreleased || item.year <= 0 || item.year <= currentYear
                     }
@@ -256,12 +274,18 @@ class CollectionFolderViewModel @Inject constructor(
 
                 is FolderSourceDescriptor.Tmdb -> {
                     val page = target.nextPage ?: return@launch
-                    val res = tmdbClient.fetchCollectionSourcePage(
-                        source = descriptor.source,
-                        apiKey = currentPrefs.tmdbApiKey.trim(),
-                        page = page,
-                        hideUnreleased = hideUnreleased,
-                    )
+                    val res = try {
+                        tmdbClient.fetchCollectionSourcePage(
+                            source = descriptor.source,
+                            apiKey = apiKey,
+                            page = page,
+                            hideUnreleased = hideUnreleased,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        TmdbClient.TmdbCollectionSourcePage(errorMessage = t.message ?: "TMDB error")
+                    }
                     val merged = (target.items + res.items).distinctBy { "${it.kind.name}:${it.id}" }
                     target.copy(
                         items = merged,
@@ -360,24 +384,33 @@ class CollectionFolderViewModel @Inject constructor(
     }
 }
 
+private fun kindRoute(kind: MediaKind): String = when (kind) {
+    MediaKind.SERIES -> "series"
+    MediaKind.MOVIE -> "movie"
+    MediaKind.ANIME -> "series"
+}
+
 @Composable
 fun CollectionFolderScreen(
     collectionId: String,
     folderId: String,
+    prefs: MythosAppPreferences,
     onBack: () -> Unit,
-    onOpenMedia: (MediaItem) -> Unit,
+    onOpenDetails: (type: String, id: String, sourceAddonId: String) -> Unit,
     viewModel: CollectionFolderViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val libraryIds by viewModel.libraryIds.collectAsStateWithLifecycle()
+    val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
     val ext = prefs.extended
     val accent = tokens.accent
 
-    LaunchedEffect(collectionId, folderId) {
-        viewModel.load(collectionId, folderId)
+    LaunchedEffect(prefs.activeProfileId) {
+        viewModel.setProfile(prefs.activeProfileId)
+    }
+    LaunchedEffect(collectionId, folderId, prefs.extended.collections, prefs.tmdbApiKey, ext.hideUnreleasedContent, ext.showCatalogType) {
+        viewModel.load(collectionId, folderId, prefs)
     }
 
     val col = ui.collection
@@ -401,7 +434,6 @@ fun CollectionFolderScreen(
             .background(tokens.baseColor),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Nuvio-style header banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -448,7 +480,7 @@ fun CollectionFolderScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = { viewModel.load(collectionId, folderId, force = true) },
+                        onClick = { viewModel.load(collectionId, folderId, prefs, force = true) },
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
@@ -551,14 +583,14 @@ fun CollectionFolderScreen(
                                                 imageUrl = cardImg,
                                                 landscape = useLandscape,
                                                 rating = item.rating,
-                                                onClick = { onOpenMedia(item) },
+                                                onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
                                                 modifier = Modifier.width(if (useLandscape) (ext.posterWidthDp * 1.45f).dp else ext.posterWidthDp.dp),
                                                 cornerRadiusDp = ext.posterCornerRadiusDp,
                                                 cardDepthEnabled = ext.cardDepthEnabled,
                                                 cardDepthEdge = ext.cardDepthEdge,
                                                 cardDepthSheen = ext.cardDepthSheen,
                                                 cardDepthCoverage = ext.cardDepthCoverage,
-                                                inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryIds,
+                                                inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryMap,
                                                 hideLabel = ext.posterHideLabels,
                                             )
                                         }
@@ -570,7 +602,7 @@ fun CollectionFolderScreen(
                                                         .aspectRatio(if (useLandscape) 16f / 9f else 2f / 3f)
                                                         .clip(RoundedCornerShape(ext.posterCornerRadiusDp.dp))
                                                         .background(tokens.surfaceColor)
-                                                        .clickable(enabled = !section.isLoadingMore) { viewModel.loadMore(section.key) },
+                                                        .clickable(enabled = !section.isLoadingMore) { viewModel.loadMore(section.key, prefs) },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     if (section.isLoadingMore) {
@@ -672,13 +704,13 @@ fun CollectionFolderScreen(
                                     imageUrl = cardImg,
                                     landscape = useLandscape,
                                     rating = item.rating,
-                                    onClick = { onOpenMedia(item) },
+                                    onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
                                     cornerRadiusDp = ext.posterCornerRadiusDp,
                                     cardDepthEnabled = ext.cardDepthEnabled,
                                     cardDepthEdge = ext.cardDepthEdge,
                                     cardDepthSheen = ext.cardDepthSheen,
                                     cardDepthCoverage = ext.cardDepthCoverage,
-                                    inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryIds,
+                                    inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryMap,
                                     hideLabel = ext.posterHideLabels,
                                 )
                             }
@@ -690,7 +722,7 @@ fun CollectionFolderScreen(
                                     ) {
                                         Button(
                                             enabled = !loadMoreSection.isLoadingMore,
-                                            onClick = { viewModel.loadMore(loadMoreSection.key) },
+                                            onClick = { viewModel.loadMore(loadMoreSection.key, prefs) },
                                             colors = ButtonDefaults.buttonColors(containerColor = tokens.surfaceColor, contentColor = accent),
                                         ) {
                                             if (loadMoreSection.isLoadingMore) {

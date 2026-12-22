@@ -317,6 +317,7 @@ object NuvioCollectionCodec {
                                                                 parseTmdbId(src.value)?.let { put("tmdbId", it) }
                                                                 if (src.mediaType.isNotBlank()) put("mediaType", src.mediaType)
                                                                 if (src.sortBy.isNotBlank()) put("sortBy", src.sortBy)
+                                                                if (src.sortHow.isNotBlank()) put("sortHow", src.sortHow)
                                                                 src.filters?.let { f ->
                                                                     val fObj = encodeFilters(f)
                                                                     if (fObj.isNotEmpty()) put("filters", fObj)
@@ -558,6 +559,7 @@ object NuvioCollectionCodec {
             title = obj.str("title", "name", "displayTitle").orEmpty().trim(),
             mediaType = obj.str("mediaType").orEmpty().trim().lowercase(),
             sortBy = obj.str("sortBy").orEmpty().trim(),
+            sortHow = obj.str("sortHow").orEmpty().trim(),
             filters = filters,
         )
     }

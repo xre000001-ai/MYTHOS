@@ -647,9 +647,9 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• Collections now appear live on Home (pinned above catalogs or below) with Poster / Square / Wide folder cards")
-                        appendLine("• New CollectionFolderScreen: tap any folder on Home (or ▶ in Settings → Collections) to browse resolved addon catalogs and TMDB lists in Rows or Tabbed Grid")
-                        appendLine("• Expanded Paste JSON to support real NuvioMobile-Enhanced \"sources\" format (addon + TMDB entries)")
+                        appendLine("• Collections rebuilt to match NuvioMobile-Enhanced 1:1 (exact JSON schema, pinToTop, TABBED_GRID / ROWS / FOLLOW_LAYOUT, 18 TMDB Discover filters, manifestId matching, addon genre support, pagination & 1-tap 11-preset Starter Pack)")
+                        appendLine("• Fixed TMDB collection request paths, raw-JSON popularity/vote_count sorting, backdrop fallback, and original_title/original_name fallback")
+                        appendLine("• Wired 59 / 160 extended settings live across Home, Collections, Discover, Details (TMDB credits/details), Streams, and Player")
                         appendLine("• Wired Home settings live: Hero visibility, Continue Watching style/blur/sort/click action, Catalog Type badges, Hide Unreleased, Follow Addons Order")
                         appendLine("• Wired Poster & Navigation Bar settings live: Poster width, corner radius, hide labels, landscape mode, In-Library badge, Card Depth, Floating/Glass Nav Bar styling")
                         appendLine("• Wired Details, Streams & Player settings live: Meta background mode, Shuffle toggle, Blur unwatched episodes, TMDB module toggles, Stream size badges & position, Regex auto-select, Hold speed multiplier, Subtitle bold/outline/lift, Pause/Opening overlays & Custom buffers")

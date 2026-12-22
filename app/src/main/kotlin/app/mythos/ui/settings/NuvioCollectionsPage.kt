@@ -66,7 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mythos.core.designsystem.components.MythosInputField
-import app.mythos.core.designsystem.i18n.LocalMythosStrings
+import app.mythos.core.designsystem.theme.LocalMythosStrings
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CollectionTileShape
