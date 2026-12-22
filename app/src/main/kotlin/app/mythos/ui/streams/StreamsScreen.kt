@@ -59,7 +59,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
@@ -499,7 +498,7 @@ fun StreamsScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythosColors.Void),
+            .background(tokens.canvasColor),
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
@@ -822,49 +821,43 @@ private fun TabletStreamsLayout(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (isEpisode && seasonNumber != null && episodeNumber != null) {
-                Box(
+                // Match movies cleanly: show title logo instead of episode thumbnail on landscape left pane.
+                Column(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MythosColors.Abyss)
-                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp)),
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
-                    PortraitSafeLandscapeArtwork(
-                        landscapeUrl = episodeThumbUrl,
-                        fallbackBackdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
-                        fallbackPosterUrl = item?.posterUrl,
-                        contentDescription = episodeTitle,
-                        modifier = Modifier.fillMaxSize(),
+                    MythosTitleLogo(
+                        title = showTitle,
+                        logoUrl = item?.logoUrl,
+                        alignment = Alignment.CenterStart,
+                        textAlign = TextAlign.Start,
+                        maxLogoHeight = 84.dp,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                Text(
-                    text = "SEASON $seasonNumber · EPISODE $episodeNumber",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = accent,
-                )
-                Text(
-                    text = episodeTitle,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = showTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MythosColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (episodeOverview.isNotBlank()) {
                     Text(
-                        text = episodeOverview,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                        color = MythosColors.TextSecondary.copy(alpha = 0.85f),
-                        maxLines = 5,
+                        text = "SEASON $seasonNumber · EPISODE $episodeNumber",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                    )
+                    Text(
+                        text = episodeTitle,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (episodeOverview.isNotBlank()) {
+                        Text(
+                            text = episodeOverview,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = MythosColors.TextSecondary.copy(alpha = 0.85f),
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             } else {
                 // Match portrait MovieHeroBlock cleanly: title/logo + concise metadata instead of a tall 2:3 poster.
@@ -1618,20 +1611,6 @@ private fun NuvioStreamCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onMoreClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Stream options",
-                tint = MythosColors.TextSecondary,
-                modifier = Modifier.size(18.dp),
-            )
         }
     }
 }

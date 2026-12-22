@@ -785,7 +785,8 @@ class MythosPlayerController @Inject constructor(
                         pendingFallbackRunnable = null
                         if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
                         _decoderNotice.value = "Switched to FFmpeg Software Decoder"
-                        rebuildAndResume(DecoderMode.SOFTWARE, resumePos, wasPlaying = true, persistMode = true)
+                        // Never overwrite the user's saved global decoder preference on a single bad stream.
+                        rebuildAndResume(DecoderMode.SOFTWARE, resumePos, wasPlaying = true, persistMode = false)
                     }
                     pendingFallbackRunnable = runnable
                     mainHandler.post(runnable)
@@ -1273,7 +1274,16 @@ class MythosPlayerController @Inject constructor(
     fun setPlaybackSpeed(speed: Float) {
         currentSpeed = speed.coerceIn(0.25f, 3.0f)
         _selectedSpeed.value = currentSpeed
-        exoPlayer?.playbackParameters = PlaybackParameters(currentSpeed)
+        exoPlayer?.playbackParameters = PlaybackParameters(currentSpeed, 1.0f)
+    }
+
+    /**
+     * Applies a temporary playback speed boost (e.g. hold-for-2x) without mutating
+     * the user's selected playback speed preference or StateFlow. Pass null to restore.
+     */
+    fun setTemporaryBoostSpeed(boostSpeed: Float?) {
+        val target = (boostSpeed ?: currentSpeed).coerceIn(0.25f, 3.0f)
+        exoPlayer?.playbackParameters = PlaybackParameters(target, 1.0f)
     }
 
     fun setNightMode(level: NightModeLevel) {

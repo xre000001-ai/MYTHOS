@@ -21,6 +21,7 @@ import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.core.sources.remote.HedgedMetaResolver
 import app.mythos.core.sources.remote.TimedCache
 import app.mythos.core.model.StreamCandidate
+import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonStreamBundle
 import app.mythos.core.sources.remote.AddonSubtitleDto
@@ -37,6 +38,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -127,6 +130,7 @@ class InstalledAddonRepository @Inject constructor(
     private val sourceDao: SourceDao,
     private val httpClient: HttpClient,
     private val json: Json,
+    private val prefsRepo: MythosPreferencesRepository,
 ) {
     private data class TimedEntry<T>(val value: T, val expiresAtNs: Long)
 
@@ -356,29 +360,54 @@ class InstalledAddonRepository @Inject constructor(
         }
     }
 
-    val installedAddons: Flow<List<InstalledAddon>> = sourceDao.observeSources()
-        .map { rows ->
-            rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
-                .mapNotNull { row ->
-                    val raw = row.authTokenRef ?: return@mapNotNull null
-                    val manifest = manifestJsonCache[raw] ?: runCatching {
-                        json.decodeFromString<AddonManifest>(raw)
-                    }.getOrNull()?.also { decoded ->
-                        if (manifestJsonCache.size > MAX_MANIFEST_CACHE_ENTRIES) {
-                            manifestJsonCache.clear()
-                        }
-                        manifestJsonCache[raw] = decoded
-                    } ?: return@mapNotNull null
-                    InstalledAddon(
-                        id = row.id,
-                        manifestUrl = row.baseUrl,
-                        enabled = row.enabled,
-                        isPinned = row.isPinned,
-                        manifest = manifest,
-                    )
-                }
+    val installedAddons: Flow<List<InstalledAddon>> = combine(
+        sourceDao.observeSources(),
+        prefsRepo.preferences.map { it.addonOrder }.distinctUntilChanged(),
+    ) { rows, savedOrder ->
+        val parsed = rows.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }
+            .mapNotNull { row ->
+                val raw = row.authTokenRef ?: return@mapNotNull null
+                val manifest = manifestJsonCache[raw] ?: runCatching {
+                    json.decodeFromString<AddonManifest>(raw)
+                }.getOrNull()?.also { decoded ->
+                    if (manifestJsonCache.size > MAX_MANIFEST_CACHE_ENTRIES) {
+                        manifestJsonCache.clear()
+                    }
+                    manifestJsonCache[raw] = decoded
+                } ?: return@mapNotNull null
+                InstalledAddon(
+                    id = row.id,
+                    manifestUrl = row.baseUrl,
+                    enabled = row.enabled,
+                    isPinned = row.isPinned,
+                    manifest = manifest,
+                )
+            }
+        if (savedOrder.isEmpty()) {
+            // No explicit order yet: keep SQLite insertion order (oldest added first, pinned still respected via row query).
+            parsed
+        } else {
+            val rankMap = savedOrder.withIndex().associate { (idx, id) -> id to idx }
+            parsed.withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<InstalledAddon>> { rankMap[it.value.id] ?: Int.MAX_VALUE }
+                        .thenBy { it.index },
+                )
+                .map { it.value }
         }
-        .flowOn(Dispatchers.Default)
+    }.flowOn(Dispatchers.Default)
+
+    suspend fun moveAddon(addonId: String, delta: Int) {
+        val currentIds = installedAddons.first().map { it.id }
+        val idx = currentIds.indexOf(addonId)
+        val target = idx + delta
+        if (idx < 0 || target !in currentIds.indices) return
+        val next = currentIds.toMutableList()
+        val item = next.removeAt(idx)
+        next.add(target, item)
+        prefsRepo.setAddonOrder(next)
+        clearResponseCaches()
+    }
 
     fun cacheItem(item: MediaItem, fromCatalog: Boolean = false) {
         if (fromCatalog && item.sourceId.isNotBlank() && item.sourceId != "local") {
@@ -435,6 +464,16 @@ class InstalledAddonRepository @Inject constructor(
             enabled = existingRow?.enabled ?: true,
         )
         sourceDao.upsert(entity)
+        // Preserve insertion order: append only genuinely new addons to the end so oldest added stays first.
+        val currentOrder = prefsRepo.preferences.first().addonOrder
+        if (instanceId !in currentOrder) {
+            val baseOrder = if (currentOrder.isEmpty()) {
+                allExisting.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }.map { it.id }
+            } else {
+                currentOrder
+            }
+            prefsRepo.setAddonOrder((baseOrder + instanceId).distinct())
+        }
         clearResponseCaches()
         Result.success(
             InstalledAddon(
@@ -485,6 +524,10 @@ class InstalledAddonRepository @Inject constructor(
 
     suspend fun removeAddon(id: String) {
         sourceDao.delete(id)
+        val currentOrder = prefsRepo.preferences.first().addonOrder
+        if (id in currentOrder) {
+            prefsRepo.setAddonOrder(currentOrder.filterNot { it == id })
+        }
         clearResponseCaches()
     }
 

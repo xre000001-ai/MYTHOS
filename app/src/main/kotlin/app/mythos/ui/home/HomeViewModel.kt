@@ -11,9 +11,12 @@ import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
+import app.mythos.core.model.CustomCatalogSpec
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.UpgradedCatalogPreset
 import app.mythos.core.sources.remote.HedgedMetaResolver
+import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.InstalledAddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +58,7 @@ enum class HomeFilter(val label: String, val typeArg: String?) {
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val addonRepo: InstalledAddonRepository,
+    private val tmdbClient: TmdbClient,
     private val watchProgressDao: WatchProgressDao,
     private val libraryDao: LibraryDao,
 ) : ViewModel() {
@@ -64,6 +68,10 @@ class HomeViewModel @Inject constructor(
 
     private val _activeProfileId = MutableStateFlow("default")
     private val _catalogConfig = MutableStateFlow(CatalogOrganizationConfig())
+    private var tmdbKey: String = ""
+    private var enabledUpgradedCatalogs: Set<String> = emptySet()
+    private var customCatalogs: List<CustomCatalogSpec> = emptyList()
+    private var tmdbExtrasJob: Job? = null
 
     val continueWatching: StateFlow<List<WatchProgressEntity>> = _activeProfileId
         .flatMapLatest { pid -> watchProgressDao.observeContinueWatching(pid, 15) }
@@ -100,6 +108,23 @@ class HomeViewModel @Inject constructor(
         if (!wasInitialized || _catalogConfig.value != config) {
             _catalogConfig.value = config
             if (latestEnabledAddonsSignature != null) refresh()
+        }
+    }
+
+    fun setTmdbCatalogOptions(
+        apiKey: String,
+        upgradedKeys: Set<String>,
+        customSpecs: List<CustomCatalogSpec>,
+    ) {
+        val cleanKey = apiKey.trim()
+        val changed = cleanKey != tmdbKey ||
+            upgradedKeys != enabledUpgradedCatalogs ||
+            customSpecs != customCatalogs
+        tmdbKey = cleanKey
+        enabledUpgradedCatalogs = upgradedKeys
+        customCatalogs = customSpecs
+        if (changed && catalogConfigInitialized && latestEnabledAddonsSignature != null) {
+            refresh()
         }
     }
 
@@ -308,8 +333,8 @@ class HomeViewModel @Inject constructor(
             if (cfg.maxItemsPerRail > 0) {
                 _exhaustedRails.value = result.rails.map { it.id }.toSet()
             }
-            // Strict addon-only Home (APP ZERO): rails come 100% from user-installed addon catalogs.
-            // Zero app-curated "Top" rail and zero TMDB metadata injection.
+            // Strict addon-only Home by default: rails come 100% from user-installed addon catalogs
+            // unless the user explicitly opted into separate TMDB upgraded/custom catalogs in Settings.
             val styledRails = result.rails
             val heroes = withContext(Dispatchers.Default) { selectHeroes(styledRails) }
 
@@ -323,6 +348,62 @@ class HomeViewModel @Inject constructor(
                 errorMessage = result.errors.firstOrNull(),
             )
             scheduleHeroMetaRefresh(gen, heroes)
+            scheduleTmdbCatalogExtras(gen, f)
+        }
+    }
+
+    private fun scheduleTmdbCatalogExtras(gen: Int, filter: HomeFilter) {
+        tmdbExtrasJob?.cancel()
+        val apiKey = tmdbKey.trim()
+        val upgraded = enabledUpgradedCatalogs
+        val custom = customCatalogs
+        if (apiKey.isBlank() || (upgraded.isEmpty() && custom.isEmpty())) return
+        val scope = filter.typeArg
+        val activePresets = UpgradedCatalogPreset.entries.filter { preset ->
+            preset.key in upgraded && (scope == null || preset.typeScope == "all" || preset.typeScope == scope)
+        }
+        val activeCustom = custom.filter { spec ->
+            when {
+                scope == null -> true
+                scope == "movie" -> spec.kind != app.mythos.core.model.CustomCatalogKind.GENRE_TV
+                scope == "series" -> spec.kind != app.mythos.core.model.CustomCatalogKind.GENRE_MOVIE
+                else -> false
+            }
+        }
+        if (activePresets.isEmpty() && activeCustom.isEmpty()) return
+        tmdbExtrasJob = viewModelScope.launch {
+            val extraRails = mutableListOf<CatalogRail>()
+            activePresets.forEach { preset ->
+                if (gen != refreshGeneration) return@launch
+                val items = runCatching { tmdbClient.fetchUpgradedCatalog(preset, apiKey) }.getOrDefault(emptyList())
+                if (items.isNotEmpty()) {
+                    extraRails += CatalogRail(
+                        id = preset.key,
+                        title = preset.title,
+                        subtitle = preset.subtitle,
+                        items = items,
+                    )
+                }
+            }
+            activeCustom.forEach { spec ->
+                if (gen != refreshGeneration) return@launch
+                val items = runCatching { tmdbClient.fetchCustomCatalog(spec, apiKey) }.getOrDefault(emptyList())
+                if (items.isNotEmpty()) {
+                    extraRails += CatalogRail(
+                        id = spec.railKey,
+                        title = spec.name,
+                        subtitle = "Custom · ${spec.kind.label}",
+                        items = items,
+                    )
+                }
+            }
+            if (gen != refreshGeneration || extraRails.isEmpty()) return@launch
+            _state.update { cur ->
+                val addonOnly = cur.rails.filterNot { it.id.startsWith("tmdb_up::") || it.id.startsWith("tmdb_custom::") }
+                val merged = addonOnly + extraRails
+                val nextHeroes = if (cur.heroes.isEmpty()) selectHeroes(merged) else cur.heroes
+                cur.copy(rails = merged, heroes = nextHeroes)
+            }
         }
     }
 

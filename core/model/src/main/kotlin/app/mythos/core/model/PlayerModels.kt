@@ -25,6 +25,19 @@ enum class HeroStyle(val label: String) {
 }
 
 @Serializable
+enum class BackgroundMode(
+    val label: String,
+    val canvasHex: Long,
+    val surfaceHex: Long,
+    val mistHex: Long,
+    val elevatedHex: Long,
+) {
+    AMOLED("AMOLED", 0xFF000000, 0xFF08080C, 0xFF121218, 0xFF1C1C24),
+    DEEP_DARK("Dark", 0xFF0B0E14, 0xFF121620, 0xFF1A1F2B, 0xFF242A38),
+    SLATE("Slate", 0xFF12161E, 0xFF191F2B, 0xFF222938, 0xFF2C3548),
+}
+
+@Serializable
 enum class AccentTheme(
     val id: String,
     val label: String,

@@ -39,7 +39,6 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
@@ -76,7 +75,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
-import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.MythosHeroArtwork
@@ -183,7 +181,7 @@ fun DetailsScreen(
 
     val item = ui.item
     if (ui.loading) {
-        Box(Modifier.fillMaxSize().background(MythosColors.Void)) {
+        Box(Modifier.fillMaxSize().background(tokens.canvasColor)) {
             DetailsLoadingSkeleton()
             Box(
                 modifier = Modifier
@@ -201,7 +199,7 @@ fun DetailsScreen(
         return
     }
     if (item == null) {
-        Box(Modifier.fillMaxSize().background(MythosColors.Void)) {
+        Box(Modifier.fillMaxSize().background(tokens.canvasColor)) {
             Box(
                 modifier = Modifier
                     .statusBarsPadding()
@@ -325,18 +323,24 @@ fun DetailsScreen(
     }
 
     val isMovieItem = item.kind == MediaKind.MOVIE
-    val allEpisodes = item.seasons.flatMap { it.episodes }
-    val defaultEp = if (isMovieItem) null else {
-        allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
-            ?: currentEpisodes.firstOrNull()
+    val allEpisodes = remember(item.seasons) { item.seasons.flatMap { it.episodes } }
+    val defaultEp = remember(isMovieItem, allEpisodes, ui.lastEpisodeKey, currentEpisodes, item.title) {
+        if (isMovieItem) null else {
+            allEpisodes.firstOrNull { ep -> "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}" == ui.lastEpisodeKey }
+                ?: currentEpisodes.firstOrNull()
+        }
     }
-    val defaultStreamId = defaultEp?.let { ep ->
-        ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
+    val defaultStreamId = remember(defaultEp, item.id, item.defaultVideoId, item.imdbId) {
+        defaultEp?.let { ep ->
+            ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
+        }
+            ?: item.defaultVideoId?.takeIf { it.isNotBlank() }
+            ?: item.imdbId?.takeIf { it.isNotBlank() }
+            ?: item.id
     }
-        ?: item.defaultVideoId?.takeIf { it.isNotBlank() }
-        ?: item.imdbId?.takeIf { it.isNotBlank() }
-        ?: item.id
-    val defaultLabel = defaultEp?.let { "${item.title} S${it.seasonNumber}E${it.episodeNumber}" } ?: item.title
+    val defaultLabel = remember(defaultEp, item.title) {
+        defaultEp?.let { "${item.title} S${it.seasonNumber}E${it.episodeNumber}" } ?: item.title
+    }
     val playLabel = when {
         ui.resumePositionMs > 15_000L && defaultEp != null -> "Resume S${defaultEp.seasonNumber}E${defaultEp.episodeNumber}"
         ui.resumePositionMs > 15_000L -> "Resume"
@@ -349,14 +353,30 @@ fun DetailsScreen(
     val defaultEpisodeNum = defaultEp?.episodeNumber ?: -1
     var backdropLoadError by remember(item.id, item.backdropUrl) { mutableStateOf<String?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize().background(MythosColors.Void)) {
+    val detailRows = remember(item) {
+        val totalEps = item.seasons.sumOf { it.episodes.size }
+        buildList {
+            if (item.directors.isNotEmpty()) add("Director" to item.directors.joinToString(", "))
+            if (item.writers.isNotEmpty()) add("Writers" to item.writers.joinToString(", "))
+            if (item.status.isNotBlank()) add("Status" to item.status)
+            if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
+            if (item.country.isNotBlank()) add("Country" to item.country)
+            if (item.language.isNotBlank()) add("Language" to item.language.uppercase())
+            if (item.awards.isNotBlank()) add("Awards" to item.awards)
+            if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
+            if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)
+        }
+    }
+    val episodeRows = remember(currentEpisodes) { currentEpisodes.chunked(2) }
+
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvasColor)) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 52.dp)) {
-            item(key = "details_hero") {
+            item(key = "details_hero", contentType = "hero") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(layout.detailsHeroHeight)
-                        .background(MythosColors.Abyss),
+                        .background(tokens.surfaceColor),
                 ) {
                     MythosHeroArtwork(
                         backdropUrl = item.backdropUrl,
@@ -450,21 +470,6 @@ fun DetailsScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text(playLabel, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.Black)
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .widthIn(min = 170.dp)
-                                        .netflixPress(pressedScale = 0.96f) { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = false) }
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF282830).copy(alpha = 0.82f))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 22.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Sources", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                                }
                             }
                         }
                     }
@@ -513,22 +518,6 @@ fun DetailsScreen(
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black)
                             Spacer(Modifier.width(4.dp))
                             Text(playLabel, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.Black)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .netflixPress(pressedScale = 0.97f) { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum, restart = false) }
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MythosColors.Mist)
-                                .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(6.dp))
-                                .padding(vertical = 11.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Layers, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sources & Watch Options", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         }
                     }
 
@@ -639,13 +628,20 @@ fun DetailsScreen(
                             modifier = Modifier.widthIn(max = 760.dp),
                         )
                     }
+                }
+            }
 
-                    if (item.cast.isNotEmpty()) {
+            if (item.cast.isNotEmpty()) {
+                item(key = "details_cast", contentType = "cast") {
+                    Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
                         Spacer(Modifier.height(18.dp))
                         Text("Cast", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             itemsIndexed(item.cast.take(16), key = { idx, m -> "cast_${idx}_${m.name}" }) { _, member ->
+                                val initials = remember(member.name) {
+                                    member.name.split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
+                                }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.width(74.dp),
@@ -654,21 +650,16 @@ fun DetailsScreen(
                                         modifier = Modifier
                                             .size(56.dp)
                                             .clip(CircleShape)
-                                            .background(MythosColors.Mist)
-                                            .border(
-                                                1.dp,
-                                                MythosColors.HairlineStrong,
-                                                CircleShape,
-                                            ),
+                                            .background(tokens.mistColor)
+                                            .border(1.dp, MythosColors.HairlineStrong, CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         val rawAvatar = member.avatarUrl?.trim()?.takeIf { it.isNotEmpty() }
                                         var avatarFailed by remember(rawAvatar) { mutableStateOf(false) }
-                                        // Load cast headshots at their original compact size (never bloat w185/w342 -> w780)
-                                        // and fall back to initials instead of rendering a blank circle on failure.
+                                        // Crisp 256px max decode (zero upscaling, no w185->w780 bloat) with initials fallback.
                                         val castAvatarReq = remember(rawAvatar) {
                                             rawAvatar?.let {
-                                                ImageRequest.Builder(context).data(it).size(192, 192).precision(Precision.INEXACT).build()
+                                                ImageRequest.Builder(context).data(it).size(256, 256).precision(Precision.INEXACT).build()
                                             }
                                         }
                                         if (castAvatarReq != null && !avatarFailed) {
@@ -681,7 +672,7 @@ fun DetailsScreen(
                                             )
                                         } else {
                                             Text(
-                                                text = member.name.split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString(""),
+                                                text = initials,
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = MythosColors.TextPrimary,
                                             )
@@ -710,57 +701,56 @@ fun DetailsScreen(
                             }
                         }
                     }
+                }
+            }
 
-                    // Organized Metadata & Credits Card (pure matte obsidian — only shows non-empty fields from addons)
-                    val totalEps = item.seasons.sumOf { it.episodes.size }
-                    val detailRows = buildList {
-                        if (item.directors.isNotEmpty()) add("Director" to item.directors.joinToString(", "))
-                        if (item.writers.isNotEmpty()) add("Writers" to item.writers.joinToString(", "))
-                        if (item.status.isNotBlank()) add("Status" to item.status)
-                        if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
-                        if (item.country.isNotBlank()) add("Country" to item.country)
-                        if (item.language.isNotBlank()) add("Language" to item.language.uppercase())
-                        if (item.awards.isNotBlank()) add("Awards" to item.awards)
-                        if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
-                        if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)
-                    }
-                    if (detailRows.isNotEmpty()) {
+            // Organized Metadata & Credits Card (memoized for smooth scrolling)
+            if (detailRows.isNotEmpty()) {
+                item(key = "details_credits", contentType = "credits") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = layout.edgePadding)
+                            .widthIn(max = 760.dp),
+                    ) {
                         Spacer(Modifier.height(20.dp))
-                        Column(modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)) {
-                            detailRows.forEachIndexed { idx, (label, value) ->
-                                Row(
-                                    modifier = Modifier
+                        detailRows.forEachIndexed { idx, (label, value) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MythosColors.TextMuted,
+                                    modifier = Modifier.width(82.dp),
+                                )
+                                Text(
+                                    text = value,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MythosColors.TextPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (idx < detailRows.lastIndex) {
+                                Box(
+                                    Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MythosColors.TextMuted,
-                                        modifier = Modifier.width(82.dp),
-                                    )
-                                    Text(
-                                        text = value,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MythosColors.TextPrimary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                if (idx < detailRows.lastIndex) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(0.5.dp)
-                                            .background(Color.White.copy(alpha = 0.08f)),
-                                    )
-                                }
+                                        .height(0.5.dp)
+                                        .background(Color.White.copy(alpha = 0.08f)),
+                                )
                             }
                         }
                     }
+                }
+            }
 
-                    if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
+            if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
+                item(key = "details_episodes_header", contentType = "ep_header") {
+                    Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
                         Spacer(Modifier.height(26.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -771,7 +761,7 @@ fun DetailsScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(MythosColors.Mist)
+                                    .background(tokens.mistColor)
                                     .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp))
                                     .clickable { viewModel.cycleEpisodeSort() }
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -793,10 +783,8 @@ fun DetailsScreen(
                         Spacer(Modifier.height(12.dp))
                     }
                 }
-            }
 
-            if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
-                item(key = "season_tabs") {
+                item(key = "season_tabs", contentType = "season_tabs") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = layout.edgePadding),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -830,8 +818,11 @@ fun DetailsScreen(
 
                 // 2-column episode cards on rotated tablet / wide screens, crisp single list on phone
                 if (isWide) {
-                    val rows = currentEpisodes.chunked(2)
-                    itemsIndexed(rows, key = { rIdx, pair -> "ep_row_${selectedSeason}_${rIdx}_${pair.first().id}" }) { _, pair ->
+                    itemsIndexed(
+                        episodeRows,
+                        key = { rIdx, pair -> "ep_row_${selectedSeason}_${rIdx}_${pair.first().id}" },
+                        contentType = { _, _ -> "episode_row" },
+                    ) { _, pair ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -859,7 +850,11 @@ fun DetailsScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(currentEpisodes, key = { i, it -> "${it.seasonNumber}_${it.episodeNumber}_${it.id}_$i" }) { _, ep ->
+                    itemsIndexed(
+                        currentEpisodes,
+                        key = { i, it -> "${it.seasonNumber}_${it.episodeNumber}_${it.id}_$i" },
+                        contentType = { _, _ -> "episode" },
+                    ) { _, ep ->
                         val epKey = "${item.title} S${ep.seasonNumber}E${ep.episodeNumber}"
                         EpisodeCardItem(
                             item = item,
@@ -881,7 +876,7 @@ fun DetailsScreen(
 
             // Franchise Collection rail (TMDB optional, clean matte obsidian styling)
             if (ui.collectionItems.isNotEmpty()) {
-                item(key = "tmdb_collection_rail") {
+                item(key = "tmdb_collection_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = ui.collectionTitle.ifBlank { "Collection" },
                         items = ui.collectionItems,
@@ -899,7 +894,7 @@ fun DetailsScreen(
 
             // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
             if (ui.recommendations.isNotEmpty()) {
-                item(key = "tmdb_recommendations_rail") {
+                item(key = "tmdb_recommendations_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = "More Like This",
                         items = ui.recommendations,
@@ -1013,12 +1008,13 @@ private fun EpisodeCardItem(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = LocalMythosTokens.current
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (compactWide) MythosColors.Abyss else Color.Transparent)
+            .background(if (compactWide) tokens.surfaceColor else Color.Transparent)
             .then(if (compactWide) Modifier.border(0.75.dp, MythosColors.HairlineSubtle, shape) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .then(if (compactWide) Modifier.padding(10.dp) else Modifier.padding(vertical = 4.dp)),
@@ -1030,7 +1026,7 @@ private fun EpisodeCardItem(
                 .width(if (compactWide) 148.dp else 138.dp)
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(8.dp))
-                .background(MythosColors.Mist)
+                .background(tokens.mistColor)
                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp)),
         ) {
             PortraitSafeLandscapeArtwork(
@@ -1038,6 +1034,8 @@ private fun EpisodeCardItem(
                 fallbackBackdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
+                decodeWidthPx = 640,
+                decodeHeightPx = 360,
                 modifier = Modifier.fillMaxSize(),
             )
             Box(

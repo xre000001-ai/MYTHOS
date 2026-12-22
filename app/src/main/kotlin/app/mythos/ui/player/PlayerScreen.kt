@@ -315,6 +315,7 @@ fun PlayerScreen(
     var extSubUrl by remember { mutableStateOf("") }
     var interactionTick by remember { mutableIntStateOf(0) }
     var holdBoostActive by remember { mutableStateOf(false) }
+    var holdBoostLabel by remember { mutableStateOf("2× Speed") }
     var abStartMs by remember { mutableStateOf<Long?>(null) }
     var abEndMs by remember { mutableStateOf<Long?>(null) }
     var sleepTargetEpochMs by remember { mutableStateOf<Long?>(null) }
@@ -412,6 +413,7 @@ fun PlayerScreen(
         insets?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
+            viewModel.setTemporaryBoostSpeed(null)
             val p = latestPlayer
             val curPos = runCatching { p.currentPosition }.getOrDefault(0L)
             val curDur = runCatching { p.duration }.getOrDefault(0L)
@@ -713,7 +715,11 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(isLocked, activeSheet, speedPopupVisible, showInfoHud, isTouchingTimeline, prefs.player.holdToSpeedEnabled) {
-                // Hold anywhere on video canvas for 2× temporary speed boost; completely disabled when any panel/popup/slider is active.
+                // Dedicated hold-for-2x gesture:
+                // - Generous 320ms activation window and 1.8x touchSlop tolerance so natural thumb tremor never cancels 2x
+                // - Uses temporary boost speed (never mutates user's saved playbackSpeed or StateFlow)
+                // - Consumes all events after activation so releasing never toggles controls or triggers tap-seek
+                // - Always restores original speed cleanly on release, pointer loss, cancellation, or error
                 if (
                     !isLocked &&
                     activeSheet == PlayerSheet.NONE &&
@@ -723,62 +729,69 @@ fun PlayerScreen(
                     prefs.player.holdToSpeedEnabled
                 ) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = true)
-                        if (down.isConsumed) return@awaitEachGesture
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         val topDeadzone = 84.dp.toPx()
                         val bottomDeadzone = 132.dp.toPx()
                         if (latestControlsVisible && (down.position.y < topDeadzone || down.position.y > size.height - bottomDeadzone)) {
                             return@awaitEachGesture
                         }
-                        val slop = viewConfiguration.touchSlop
-                        var moved = false
-                        val savedSpeed = latestSelectedSpeed
-                        val upOrMove = withTimeoutOrNull(420L) {
+                        val holdSlop = viewConfiguration.touchSlop * 1.8f
+                        var cancelled = false
+                        val upOrMove = withTimeoutOrNull(320L) {
                             while (true) {
-                                val ev = awaitPointerEvent()
+                                val ev = awaitPointerEvent(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                                 if (ev.changes.size > 1) {
-                                    moved = true
+                                    cancelled = true
                                     return@withTimeoutOrNull true
                                 }
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
-                                if (!ch.pressed || ch.isConsumed) {
-                                    moved = true
+                                if (!ch.pressed) {
+                                    cancelled = true
                                     return@withTimeoutOrNull true
                                 }
-                                if ((ch.position - down.position).getDistance() > slop) {
-                                    moved = true
+                                if ((ch.position - down.position).getDistance() > holdSlop) {
+                                    cancelled = true
                                     return@withTimeoutOrNull true
                                 }
                             }
                         }
                         if (
                             upOrMove == null &&
-                            !moved &&
+                            !cancelled &&
                             latestActiveSheet == PlayerSheet.NONE &&
                             !latestSpeedPopup &&
                             !latestInfoHud &&
                             !latestTouchingTimeline &&
-                            !latestIsBuffering &&
                             latestError == null &&
                             scrubPreviewMs == null &&
-                            latestPlayer.isPlaying &&
-                            savedSpeed < 2.0f
+                            latestPlayer.playWhenReady
                         ) {
+                            val boostTarget = if (latestSelectedSpeed >= 2.0f) 2.5f else 2.0f
+                            holdBoostLabel = if (boostTarget == 2.5f) "2.5× Speed" else "2× Speed"
                             holdBoostActive = true
-                            viewModel.setSpeed(2.0f)
+                            viewModel.setTemporaryBoostSpeed(boostTarget)
+                            runCatching {
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                            }
                             try {
                                 while (true) {
-                                    val ev = awaitPointerEvent()
+                                    val ev = awaitPointerEvent(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    ev.changes.forEach { it.consume() }
                                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    ch.consume()
                                     if (!ch.pressed) break
+                                    if (
+                                        latestActiveSheet != PlayerSheet.NONE ||
+                                        latestSpeedPopup ||
+                                        latestInfoHud ||
+                                        latestTouchingTimeline ||
+                                        latestError != null
+                                    ) {
+                                        break
+                                    }
                                 }
                             } finally {
                                 holdBoostActive = false
-                                viewModel.setSpeed(savedSpeed)
-                                if (savedSpeed != 1.0f) {
-                                    gestureHud = "${savedSpeed}×"
-                                }
+                                viewModel.setTemporaryBoostSpeed(null)
                             }
                         }
                     }
@@ -1202,7 +1215,7 @@ fun PlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Rounded.FastForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Text("2× Speed", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+                Text(holdBoostLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
             }
         }
 

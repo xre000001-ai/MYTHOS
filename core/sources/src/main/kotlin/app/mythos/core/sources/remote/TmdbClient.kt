@@ -317,8 +317,7 @@ object TmdbParser {
             ?: logos.firstOrNull()
             ?: return null
         val path = chosen.str("file_path") ?: return null
-        val size = if (path.endsWith(".svg", ignoreCase = true)) IMAGE_ORIGINAL else IMAGE_W500
-        return imageUrl(path, size)
+        return imageUrl(path, IMAGE_ORIGINAL)
     }
 
     private fun JsonObject.str(key: String): String? =
@@ -428,6 +427,103 @@ class TmdbClient @Inject constructor(
             }
         }
         return combined
+    }
+
+    /**
+     * Fetches an opt-in upgraded TMDB preset catalog (Trending, Top Rated, Popular, In Theaters, On The Air).
+     * Strictly cached for 15 minutes and filters out unreleased items.
+     */
+    suspend fun fetchUpgradedCatalog(
+        preset: app.mythos.core.model.UpgradedCatalogPreset,
+        apiKey: String,
+    ): List<MediaItem> {
+        val key = apiKey.trim()
+        if (key.isBlank()) return emptyList()
+        val cacheKey = preset.key
+        val now = System.nanoTime()
+        synchronized(lock) {
+            topCatalogCache[cacheKey]?.takeIf { it.expiresAtNs > now }?.let { return it.items }
+        }
+        val todayIso = LocalDate.now().toString()
+        val defaultType = if (preset.typeScope == "series") "series" else "movie"
+        val obj = getJsonObject(preset.tmdbPath, key) ?: return emptyList()
+        val items = TmdbParser.parseRecommendations(
+            results = obj["results"] as? JsonArray,
+            mediaType = defaultType,
+            todayIso = todayIso,
+            limit = 20,
+        ).distinctBy { it.id }
+        if (items.isNotEmpty()) {
+            synchronized(lock) {
+                topCatalogCache[cacheKey] = CachedTopEntry(items, System.nanoTime() + 15L * 60L * 1_000_000_000L)
+            }
+        }
+        return items
+    }
+
+    /**
+     * Fetches a user-defined custom TMDB catalog by List ID, Collection ID, or Movie/TV Genre ID.
+     */
+    suspend fun fetchCustomCatalog(
+        spec: app.mythos.core.model.CustomCatalogSpec,
+        apiKey: String,
+    ): List<MediaItem> {
+        val key = apiKey.trim()
+        val id = spec.tmdbId.trim()
+        if (key.isBlank() || id.isBlank() || !id.all(Char::isDigit)) return emptyList()
+        val cacheKey = spec.railKey
+        val now = System.nanoTime()
+        synchronized(lock) {
+            topCatalogCache[cacheKey]?.takeIf { it.expiresAtNs > now }?.let { return it.items }
+        }
+        val todayIso = LocalDate.now().toString()
+        val items = when (spec.kind) {
+            app.mythos.core.model.CustomCatalogKind.LIST -> {
+                val obj = getJsonObject("/list/$id", key) ?: return emptyList()
+                TmdbParser.parseRecommendations(
+                    results = obj["items"] as? JsonArray,
+                    mediaType = "movie",
+                    todayIso = todayIso,
+                    limit = 20,
+                )
+            }
+            app.mythos.core.model.CustomCatalogKind.COLLECTION -> {
+                val obj = getJsonObject("/collection/$id", key) ?: return emptyList()
+                TmdbParser.parseCollection(obj, todayIso).second
+            }
+            app.mythos.core.model.CustomCatalogKind.GENRE_MOVIE -> {
+                val obj = getJsonObject(
+                    path = "/discover/movie",
+                    apiKey = key,
+                    params = mapOf("with_genres" to id, "sort_by" to "popularity.desc"),
+                ) ?: return emptyList()
+                TmdbParser.parseRecommendations(
+                    results = obj["results"] as? JsonArray,
+                    mediaType = "movie",
+                    todayIso = todayIso,
+                    limit = 20,
+                )
+            }
+            app.mythos.core.model.CustomCatalogKind.GENRE_TV -> {
+                val obj = getJsonObject(
+                    path = "/discover/tv",
+                    apiKey = key,
+                    params = mapOf("with_genres" to id, "sort_by" to "popularity.desc"),
+                ) ?: return emptyList()
+                TmdbParser.parseRecommendations(
+                    results = obj["results"] as? JsonArray,
+                    mediaType = "series",
+                    todayIso = todayIso,
+                    limit = 20,
+                )
+            }
+        }.distinctBy { it.id }
+        if (items.isNotEmpty()) {
+            synchronized(lock) {
+                topCatalogCache[cacheKey] = CachedTopEntry(items, System.nanoTime() + 15L * 60L * 1_000_000_000L)
+            }
+        }
+        return items
     }
 
     suspend fun fetchEnrichment(

@@ -42,6 +42,82 @@ enum class DiscoverLayoutMode(val label: String) {
     GRID("Catalog Grid"),
 }
 
+@Serializable
+enum class CustomCatalogKind(val label: String, val hint: String) {
+    LIST("TMDB List", "List ID (e.g. 8269967)"),
+    COLLECTION("Collection", "Collection ID (e.g. 131296)"),
+    GENRE_MOVIE("Movie Genre", "Genre ID (e.g. 878 = Sci-Fi)"),
+    GENRE_TV("Series Genre", "Genre ID (e.g. 10765 = Sci-Fi)"),
+}
+
+@Serializable
+data class CustomCatalogSpec(
+    val id: String,
+    val name: String,
+    val kind: CustomCatalogKind,
+    val tmdbId: String,
+) {
+    val railKey: String get() = "tmdb_custom::${kind.name.lowercase()}::${tmdbId.trim()}"
+}
+
+enum class UpgradedCatalogPreset(
+    val key: String,
+    val title: String,
+    val typeScope: String, // "all" | "movie" | "series"
+    val tmdbPath: String,
+    val subtitle: String,
+) {
+    TRENDING_ALL(
+        key = "tmdb_up::all::trending_week",
+        title = "Trending This Week",
+        typeScope = "all",
+        tmdbPath = "/trending/all/week",
+        subtitle = "TMDB · Upgraded",
+    ),
+    TOP_MOVIES(
+        key = "tmdb_up::movie::top_rated",
+        title = "Top Rated Movies",
+        typeScope = "movie",
+        tmdbPath = "/movie/top_rated",
+        subtitle = "TMDB · Upgraded",
+    ),
+    TOP_SERIES(
+        key = "tmdb_up::series::top_rated",
+        title = "Top Rated Series",
+        typeScope = "series",
+        tmdbPath = "/tv/top_rated",
+        subtitle = "TMDB · Upgraded",
+    ),
+    POPULAR_MOVIES(
+        key = "tmdb_up::movie::popular",
+        title = "Popular Movies",
+        typeScope = "movie",
+        tmdbPath = "/movie/popular",
+        subtitle = "TMDB · Upgraded",
+    ),
+    POPULAR_SERIES(
+        key = "tmdb_up::series::popular",
+        title = "Popular Series",
+        typeScope = "series",
+        tmdbPath = "/tv/popular",
+        subtitle = "TMDB · Upgraded",
+    ),
+    IN_THEATERS(
+        key = "tmdb_up::movie::now_playing",
+        title = "In Theaters",
+        typeScope = "movie",
+        tmdbPath = "/movie/now_playing",
+        subtitle = "TMDB · Upgraded",
+    ),
+    ON_THE_AIR(
+        key = "tmdb_up::series::on_the_air",
+        title = "On The Air",
+        typeScope = "series",
+        tmdbPath = "/tv/on_the_air",
+        subtitle = "TMDB · Upgraded",
+    ),
+}
+
 /**
  * Pure, deterministic rules for organizing, reordering, hiding, and renaming
  * addon catalogs across Home and Discover, plus recent search history management.

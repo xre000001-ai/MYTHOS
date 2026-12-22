@@ -211,44 +211,55 @@ fun MythosInputField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     shape: Shape = RoundedCornerShape(12.dp),
 ) {
-    val accent = LocalMythosTokens.current.accent
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = singleLine,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-        cursorBrush = SolidColor(accent),
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        decorationBox = { inner ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(MythosColors.Mist)
-                    .border(0.75.dp, MythosColors.HairlineSubtle, shape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                leadingIcon?.invoke()
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MythosColors.TextMuted,
-                            maxLines = 1,
-                        )
+    val tokens = LocalMythosTokens.current
+    val accent = tokens.accent
+    val selectionColors = androidx.compose.runtime.remember(accent) {
+        androidx.compose.foundation.text.selection.TextSelectionColors(
+            handleColor = accent,
+            backgroundColor = accent.copy(alpha = 0.35f),
+        )
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selectionColors,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+            cursorBrush = SolidColor(accent),
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            decorationBox = { inner ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(tokens.mistColor)
+                        .border(0.75.dp, MythosColors.HairlineSubtle, shape)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    leadingIcon?.invoke()
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MythosColors.TextMuted,
+                                maxLines = 1,
+                            )
+                        }
+                        inner()
                     }
-                    inner()
+                    trailingIcon?.invoke()
                 }
-                trailingIcon?.invoke()
-            }
-        },
-        modifier = modifier,
-    )
+            },
+            modifier = modifier,
+        )
+    }
 }
 
 /**
@@ -421,11 +432,12 @@ fun ObsidianSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val tokens = LocalMythosTokens.current
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(MythosColors.Abyss)
+            .background(tokens.surfaceColor)
             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
@@ -645,6 +657,8 @@ fun PortraitSafeLandscapeArtwork(
     contentDescription: String,
     modifier: Modifier = Modifier,
     fallbackBackdropUrl: String? = null,
+    decodeWidthPx: Int = 960,
+    decodeHeightPx: Int = 540,
 ) {
     val context = LocalContext.current
     val candidates = remember(landscapeUrl, fallbackBackdropUrl, fallbackPosterUrl) {
@@ -690,11 +704,11 @@ fun PortraitSafeLandscapeArtwork(
     var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
-    val request = remember(resolvedUrl) {
+    val request = remember(resolvedUrl, decodeWidthPx, decodeHeightPx) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(1280, 720)
+                .size(decodeWidthPx, decodeHeightPx)
                 .precision(Precision.INEXACT)
                 .build()
         }

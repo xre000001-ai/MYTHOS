@@ -295,6 +295,7 @@ class PlayerViewModel @Inject constructor(
     fun selectAudio(option: TrackOption) = controller.selectAudioTrack(option)
     fun selectSubtitle(option: TrackOption) = controller.selectSubtitleTrack(option)
     fun setSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+    fun setTemporaryBoostSpeed(boostSpeed: Float?) = controller.setTemporaryBoostSpeed(boostSpeed)
 
     fun addExternalSubtitle(url: String, label: String = "External") {
         val clean = url.trim()

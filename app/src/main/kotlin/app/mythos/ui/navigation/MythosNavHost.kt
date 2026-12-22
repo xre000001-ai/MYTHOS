@@ -48,6 +48,7 @@ import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
+import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
@@ -230,7 +231,7 @@ fun MythosNavHost(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythosColors.Void),
+            .background(LocalMythosTokens.current.canvasColor),
     ) {
         val context = LocalContext.current
         val bgRequest = remember(prefs.appBackgroundUrl) {

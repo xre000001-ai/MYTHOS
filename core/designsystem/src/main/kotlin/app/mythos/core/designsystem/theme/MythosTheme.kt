@@ -150,6 +150,11 @@ data class MythosTokens(
     val accent: Color = Color(0xFFE50914),
     val accentDeep: Color = Color(0xFF7F1D1D),
     val ambientHeroTint: Color = Color(0xFF280608),
+    val canvasColor: Color = MythosColors.Void,
+    val surfaceColor: Color = MythosColors.Abyss,
+    val mistColor: Color = MythosColors.Mist,
+    val elevatedColor: Color = MythosColors.Elevated,
+    val backgroundMode: app.mythos.core.model.BackgroundMode = app.mythos.core.model.BackgroundMode.AMOLED,
     val glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     val dynamicBackgroundEnabled: Boolean = true,
     val catalogAccentUnderline: Boolean = false,
@@ -221,39 +226,55 @@ private val MythosTypography = Typography(
 @Composable
 fun MythosTheme(
     accentTheme: AccentTheme = AccentTheme.CRIMSON,
+    backgroundMode: app.mythos.core.model.BackgroundMode = app.mythos.core.model.BackgroundMode.AMOLED,
     ambientHeroTint: Color = Color(accentTheme.primaryHex).copy(alpha = 0.16f),
     glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     dynamicBackgroundEnabled: Boolean = true,
     catalogAccentUnderline: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val primary = Color(accentTheme.primaryHex)
-    val secondary = Color(accentTheme.secondaryHex)
     val layout = rememberMythosLayoutSpec()
-    val tokens = MythosTokens(
-        accent = primary,
-        accentDeep = secondary,
-        ambientHeroTint = ambientHeroTint,
-        glassIntensity = glassIntensity,
-        dynamicBackgroundEnabled = dynamicBackgroundEnabled,
-        catalogAccentUnderline = catalogAccentUnderline,
-        screenEdgePadding = layout.edgePadding,
-    )
+    val tokens = androidx.compose.runtime.remember(
+        accentTheme,
+        backgroundMode,
+        ambientHeroTint,
+        glassIntensity,
+        dynamicBackgroundEnabled,
+        catalogAccentUnderline,
+        layout.edgePadding,
+    ) {
+        MythosTokens(
+            accent = Color(accentTheme.primaryHex),
+            accentDeep = Color(accentTheme.secondaryHex),
+            ambientHeroTint = ambientHeroTint,
+            canvasColor = Color(backgroundMode.canvasHex),
+            surfaceColor = Color(backgroundMode.surfaceHex),
+            mistColor = Color(backgroundMode.mistHex),
+            elevatedColor = Color(backgroundMode.elevatedHex),
+            backgroundMode = backgroundMode,
+            glassIntensity = glassIntensity,
+            dynamicBackgroundEnabled = dynamicBackgroundEnabled,
+            catalogAccentUnderline = catalogAccentUnderline,
+            screenEdgePadding = layout.edgePadding,
+        )
+    }
 
-    val colorScheme = darkColorScheme(
-        primary = primary,
-        onPrimary = Color.White,
-        secondary = secondary,
-        onSecondary = Color.White,
-        background = MythosColors.Void,
-        onBackground = MythosColors.TextPrimary,
-        surface = MythosColors.Abyss,
-        onSurface = MythosColors.TextPrimary,
-        surfaceVariant = MythosColors.Mist,
-        onSurfaceVariant = MythosColors.TextSecondary,
-        outline = MythosColors.HairlineStrong,
-        outlineVariant = MythosColors.HairlineSubtle,
-    )
+    val colorScheme = androidx.compose.runtime.remember(accentTheme, backgroundMode) {
+        darkColorScheme(
+            primary = Color(accentTheme.primaryHex),
+            onPrimary = Color.White,
+            secondary = Color(accentTheme.secondaryHex),
+            onSecondary = Color.White,
+            background = Color(backgroundMode.canvasHex),
+            onBackground = MythosColors.TextPrimary,
+            surface = Color(backgroundMode.surfaceHex),
+            onSurface = MythosColors.TextPrimary,
+            surfaceVariant = Color(backgroundMode.mistHex),
+            onSurfaceVariant = MythosColors.TextSecondary,
+            outline = MythosColors.HairlineStrong,
+            outlineVariant = MythosColors.HairlineSubtle,
+        )
+    }
 
     CompositionLocalProvider(
         LocalMythosTokens provides tokens,

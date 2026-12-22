@@ -62,7 +62,7 @@ interface LibraryDao {
 
 @Dao
 interface SourceDao {
-    @Query("SELECT * FROM sources ORDER BY isPinned DESC, name ASC")
+    @Query("SELECT * FROM sources ORDER BY isPinned DESC, rowid ASC")
     fun observeSources(): Flow<List<SourceProviderEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

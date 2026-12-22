@@ -101,7 +101,7 @@ data class DetailsUiState(
     val instantOnly: Boolean = false,
     val hideLowQuality: Boolean = true,
     val selectedProviderId: String? = null,
-    val sortMode: StreamSortMode = StreamSortMode.BEST_MATCH,
+    val sortMode: StreamSortMode = StreamSortMode.PROVIDER_ORDER,
     val episodeQuery: String = "",
     val episodeSort: EpisodeSortOrder = EpisodeSortOrder.EPISODE_ASC,
     val lastStreamUrl: String? = null,

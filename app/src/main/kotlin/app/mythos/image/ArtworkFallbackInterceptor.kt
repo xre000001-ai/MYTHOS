@@ -101,7 +101,7 @@ class ArtworkFallbackInterceptor : Interceptor {
             val encoded = URLEncoder.encode(url, "UTF-8")
             val isJpeg = url.lowercase().let { it.endsWith(".jpg") || it.endsWith(".jpeg") }
             return if (isJpeg) {
-                "https://wsrv.nl/?url=$encoded&q=85"
+                "https://wsrv.nl/?url=$encoded&q=95"
             } else {
                 "https://wsrv.nl/?url=$encoded"
             }

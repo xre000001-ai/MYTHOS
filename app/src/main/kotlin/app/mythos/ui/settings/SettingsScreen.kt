@@ -104,10 +104,13 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.BackgroundMode
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRef
+import app.mythos.core.model.CustomCatalogKind
+import app.mythos.core.model.CustomCatalogSpec
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
@@ -127,6 +130,7 @@ import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.model.SubtitleFontFamily
 import app.mythos.core.model.SubtitleStyleConfig
+import app.mythos.core.model.UpgradedCatalogPreset
 import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
 import app.mythos.core.preferences.MythosAppPreferences
@@ -244,23 +248,22 @@ class SettingsViewModel @Inject constructor(
 
     val catalogRefs: StateFlow<List<CatalogRef>> = addonRepo.installedAddons
         .map { addons ->
-            listOf(CatalogOrganizer.topCatalogRef()) +
-                addons.filter { it.enabled }.flatMap { addon ->
-                    addon.manifest.catalogs.map { cat ->
-                        CatalogRef(
-                            key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
-                            addonId = addon.id,
-                            addonName = addon.manifest.name,
-                            catalogId = cat.id,
-                            type = cat.type,
-                            originalName = cat.name,
-                            requiresExtra = cat.requiresExtra(),
-                            supportsSearch = cat.supportsSearch(),
-                        )
-                    }
+            addons.filter { it.enabled }.flatMap { addon ->
+                addon.manifest.catalogs.map { cat ->
+                    CatalogRef(
+                        key = CatalogOrganizer.keyOf(addon.id, cat.type, cat.id),
+                        addonId = addon.id,
+                        addonName = addon.manifest.name,
+                        catalogId = cat.id,
+                        type = cat.type,
+                        originalName = cat.name,
+                        requiresExtra = cat.requiresExtra(),
+                        supportsSearch = cat.supportsSearch(),
+                    )
                 }
+            }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), listOf(CatalogOrganizer.topCatalogRef()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val profiles: StateFlow<List<ProfileEntity>> = profileDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -295,6 +298,10 @@ class SettingsViewModel @Inject constructor(
 
     // Appearance & Navigation
     fun setAccent(t: AccentTheme) = viewModelScope.launch { repo.setAccentTheme(t) }
+    fun setBackgroundMode(m: BackgroundMode) = viewModelScope.launch { repo.setBackgroundMode(m) }
+    fun toggleUpgradedCatalog(key: String, enabled: Boolean) = viewModelScope.launch { repo.setUpgradedCatalogEnabled(key, enabled) }
+    fun addCustomCatalog(spec: CustomCatalogSpec) = viewModelScope.launch { repo.addCustomCatalog(spec) }
+    fun removeCustomCatalog(id: String) = viewModelScope.launch { repo.removeCustomCatalog(id) }
     fun setGlass(g: GlassUiIntensity) = viewModelScope.launch { repo.setGlassIntensity(g) }
     fun setHeroStyle(s: HeroStyle) = viewModelScope.launch { repo.setHeroStyle(s) }
     fun toggleHeroAutoAdvance(v: Boolean) = viewModelScope.launch { repo.setHeroAutoAdvance(v) }
@@ -443,6 +450,9 @@ fun SettingsScreen(
     var renameCatalogDraft by remember { mutableStateOf("") }
     var catalogFilterQuery by remember { mutableStateOf("") }
     var catalogAddonFilter by remember { mutableStateOf<String?>(null) }
+    var customCatalogName by remember { mutableStateOf("") }
+    var customCatalogId by remember { mutableStateOf("") }
+    var customCatalogKind by remember { mutableStateOf(CustomCatalogKind.LIST) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     var cacheSizeLabel by remember { mutableStateOf("Calculating...") }
     val ioScope = rememberCoroutineScope()
@@ -987,6 +997,12 @@ fun SettingsScreen(
                             item {
                                 SettingSectionLabel("Theme & Surfaces")
                                 ObsidianSectionCard {
+                                    SegmentedSettingBlock(
+                                        title = "Background Surface",
+                                        options = BackgroundMode.entries,
+                                        selected = prefs.backgroundMode,
+                                        labelOf = { it.label },
+                                    ) { viewModel.setBackgroundMode(it) }
                                     SegmentedColorSettingBlock(
                                         title = "Accent Theme",
                                         options = AccentTheme.entries,
@@ -1360,6 +1376,132 @@ fun SettingsScreen(
                                         color = MythosColors.TextMuted,
                                         modifier = Modifier.padding(horizontal = 4.dp),
                                     )
+                                }
+                            }
+                            item {
+                                val hasTmdbKey = prefs.tmdbApiKey.isNotBlank()
+                                Spacer(Modifier.height(10.dp))
+                                SettingSectionLabel("Upgraded TMDB Catalogs (Optional · Off by Default)")
+                                ObsidianSectionCard {
+                                    if (!hasTmdbKey) {
+                                        Text(
+                                            "Add your own TMDB API key in Settings → Integrations to enable optional high-resolution TMDB catalogs.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MythosColors.TextMuted,
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                        )
+                                    }
+                                    UpgradedCatalogPreset.entries.forEachIndexed { idx, preset ->
+                                        val isOn = preset.key in prefs.enabledUpgradedCatalogs
+                                        ToggleRow(
+                                            title = preset.title,
+                                            checked = isOn,
+                                            showDivider = idx < UpgradedCatalogPreset.entries.lastIndex,
+                                        ) { enabled ->
+                                            if (enabled && !hasTmdbKey) {
+                                                cacheNotice = "Add your TMDB API key in Integrations first."
+                                            } else {
+                                                viewModel.toggleUpgradedCatalog(preset.key, enabled)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                val hasTmdbKey = prefs.tmdbApiKey.isNotBlank()
+                                Spacer(Modifier.height(10.dp))
+                                SettingSectionLabel("Custom TMDB Catalogs (${prefs.customCatalogs.size})")
+                                ObsidianSectionCard {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            "Add any TMDB List, Collection, or Genre ID as its own separate Home rail.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MythosColors.TextMuted,
+                                        )
+                                        SegmentedSettingBlock(
+                                            title = "Catalog Type",
+                                            options = CustomCatalogKind.entries,
+                                            selected = customCatalogKind,
+                                            labelOf = { it.label },
+                                            showDivider = false,
+                                        ) { customCatalogKind = it }
+                                        MythosInputField(
+                                            value = customCatalogName,
+                                            onValueChange = { customCatalogName = it },
+                                            placeholder = "Rail title (e.g. Sci-Fi Favorites)",
+                                        )
+                                        MythosInputField(
+                                            value = customCatalogId,
+                                            onValueChange = { raw -> customCatalogId = raw.filter(Char::isDigit) },
+                                            placeholder = customCatalogKind.hint,
+                                        )
+                                        Button(
+                                            onClick = {
+                                                val cleanName = customCatalogName.trim()
+                                                val cleanId = customCatalogId.trim()
+                                                when {
+                                                    !hasTmdbKey -> cacheNotice = "Add your TMDB API key in Integrations first."
+                                                    cleanName.isBlank() || cleanId.isBlank() -> cacheNotice = "Enter both a title and numeric TMDB ID."
+                                                    else -> {
+                                                        viewModel.addCustomCatalog(
+                                                            CustomCatalogSpec(
+                                                                id = "${customCatalogKind.name.lowercase()}_$cleanId",
+                                                                name = cleanName.take(48),
+                                                                kind = customCatalogKind,
+                                                                tmdbId = cleanId,
+                                                            ),
+                                                        )
+                                                        customCatalogName = ""
+                                                        customCatalogId = ""
+                                                        cacheNotice = "Added custom catalog \"$cleanName\"."
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = tokens.accent,
+                                                contentColor = Color.White,
+                                            ),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Add Custom Catalog", fontWeight = FontWeight.SemiBold)
+                                        }
+
+                                        if (prefs.customCatalogs.isNotEmpty()) {
+                                            HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                            prefs.customCatalogs.forEachIndexed { idx, spec ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            spec.name,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = Color.White,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            "${spec.kind.label} · ID ${spec.tmdbId}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MythosColors.TextMuted,
+                                                        )
+                                                    }
+                                                    TextButton(onClick = { viewModel.removeCustomCatalog(spec.id) }) {
+                                                        Text("Remove", color = Color(0xFFFF6B6B), fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                                if (idx < prefs.customCatalogs.lastIndex) {
+                                                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

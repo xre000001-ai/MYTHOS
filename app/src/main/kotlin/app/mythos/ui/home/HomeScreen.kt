@@ -122,6 +122,14 @@ fun HomeScreen(
         viewModel.setCatalogConfig(prefs.catalogConfig)
     }
 
+    LaunchedEffect(prefs.tmdbApiKey, prefs.enabledUpgradedCatalogs, prefs.customCatalogs) {
+        viewModel.setTmdbCatalogOptions(
+            apiKey = prefs.tmdbApiKey,
+            upgradedKeys = prefs.enabledUpgradedCatalogs,
+            customSpecs = prefs.customCatalogs,
+        )
+    }
+
     LaunchedEffect(homeReselectTick) {
         if (viewModel.consumeReselectTick(homeReselectTick) && listState.layoutInfo.totalItemsCount > 0) {
             listState.animateScrollToItem(0)

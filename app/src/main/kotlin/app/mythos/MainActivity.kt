@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
             }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
+                backgroundMode = prefs.backgroundMode,
                 glassIntensity = prefs.glassIntensity,
                 dynamicBackgroundEnabled = prefs.dynamicBackground,
                 catalogAccentUnderline = prefs.catalogAccentUnderline,

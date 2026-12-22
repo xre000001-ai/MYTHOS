@@ -10,9 +10,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.BackgroundMode
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
+import app.mythos.core.model.CustomCatalogSpec
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
@@ -42,6 +44,7 @@ private val Context.mythosDataStore: DataStore<Preferences> by preferencesDataSt
 data class MythosAppPreferences(
     // Appearance & Home
     val accentTheme: AccentTheme = AccentTheme.CRIMSON,
+    val backgroundMode: BackgroundMode = BackgroundMode.AMOLED,
     val glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     val heroStyle: HeroStyle = HeroStyle.FULL_BLEED,
     val heroAutoAdvance: Boolean = true,
@@ -54,6 +57,9 @@ data class MythosAppPreferences(
     val cwShowTitle: Boolean = true,
     val cwShowBadge: Boolean = true,
     val catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    val enabledUpgradedCatalogs: Set<String> = emptySet(),
+    val customCatalogs: List<CustomCatalogSpec> = emptyList(),
+    val addonOrder: List<String> = emptyList(),
 
     // Search & Discover
     val searchGroupingMode: SearchGroupingMode = SearchGroupingMode.UNIFIED,
@@ -69,7 +75,7 @@ data class MythosAppPreferences(
     val hideLowQualityStreams: Boolean = true,
     val maxResolutionCap: MaxResolutionCap = MaxResolutionCap.AUTO,
     val saveDataOnCellular: Boolean = true,
-    val defaultStreamSortMode: StreamSortMode = StreamSortMode.BEST_MATCH,
+    val defaultStreamSortMode: StreamSortMode = StreamSortMode.PROVIDER_ORDER,
     val smartAutoPlay: Boolean = false,
     val fallbackToNextSource: Boolean = true,
     val preferredAudioLanguage: String = "en",
@@ -115,6 +121,7 @@ class MythosPreferencesRepository @Inject constructor(
 ) {
     private object Keys {
         val ACCENT = stringPreferencesKey("accent_theme")
+        val BACKGROUND_MODE = stringPreferencesKey("background_mode")
         val GLASS = stringPreferencesKey("glass_intensity")
         val HERO_STYLE = stringPreferencesKey("hero_style")
         val HERO_AUTO_ADVANCE = booleanPreferencesKey("hero_auto_advance")
@@ -127,6 +134,9 @@ class MythosPreferencesRepository @Inject constructor(
         val CW_SHOW_TITLE = booleanPreferencesKey("cw_show_title")
         val CW_SHOW_BADGE = booleanPreferencesKey("cw_show_badge")
         val CATALOG_CONFIG = stringPreferencesKey("catalog_organization_config")
+        val UPGRADED_CATALOGS = stringPreferencesKey("enabled_upgraded_catalogs")
+        val CUSTOM_CATALOGS = stringPreferencesKey("custom_tmdb_catalogs_json")
+        val ADDON_ORDER = stringPreferencesKey("installed_addon_order_json")
         val SEARCH_GROUPING = stringPreferencesKey("search_grouping_mode")
         val DISCOVER_LAYOUT = stringPreferencesKey("discover_default_layout")
         val RECENT_SEARCHES_ENABLED = booleanPreferencesKey("recent_searches_enabled")
@@ -229,6 +239,7 @@ class MythosPreferencesRepository @Inject constructor(
     val preferences: Flow<MythosAppPreferences> = context.mythosDataStore.data.map { p ->
         MythosAppPreferences(
             accentTheme = AccentTheme.entries.firstOrNull { it.id == p[Keys.ACCENT] } ?: AccentTheme.CRIMSON,
+            backgroundMode = BackgroundMode.entries.firstOrNull { it.name == p[Keys.BACKGROUND_MODE] } ?: BackgroundMode.AMOLED,
             glassIntensity = GlassUiIntensity.entries.firstOrNull { it.name == p[Keys.GLASS] } ?: GlassUiIntensity.BALANCED,
             heroStyle = HeroStyle.entries.firstOrNull { it.name == p[Keys.HERO_STYLE] } ?: HeroStyle.FULL_BLEED,
             heroAutoAdvance = p[Keys.HERO_AUTO_ADVANCE] ?: true,
@@ -241,6 +252,9 @@ class MythosPreferencesRepository @Inject constructor(
             cwShowTitle = p[Keys.CW_SHOW_TITLE] ?: true,
             cwShowBadge = p[Keys.CW_SHOW_BADGE] ?: true,
             catalogConfig = CatalogOrganizer.decode(p[Keys.CATALOG_CONFIG]),
+            enabledUpgradedCatalogs = decodeStringSet(p[Keys.UPGRADED_CATALOGS]),
+            customCatalogs = decodeCustomCatalogs(p[Keys.CUSTOM_CATALOGS]),
+            addonOrder = decodeStringList(p[Keys.ADDON_ORDER]),
             searchGroupingMode = SearchGroupingMode.entries.firstOrNull { it.name == p[Keys.SEARCH_GROUPING] } ?: SearchGroupingMode.UNIFIED,
             discoverDefaultLayout = DiscoverLayoutMode.entries.firstOrNull { it.name == p[Keys.DISCOVER_LAYOUT] } ?: DiscoverLayoutMode.ROWS,
             recentSearchesEnabled = p[Keys.RECENT_SEARCHES_ENABLED] ?: true,
@@ -252,7 +266,7 @@ class MythosPreferencesRepository @Inject constructor(
             hideLowQualityStreams = p[Keys.HIDE_LOW_QUALITY] ?: true,
             maxResolutionCap = MaxResolutionCap.entries.firstOrNull { it.name == p[Keys.MAX_RES_CAP] } ?: MaxResolutionCap.AUTO,
             saveDataOnCellular = p[Keys.SAVE_DATA_CELL] ?: true,
-            defaultStreamSortMode = StreamSortMode.entries.firstOrNull { it.name == p[Keys.DEFAULT_STREAM_SORT] } ?: StreamSortMode.BEST_MATCH,
+            defaultStreamSortMode = StreamSortMode.entries.firstOrNull { it.name == p[Keys.DEFAULT_STREAM_SORT] } ?: StreamSortMode.PROVIDER_ORDER,
             smartAutoPlay = p[Keys.SMART_AUTOPLAY] ?: false,
             fallbackToNextSource = p[Keys.FALLBACK_NEXT] ?: true,
             preferredAudioLanguage = p[Keys.PREF_AUDIO_LANG] ?: "en",
@@ -337,12 +351,36 @@ class MythosPreferencesRepository @Inject constructor(
     }
 
     suspend fun setAccentTheme(theme: AccentTheme) { context.mythosDataStore.edit { it[Keys.ACCENT] = theme.id } }
+    suspend fun setBackgroundMode(mode: BackgroundMode) { context.mythosDataStore.edit { it[Keys.BACKGROUND_MODE] = mode.name } }
     suspend fun setGlassIntensity(intensity: GlassUiIntensity) { context.mythosDataStore.edit { it[Keys.GLASS] = intensity.name } }
     suspend fun setHeroStyle(style: HeroStyle) { context.mythosDataStore.edit { it[Keys.HERO_STYLE] = style.name } }
     suspend fun setHeroAutoAdvance(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.HERO_AUTO_ADVANCE] = enabled } }
     suspend fun setDynamicBackground(enabled: Boolean) { context.mythosDataStore.edit { it[Keys.DYNAMIC_BG] = enabled } }
     suspend fun setCatalogConfig(config: CatalogOrganizationConfig) {
         context.mythosDataStore.edit { it[Keys.CATALOG_CONFIG] = CatalogOrganizer.encode(config) }
+    }
+    suspend fun setUpgradedCatalogEnabled(key: String, enabled: Boolean) {
+        context.mythosDataStore.edit { prefs ->
+            val current = decodeStringSet(prefs[Keys.UPGRADED_CATALOGS])
+            val next = if (enabled) current + key else current - key
+            prefs[Keys.UPGRADED_CATALOGS] = encodeStringSet(next)
+        }
+    }
+    suspend fun addCustomCatalog(spec: CustomCatalogSpec) {
+        context.mythosDataStore.edit { prefs ->
+            val current = decodeCustomCatalogs(prefs[Keys.CUSTOM_CATALOGS])
+            val next = (current.filterNot { it.id == spec.id || it.railKey == spec.railKey } + spec).take(24)
+            prefs[Keys.CUSTOM_CATALOGS] = encodeCustomCatalogs(next)
+        }
+    }
+    suspend fun removeCustomCatalog(id: String) {
+        context.mythosDataStore.edit { prefs ->
+            val current = decodeCustomCatalogs(prefs[Keys.CUSTOM_CATALOGS])
+            prefs[Keys.CUSTOM_CATALOGS] = encodeCustomCatalogs(current.filterNot { it.id == id })
+        }
+    }
+    suspend fun setAddonOrder(ids: List<String>) {
+        context.mythosDataStore.edit { it[Keys.ADDON_ORDER] = encodeStringList(ids.distinct()) }
     }
     suspend fun setSearchGroupingMode(mode: SearchGroupingMode) {
         context.mythosDataStore.edit { it[Keys.SEARCH_GROUPING] = mode.name }
@@ -494,5 +532,44 @@ class MythosPreferencesRepository @Inject constructor(
 
     private companion object {
         val SAFE_SUBFOLDER_REGEX = Regex("[^a-zA-Z0-9._-]")
+        val jsonCodec = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            encodeDefaults = true
+        }
+
+        fun encodeStringList(items: List<String>): String =
+            runCatching {
+                jsonCodec.encodeToString(
+                    kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()),
+                    items,
+                )
+            }.getOrDefault("")
+
+        fun decodeStringList(raw: String?): List<String> {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return emptyList()
+            return runCatching {
+                jsonCodec.decodeFromString(
+                    kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()),
+                    clean,
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        fun encodeStringSet(items: Set<String>): String = encodeStringList(items.toList().sorted())
+
+        fun decodeStringSet(raw: String?): Set<String> = decodeStringList(raw).toSet()
+
+        fun encodeCustomCatalogs(items: List<CustomCatalogSpec>): String =
+            runCatching { jsonCodec.encodeToString(kotlinx.serialization.builtins.ListSerializer(CustomCatalogSpec.serializer()), items) }.getOrDefault("")
+
+        fun decodeCustomCatalogs(raw: String?): List<CustomCatalogSpec> {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return emptyList()
+            return runCatching {
+                jsonCodec.decodeFromString(kotlinx.serialization.builtins.ListSerializer(CustomCatalogSpec.serializer()), clean)
+            }.getOrDefault(emptyList())
+        }
     }
 }

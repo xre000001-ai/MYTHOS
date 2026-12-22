@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -184,6 +186,10 @@ class AddonsViewModel @Inject constructor(
 
     fun toggle(addon: InstalledAddon, enabled: Boolean) {
         viewModelScope.launch { repo.setEnabled(addon, enabled) }
+    }
+
+    fun moveAddon(addon: InstalledAddon, delta: Int) {
+        viewModelScope.launch { repo.moveAddon(addon.id, delta) }
     }
 
     fun togglePin(addon: InstalledAddon) {
@@ -639,13 +645,18 @@ fun AddonsScreen(
                             }
                         },
                         enabled = !status.busy && urlInput.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tokens.accent,
+                            contentColor = Color.White,
+                            disabledContainerColor = tokens.mistColor,
+                            disabledContentColor = MythosColors.TextMuted,
+                        ),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(vertical = 11.dp, horizontal = 20.dp),
                         modifier = if (twoCol) Modifier.widthIn(min = 190.dp) else Modifier.fillMaxWidth(),
                     ) {
                         if (status.busy) {
-                            CircularProgressIndicator(color = Color.Black, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                         } else {
                             Text("Install Addon", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                         }
@@ -834,16 +845,16 @@ fun AddonsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     pair.forEach { addon ->
+                        val globalIdx = installed.indexOfFirst { it.id == addon.id }
                         AddonCard(
                             addon = addon,
                             accent = tokens.accent,
+                            canMoveUp = globalIdx > 0,
+                            canMoveDown = globalIdx in 0 until installed.lastIndex,
+                            onMoveUp = { viewModel.moveAddon(addon, -1) },
+                            onMoveDown = { viewModel.moveAddon(addon, +1) },
                             onOpenDetails = { selectedAddonId = addon.id },
                             onToggle = { viewModel.toggle(addon, it) },
-                            onTogglePin = { viewModel.togglePin(addon) },
-                            onConfigure = { openConfigurePage(addon) },
-                            onTest = { viewModel.runDiagnostics(addon) },
-                            onRefresh = { viewModel.refresh(addon) },
-                            onRemove = { pendingDelete = addon },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -852,16 +863,16 @@ fun AddonsScreen(
             }
         } else {
             itemsIndexed(filteredAddons, key = { _, it -> it.id }) { _, addon ->
+                val globalIdx = installed.indexOfFirst { it.id == addon.id }
                 AddonCard(
                     addon = addon,
                     accent = tokens.accent,
+                    canMoveUp = globalIdx > 0,
+                    canMoveDown = globalIdx in 0 until installed.lastIndex,
+                    onMoveUp = { viewModel.moveAddon(addon, -1) },
+                    onMoveDown = { viewModel.moveAddon(addon, +1) },
                     onOpenDetails = { selectedAddonId = addon.id },
                     onToggle = { viewModel.toggle(addon, it) },
-                    onTogglePin = { viewModel.togglePin(addon) },
-                    onConfigure = { openConfigurePage(addon) },
-                    onTest = { viewModel.runDiagnostics(addon) },
-                    onRefresh = { viewModel.refresh(addon) },
-                    onRemove = { pendingDelete = addon },
                 )
             }
         }
@@ -884,43 +895,33 @@ private fun StatPill(label: String, value: String, valueColor: Color) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddonCard(
     addon: InstalledAddon,
     accent: Color,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onOpenDetails: () -> Unit,
     onToggle: (Boolean) -> Unit,
-    onTogglePin: () -> Unit,
-    onConfigure: () -> Unit,
-    onTest: () -> Unit,
-    onRefresh: () -> Unit,
-    onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hostLabel = remember(addon.manifestUrl) { extractHost(addon.manifestUrl) }
     var logoFailed by remember(addon.manifest.logo) { mutableStateOf(false) }
-    var bgFailed by remember(addon.manifest.background) { mutableStateOf(false) }
-    val showBanner = !addon.manifest.background.isNullOrBlank() && !bgFailed
     val monogram = remember(addon.manifest.name) {
         addon.manifest.name.trim().split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "A" }
     }
-    val capabilities = remember(addon.manifest.resources, addon.manifest.catalogs.size) {
-        buildList {
-            if (addon.manifest.catalogs.isNotEmpty()) add("Catalogs (${addon.manifest.catalogs.size})")
-            if ("stream" in addon.manifest.resources) add("Streams")
-            if ("meta" in addon.manifest.resources) add("Metadata")
-            if ("subtitles" in addon.manifest.resources) add("Subtitles")
-        }
-    }
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(16.dp)
+    val tokens = LocalMythosTokens.current
 
-    Box(
+    // Uniform compact card height — tap opens full details, description, URL, capabilities & actions sheet.
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (addon.enabled) 1f else 0.62f)
+            .height(84.dp)
+            .alpha(if (addon.enabled) 1f else 0.58f)
             .clip(cardShape)
-            .background(MythosColors.Abyss)
+            .background(tokens.surfaceColor)
             .border(
                 width = if (addon.isPinned && addon.enabled) 1.dp else 0.75.dp,
                 color = when {
@@ -930,176 +931,83 @@ private fun AddonCard(
                 },
                 shape = cardShape,
             )
-            .clickable(onClick = onOpenDetails),
+            .clickable(onClick = onOpenDetails)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Optional subtle manifest banner artwork fading into obsidian (zero dynamic blur)
-        if (showBanner) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(86.dp)
-                    .align(Alignment.TopCenter),
+        AddonLogoAvatar(
+            logoUrl = addon.manifest.logo,
+            name = addon.manifest.name,
+            monogram = monogram,
+            accent = accent,
+            failed = logoFailed,
+            onError = { logoFailed = true },
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                addon.manifest.name,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                val bannerContext = LocalContext.current
-                val bannerReq = remember(addon.manifest.background) {
-                    addon.manifest.background?.takeIf { it.isNotBlank() }?.let {
-                        ImageRequest.Builder(bannerContext).data(it).size(1080, 540).precision(Precision.INEXACT).build()
-                    }
+                BadgeTag("v${addon.manifest.version}", tokens.mistColor, MythosColors.TextSecondary)
+                if (addon.isPinned) {
+                    BadgeTag("PIN", accent.copy(alpha = 0.22f), accent)
+                } else if (addon.manifest.configurable) {
+                    BadgeTag("CFG", ConfigBlue.copy(alpha = 0.16f), ConfigBlue)
+                } else if (addon.manifest.isP2p) {
+                    BadgeTag("P2P", P2pAmber.copy(alpha = 0.16f), P2pAmber)
                 }
-                AsyncImage(
-                    model = bannerReq,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    onError = { bgFailed = true },
-                    modifier = Modifier.fillMaxSize().alpha(0.22f),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to MythosColors.Abyss,
-                            ),
-                        ),
-                )
             }
         }
 
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(if (canMoveUp) tokens.mistColor else Color.Transparent)
+                    .clickable(enabled = canMoveUp, onClick = onMoveUp),
+                contentAlignment = Alignment.Center,
             ) {
-                AddonLogoAvatar(
-                    logoUrl = addon.manifest.logo,
-                    name = addon.manifest.name,
-                    monogram = monogram,
-                    accent = accent,
-                    failed = logoFailed,
-                    onError = { logoFailed = true },
-                )
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            addon.manifest.name,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        BadgeTag("v${addon.manifest.version}", MythosColors.Mist, MythosColors.TextSecondary)
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (hostLabel.isNotBlank()) {
-                            Text(
-                                hostLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MythosColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (addon.isPinned) {
-                            BadgeTag("PINNED", accent.copy(alpha = 0.22f), accent)
-                        }
-                        if (addon.manifest.configurable) {
-                            BadgeTag("CONFIG", ConfigBlue.copy(alpha = 0.16f), ConfigBlue)
-                        }
-                        if (addon.manifest.isP2p) {
-                            BadgeTag("P2P", P2pAmber.copy(alpha = 0.16f), P2pAmber)
-                        }
-                    }
-                }
-
-                Switch(checked = addon.enabled, onCheckedChange = onToggle)
-            }
-
-            if (addon.manifest.description.isNotBlank()) {
-                Text(
-                    addon.manifest.description,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MythosColors.TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Icon(
+                    Icons.Rounded.ArrowUpward,
+                    contentDescription = "Move up",
+                    tint = if (canMoveUp) Color.White else MythosColors.TextMuted.copy(alpha = 0.28f),
+                    modifier = Modifier.size(15.dp),
                 )
             }
-
-            if (capabilities.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    capabilities.forEach { cap ->
-                        Text(
-                            text = cap,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                            color = if (addon.enabled) Color.White.copy(alpha = 0.88f) else MythosColors.TextMuted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MythosColors.Mist)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-            }
-
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.08f)))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(if (canMoveDown) tokens.mistColor else Color.Transparent)
+                    .clickable(enabled = canMoveDown, onClick = onMoveDown),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CompactActionChip(
-                        icon = Icons.Rounded.PushPin,
-                        label = if (addon.isPinned) "Pinned" else "Pin",
-                        tint = if (addon.isPinned) accent else Color.White.copy(alpha = 0.78f),
-                        background = if (addon.isPinned) accent.copy(alpha = 0.16f) else Color.Transparent,
-                        onClick = onTogglePin,
-                    )
-                    if (addon.manifest.configurable) {
-                        CompactActionChip(
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            label = "Config",
-                            tint = ConfigBlue,
-                            background = ConfigBlue.copy(alpha = 0.12f),
-                            onClick = onConfigure,
-                        )
-                    } else {
-                        CompactActionChip(
-                            icon = Icons.Rounded.Tune,
-                            label = "Manage",
-                            tint = Color.White.copy(alpha = 0.82f),
-                            background = Color.Transparent,
-                            onClick = onOpenDetails,
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CardIconAction(Icons.Rounded.BugReport, "Diagnostics", accent, onTest)
-                    CardIconAction(Icons.Rounded.Refresh, "Refresh", Color.White.copy(alpha = 0.80f), onRefresh)
-                    CardIconAction(Icons.Rounded.DeleteOutline, "Remove", DangerCoral, onRemove)
-                }
+                Icon(
+                    Icons.Rounded.ArrowDownward,
+                    contentDescription = "Move down",
+                    tint = if (canMoveDown) Color.White else MythosColors.TextMuted.copy(alpha = 0.28f),
+                    modifier = Modifier.size(15.dp),
+                )
             }
         }
+
+        Switch(checked = addon.enabled, onCheckedChange = onToggle)
     }
 }
 

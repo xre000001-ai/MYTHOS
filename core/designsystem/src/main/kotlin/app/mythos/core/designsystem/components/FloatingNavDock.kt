@@ -155,7 +155,8 @@ fun MythosSideRail(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = LocalMythosTokens.current.accent
+    val tokens = LocalMythosTokens.current
+    val accent = tokens.accent
     val compactVertical = LocalMythosLayout.current.isShortLandscape
 
     Row(modifier = modifier.fillMaxHeight()) {
@@ -163,7 +164,7 @@ fun MythosSideRail(
             modifier = Modifier
                 .width(if (compactVertical) 70.dp else 80.dp)
                 .fillMaxHeight()
-                .background(Color(0xF007070A))
+                .background(tokens.surfaceColor.copy(alpha = 0.94f))
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = if (compactVertical) 10.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

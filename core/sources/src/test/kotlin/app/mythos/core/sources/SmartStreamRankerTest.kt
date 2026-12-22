@@ -62,6 +62,12 @@ class SmartStreamRankerTest {
     }
 
     @Test
+    fun preservesProviderOrderByDefault() {
+        val ranked = ranker.filterAndRank(sampleStreams, DeviceCapabilities())
+        assertThat(ranked.map { it.candidate.id }).containsExactly("remux4k", "fhd_web").inOrder()
+    }
+
+    @Test
     fun prefersCompactStreamOnCellularDataSaver() {
         val mobileCaps = DeviceCapabilities(
             totalRamMb = 4096,
@@ -69,7 +75,11 @@ class SmartStreamRankerTest {
             saveDataOnCellular = true,
             supportedHdrFormats = emptySet(),
         )
-        val ranked = ranker.filterAndRank(sampleStreams, mobileCaps)
+        val ranked = ranker.filterAndRank(
+            candidates = sampleStreams,
+            capabilities = mobileCaps,
+            sortMode = StreamSortMode.BEST_MATCH,
+        )
         assertThat(ranked.first().candidate.id).isEqualTo("fhd_web")
     }
 

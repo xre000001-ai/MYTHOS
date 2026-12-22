@@ -28,7 +28,7 @@ class SmartStreamRanker @Inject constructor() {
         candidates: List<StreamCandidate>,
         capabilities: DeviceCapabilities,
         filter: StreamFilter = StreamFilter(),
-        sortMode: StreamSortMode = StreamSortMode.BEST_MATCH,
+        sortMode: StreamSortMode = StreamSortMode.PROVIDER_ORDER,
     ): List<RankedStream> {
         val tokens = filter.query
             .lowercase()
