@@ -386,8 +386,8 @@ class CollectionFolderViewModel @Inject constructor(
 
 private fun kindRoute(kind: MediaKind): String = when (kind) {
     MediaKind.SERIES -> "series"
-    MediaKind.MOVIE -> "movie"
     MediaKind.ANIME -> "series"
+    MediaKind.MOVIE, MediaKind.DOCUMENTARY, MediaKind.LOCAL_FILE -> "movie"
 }
 
 @Composable
@@ -431,7 +431,7 @@ fun CollectionFolderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(tokens.baseColor),
+            .background(tokens.canvasColor),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -455,7 +455,7 @@ fun CollectionFolderScreen(
                                     colors = listOf(
                                         Color.Black.copy(alpha = 0.45f),
                                         Color.Black.copy(alpha = 0.35f),
-                                        tokens.baseColor,
+                                        tokens.canvasColor,
                                     ),
                                 ),
                             ),
@@ -689,7 +689,7 @@ fun CollectionFolderScreen(
                             }
                         }
                     } else {
-                        val columns = if (useLandscape) 2 else if (layout.isTablet) 5 else 3
+                        val columns = if (useLandscape) 2 else if (layout.isExpanded) 5 else if (layout.isMediumOrWider) 4 else 3
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
