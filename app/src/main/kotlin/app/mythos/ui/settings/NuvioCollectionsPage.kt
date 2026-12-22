@@ -1,11 +1,14 @@
 package app.mythos.ui.settings
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -39,6 +43,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -60,211 +66,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mythos.core.designsystem.components.MythosInputField
-import app.mythos.core.designsystem.theme.LocalMythosStrings
+import app.mythos.core.designsystem.i18n.LocalMythosStrings
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.CollectionTmdbSourceType
 import app.mythos.core.model.CollectionViewMode
+import app.mythos.core.model.MythosCollectionAddonSource
 import app.mythos.core.model.MythosCollectionFolder
 import app.mythos.core.model.MythosCollectionSpec
 import app.mythos.core.model.MythosCollectionTmdbSource
+import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.model.NuvioExtendedSettings
-import app.mythos.core.model.NuvioExtendedSettingsCodec
+import app.mythos.core.model.TmdbCollectionFilters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
 import java.util.UUID
 
-/**
- * Parses MYTHOS collection arrays, single objects, wrapped `{ "collections": [...] }`,
- * AND NuvioMobile-Enhanced collection JSON schemas (`title`/`name`, `catalogSources`/`catalogKeys`, etc.).
- */
-internal fun parseCollectionsJsonFlexible(raw: String): Result<List<MythosCollectionSpec>> = runCatching {
-    val trimmed = raw.trim()
-    require(trimmed.isNotEmpty()) { "Paste JSON text first." }
-
-    // 1. Try direct MYTHOS list format first.
-    runCatching {
-        return@runCatching NuvioExtendedSettingsCodec.json.decodeFromString(
-            ListSerializer(MythosCollectionSpec.serializer()),
-            trimmed,
-        )
-    }.onSuccess { return@runCatching it }
-
-    // 2. Try single MYTHOS object.
-    runCatching {
-        val single = NuvioExtendedSettingsCodec.json.decodeFromString(
-            MythosCollectionSpec.serializer(),
-            trimmed,
-        )
-        if (single.name.isNotBlank() || single.folders.isNotEmpty()) return@runCatching listOf(single)
-    }
-
-    // 3. Fallback flexible JsonElement parser (handles Nuvio JSON & `{ "collections": [...] }`).
-    val element: JsonElement = NuvioExtendedSettingsCodec.json.parseToJsonElement(trimmed)
-    val items: List<JsonObject> = when (element) {
-        is JsonArray -> element.mapNotNull { it as? JsonObject }
-        is JsonObject -> {
-            val wrapped = element["collections"]
-            when (wrapped) {
-                is JsonArray -> wrapped.mapNotNull { it as? JsonObject }
-                is JsonObject -> listOf(wrapped)
-                else -> listOf(element)
-            }
-        }
-        else -> error("Expected a JSON object or array of collections.")
-    }
-    require(items.isNotEmpty()) { "No collection objects found in JSON." }
-
-    items.mapNotNull { obj ->
-        val name = obj.str("name", "title").orEmpty().trim()
-        val foldersArr = obj["folders"] as? JsonArray
-        val parsedFolders = foldersArr?.mapNotNull { fEl ->
-            val fObj = fEl as? JsonObject ?: return@mapNotNull null
-            val fName = fObj.str("name", "title").orEmpty().trim().ifBlank { "Folder" }
-            val parsedTmdbFromSources = mutableListOf<MythosCollectionTmdbSource>()
-            val catalogKeys = buildList {
-                (fObj["catalogKeys"] as? JsonArray)?.forEach { e ->
-                    (e as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(::add)
-                }
-                (fObj["catalogSources"] as? JsonArray)?.forEach { e ->
-                    when (e) {
-                        is JsonPrimitive -> e.contentOrNull?.takeIf { it.isNotBlank() }?.let(::add)
-                        is JsonObject -> {
-                            val key = e.str("key", "catalogKey")
-                                ?: listOfNotNull(e.str("addonId"), e.str("type"), e.str("catalogId", "id"))
-                                    .takeIf { it.size == 3 }?.joinToString(":")
-                            key?.takeIf { it.isNotBlank() }?.let(::add)
-                        }
-                        else -> Unit
-                    }
-                }
-                // Real NuvioMobile-Enhanced JSON stores mixed addon/tmdb entries under "sources"
-                (fObj["sources"] as? JsonArray)?.forEach { e ->
-                    val sObj = e as? JsonObject ?: return@forEach
-                    val provider = sObj.str("provider").orEmpty().lowercase()
-                    if (provider == "tmdb" || sObj["tmdbSourceType"] != null || sObj["tmdbId"] != null) {
-                        val rawType = sObj.str("tmdbSourceType", "type", "mode", "sourceType")
-                            .orEmpty().uppercase().replace("-", "_").replace(" ", "_")
-                        val mappedType = CollectionTmdbSourceType.entries.firstOrNull { it.name == rawType }
-                            ?: when {
-                                "LIST" in rawType -> CollectionTmdbSourceType.PUBLIC_LIST
-                                "PROD" in rawType || "COMP" in rawType -> CollectionTmdbSourceType.PRODUCTION
-                                "NET" in rawType -> CollectionTmdbSourceType.NETWORK
-                                "COL" in rawType -> CollectionTmdbSourceType.COLLECTION
-                                "DIR" in rawType -> CollectionTmdbSourceType.DIRECTOR
-                                "PERS" in rawType || "ACTOR" in rawType -> CollectionTmdbSourceType.PERSON
-                                else -> CollectionTmdbSourceType.CUSTOM
-                            }
-                        val v = sObj.str("tmdbId", "value", "id", "listId", "networkId", "collectionId", "companyId", "personId", "url").orEmpty().trim()
-                        if (v.isNotBlank()) {
-                            parsedTmdbFromSources += MythosCollectionTmdbSource(
-                                id = sObj.str("sourceId").orEmpty().ifBlank { UUID.randomUUID().toString() },
-                                type = mappedType,
-                                value = v,
-                                title = sObj.str("title", "name", "displayTitle").orEmpty().trim(),
-                            )
-                        }
-                    } else if (provider != "trakt") {
-                        val key = sObj.str("key", "catalogKey")
-                            ?: listOfNotNull(sObj.str("addonId"), sObj.str("type"), sObj.str("catalogId", "id"))
-                                .takeIf { it.size == 3 }?.joinToString(":")
-                        key?.takeIf { it.isNotBlank() }?.let(::add)
-                    }
-                }
-            }.distinct()
-            val tmdbSources = ((fObj["tmdbSources"] as? JsonArray)?.mapNotNull { tEl ->
-                val tObj = tEl as? JsonObject ?: return@mapNotNull null
-                val rawType = tObj.str("type", "mode", "sourceType").orEmpty().uppercase().replace("-", "_").replace(" ", "_")
-                val mappedType = CollectionTmdbSourceType.entries.firstOrNull { it.name == rawType }
-                    ?: when {
-                        "LIST" in rawType -> CollectionTmdbSourceType.PUBLIC_LIST
-                        "PROD" in rawType || "COMP" in rawType -> CollectionTmdbSourceType.PRODUCTION
-                        "NET" in rawType -> CollectionTmdbSourceType.NETWORK
-                        "COL" in rawType -> CollectionTmdbSourceType.COLLECTION
-                        "DIR" in rawType -> CollectionTmdbSourceType.DIRECTOR
-                        "PERS" in rawType || "ACTOR" in rawType -> CollectionTmdbSourceType.PERSON
-                        else -> CollectionTmdbSourceType.CUSTOM
-                    }
-                val value = tObj.str("value", "id", "listId", "networkId", "collectionId", "companyId", "personId", "url").orEmpty().trim()
-                if (value.isBlank()) null
-                else MythosCollectionTmdbSource(
-                    id = tObj.str("sourceId").orEmpty().ifBlank { UUID.randomUUID().toString() },
-                    type = mappedType,
-                    value = value,
-                    title = tObj.str("title", "name", "displayTitle").orEmpty().trim(),
-                )
-            }.orEmpty()) + parsedTmdbFromSources
-            val fShapeRaw = fObj.str("tileShape", "shape", "posterShape").orEmpty().uppercase()
-            val fShape = when (fShapeRaw) {
-                "LANDSCAPE", "WIDE" -> CollectionTileShape.WIDE
-                "SQUARE" -> CollectionTileShape.SQUARE
-                else -> CollectionTileShape.entries.firstOrNull { it.name == fShapeRaw } ?: CollectionTileShape.POSTER
-            }
-            MythosCollectionFolder(
-                id = fObj.str("id").orEmpty().ifBlank { UUID.randomUUID().toString() },
-                name = fName,
-                tileShape = fShape,
-                hideTitle = fObj.bool("hideTitle") ?: false,
-                coverEmoji = fObj.str("coverEmoji", "emoji").orEmpty(),
-                coverImageUrl = fObj.str("coverImageUrl", "coverImage", "imageUrl", "backdropUrl").orEmpty(),
-                catalogKeys = catalogKeys,
-                tmdbSources = tmdbSources.distinctBy { "${it.type.name}_${it.value}" },
-            )
-        }.orEmpty()
-        if (name.isBlank() && parsedFolders.isEmpty()) return@mapNotNull null
-        val vModeRaw = obj.str("viewMode").orEmpty().uppercase()
-        val vMode = when (vModeRaw) {
-            "TABBED_GRID", "TABS", "GRID" -> CollectionViewMode.TABS
-            else -> CollectionViewMode.entries.firstOrNull { it.name == vModeRaw } ?: CollectionViewMode.ROWS
-        }
-        val cShapeRaw = obj.str("tileShape", "shape", "posterShape").orEmpty().uppercase()
-        val cShape = when (cShapeRaw) {
-            "LANDSCAPE", "WIDE" -> CollectionTileShape.WIDE
-            "SQUARE" -> CollectionTileShape.SQUARE
-            else -> CollectionTileShape.entries.firstOrNull { it.name == cShapeRaw } ?: CollectionTileShape.POSTER
-        }
-        MythosCollectionSpec(
-            id = obj.str("id").orEmpty().ifBlank { UUID.randomUUID().toString() },
-            name = name.ifBlank { "Imported Collection" },
-            viewMode = vMode,
-            tileShape = cShape,
-            showAllTab = obj.bool("showAllTab") ?: true,
-            pinAboveCatalogs = obj.bool("pinAboveCatalogs") ?: false,
-            hideTitle = obj.bool("hideTitle") ?: false,
-            coverEmoji = obj.str("coverEmoji", "emoji").orEmpty(),
-            coverImageUrl = obj.str("coverImageUrl", "coverImage", "imageUrl", "backdropUrl").orEmpty(),
-            coverGifUrl = obj.str("coverGifUrl", "gifUrl").orEmpty(),
-            showGifWhenConfigured = obj.bool("showGifWhenConfigured") ?: false,
-            genreFilter = obj.str("genreFilter", "genre").orEmpty(),
-            folders = parsedFolders,
-        )
-    }.also { parsed ->
-        require(parsed.isNotEmpty()) { "Could not find any valid collection entries (expected \"name\" or \"title\")." }
-    }
-}
-
-private fun JsonObject.str(vararg keys: String): String? {
-    for (k in keys) {
-        val v = (this[k] as? JsonPrimitive)?.contentOrNull
-        if (!v.isNullOrBlank()) return v
-    }
-    return null
-}
-
-private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
-
 private fun accentOnColor(accent: Color): Color {
-    val lum = accent.red * 0.299f + accent.green * 0.587f + accent.blue * 0.114f
-    return if (lum > 0.55f) Color.Black else Color.White
+    val luma = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    return if (luma > 0.6f) Color(0xFF0A0A0B) else Color.White
 }
 
 @Composable
@@ -296,17 +118,14 @@ internal fun NuvioCollectionsContent(
         if (uri != null) {
             scope.launch {
                 val res = runCatching {
-                    val encoded = NuvioExtendedSettingsCodec.json.encodeToString(
-                        ListSerializer(MythosCollectionSpec.serializer()),
-                        collections,
-                    )
+                    val encoded = NuvioCollectionCodec.exportToNuvioJson(collections, pretty = true)
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(encoded.toByteArray(Charsets.UTF_8))
                         } ?: error("Cannot open output stream")
                     }
                 }
-                onNotice(if (res.isSuccess) "Collections exported." else "Export failed: ${res.exceptionOrNull()?.message}")
+                onNotice(if (res.isSuccess) "Exported ${collections.size} collection(s) in Nuvio JSON format." else "Export failed: ${res.exceptionOrNull()?.message}")
             }
         }
     }
@@ -316,17 +135,21 @@ internal fun NuvioCollectionsContent(
     ) { uri ->
         if (uri != null) {
             scope.launch {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 val res = runCatching {
                     val raw = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             input.bufferedReader(Charsets.UTF_8).readText()
                         } ?: error("Cannot read selected file")
                     }
-                    parseCollectionsJsonFlexible(raw).getOrThrow()
+                    NuvioCollectionCodec.parseWithStats(raw).getOrThrow()
                 }
-                res.onSuccess { imported ->
-                    onUpdate { it.copy(collections = imported) }
-                    onNotice("Imported ${imported.size} collection(s).")
+                res.onSuccess { stats ->
+                    onUpdate { it.copy(collections = stats.collections) }
+                    val traktNote = if (stats.skippedTraktCount > 0) " (${stats.skippedTraktCount} Trakt source(s) skipped)" else ""
+                    onNotice("Imported ${stats.collections.size} collection(s), ${stats.folderCount} folder(s)$traktNote.")
                 }.onFailure { err ->
                     onNotice("Invalid collections JSON: ${err.message ?: "parse error"}")
                 }
@@ -337,7 +160,9 @@ internal fun NuvioCollectionsContent(
     if (showPasteJsonDialog) {
         var jsonDraft by remember { mutableStateOf("") }
         var appendMode by remember { mutableStateOf(true) }
-        var parseError by remember { mutableStateOf<String?>(null) }
+        val preview = remember(jsonDraft) {
+            if (jsonDraft.isBlank()) null else NuvioCollectionCodec.parseWithStats(jsonDraft)
+        }
         AlertDialog(
             onDismissRequest = { showPasteJsonDialog = false },
             containerColor = MythosColors.Abyss,
@@ -345,86 +170,110 @@ internal fun NuvioCollectionsContent(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Paste MYTHOS or Nuvio collection JSON (single object, array, or {\"collections\":[...]}).",
+                        "Paste Nuvio or MYTHOS collections JSON (array, single object, or {\"collections\":[...]}).",
                         style = MaterialTheme.typography.labelSmall,
                         color = MythosColors.TextMuted,
                     )
-                    TextButton(
-                        onClick = {
-                            val clip = clipboard.getText()?.text.orEmpty()
-                            if (clip.isBlank()) {
-                                parseError = "Clipboard is empty."
-                            } else {
-                                jsonDraft = clip
-                                parseError = null
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Paste from Clipboard", color = accent)
-                    }
-                    MythosInputField(
+                    OutlinedTextField(
                         value = jsonDraft,
-                        onValueChange = {
-                            jsonDraft = it
-                            if (parseError != null) parseError = null
-                        },
-                        placeholder = "[ { \"name\": \"Favorites\", \"folders\": [...] } ]",
-                        singleLine = false,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 220.dp).verticalScroll(rememberScrollState()),
+                        onValueChange = { jsonDraft = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp),
+                        placeholder = { Text("[{\"title\":\"Streaming\",\"pinToTop\":true,\"viewMode\":\"TABBED_GRID\",\"folders\":[...]}]") },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = MythosColors.HairlineSubtle,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                        ),
                     )
-                    DialogSwitch("Append to existing collections (off = replace all)", appendMode, accent) {
-                        appendMode = it
-                    }
-                    if (!parseError.isNullOrBlank()) {
-                        Text(parseError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
+                    preview?.fold(
+                        onSuccess = { stats ->
+                            val traktInfo = if (stats.skippedTraktCount > 0) " · ${stats.skippedTraktCount} Trakt skipped" else ""
+                            Text(
+                                "Valid: ${stats.collections.size} collection(s), ${stats.folderCount} folder(s), ${stats.sourceCount} source(s)$traktInfo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF4ADE80),
+                            )
+                        },
+                        onFailure = { err ->
+                            Text(
+                                err.message ?: "Invalid JSON",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFF6B6B),
+                            )
+                        },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = {
+                            val clip = clipboard.getText()?.text.orEmpty()
+                            if (clip.isNotBlank()) jsonDraft = clip
+                        }) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("From Clipboard", color = accent)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Append", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                            Spacer(Modifier.size(6.dp))
+                            Switch(
+                                checked = appendMode,
+                                onCheckedChange = { appendMode = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = accentOnColor(accent),
+                                    checkedTrackColor = accent,
+                                ),
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = jsonDraft.isNotBlank(),
+                    enabled = preview?.isSuccess == true,
                     onClick = {
-                        parseCollectionsJsonFlexible(jsonDraft)
-                            .onSuccess { imported ->
-                                val withFreshIds = if (appendMode) {
-                                    imported.map { c ->
-                                        val existingIds = collections.map { it.id }.toSet()
-                                        if (c.id in existingIds) c.copy(id = UUID.randomUUID().toString()) else c
-                                    }
-                                } else imported
-                                onUpdate { prev ->
-                                    prev.copy(collections = if (appendMode) prev.collections + withFreshIds else withFreshIds)
+                        val stats = preview?.getOrNull() ?: return@Button
+                        val imported = stats.collections
+                        onUpdate { prev ->
+                            if (appendMode) {
+                                val existingIds = prev.collections.map { it.id }.toSet()
+                                val deduped = imported.map { col ->
+                                    if (col.id in existingIds) col.copy(id = UUID.randomUUID().toString()) else col
                                 }
-                                showPasteJsonDialog = false
-                                onNotice("${if (appendMode) "Added" else "Replaced with"} ${withFreshIds.size} collection(s).")
+                                prev.copy(collections = prev.collections + deduped)
+                            } else {
+                                prev.copy(collections = imported)
                             }
-                            .onFailure { err ->
-                                parseError = err.message ?: "Invalid collection JSON."
-                            }
+                        }
+                        val traktNote = if (stats.skippedTraktCount > 0) " (${stats.skippedTraktCount} Trakt skipped)" else ""
+                        onNotice("Imported ${imported.size} collection(s), ${stats.folderCount} folder(s)$traktNote.")
+                        showPasteJsonDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = accentOnColor(accent)),
                 ) { Text("Import") }
             },
-            dismissButton = {
-                TextButton(onClick = { showPasteJsonDialog = false }) { Text(strings.cancel) }
-            },
+            dismissButton = { TextButton(onClick = { showPasteJsonDialog = false }) { Text("Cancel") } },
         )
     }
 
-    val editTarget = editingCollection
-    if (editTarget != null) {
+    editingCollection?.let { draft ->
         CollectionEditorDialog(
-            initial = editTarget,
+            initial = draft,
             accent = accent,
             onDismiss = { editingCollection = null },
             onSave = { updated ->
                 onUpdate { prev ->
                     val exists = prev.collections.any { it.id == updated.id }
-                    val next = if (exists) prev.collections.map { if (it.id == updated.id) updated else it }
-                    else prev.collections + updated
-                    prev.copy(collections = next)
+                    val nextList = if (exists) {
+                        prev.collections.map { if (it.id == updated.id) updated else it }
+                    } else {
+                        prev.collections + updated
+                    }
+                    prev.copy(collections = nextList)
                 }
                 editingCollection = null
                 onNotice("Collection \"${updated.name}\" saved.")
@@ -432,48 +281,51 @@ internal fun NuvioCollectionsContent(
         )
     }
 
-    val delTarget = deletingCollection
-    if (delTarget != null) {
+    deletingCollection?.let { target ->
         AlertDialog(
             onDismissRequest = { deletingCollection = null },
             containerColor = MythosColors.Abyss,
-            title = { Text("Delete Collection") },
-            text = { Text("Delete \"${delTarget.name}\"? This cannot be undone.", color = MythosColors.TextSecondary) },
+            title = { Text("Delete Collection?") },
+            text = { Text("Remove \"${target.name}\" and its ${target.folders.size} folder(s)?") },
             confirmButton = {
-                TextButton(onClick = {
-                    onUpdate { prev -> prev.copy(collections = prev.collections.filterNot { it.id == delTarget.id }) }
-                    deletingCollection = null
-                    onNotice("Deleted \"${delTarget.name}\".")
-                }) { Text("Delete", color = Color(0xFFFF6B6B)) }
+                Button(
+                    onClick = {
+                        onUpdate { prev -> prev.copy(collections = prev.collections.filterNot { it.id == target.id }) }
+                        deletingCollection = null
+                        onNotice("Deleted \"${target.name}\".")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6B6B), contentColor = Color.White),
+                ) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deletingCollection = null }) { Text("Cancel") } },
         )
     }
 
-    val folderTarget = editingFolderTarget
-    if (folderTarget != null) {
-        val (collectionId, existingFolder) = folderTarget
+    editingFolderTarget?.let { (collectionId, existingFolder) ->
         FolderEditorDialog(
             initial = existingFolder,
             availableCatalogs = orderedCatalogs,
             accent = accent,
             onDismiss = { editingFolderTarget = null },
-            onSave = { savedFolder ->
+            onSave = { updatedFolder ->
                 onUpdate { prev ->
                     prev.copy(
                         collections = prev.collections.map { col ->
                             if (col.id != collectionId) col
                             else {
-                                val exists = col.folders.any { it.id == savedFolder.id }
-                                val nextFolders = if (exists) col.folders.map { if (it.id == savedFolder.id) savedFolder else it }
-                                else col.folders + savedFolder
+                                val exists = col.folders.any { it.id == updatedFolder.id }
+                                val nextFolders = if (exists) {
+                                    col.folders.map { if (it.id == updatedFolder.id) updatedFolder else it }
+                                } else {
+                                    col.folders + updatedFolder
+                                }
                                 col.copy(folders = nextFolders)
                             }
                         },
                     )
                 }
                 editingFolderTarget = null
-                onNotice("Folder \"${savedFolder.name}\" saved.")
+                onNotice("Folder \"${updatedFolder.name}\" saved.")
             },
             onDelete = if (existingFolder != null) {
                 {
@@ -508,6 +360,23 @@ internal fun NuvioCollectionsContent(
                         )
                     },
                 )
+                NuvioGroupDivider(isTablet = isTablet)
+                NuvioNavigationRow(
+                    title = "Add Nuvio Starter Pack",
+                    description = "Adds \"Streaming & Studios\" with all 11 official Nuvio TMDB presets (Netflix, HBO, Disney+, Marvel, Pixar, etc.).",
+                    icon = Icons.Rounded.AutoAwesome,
+                    accent = accent,
+                    isTablet = isTablet,
+                    onClick = {
+                        val starter = NuvioCollectionCodec.buildStarterPresetCollection()
+                        onUpdate { prev ->
+                            val existing = prev.collections.any { it.id == starter.id }
+                            val next = if (existing) prev.collections else listOf(starter) + prev.collections
+                            prev.copy(collections = next)
+                        }
+                        onNotice("Added \"Streaming & Studios\" (requires a TMDB API key in Integrations to browse).")
+                    },
+                )
             }
         }
 
@@ -522,7 +391,7 @@ internal fun NuvioCollectionsContent(
                         Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(22.dp))
                         Column {
                             Text("No collections yet", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            Text("Tap \"Create Collection\" above to group addon catalogs or TMDB sources into custom Home rows & tabs.", style = MaterialTheme.typography.bodySmall, color = MythosColors.TextMuted)
+                            Text("Create one, tap \"Add Nuvio Starter Pack\", or paste Nuvio JSON below.", style = MaterialTheme.typography.bodySmall, color = MythosColors.TextMuted)
                         }
                     }
                 }
@@ -542,7 +411,7 @@ internal fun NuvioCollectionsContent(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${col.folders.size} folder(s) · ${col.viewMode.label} · ${col.tileShape.label}${if (col.pinAboveCatalogs) " · Pinned" else ""}",
+                                            text = "${col.folders.size} folder(s) · ${col.viewMode.label}${if (col.pinAboveCatalogs) " · Pinned Top" else ""}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MythosColors.TextMuted,
                                         )
@@ -583,7 +452,7 @@ internal fun NuvioCollectionsContent(
                                     Text("No folders yet. Add one to attach addon catalogs or TMDB sources.", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                                 } else {
                                     col.folders.forEach { folder ->
-                                        val sourceCount = folder.catalogKeys.size + folder.tmdbSources.size
+                                        val sourceCount = folder.resolvedAddonSources().size + folder.tmdbSources.size
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -610,9 +479,7 @@ internal fun NuvioCollectionsContent(
                                         }
                                     }
                                 }
-                                TextButton(
-                                    onClick = { editingFolderTarget = col.id to null },
-                                ) {
+                                TextButton(onClick = { editingFolderTarget = col.id to null }) {
                                     Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.size(6.dp))
                                     Text("Add Folder", color = accent)
@@ -624,11 +491,11 @@ internal fun NuvioCollectionsContent(
             }
         }
 
-        NuvioSettingsSection(title = "Import & Export", isTablet = isTablet) {
+        NuvioSettingsSection(title = "Import & Export (Nuvio Format)", isTablet = isTablet) {
             NuvioSettingsCard(surfaceColor = surfaceColor) {
                 NuvioNavigationRow(
                     title = strings.pasteJson,
-                    description = "Paste MYTHOS or Nuvio collection JSON directly without picking a file.",
+                    description = "Paste Nuvio or MYTHOS JSON with live validation before importing.",
                     icon = Icons.Rounded.ContentPaste,
                     accent = accent,
                     isTablet = isTablet,
@@ -636,40 +503,35 @@ internal fun NuvioCollectionsContent(
                 )
                 NuvioGroupDivider(isTablet = isTablet)
                 NuvioNavigationRow(
-                    title = "Copy JSON",
-                    description = if (collections.isEmpty()) "No collections to copy." else "Copy all ${collections.size} collection(s) as JSON.",
+                    title = "Copy Nuvio JSON",
+                    description = if (collections.isEmpty()) "No collections to copy." else "Copy ${collections.size} collection(s) in exact Nuvio format.",
                     icon = Icons.Rounded.ContentCopy,
                     accent = accent,
                     isTablet = isTablet,
                     enabled = collections.isNotEmpty(),
                     onClick = {
-                        val json = runCatching {
-                            NuvioExtendedSettingsCodec.json.encodeToString(
-                                ListSerializer(MythosCollectionSpec.serializer()),
-                                collections,
-                            )
-                        }.getOrNull()
+                        val json = runCatching { NuvioCollectionCodec.exportToNuvioJson(collections, pretty = true) }.getOrNull()
                         if (json.isNullOrBlank()) onNotice("Failed to encode collections JSON.")
                         else {
                             clipboard.setText(AnnotatedString(json))
-                            onNotice("Collections JSON copied to clipboard.")
+                            onNotice("Nuvio collections JSON copied to clipboard.")
                         }
                     },
                 )
                 NuvioGroupDivider(isTablet = isTablet)
                 NuvioNavigationRow(
                     title = "Export Collections (JSON)",
-                    description = "Save collections & folders to a JSON file.",
+                    description = "Save collections in exact NuvioMobile-Enhanced schema.",
                     icon = Icons.Rounded.Upload,
                     accent = accent,
                     isTablet = isTablet,
                     enabled = collections.isNotEmpty(),
-                    onClick = { exportLauncher.launch("mythos-collections.json") },
+                    onClick = { exportLauncher.launch("nuvio-collections.json") },
                 )
                 NuvioGroupDivider(isTablet = isTablet)
                 NuvioNavigationRow(
                     title = "Import Collections (File)",
-                    description = "Pick a JSON file from storage (replaces local collections).",
+                    description = "Pick a Nuvio or MYTHOS JSON file from storage.",
                     icon = Icons.Rounded.Download,
                     accent = accent,
                     isTablet = isTablet,
@@ -691,34 +553,28 @@ private fun CollectionEditorDialog(
     var viewMode by remember(initial) { mutableStateOf(initial.viewMode) }
     var tileShape by remember(initial) { mutableStateOf(initial.tileShape) }
     var showAllTab by remember(initial) { mutableStateOf(initial.showAllTab) }
-    var pinAbove by remember(initial) { mutableStateOf(initial.pinAboveCatalogs) }
+    var pinToTop by remember(initial) { mutableStateOf(initial.pinAboveCatalogs) }
     var hideTitle by remember(initial) { mutableStateOf(initial.hideTitle) }
     var coverEmoji by remember(initial) { mutableStateOf(initial.coverEmoji) }
-    var coverImageUrl by remember(initial) { mutableStateOf(initial.coverImageUrl) }
-    var coverGifUrl by remember(initial) { mutableStateOf(initial.coverGifUrl) }
-    var showGif by remember(initial) { mutableStateOf(initial.showGifWhenConfigured) }
-    var genreFilter by remember(initial) { mutableStateOf(initial.genreFilter) }
+    var backdropUrl by remember(initial) { mutableStateOf(initial.backdropImageUrl) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MythosColors.Abyss,
-        title = { Text(if (initial.name.isBlank()) "Create Collection" else "Edit Collection") },
+        title = { Text(if (initial.name.isBlank()) "New Collection" else "Edit Collection") },
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MythosInputField(name, { name = it }, "Collection name")
+                MythosInputField(name, { name = it }, "Collection title")
                 NuvioChipGroup("View Mode", CollectionViewMode.entries, viewMode, { it.label }, accent, showDivider = false) { viewMode = it }
-                NuvioChipGroup("Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) { tileShape = it }
-                DialogSwitch("Show \"All\" Tab", showAllTab, accent) { showAllTab = it }
-                DialogSwitch("Pin Above Catalogs", pinAbove, accent) { pinAbove = it }
-                DialogSwitch("Hide Title (Cover Only)", hideTitle, accent) { hideTitle = it }
-                MythosInputField(coverEmoji, { coverEmoji = it }, "Cover emoji (optional, e.g. 🎬)")
-                MythosInputField(coverImageUrl, { coverImageUrl = it }, "Cover image URL (optional)")
-                MythosInputField(coverGifUrl, { coverGifUrl = it }, "Animated GIF URL (optional)")
-                DialogSwitch("Show GIF When Configured", showGif, accent) { showGif = it }
-                MythosInputField(genreFilter, { genreFilter = it }, "Genre filter (blank = all genres)")
+                NuvioChipGroup("Default Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) { tileShape = it }
+                DialogSwitch("Pin to Top (above Home catalogs)", pinToTop, accent) { pinToTop = it }
+                DialogSwitch("Show \"All\" Tab in Folder View", showAllTab, accent) { showAllTab = it }
+                DialogSwitch("Hide Title on Row", hideTitle, accent) { hideTitle = it }
+                MythosInputField(coverEmoji, { coverEmoji = it }, "Emoji (optional)")
+                MythosInputField(backdropUrl, { backdropUrl = it }, "Backdrop image URL (optional)")
             }
         },
         confirmButton = {
@@ -731,13 +587,10 @@ private fun CollectionEditorDialog(
                             viewMode = viewMode,
                             tileShape = tileShape,
                             showAllTab = showAllTab,
-                            pinAboveCatalogs = pinAbove,
+                            pinAboveCatalogs = pinToTop,
                             hideTitle = hideTitle,
                             coverEmoji = coverEmoji.trim(),
-                            coverImageUrl = coverImageUrl.trim(),
-                            coverGifUrl = coverGifUrl.trim(),
-                            showGifWhenConfigured = showGif,
-                            genreFilter = genreFilter.trim(),
+                            backdropImageUrl = backdropUrl.trim(),
                         ),
                     )
                 },
@@ -763,11 +616,17 @@ private fun FolderEditorDialog(
     var hideTitle by remember(initial) { mutableStateOf(initial?.hideTitle ?: false) }
     var coverEmoji by remember(initial) { mutableStateOf(initial?.coverEmoji.orEmpty()) }
     var coverImageUrl by remember(initial) { mutableStateOf(initial?.coverImageUrl.orEmpty()) }
-    var selectedCatalogKeys by remember(initial) { mutableStateOf(initial?.catalogKeys?.toSet().orEmpty()) }
+    var heroBackdropUrl by remember(initial) { mutableStateOf(initial?.heroBackdropUrl.orEmpty()) }
+
+    var addonSources by remember(initial) { mutableStateOf(initial?.resolvedAddonSources().orEmpty()) }
     var tmdbSources by remember(initial) { mutableStateOf(initial?.tmdbSources.orEmpty()) }
     var newSourceType by remember { mutableStateOf(CollectionTmdbSourceType.PUBLIC_LIST) }
     var newSourceValue by remember { mutableStateOf("") }
     var newSourceTitle by remember { mutableStateOf("") }
+    var newSourceMediaType by remember { mutableStateOf("movie") }
+    var newSourceSort by remember { mutableStateOf("popularity.desc") }
+
+    val presets = remember { NuvioCollectionCodec.tmdbPresets() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -775,42 +634,96 @@ private fun FolderEditorDialog(
         title = { Text(if (initial == null) "New Folder" else "Edit Folder") },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MythosInputField(name, { name = it }, "Folder name")
+                MythosInputField(name, { name = it }, "Folder title")
                 NuvioChipGroup("Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) { tileShape = it }
                 DialogSwitch("Hide Title", hideTitle, accent) { hideTitle = it }
                 MythosInputField(coverEmoji, { coverEmoji = it }, "Cover emoji (optional)")
                 MythosInputField(coverImageUrl, { coverImageUrl = it }, "Cover image URL (optional)")
+                MythosInputField(heroBackdropUrl, { heroBackdropUrl = it }, "Hero backdrop URL (optional)")
                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
 
-                Text("Addon Catalog Sources (${selectedCatalogKeys.size} selected)", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text("Addon Catalog Sources (${addonSources.size})", style = MaterialTheme.typography.titleSmall, color = Color.White)
                 if (availableCatalogs.isEmpty()) {
                     Text("No addon catalogs loaded yet.", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                 } else {
                     availableCatalogs.take(40).forEach { cat ->
-                        val checked = cat.key in selectedCatalogKeys
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    selectedCatalogKeys = if (checked) selectedCatalogKeys - cat.key else selectedCatalogKeys + cat.key
+                        val effectiveAddonId = cat.manifestId.ifBlank { cat.addonId }
+                        val existing = addonSources.firstOrNull {
+                            (it.addonId.equals(effectiveAddonId, true) || it.addonId.equals(cat.addonId, true)) &&
+                                it.catalogId.equals(cat.catalogId, true) &&
+                                it.type.equals(cat.type, true)
+                        }
+                        val checked = existing != null
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        addonSources = if (checked) {
+                                            addonSources.filterNot { it == existing }
+                                        } else {
+                                            addonSources + MythosCollectionAddonSource(
+                                                addonId = effectiveAddonId,
+                                                type = cat.type,
+                                                catalogId = cat.catalogId,
+                                                genre = cat.defaultGenre,
+                                            )
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { want ->
+                                        addonSources = if (!want) {
+                                            addonSources.filterNot { it == existing }
+                                        } else if (!checked) {
+                                            addonSources + MythosCollectionAddonSource(
+                                                addonId = effectiveAddonId,
+                                                type = cat.type,
+                                                catalogId = cat.catalogId,
+                                                genre = cat.defaultGenre,
+                                            )
+                                        } else addonSources
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = accentOnColor(accent)),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cat.originalName, style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${cat.addonName} · ${cat.type}${if (existing?.genre != null) " · ${existing.genre}" else ""}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                                 }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = {
-                                    selectedCatalogKeys = if (it) selectedCatalogKeys + cat.key else selectedCatalogKeys - cat.key
-                                },
-                                colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = accentOnColor(accent)),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cat.originalName, style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${cat.addonName} · ${cat.type}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                            }
+                            if (checked && cat.genres.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(start = 42.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    (listOf("All") + cat.genres.take(20)).forEach { g ->
+                                        val isAll = g == "All"
+                                        val active = if (isAll) existing?.genre.isNullOrBlank() else existing?.genre.equals(g, true)
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (active) accent else MythosColors.Mist)
+                                                .clickable {
+                                                    addonSources = addonSources.map { src ->
+                                                        if (src == existing) src.copy(genre = if (isAll) null else g) else src
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(g, style = MaterialTheme.typography.labelSmall, color = if (active) accentOnColor(accent) else MythosColors.TextSecondary)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -818,6 +731,26 @@ private fun FolderEditorDialog(
 
                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                 Text("TMDB Sources (${tmdbSources.size})", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text("Quick Nuvio Presets:", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presets.forEach { preset ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .border(0.5.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                .clickable {
+                                    tmdbSources = tmdbSources + preset.source.copy(id = UUID.randomUUID().toString())
+                                    if (name.isBlank()) name = preset.label
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(preset.label, style = MaterialTheme.typography.labelSmall, color = accent)
+                        }
+                    }
+                }
                 tmdbSources.forEach { src ->
                     Row(
                         modifier = Modifier
@@ -827,25 +760,62 @@ private fun FolderEditorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(src.title.ifBlank { "${src.type.label}: ${src.value}" }, style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${src.type.label} · ${src.value}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                            val label = src.title.ifBlank { "${src.type.label}${if (src.value.isNotBlank()) ": ${src.value}" else ""}" }
+                            Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val sub = buildString {
+                                append(src.type.label)
+                                if (src.value.isNotBlank()) append(" · ").append(src.value)
+                                if (src.mediaType.isNotBlank()) append(" · ").append(src.mediaType.uppercase())
+                                if (src.filters != null) append(" · Filtered")
+                            }
+                            Text(sub, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                         }
                         TextButton(onClick = { tmdbSources = tmdbSources.filterNot { it.id == src.id } }) {
                             Text("Remove", color = Color(0xFFFF6B6B))
                         }
                     }
                 }
-                NuvioChipGroup("Add TMDB Source", CollectionTmdbSourceType.entries, newSourceType, { it.label }, accent, showDivider = false) { newSourceType = it }
+                NuvioChipGroup("Add TMDB Source", CollectionTmdbSourceType.entries, newSourceType, { it.label }, accent, showDivider = false) {
+                    newSourceType = it
+                    if (it == CollectionTmdbSourceType.NETWORK) newSourceMediaType = "tv"
+                }
+                if (newSourceType != CollectionTmdbSourceType.NETWORK && newSourceType != CollectionTmdbSourceType.COLLECTION) {
+                    NuvioChipGroup("Media Type", listOf("movie", "tv"), newSourceMediaType, { if (it == "tv") "TV Series" else "Movies" }, accent, showDivider = false) {
+                        newSourceMediaType = it
+                    }
+                }
+                NuvioChipGroup(
+                    "Sort",
+                    listOf("popularity.desc", "vote_average.desc", "primary_release_date.desc", "original"),
+                    newSourceSort,
+                    {
+                        when (it) {
+                            "vote_average.desc" -> "Top Rated"
+                            "primary_release_date.desc" -> "Newest"
+                            "original" -> "Original"
+                            else -> "Popular"
+                        }
+                    },
+                    accent,
+                    showDivider = false,
+                ) { newSourceSort = it }
                 MythosInputField(newSourceValue, { newSourceValue = it }, newSourceType.placeholder)
                 MythosInputField(newSourceTitle, { newSourceTitle = it }, "Display title (optional)")
                 TextButton(
-                    enabled = newSourceValue.isNotBlank(),
+                    enabled = newSourceValue.isNotBlank() || newSourceType == CollectionTmdbSourceType.CUSTOM,
                     onClick = {
+                        val effectiveValue = newSourceValue.trim()
+                        val filters = if (newSourceType == CollectionTmdbSourceType.CUSTOM && effectiveValue.isNotBlank() && effectiveValue.all { c -> c.isDigit() || c == ',' }) {
+                            TmdbCollectionFilters(withGenres = effectiveValue)
+                        } else null
                         tmdbSources = tmdbSources + MythosCollectionTmdbSource(
                             id = UUID.randomUUID().toString(),
                             type = newSourceType,
-                            value = newSourceValue.trim(),
+                            value = effectiveValue,
                             title = newSourceTitle.trim(),
+                            mediaType = if (newSourceType == CollectionTmdbSourceType.NETWORK) "tv" else newSourceMediaType,
+                            sortBy = newSourceSort,
+                            filters = filters,
                         )
                         newSourceValue = ""
                         newSourceTitle = ""
@@ -873,7 +843,9 @@ private fun FolderEditorDialog(
                             hideTitle = hideTitle,
                             coverEmoji = coverEmoji.trim(),
                             coverImageUrl = coverImageUrl.trim(),
-                            catalogKeys = selectedCatalogKeys.toList(),
+                            heroBackdropUrl = heroBackdropUrl.trim(),
+                            catalogKeys = addonSources.map { it.key }.distinct(),
+                            addonSources = addonSources,
                             tmdbSources = tmdbSources,
                         ),
                     )
@@ -895,7 +867,8 @@ private fun DialogSwitch(title: String, checked: Boolean, accent: Color, onToggl
             colors = SwitchDefaults.colors(
                 checkedThumbColor = accentOnColor(accent),
                 checkedTrackColor = accent,
-                checkedBorderColor = accent,
+                uncheckedThumbColor = MythosColors.TextMuted,
+                uncheckedTrackColor = MythosColors.Mist,
             ),
         )
     }

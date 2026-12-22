@@ -2,8 +2,11 @@ package app.mythos.core.sources.remote
 
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CastMember
+import app.mythos.core.model.CollectionTmdbSourceType
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.MythosCollectionTmdbSource
+import app.mythos.core.model.NuvioCollectionCodec
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -763,5 +766,172 @@ class TmdbClient @Inject constructor(
         } catch (_: Throwable) {
             null
         }
+    }
+
+    data class TmdbCollectionSourcePage(
+        val items: List<MediaItem> = emptyList(),
+        val nextPage: Int? = null,
+        val resolvedTitle: String? = null,
+        val errorMessage: String? = null,
+    )
+
+    data class TmdbSourceMetadata(
+        val title: String,
+        val coverImageUrl: String? = null,
+    )
+
+    /**
+     * Exact NuvioMobile-Enhanced `TmdbCollectionSourceResolver.importMetadata`.
+     */
+    suspend fun fetchTmdbSourceMetadata(
+        type: CollectionTmdbSourceType,
+        rawValue: String,
+        apiKey: String,
+        language: String = "en-US",
+    ): TmdbSourceMetadata? {
+        if (apiKey.isBlank()) return null
+        val id = NuvioCollectionCodec.parseTmdbId(rawValue) ?: return null
+        val path = when (type) {
+            CollectionTmdbSourceType.PUBLIC_LIST -> "list/$id"
+            CollectionTmdbSourceType.COLLECTION -> "collection/$id"
+            CollectionTmdbSourceType.PRODUCTION -> "company/$id"
+            CollectionTmdbSourceType.NETWORK -> "network/$id"
+            CollectionTmdbSourceType.PERSON, CollectionTmdbSourceType.DIRECTOR -> "person/$id"
+            CollectionTmdbSourceType.CUSTOM -> return null
+        }
+        val obj = getJsonObject(path, apiKey, mapOf("language" to language)) ?: return null
+        val title = (obj["name"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["title"] as? JsonPrimitive)?.contentOrNull
+            ?: return null
+        val imgPath = (obj["poster_path"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["logo_path"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["profile_path"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["backdrop_path"] as? JsonPrimitive)?.contentOrNull
+        return TmdbSourceMetadata(
+            title = title.trim(),
+            coverImageUrl = imgPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+        )
+    }
+
+    /**
+     * Exact NuvioMobile-Enhanced `TmdbCollectionSourceResolver` supporting
+     * LIST, COLLECTION, COMPANY, NETWORK, DISCOVER (all 18 filters!), PERSON, DIRECTOR,
+     * mediaType, sortBy, and pagination.
+     */
+    suspend fun fetchCollectionSourcePage(
+        source: MythosCollectionTmdbSource,
+        apiKey: String,
+        page: Int = 1,
+        hideUnreleased: Boolean = false,
+        language: String = "en-US",
+    ): TmdbCollectionSourcePage {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return TmdbCollectionSourcePage(errorMessage = "Add a TMDB API key in Settings > Integrations to load TMDB sources.")
+        }
+        val safePage = page.coerceAtLeast(1)
+        val cutoffIso = if (hideUnreleased) LocalDate.now().toString() else "9999-12-31"
+        val defaultMediaType = when {
+            source.type == CollectionTmdbSourceType.NETWORK -> "tv"
+            source.mediaType.equals("tv", true) || source.mediaType.equals("series", true) -> "tv"
+            else -> "movie"
+        }
+
+        return when (source.type) {
+            CollectionTmdbSourceType.PUBLIC_LIST -> {
+                val id = NuvioCollectionCodec.parseTmdbId(source.value)
+                    ?: return TmdbCollectionSourcePage(errorMessage = "Invalid TMDB list ID/URL: ${source.value}")
+                val obj = getJsonObject("list/$id", cleanKey, mapOf("language" to language, "page" to safePage.toString()))
+                    ?: return TmdbCollectionSourcePage(errorMessage = "Could not load TMDB list #$id.")
+                val listName = (obj["name"] as? JsonPrimitive)?.contentOrNull
+                val itemsArr = (obj["items"] as? JsonArray) ?: (obj["results"] as? JsonArray)
+                val parsed = TmdbParser.parseRecommendations(itemsArr, defaultMediaType, cutoffIso, limit = 120)
+                    .let { sortCollectionItems(it, source.sortBy) }
+                val totalPages = (obj["total_pages"] as? JsonPrimitive)?.intOrNull ?: 1
+                TmdbCollectionSourcePage(
+                    items = parsed,
+                    nextPage = if (safePage < totalPages && parsed.isNotEmpty()) safePage + 1 else null,
+                    resolvedTitle = listName,
+                )
+            }
+
+            CollectionTmdbSourceType.COLLECTION -> {
+                val id = NuvioCollectionCodec.parseTmdbId(source.value)
+                    ?: return TmdbCollectionSourcePage(errorMessage = "Invalid TMDB collection ID/URL: ${source.value}")
+                val obj = getJsonObject("collection/$id", cleanKey, mapOf("language" to language))
+                    ?: return TmdbCollectionSourcePage(errorMessage = "Could not load TMDB collection #$id.")
+                val (colName, parts) = TmdbParser.parseCollection(obj, cutoffIso)
+                TmdbCollectionSourcePage(
+                    items = sortCollectionItems(parts, source.sortBy),
+                    nextPage = null,
+                    resolvedTitle = colName.ifBlank { null },
+                )
+            }
+
+            CollectionTmdbSourceType.PRODUCTION,
+            CollectionTmdbSourceType.NETWORK,
+            CollectionTmdbSourceType.CUSTOM,
+            -> {
+                if (source.type != CollectionTmdbSourceType.CUSTOM && NuvioCollectionCodec.parseTmdbId(source.value) == null) {
+                    return TmdbCollectionSourcePage(errorMessage = "Invalid TMDB ID/URL: ${source.value}")
+                }
+                val isTv = defaultMediaType == "tv"
+                val params = NuvioCollectionCodec.buildDiscoverParams(source, defaultMediaType, language, safePage)
+                val path = if (isTv) "discover/tv" else "discover/movie"
+                val obj = getJsonObject(path, cleanKey, params)
+                    ?: return TmdbCollectionSourcePage(errorMessage = "TMDB discover request failed.")
+                val parsed = TmdbParser.parseRecommendations(obj["results"] as? JsonArray, defaultMediaType, cutoffIso, limit = 60)
+                val totalPages = (obj["total_pages"] as? JsonPrimitive)?.intOrNull ?: 1
+                TmdbCollectionSourcePage(
+                    items = parsed,
+                    nextPage = if (safePage < totalPages && parsed.isNotEmpty()) safePage + 1 else null,
+                )
+            }
+
+            CollectionTmdbSourceType.PERSON,
+            CollectionTmdbSourceType.DIRECTOR,
+            -> {
+                val id = NuvioCollectionCodec.parseTmdbId(source.value)
+                    ?: return TmdbCollectionSourcePage(errorMessage = "Invalid TMDB person ID/URL: ${source.value}")
+                val obj = getJsonObject("person/$id/combined_credits", cleanKey, mapOf("language" to language))
+                    ?: return TmdbCollectionSourcePage(errorMessage = "Could not load credits for TMDB person #$id.")
+                val rawArr = if (source.type == CollectionTmdbSourceType.DIRECTOR) {
+                    val crew = (obj["crew"] as? JsonArray).orEmpty().filter { el ->
+                        val o = el as? JsonObject ?: return@filter false
+                        val job = (o["job"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        job.equals("Director", ignoreCase = true)
+                    }
+                    JsonArray(crew)
+                } else {
+                    obj["cast"] as? JsonArray
+                }
+                val wantMedia = source.mediaType.trim().lowercase()
+                val filteredArr = if (wantMedia == "movie" || wantMedia == "tv") {
+                    JsonArray(
+                        rawArr.orEmpty().filter { el ->
+                            val mt = ((el as? JsonObject)?.get("media_type") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            mt.isBlank() || mt.equals(wantMedia, ignoreCase = true)
+                        },
+                    )
+                } else rawArr
+                val parsed = TmdbParser.parseRecommendations(filteredArr, defaultMediaType, cutoffIso, limit = 120)
+                    .distinctBy { "${it.kind.name}:${it.id}" }
+                    .let { sortCollectionItems(it, source.sortBy.ifBlank { "popularity.desc" }) }
+                TmdbCollectionSourcePage(
+                    items = parsed,
+                    nextPage = null,
+                )
+            }
+        }
+    }
+
+    private fun sortCollectionItems(items: List<MediaItem>, sortBy: String): List<MediaItem> = when (sortBy.trim().lowercase()) {
+        "vote_average.desc" -> items.sortedByDescending { it.rating }
+        "vote_average.asc" -> items.sortedBy { it.rating }
+        "primary_release_date.desc", "first_air_date.desc", "release_date.desc" -> items.sortedByDescending { it.year }
+        "primary_release_date.asc", "first_air_date.asc", "release_date.asc" -> items.sortedBy { if (it.year > 0) it.year else Int.MAX_VALUE }
+        "title.asc" -> items.sortedBy { it.title.lowercase() }
+        "title.desc" -> items.sortedByDescending { it.title.lowercase() }
+        else -> items
     }
 }

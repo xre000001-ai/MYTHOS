@@ -128,26 +128,60 @@ enum class UpdateChannelOption(val label: String) {
 
 @Serializable
 enum class CollectionViewMode(val label: String) {
+    TABS("Tabbed Grid"),
     ROWS("Rows"),
-    TABS("Tabs"),
+    FOLLOW_LAYOUT("Follow Layout"),
 }
 
 @Serializable
 enum class CollectionTileShape(val label: String) {
     POSTER("Poster"),
     SQUARE("Square"),
-    WIDE("Wide"),
+    WIDE("Landscape"),
 }
 
 @Serializable
 enum class CollectionTmdbSourceType(val label: String, val placeholder: String) {
-    PUBLIC_LIST("Public List", "TMDB list ID or URL (e.g. 8504994)"),
-    PRODUCTION("Production", "Company ID or URL (e.g. 420)"),
-    NETWORK("Network", "Network ID (e.g. 213 Netflix, 49 HBO)"),
-    COLLECTION("Collection", "Collection ID (e.g. 10 Star Wars)"),
-    PERSON("Person", "Actor/Person ID (e.g. 31)"),
-    DIRECTOR("Director", "Director Person ID (e.g. 525)"),
-    CUSTOM("Custom", "Discover filter / keyword query"),
+    PUBLIC_LIST("List", "TMDB list ID or URL (e.g. 8504994)"),
+    PRODUCTION("Company", "Company ID or URL (e.g. 420 Marvel)"),
+    NETWORK("Network", "Network ID or URL (e.g. 213 Netflix, 49 HBO)"),
+    COLLECTION("Collection", "Collection ID or URL (e.g. 10 Star Wars)"),
+    PERSON("Person", "Actor/Person ID or URL (e.g. 31)"),
+    DIRECTOR("Director", "Director Person ID or URL (e.g. 525)"),
+    CUSTOM("Discover", "Optional genre IDs (e.g. 28,878) or leave blank with filters"),
+}
+
+@Serializable
+data class TmdbCollectionFilters(
+    val withGenres: String? = null,
+    val withoutGenres: String? = null,
+    val releaseDateGte: String? = null,
+    val releaseDateLte: String? = null,
+    val voteAverageGte: Double? = null,
+    val voteAverageLte: Double? = null,
+    val voteCountGte: Int? = null,
+    val withOriginalLanguage: String? = null,
+    val withOriginCountry: String? = null,
+    val withKeywords: String? = null,
+    val withoutKeywords: String? = null,
+    val withCompanies: String? = null,
+    val withoutCompanies: String? = null,
+    val withNetworks: String? = null,
+    val year: Int? = null,
+    val watchRegion: String? = null,
+    val withWatchProviders: String? = null,
+    val withoutWatchProviders: String? = null,
+)
+
+@Serializable
+data class MythosCollectionAddonSource(
+    val addonId: String,
+    val type: String,
+    val catalogId: String,
+    val genre: String? = null,
+) {
+    val key: String
+        get() = "${addonId.trim()}::${type.trim().lowercase()}::${catalogId.trim()}"
 }
 
 @Serializable
@@ -172,6 +206,9 @@ data class MythosCollectionTmdbSource(
     val type: CollectionTmdbSourceType = CollectionTmdbSourceType.PUBLIC_LIST,
     val value: String = "",
     val title: String = "",
+    val mediaType: String = "",
+    val sortBy: String = "",
+    val filters: TmdbCollectionFilters? = null,
 )
 
 @Serializable
@@ -182,21 +219,46 @@ data class MythosCollectionFolder(
     val hideTitle: Boolean = false,
     val coverEmoji: String = "",
     val coverImageUrl: String = "",
+    val focusGifUrl: String = "",
+    val focusGifEnabled: Boolean = true,
+    val heroBackdropUrl: String = "",
+    val titleLogoUrl: String = "",
     val catalogKeys: List<String> = emptyList(),
+    val addonSources: List<MythosCollectionAddonSource> = emptyList(),
     val tmdbSources: List<MythosCollectionTmdbSource> = emptyList(),
-)
+) {
+    fun resolvedAddonSources(): List<MythosCollectionAddonSource> {
+        if (addonSources.isNotEmpty()) return addonSources
+        return catalogKeys.mapNotNull { raw ->
+            val clean = raw.trim()
+            if (clean.isEmpty()) return@mapNotNull null
+            val norm = clean.replace("::", ":")
+            val parts = norm.split(":")
+            if (parts.size >= 3) {
+                MythosCollectionAddonSource(
+                    addonId = parts[0].trim(),
+                    type = parts[1].trim(),
+                    catalogId = parts.drop(2).joinToString(":").trim(),
+                )
+            } else {
+                MythosCollectionAddonSource(addonId = "", type = "", catalogId = clean)
+            }
+        }
+    }
+}
 
 @Serializable
 data class MythosCollectionSpec(
     val id: String,
     val name: String,
-    val viewMode: CollectionViewMode = CollectionViewMode.ROWS,
+    val viewMode: CollectionViewMode = CollectionViewMode.TABS,
     val tileShape: CollectionTileShape = CollectionTileShape.POSTER,
     val showAllTab: Boolean = true,
     val pinAboveCatalogs: Boolean = false,
     val hideTitle: Boolean = false,
     val coverEmoji: String = "",
     val coverImageUrl: String = "",
+    val backdropImageUrl: String = "",
     val coverGifUrl: String = "",
     val showGifWhenConfigured: Boolean = false,
     val genreFilter: String = "",

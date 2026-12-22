@@ -553,6 +553,7 @@ class InstalledAddonRepository @Inject constructor(
                     genres = cat.genreOptions(),
                     defaultGenre = cat.requiredGenreDefault() ?: cat.requiredExtraDefaults().entries
                         .firstOrNull { it.key.equals("genre", true) }?.value,
+                    manifestId = addon.manifest.id,
                 )
             }
         }
@@ -670,6 +671,7 @@ class InstalledAddonRepository @Inject constructor(
                         requiresGenreOnly = cat.requiresGenreOnly(),
                         genres = cat.genreOptions(),
                         defaultGenre = defGenre,
+                        manifestId = addon.manifest.id,
                     )
                 }
         }.distinctBy { it.key }
@@ -923,6 +925,7 @@ class InstalledAddonRepository @Inject constructor(
                         supportsGenre = cat.supportsGenre(),
                         requiresGenreOnly = cat.requiresGenreOnly(),
                         genres = cat.genreOptions(),
+                        manifestId = addon.manifest.id,
                     )
                     if (cleanGenre == null) {
                         if (!cat.requiresExtra()) explicitMatches += ref to null
@@ -1062,6 +1065,7 @@ class InstalledAddonRepository @Inject constructor(
                         originalName = cat.name,
                         requiresExtra = cat.requiresExtra(),
                         supportsSearch = true,
+                        manifestId = addon.manifest.id,
                     )
                 }
         }

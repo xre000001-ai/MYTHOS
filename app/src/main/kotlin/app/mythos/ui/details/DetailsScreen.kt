@@ -440,7 +440,7 @@ fun DetailsScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
-                            if (item.tagline.isNotBlank() && !layout.isShortLandscape) {
+                            if (item.tagline.isNotBlank() && prefs.extended.tmdbModuleDetails && !layout.isShortLandscape) {
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = item.tagline,
@@ -495,7 +495,7 @@ fun DetailsScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
-                        if (item.tagline.isNotBlank()) {
+                        if (item.tagline.isNotBlank() && prefs.extended.tmdbModuleDetails) {
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = item.tagline,
@@ -639,7 +639,7 @@ fun DetailsScreen(
                 }
             }
 
-            if (item.cast.isNotEmpty()) {
+            if (item.cast.isNotEmpty() && prefs.extended.tmdbModuleCredits) {
                 item(key = "details_cast", contentType = "cast") {
                     Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
                         Spacer(Modifier.height(18.dp))

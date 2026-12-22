@@ -208,6 +208,12 @@ class SettingsViewModel @Inject constructor(
                         originalName = cat.name,
                         requiresExtra = cat.requiresExtra(),
                         supportsSearch = cat.supportsSearch(),
+                        supportsGenre = cat.supportsGenre(),
+                        requiresGenreOnly = cat.requiresGenreOnly(),
+                        genres = cat.genreOptions(),
+                        defaultGenre = cat.requiredGenreDefault() ?: cat.requiredExtraDefaults().entries
+                            .firstOrNull { it.key.equals("genre", true) }?.value,
+                        manifestId = addon.manifest.id,
                     )
                 }
             }

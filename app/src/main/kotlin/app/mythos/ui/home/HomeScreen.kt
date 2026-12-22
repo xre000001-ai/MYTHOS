@@ -133,8 +133,12 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val ext = prefs.extended
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    val pinnedCollections = remember(ext.collections) { ext.collections.filter { it.pinAboveCatalogs } }
-    val standardCollections = remember(ext.collections) { ext.collections.filterNot { it.pinAboveCatalogs } }
+    val pinnedCollections = remember(ext.collections) {
+        ext.collections.filter { it.pinAboveCatalogs }
+    }
+    val standardCollections = remember(ext.collections) {
+        ext.collections.filterNot { it.pinAboveCatalogs }
+    }
     val sortedCwItems = remember(cwItems, ext.cwSortMode) {
         when (ext.cwSortMode) {
             CwSortMode.DEFAULT -> cwItems
@@ -191,12 +195,13 @@ fun HomeScreen(
             .fillMaxSize()
             .background(Color.Transparent),
     ) {
-        if (ui.loading && ui.rails.isEmpty()) {
+        val hasRenderableCollections = pinnedCollections.isNotEmpty() || standardCollections.isNotEmpty()
+        if (ui.loading && ui.rails.isEmpty() && !hasRenderableCollections) {
             HomeLoadingSkeleton()
             return@Box
         }
 
-        if (ui.installedAddonCount == 0 && ext.collections.isEmpty()) {
+        if (ui.installedAddonCount == 0 && !hasRenderableCollections) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -859,7 +864,7 @@ private fun HomeCollectionRowSection(
                     CollectionTileShape.POSTER -> baseW.dp to (2f / 3f)
                 }
                 val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(4, 26).dp)
-                val sourceCount = folder.catalogKeys.size + folder.tmdbSources.size
+                val sourceCount = folder.resolvedAddonSources().size + folder.tmdbSources.size
                 Column(
                     modifier = Modifier.width(cardW),
                     verticalArrangement = Arrangement.spacedBy(6.dp),

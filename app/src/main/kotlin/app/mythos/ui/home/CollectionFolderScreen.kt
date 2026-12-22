@@ -1,14 +1,15 @@
 package app.mythos.ui.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,23 +21,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,36 +51,35 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.mythos.core.database.LibraryDao
-import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
-import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogRef
-import app.mythos.core.model.CollectionTileShape
+import app.mythos.core.model.CollectionTmdbSourceType
 import app.mythos.core.model.CollectionViewMode
 import app.mythos.core.model.MediaItem
-import app.mythos.core.model.MediaKind
+import app.mythos.core.model.MythosAppPreferences
+import app.mythos.core.model.MythosCollectionAddonSource
 import app.mythos.core.model.MythosCollectionFolder
 import app.mythos.core.model.MythosCollectionSpec
-import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.model.MythosCollectionTmdbSource
+import app.mythos.core.model.NuvioCollectionCodec
+import app.mythos.core.model.NuvioCollectionCodec.toNuvioName
+import app.mythos.core.preferences.MythosPreferences
 import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.InstalledAddonRepository
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.size.Precision
+import app.mythos.data.LibraryRepository
+import coil.compose.AsyncImage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -87,167 +87,276 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import javax.inject.Inject
 
-data class FolderResolvedSection(
+private const val ALL_TAB_KEY = "__all__"
+
+sealed interface FolderSourceDescriptor {
+    val tabKey: String
+    val label: String
+
+    data class Addon(
+        override val tabKey: String,
+        override val label: String,
+        val ref: CatalogRef,
+        val genre: String?,
+    ) : FolderSourceDescriptor
+
+    data class Tmdb(
+        override val tabKey: String,
+        override val label: String,
+        val source: MythosCollectionTmdbSource,
+    ) : FolderSourceDescriptor
+}
+
+data class FolderSourceSection(
     val key: String,
     val title: String,
-    val subtitle: String,
-    val items: List<MediaItem>,
-    val error: String? = null,
-)
+    val items: List<MediaItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null,
+    val nextPage: Int? = null,
+    val nextSkip: Int? = null,
+    val descriptor: FolderSourceDescriptor? = null,
+) {
+    val canLoadMore: Boolean get() = nextPage != null || nextSkip != null
+}
 
 data class CollectionFolderUiState(
-    val loading: Boolean = true,
-    val sections: List<FolderResolvedSection> = emptyList(),
-    val warnings: List<String> = emptyList(),
+    val collection: MythosCollectionSpec? = null,
+    val folder: MythosCollectionFolder? = null,
+    val sections: List<FolderSourceSection> = emptyList(),
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
 )
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class CollectionFolderViewModel @Inject constructor(
+    private val prefs: MythosPreferences,
     private val addonRepo: InstalledAddonRepository,
     private val tmdbClient: TmdbClient,
-    private val libraryDao: LibraryDao,
+    libraryRepo: LibraryRepository,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(CollectionFolderUiState())
-    val state: StateFlow<CollectionFolderUiState> = _state.asStateFlow()
+    val preferences: StateFlow<MythosAppPreferences> = prefs.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MythosAppPreferences())
 
-    private val _profileId = MutableStateFlow("default")
-    val libraryByMediaId: StateFlow<Map<String, LibraryItemEntity>> = _profileId
-        .flatMapLatest { pid -> libraryDao.observeLibrary(pid) }
-        .map { list -> list.associateBy { it.mediaId } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val libraryIds: StateFlow<Set<String>> = libraryRepo.library
+        .map { entries -> entries.map { it.mediaId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
-    private var lastSignature: String = ""
+    private val _uiState = MutableStateFlow(CollectionFolderUiState())
+    val uiState: StateFlow<CollectionFolderUiState> = _uiState.asStateFlow()
 
-    fun setProfile(profileId: String) {
-        _profileId.value = profileId.ifBlank { "default" }
-    }
+    private var loadedPair: Pair<String, String>? = null
 
-    fun load(
-        folder: MythosCollectionFolder,
-        tmdbApiKey: String,
-        hideUnreleased: Boolean,
-        force: Boolean = false,
-    ) {
-        val sig = "${folder.id}|${folder.catalogKeys.joinToString(",")}|${folder.tmdbSources.joinToString(",") { "${it.type}:${it.value}" }}|${tmdbApiKey.isNotBlank()}|$hideUnreleased"
-        if (!force && sig == lastSignature && !_state.value.loading) return
-        lastSignature = sig
+    fun load(collectionId: String, folderId: String, force: Boolean = false) {
+        if (!force && loadedPair == (collectionId to folderId) && !_uiState.value.isLoading) return
+        loadedPair = collectionId to folderId
         viewModelScope.launch {
-            _state.value = CollectionFolderUiState(loading = true)
-            val allRefs = runCatching { addonRepo.getAllCatalogRefs() }.getOrDefault(emptyList())
-            val warnings = mutableListOf<String>()
-            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-
-            val resolved = coroutineScope {
-                val addonJobs = folder.catalogKeys.map { rawKey ->
-                    async {
-                        val ref = matchCatalogRef(rawKey, allRefs)
-                        if (ref == null) {
-                            FolderResolvedSection(
-                                key = "addon_$rawKey",
-                                title = rawKey.substringAfterLast(':').ifBlank { rawKey },
-                                subtitle = "Addon catalog not found",
-                                items = emptyList(),
-                                error = "Catalog '$rawKey' doesn't match an installed enabled addon.",
-                            )
-                        } else {
-                            val res = addonRepo.fetchCatalogPage(
-                                addonId = ref.addonId,
-                                type = ref.type,
-                                catalogId = ref.catalogId,
-                                skip = 0,
-                                genre = ref.defaultGenre,
-                            )
-                            res.fold(
-                                onSuccess = { list ->
-                                    val filtered = if (hideUnreleased) {
-                                        list.filter { it.year <= 0 || it.year <= currentYear }
-                                    } else list
-                                    FolderResolvedSection(
-                                        key = "addon_${ref.key}",
-                                        title = ref.originalName,
-                                        subtitle = "${ref.addonName} · ${ref.type.uppercase()}",
-                                        items = filtered,
-                                    )
-                                },
-                                onFailure = { err ->
-                                    FolderResolvedSection(
-                                        key = "addon_${ref.key}",
-                                        title = ref.originalName,
-                                        subtitle = ref.addonName,
-                                        items = emptyList(),
-                                        error = err.message ?: "Failed to load catalog",
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                val tmdbJobs = folder.tmdbSources.map { src ->
-                    async {
-                        if (tmdbApiKey.isBlank()) {
-                            FolderResolvedSection(
-                                key = "tmdb_${src.id}",
-                                title = src.title.ifBlank { "${src.type.label}: ${src.value}" },
-                                subtitle = "TMDB key required",
-                                items = emptyList(),
-                                error = "Add your TMDB API key in Settings → Integrations → TMDB to load TMDB lists.",
-                            )
-                        } else {
-                            val list = runCatching { tmdbClient.fetchCollectionSource(src, tmdbApiKey) }
-                                .getOrDefault(emptyList())
-                            val filtered = if (hideUnreleased) {
-                                list.filter { it.year <= 0 || it.year <= currentYear }
-                            } else list
-                            FolderResolvedSection(
-                                key = "tmdb_${src.id}",
-                                title = src.title.ifBlank { "${src.type.label}: ${src.value}" },
-                                subtitle = "TMDB · ${src.type.label}",
-                                items = filtered,
-                                error = if (filtered.isEmpty()) "No titles returned from TMDB for '${src.value}'." else null,
-                            )
-                        }
-                    }
-                }
-                (addonJobs + tmdbJobs).awaitAll()
+            val currentPrefs = prefs.preferences.first()
+            val col = currentPrefs.extended.collections.firstOrNull { it.id == collectionId }
+            val folder = col?.folders?.firstOrNull { it.id == folderId }
+            if (col == null || folder == null) {
+                _uiState.value = CollectionFolderUiState(
+                    collection = col,
+                    folder = null,
+                    isLoading = false,
+                    errorMessage = "This collection folder no longer exists.",
+                )
+                return@launch
             }
 
-            resolved.forEach { sec -> sec.error?.let { warnings += it } }
-            _state.value = CollectionFolderUiState(
-                loading = false,
-                sections = resolved,
-                warnings = warnings.distinct(),
+            _uiState.value = CollectionFolderUiState(collection = col, folder = folder, isLoading = true)
+            val allRefs = runCatching { addonRepo.getAllCatalogRefs() }.getOrDefault(emptyList())
+            val apiKey = currentPrefs.tmdbApiKey.trim()
+            val hideUnreleased = currentPrefs.extended.hideUnreleasedContent
+            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+
+            val addonSources = folder.resolvedAddonSources()
+            val tmdbSources = folder.tmdbSources
+
+            if (addonSources.isEmpty() && tmdbSources.isEmpty()) {
+                _uiState.value = CollectionFolderUiState(
+                    collection = col,
+                    folder = folder,
+                    sections = emptyList(),
+                    isLoading = false,
+                    errorMessage = "No sources added to this folder yet. Edit the folder in Settings > Collections.",
+                )
+                return@launch
+            }
+
+            val loadedSections = coroutineScope {
+                val addonJobs = addonSources.mapIndexed { idx, src ->
+                    async {
+                        loadAddonSection(idx, src, allRefs, currentPrefs.extended.showCatalogType, hideUnreleased, currentYear)
+                    }
+                }
+                val tmdbJobs = tmdbSources.mapIndexed { idx, src ->
+                    async {
+                        loadTmdbSection(idx, src, apiKey, hideUnreleased)
+                    }
+                }
+                addonJobs.awaitAll() + tmdbJobs.awaitAll()
+            }
+
+            _uiState.value = CollectionFolderUiState(
+                collection = col,
+                folder = folder,
+                sections = loadedSections,
+                isLoading = false,
             )
         }
     }
 
-    private fun matchCatalogRef(rawKey: String, refs: List<CatalogRef>): CatalogRef? {
-        val clean = rawKey.trim()
-        refs.firstOrNull { it.key.equals(clean, ignoreCase = true) }?.let { return it }
-        // Support NuvioMobile-Enhanced / loose formats (`addonId:type:catalogId` or `addonId::type::catalogId` or `catalogId`)
-        val normalized = clean.replace("::", ":")
-        val parts = normalized.split(":")
-        if (parts.size >= 3) {
-            val addonPart = parts[0]
-            val typePart = parts[1]
-            val catPart = parts.drop(2).joinToString(":")
-            refs.firstOrNull {
-                it.addonId.equals(addonPart, true) &&
-                    it.type.equals(typePart, true) &&
-                    it.catalogId.equals(catPart, true)
-            }?.let { return it }
-            refs.firstOrNull {
-                it.type.equals(typePart, true) && it.catalogId.equals(catPart, true)
-            }?.let { return it }
+    fun loadMore(sectionKey: String) {
+        val current = _uiState.value
+        val target = current.sections.firstOrNull { it.key == sectionKey } ?: return
+        if (target.isLoadingMore || !target.canLoadMore) return
+        val descriptor = target.descriptor ?: return
+
+        _uiState.value = current.copy(
+            sections = current.sections.map {
+                if (it.key == sectionKey) it.copy(isLoadingMore = true) else it
+            },
+        )
+
+        viewModelScope.launch {
+            val currentPrefs = prefs.preferences.first()
+            val hideUnreleased = currentPrefs.extended.hideUnreleasedContent
+            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+            val updated: FolderSourceSection = when (descriptor) {
+                is FolderSourceDescriptor.Addon -> {
+                    val skip = target.nextSkip ?: return@launch
+                    val res = addonRepo.fetchCatalogPage(
+                        addonId = descriptor.ref.addonId,
+                        type = descriptor.ref.type,
+                        catalogId = descriptor.ref.catalogId,
+                        skip = skip,
+                        genre = descriptor.genre,
+                    )
+                    val newItems = res.getOrDefault(emptyList()).filter { item ->
+                        !hideUnreleased || item.year <= 0 || item.year <= currentYear
+                    }
+                    val merged = (target.items + newItems).distinctBy { "${it.kind.name}:${it.id}" }
+                    target.copy(
+                        items = merged,
+                        isLoadingMore = false,
+                        nextSkip = if (newItems.size >= 15) skip + newItems.size else null,
+                        errorMessage = res.exceptionOrNull()?.message,
+                    )
+                }
+
+                is FolderSourceDescriptor.Tmdb -> {
+                    val page = target.nextPage ?: return@launch
+                    val res = tmdbClient.fetchCollectionSourcePage(
+                        source = descriptor.source,
+                        apiKey = currentPrefs.tmdbApiKey.trim(),
+                        page = page,
+                        hideUnreleased = hideUnreleased,
+                    )
+                    val merged = (target.items + res.items).distinctBy { "${it.kind.name}:${it.id}" }
+                    target.copy(
+                        items = merged,
+                        isLoadingMore = false,
+                        nextPage = res.nextPage,
+                        errorMessage = res.errorMessage,
+                    )
+                }
+            }
+            _uiState.value = _uiState.value.copy(
+                sections = _uiState.value.sections.map { if (it.key == sectionKey) updated else it },
+            )
         }
-        return refs.firstOrNull { it.catalogId.equals(clean, ignoreCase = true) }
+    }
+
+    private suspend fun loadAddonSection(
+        index: Int,
+        source: MythosCollectionAddonSource,
+        allRefs: List<CatalogRef>,
+        showCatalogType: Boolean,
+        hideUnreleased: Boolean,
+        currentYear: Int,
+    ): FolderSourceSection {
+        val key = "addon_${index}_${source.key}"
+        val ref = NuvioCollectionCodec.matchCatalogRef(source, allRefs)
+        if (ref == null) {
+            val label = source.catalogId.ifBlank { "Catalog ${index + 1}" }
+            return FolderSourceSection(
+                key = key,
+                title = label,
+                errorMessage = "Addon catalog \"${source.addonId} / ${source.catalogId}\" is not installed or enabled.",
+            )
+        }
+        val effectiveGenre = source.genre?.takeIf { it.isNotBlank() } ?: ref.defaultGenre
+        val typeSuffix = if (showCatalogType && ref.type.isNotBlank()) " · ${ref.type.replaceFirstChar { it.uppercase() }}" else ""
+        val genreSuffix = if (!effectiveGenre.isNullOrBlank()) " · $effectiveGenre" else ""
+        val title = "${ref.originalName.ifBlank { ref.catalogId }}$genreSuffix$typeSuffix"
+        val res = try {
+            addonRepo.fetchCatalogPage(
+                addonId = ref.addonId,
+                type = ref.type,
+                catalogId = ref.catalogId,
+                skip = 0,
+                genre = effectiveGenre,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+        val items = res.getOrDefault(emptyList()).filter { item ->
+            !hideUnreleased || item.year <= 0 || item.year <= currentYear
+        }
+        return FolderSourceSection(
+            key = key,
+            title = title,
+            items = items,
+            errorMessage = res.exceptionOrNull()?.message ?: if (items.isEmpty()) "No items returned by ${ref.addonName}." else null,
+            nextSkip = if (items.size >= 15) items.size else null,
+            descriptor = FolderSourceDescriptor.Addon(key, title, ref, effectiveGenre),
+        )
+    }
+
+    private suspend fun loadTmdbSection(
+        index: Int,
+        source: MythosCollectionTmdbSource,
+        apiKey: String,
+        hideUnreleased: Boolean,
+    ): FolderSourceSection {
+        val key = "tmdb_${index}_${source.id}"
+        val fallbackTitle = source.title.ifBlank {
+            val suffix = source.value.takeIf { it.isNotBlank() }?.let { " #$it" } ?: ""
+            "${source.type.label}$suffix"
+        }
+        val page = try {
+            tmdbClient.fetchCollectionSourcePage(
+                source = source,
+                apiKey = apiKey,
+                page = 1,
+                hideUnreleased = hideUnreleased,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            TmdbClient.TmdbCollectionSourcePage(errorMessage = t.message ?: "TMDB error (${source.type.toNuvioName()})")
+        }
+        val resolvedTitle = source.title.ifBlank { page.resolvedTitle.orEmpty() }.ifBlank { fallbackTitle }
+        return FolderSourceSection(
+            key = key,
+            title = resolvedTitle,
+            items = page.items,
+            nextPage = page.nextPage,
+            errorMessage = page.errorMessage ?: if (page.items.isEmpty() && source.type != CollectionTmdbSourceType.CUSTOM) "No items returned." else null,
+            descriptor = FolderSourceDescriptor.Tmdb(key, resolvedTitle, source),
+        )
     }
 }
 
@@ -255,106 +364,54 @@ class CollectionFolderViewModel @Inject constructor(
 fun CollectionFolderScreen(
     collectionId: String,
     folderId: String,
-    prefs: MythosAppPreferences,
     onBack: () -> Unit,
-    onOpenDetails: (type: String, id: String, sourceAddonId: String) -> Unit,
+    onOpenMedia: (MediaItem) -> Unit,
     viewModel: CollectionFolderViewModel = hiltViewModel(),
 ) {
+    val ui by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val libraryIds by viewModel.libraryIds.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
-    val context = LocalContext.current
     val ext = prefs.extended
+    val accent = tokens.accent
 
-    val collection: MythosCollectionSpec? = remember(ext.collections, collectionId) {
-        ext.collections.firstOrNull { it.id == collectionId }
-    }
-    val folder: MythosCollectionFolder? = remember(collection, folderId) {
-        collection?.folders?.firstOrNull { it.id == folderId }
+    LaunchedEffect(collectionId, folderId) {
+        viewModel.load(collectionId, folderId)
     }
 
-    val ui by viewModel.state.collectAsStateWithLifecycle()
-    val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
-
-    LaunchedEffect(prefs.activeProfileId) { viewModel.setProfile(prefs.activeProfileId) }
-    LaunchedEffect(folder, prefs.tmdbApiKey, ext.hideUnreleasedContent) {
-        if (folder != null) {
-            viewModel.load(
-                folder = folder,
-                tmdbApiKey = prefs.tmdbApiKey,
-                hideUnreleased = ext.hideUnreleasedContent,
-            )
-        }
+    val col = ui.collection
+    val folder = ui.folder
+    val viewMode = col?.viewMode ?: CollectionViewMode.TABS
+    val showAllTab = (col?.showAllTab ?: true) && ui.sections.size > 1
+    var selectedTab by remember(collectionId, folderId) { mutableIntStateOf(0) }
+    val useLandscape = when (viewMode) {
+        CollectionViewMode.FOLLOW_LAYOUT -> prefs.landscapeGrid || ext.posterLandscapeEnabled
+        else -> ext.posterLandscapeEnabled
     }
 
-    val accentLum = tokens.accent.red * 0.299f + tokens.accent.green * 0.587f + tokens.accent.blue * 0.114f
-    val onAccent = if (accentLum > 0.6f) Color.Black else Color.White
+    val heroUrl = folder?.heroBackdropUrl?.takeIf { it.isNotBlank() }
+        ?: folder?.coverImageUrl?.takeIf { it.isNotBlank() }
+        ?: col?.backdropImageUrl?.takeIf { it.isNotBlank() }
+        ?: ui.sections.firstNotNullOfOrNull { s -> s.items.firstOrNull()?.backdropUrl?.takeIf { it.isNotBlank() } }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(tokens.canvasColor),
+            .background(tokens.baseColor),
     ) {
-        if (collection == null || folder == null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(horizontal = layout.edgePadding),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    Icons.Rounded.CollectionsBookmark,
-                    contentDescription = null,
-                    tint = MythosColors.TextMuted,
-                    modifier = Modifier.size(44.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Text("Collection folder not found", style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "It may have been removed or edited in Settings → Collections.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MythosColors.TextMuted,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(18.dp))
-                Button(
-                    onClick = onBack,
-                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = onAccent),
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("Back") }
-            }
-            return@Box
-        }
-
-        val effectiveShape = if (ext.posterLandscapeEnabled) CollectionTileShape.WIDE else folder.tileShape
-        val isLandscape = effectiveShape == CollectionTileShape.WIDE
-        val isSquare = effectiveShape == CollectionTileShape.SQUARE
-        val useTabs = collection.viewMode == CollectionViewMode.TABS
-        val nonEmptySections = remember(ui.sections) { ui.sections.filter { it.items.isNotEmpty() } }
-        var selectedTab by remember(folder.id, nonEmptySections.size) { mutableIntStateOf(0) }
-
-        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
-            // Hero / Cover header
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Nuvio-style header banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(
-                        if (folder.coverImageUrl.isNotBlank()) Modifier.height(190.dp) else Modifier.statusBarsPadding(),
-                    ),
+                    .height(if (!heroUrl.isNullOrBlank()) 176.dp else 104.dp)
+                    .background(tokens.surfaceColor),
             ) {
-                if (folder.coverImageUrl.isNotBlank()) {
-                    val req = remember(folder.coverImageUrl) {
-                        ImageRequest.Builder(context)
-                            .data(folder.coverImageUrl)
-                            .size(1080, 540)
-                            .precision(Precision.INEXACT)
-                            .build()
-                    }
+                if (!heroUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = req,
-                        contentDescription = folder.name,
+                        model = heroUrl,
+                        contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -363,9 +420,11 @@ fun CollectionFolderScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.50f),
-                                    0.55f to Color.Black.copy(alpha = 0.35f),
-                                    1f to tokens.canvasColor,
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.Black.copy(alpha = 0.35f),
+                                        tokens.baseColor,
+                                    ),
                                 ),
                             ),
                     )
@@ -375,259 +434,280 @@ fun CollectionFolderScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = layout.edgePadding, vertical = 12.dp)
-                        .align(Alignment.BottomStart),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
+                    IconButton(
+                        onClick = onBack,
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center,
+                            .background(Color.Black.copy(alpha = 0.42f)),
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = collection.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = buildString {
-                                if (folder.coverEmoji.isNotBlank()) append("${folder.coverEmoji} ")
-                                append(folder.name)
-                            },
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = { viewModel.load(collectionId, folderId, force = true) },
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .clickable {
-                                viewModel.load(folder, prefs.tmdbApiKey, ext.hideUnreleasedContent, force = true)
-                            },
-                        contentAlignment = Alignment.Center,
+                            .background(Color.Black.copy(alpha = 0.42f)),
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
                     }
                 }
-            }
 
-            if (ui.loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = tokens.accent, strokeWidth = 2.5.dp)
-                }
-                return@Box
-            }
-
-            if (nonEmptySections.isEmpty()) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = layout.edgePadding, vertical = 32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = layout.edgePadding, vertical = 12.dp),
                 ) {
-                    Text(
-                        if (folder.catalogKeys.isEmpty() && folder.tmdbSources.isEmpty()) {
-                            "No sources in this folder yet"
-                        } else {
-                            "No titles returned"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (ui.warnings.isNotEmpty()) {
-                            ui.warnings.joinToString("\n")
-                        } else {
-                            "Open Settings → Collections → edit \"${folder.name}\" and attach one or more addon catalogs or TMDB sources."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MythosColors.TextMuted,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                return@Box
-            }
-
-            if (useTabs) {
-                val tabTitles = buildList {
-                    if (collection.showAllTab && nonEmptySections.size > 1) add("All")
-                    nonEmptySections.forEach { add(it.title) }
-                }
-                val safeTab = selectedTab.coerceIn(0, (tabTitles.size - 1).coerceAtLeast(0))
-                if (tabTitles.size > 1) {
-                    ScrollableTabRow(
-                        selectedTabIndex = safeTab,
-                        containerColor = Color.Transparent,
-                        contentColor = Color.White,
-                        edgePadding = layout.edgePadding,
-                        divider = {},
-                    ) {
-                        tabTitles.forEachIndexed { idx, label ->
-                            Tab(
-                                selected = idx == safeTab,
-                                onClick = { selectedTab = idx },
-                                text = {
-                                    Text(
-                                        label,
-                                        maxLines = 1,
-                                        color = if (idx == safeTab) tokens.accent else MythosColors.TextSecondary,
-                                        fontWeight = if (idx == safeTab) FontWeight.Bold else FontWeight.Medium,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                val shownItems = remember(safeTab, nonEmptySections, collection.showAllTab) {
-                    if (collection.showAllTab && nonEmptySections.size > 1 && safeTab == 0) {
-                        nonEmptySections.flatMap { it.items }.distinctBy { "${it.kind}_${it.id}" }
-                    } else {
-                        val idx = if (collection.showAllTab && nonEmptySections.size > 1) safeTab - 1 else safeTab
-                        nonEmptySections.getOrNull(idx)?.items.orEmpty()
-                    }
-                }
-                val minColDp = when {
-                    isLandscape -> 170.dp
-                    isSquare -> 124.dp
-                    else -> ext.posterWidthDp.coerceIn(96, 172).dp
-                }
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minColDp),
-                    contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    itemsIndexed(shownItems, key = { i, it -> "${it.id}_$i" }) { _, item ->
-                        FolderMediaCard(
-                            item = item,
-                            isLandscape = isLandscape,
-                            isSquare = isSquare,
-                            ext = ext,
-                            inLibrary = ext.posterShowInLibraryBadge && item.id in libraryMap,
-                            onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
+                    val colTitle = col?.name.orEmpty()
+                    if (colTitle.isNotBlank()) {
+                        Text(
+                            text = colTitle.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val emojiPrefix = folder?.coverEmoji?.takeIf { it.isNotBlank() }?.let { "$it " }.orEmpty()
+                    Text(
+                        text = "$emojiPrefix${folder?.name.orEmpty().ifBlank { "Folder" }}",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = 40.dp, top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(nonEmptySections, key = { it.key }) { sec ->
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
-                                Text(sec.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(sec.subtitle, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+            }
+
+            when {
+                ui.isLoading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = accent)
+                    }
+                }
+
+                ui.errorMessage != null && ui.sections.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(layout.edgePadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(36.dp))
+                            Text(ui.errorMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextSecondary)
+                        }
+                    }
+                }
+
+                viewMode == CollectionViewMode.ROWS && ui.sections.size > 1 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        items(ui.sections, key = { it.key }) { section ->
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = layout.edgePadding),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = section.title,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "${section.items.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextMuted,
+                                    )
+                                }
+                                if (section.items.isEmpty()) {
+                                    Text(
+                                        text = section.errorMessage ?: "Empty source.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MythosColors.TextMuted,
+                                        modifier = Modifier.padding(horizontal = layout.edgePadding),
+                                    )
+                                } else {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = layout.edgePadding),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        items(section.items, key = { "${section.key}_${it.kind.name}_${it.id}" }) { item ->
+                                            val cardImg = if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                                            MythosPosterCard(
+                                                title = item.title,
+                                                imageUrl = cardImg,
+                                                landscape = useLandscape,
+                                                rating = item.rating,
+                                                onClick = { onOpenMedia(item) },
+                                                modifier = Modifier.width(if (useLandscape) (ext.posterWidthDp * 1.45f).dp else ext.posterWidthDp.dp),
+                                                cornerRadiusDp = ext.posterCornerRadiusDp,
+                                                cardDepthEnabled = ext.cardDepthEnabled,
+                                                cardDepthEdge = ext.cardDepthEdge,
+                                                cardDepthSheen = ext.cardDepthSheen,
+                                                cardDepthCoverage = ext.cardDepthCoverage,
+                                                inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryIds,
+                                                hideLabel = ext.posterHideLabels,
+                                            )
+                                        }
+                                        if (section.canLoadMore) {
+                                            item(key = "${section.key}_more") {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(108.dp)
+                                                        .aspectRatio(if (useLandscape) 16f / 9f else 2f / 3f)
+                                                        .clip(RoundedCornerShape(ext.posterCornerRadiusDp.dp))
+                                                        .background(tokens.surfaceColor)
+                                                        .clickable(enabled = !section.isLoadingMore) { viewModel.loadMore(section.key) },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (section.isLoadingMore) {
+                                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
+                                                    } else {
+                                                        Text("Load More", style = MaterialTheme.typography.labelMedium, color = accent)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            Spacer(Modifier.height(10.dp))
-                            val cardW = when {
-                                isLandscape -> (ext.posterWidthDp * 1.65f).coerceIn(190f, 300f).dp
-                                isSquare -> (ext.posterWidthDp * 1.08f).coerceIn(112f, 180f).dp
-                                else -> ext.posterWidthDp.coerceIn(96, 180).dp
-                            }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = layout.edgePadding),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                itemsIndexed(sec.items, key = { i, it -> "${sec.key}_${it.id}_$i" }) { _, item ->
-                                    FolderMediaCard(
-                                        item = item,
-                                        isLandscape = isLandscape,
-                                        isSquare = isSquare,
-                                        ext = ext,
-                                        inLibrary = ext.posterShowInLibraryBadge && item.id in libraryMap,
-                                        onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
-                                        modifier = Modifier.width(cardW),
+                        }
+                    }
+                }
+
+                else -> {
+                    val tabList = buildList {
+                        if (showAllTab) {
+                            add(ALL_TAB_KEY to "All")
+                        }
+                        ui.sections.forEach { add(it.key to it.title) }
+                    }
+                    val safeTab = selectedTab.coerceIn(0, (tabList.size - 1).coerceAtLeast(0))
+
+                    if (tabList.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = layout.edgePadding, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            tabList.forEachIndexed { idx, (_, title) ->
+                                val active = idx == safeTab
+                                val onAccent = if ((0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue) > 0.6f) Color.Black else Color.White
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (active) accent else tokens.surfaceColor)
+                                        .clickable { selectedTab = idx }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                                        color = if (active) onAccent else MythosColors.TextSecondary,
+                                        maxLines = 1,
                                     )
                                 }
                             }
                         }
                     }
-                    if (ui.warnings.isNotEmpty()) {
-                        item(key = "warnings") {
-                            Text(
-                                text = ui.warnings.joinToString("\n"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MythosColors.TextMuted,
-                                modifier = Modifier.padding(horizontal = layout.edgePadding),
-                            )
+
+                    val activeKey = tabList.getOrNull(safeTab)?.first ?: ALL_TAB_KEY
+                    val activeSection = ui.sections.firstOrNull { it.key == activeKey }
+                    val displayItems = remember(ui.sections, activeKey) {
+                        if (activeKey == ALL_TAB_KEY) {
+                            ui.sections.flatMap { it.items }.distinctBy { "${it.kind.name}:${it.id}" }
+                        } else {
+                            activeSection?.items.orEmpty()
+                        }
+                    }
+                    val loadMoreSection = if (activeKey == ALL_TAB_KEY) {
+                        ui.sections.firstOrNull { it.canLoadMore }
+                    } else {
+                        activeSection?.takeIf { it.canLoadMore }
+                    }
+
+                    if (displayItems.isEmpty()) {
+                        val msg = activeSection?.errorMessage
+                            ?: ui.sections.firstNotNullOfOrNull { it.errorMessage }
+                            ?: "No titles found for this tab."
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(layout.edgePadding),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(34.dp))
+                                Text(msg, style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextSecondary)
+                            }
+                        }
+                    } else {
+                        val columns = if (useLandscape) 2 else if (layout.isTablet) 5 else 3
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                            contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(displayItems, key = { "${activeKey}_${it.kind.name}_${it.id}" }) { item ->
+                                val cardImg = if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                                MythosPosterCard(
+                                    title = item.title,
+                                    imageUrl = cardImg,
+                                    landscape = useLandscape,
+                                    rating = item.rating,
+                                    onClick = { onOpenMedia(item) },
+                                    cornerRadiusDp = ext.posterCornerRadiusDp,
+                                    cardDepthEnabled = ext.cardDepthEnabled,
+                                    cardDepthEdge = ext.cardDepthEdge,
+                                    cardDepthSheen = ext.cardDepthSheen,
+                                    cardDepthCoverage = ext.cardDepthCoverage,
+                                    inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryIds,
+                                    hideLabel = ext.posterHideLabels,
+                                )
+                            }
+                            if (loadMoreSection != null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Button(
+                                            enabled = !loadMoreSection.isLoadingMore,
+                                            onClick = { viewModel.loadMore(loadMoreSection.key) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.surfaceColor, contentColor = accent),
+                                        ) {
+                                            if (loadMoreSection.isLoadingMore) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Loading...")
+                                            } else {
+                                                Text("Load More (${loadMoreSection.title})")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun FolderMediaCard(
-    item: MediaItem,
-    isLandscape: Boolean,
-    isSquare: Boolean,
-    ext: app.mythos.core.model.NuvioExtendedSettings,
-    inLibrary: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val img = if (isLandscape) {
-        item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) } ?: item.posterUrl
-    } else {
-        item.posterUrl ?: item.backdropUrl
-    }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        MythosPosterCard(
-            title = item.title,
-            imageUrl = img,
-            landscape = isLandscape,
-            aspectRatioOverride = if (isSquare) 1f else null,
-            rating = item.rating,
-            cornerRadiusDp = ext.posterCornerRadiusDp,
-            cardDepthEnabled = ext.cardDepthEnabled,
-            cardDepthEdge = ext.cardDepthEdge,
-            cardDepthSheen = ext.cardDepthSheen,
-            cardDepthCoverage = ext.cardDepthCoverage,
-            inLibraryBadge = inLibrary,
-            hideLabel = ext.posterHideLabels,
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (!ext.posterHideLabels && !isLandscape) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.labelSmall,
-                color = MythosColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-private fun kindRoute(kind: MediaKind): String = when (kind) {
-    MediaKind.ANIME -> "anime"
-    MediaKind.SERIES -> "series"
-    else -> "movie"
 }

@@ -98,6 +98,7 @@ import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.MediaItem
+import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SearchGroupingMode
@@ -1656,9 +1657,10 @@ fun DiscoverScreen(
                                 rowKey = "unified_movies",
                                 title = "Movies",
                                 items = unifiedMovies,
-                                landscape = prefs.landscapeGrid,
+                                landscape = prefs.landscapeGrid || prefs.extended.posterLandscapeEnabled,
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
+                                ext = prefs.extended,
                                 viewModel = viewModel,
                                 onSeeAll = { viewModel.setExpanded(ExpandedGroup.MOVIES) },
                                 onOpenItem = openResult,
@@ -1671,9 +1673,10 @@ fun DiscoverScreen(
                                 rowKey = "unified_series",
                                 title = "Series",
                                 items = unifiedSeries,
-                                landscape = prefs.landscapeGrid,
+                                landscape = prefs.landscapeGrid || prefs.extended.posterLandscapeEnabled,
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
+                                ext = prefs.extended,
                                 viewModel = viewModel,
                                 onSeeAll = { viewModel.setExpanded(ExpandedGroup.SERIES) },
                                 onOpenItem = openResult,
@@ -1686,9 +1689,10 @@ fun DiscoverScreen(
                                 rowKey = "unified_anime",
                                 title = "Anime",
                                 items = unifiedAnime,
-                                landscape = prefs.landscapeGrid,
+                                landscape = prefs.landscapeGrid || prefs.extended.posterLandscapeEnabled,
                                 cardWidth = cardWidth,
                                 accent = tokens.accent,
+                                ext = prefs.extended,
                                 viewModel = viewModel,
                                 onSeeAll = { viewModel.setExpanded(ExpandedGroup.ANIME) },
                                 onOpenItem = openResult,
@@ -2005,6 +2009,7 @@ private fun UnifiedMediaRow(
     landscape: Boolean,
     cardWidth: androidx.compose.ui.unit.Dp,
     accent: Color,
+    ext: NuvioExtendedSettings,
     viewModel: DiscoverViewModel,
     onSeeAll: () -> Unit,
     onOpenItem: (MediaItem) -> Unit,
@@ -2063,6 +2068,12 @@ private fun UnifiedMediaRow(
                     rating = item.rating,
                     onClick = { onOpenItem(item) },
                     modifier = Modifier.width(if (itemLandscape && !landscape) (cardWidth * 1.65f) else cardWidth),
+                    cornerRadiusDp = ext.posterCornerRadiusDp,
+                    cardDepthEnabled = ext.cardDepthEnabled,
+                    cardDepthEdge = ext.cardDepthEdge,
+                    cardDepthSheen = ext.cardDepthSheen,
+                    cardDepthCoverage = ext.cardDepthCoverage,
+                    hideLabel = ext.posterHideLabels,
                 )
             }
         }
