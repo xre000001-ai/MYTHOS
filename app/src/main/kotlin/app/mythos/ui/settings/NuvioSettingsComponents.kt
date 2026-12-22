@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import app.mythos.BuildConfig
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.designsystem.theme.MythosStrings
 import app.mythos.core.model.AccentTheme
 
 internal val NuvioCardShape = RoundedCornerShape(24.dp)
@@ -98,7 +99,15 @@ internal enum class SettingsGroup(val label: String, val icon: ImageVector) {
     LOOK("Look", Icons.Rounded.Palette),
     WATCH("Watch", Icons.Rounded.PlayArrow),
     SERVICES("Services", Icons.Rounded.Link),
-    SYSTEM("System", Icons.Rounded.Settings),
+    SYSTEM("System", Icons.Rounded.Settings);
+
+    fun localizedLabel(s: MythosStrings): String = when (this) {
+        YOU -> s.groupYou
+        LOOK -> s.groupLook
+        WATCH -> s.groupWatch
+        SERVICES -> s.groupServices
+        SYSTEM -> s.groupSystem
+    }
 }
 
 /**
@@ -401,7 +410,25 @@ internal enum class SettingsCategory(
         group = SettingsGroup.SYSTEM,
         searchKeywords = "about version update channel check updates changelog what's new privacy policy licenses attribution media3 nextlib ffmpeg mit gpl",
         rootOrder = 11,
-    ),
+    );
+
+    fun localizedTitle(s: MythosStrings): String = when (this) {
+        ACCOUNT -> s.catAccount
+        APPEARANCE -> s.catAppearance
+        LAYOUT -> s.catLayout
+        CONTENT_DISCOVERY -> s.catContentDiscovery
+        PLAYBACK -> s.catPlayback
+        DOWNLOADS -> s.catDownloads
+        INTEGRATIONS -> s.catIntegrations
+        TRACKING -> s.catTracking
+        NOTIFICATIONS -> s.catNotifications
+        ADVANCED -> s.catAdvanced
+        ABOUT -> s.catAbout
+        COLLECTIONS -> s.catCollections
+        CATALOGS -> s.catCatalogs
+        SEARCH -> s.catSearch
+        else -> title
+    }
 }
 
 @Composable

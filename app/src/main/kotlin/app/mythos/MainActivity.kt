@@ -98,12 +98,19 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(prefs.player.doubleTapSeekSec) {
                 seekStepMs = prefs.player.doubleTapSeekSec.coerceIn(5, 60) * 1_000L
             }
+            LaunchedEffect(prefs.extended.appLanguage) {
+                runCatching {
+                    java.util.Locale.setDefault(java.util.Locale.forLanguageTag(prefs.extended.appLanguage.code))
+                }
+            }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
                 backgroundMode = prefs.backgroundMode,
                 glassIntensity = prefs.glassIntensity,
                 dynamicBackgroundEnabled = prefs.dynamicBackground,
                 catalogAccentUnderline = prefs.catalogAccentUnderline,
+                appFont = prefs.extended.appFont,
+                appLanguage = prefs.extended.appLanguage,
             ) {
                 var pendingCrashLog by remember {
                     mutableStateOf(MythosCrashLog.readPendingCrash(this@MainActivity))

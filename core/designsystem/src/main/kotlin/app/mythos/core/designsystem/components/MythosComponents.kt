@@ -239,11 +239,14 @@ fun MythosInputField(
                         .background(tokens.mistColor)
                         .border(0.75.dp, MythosColors.HairlineSubtle, shape)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     leadingIcon?.invoke()
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+                    ) {
                         if (value.isEmpty()) {
                             Text(
                                 text = placeholder,

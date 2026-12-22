@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -384,8 +385,10 @@ internal fun NuvioBackupSection(
     onNotice: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var pendingImportJson by remember { mutableStateOf<String?>(null) }
+    var showPasteBackup by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -424,6 +427,54 @@ internal fun NuvioBackupSection(
                 }
             }
         }
+    }
+
+    if (showPasteBackup) {
+        var jsonDraft by remember { mutableStateOf("") }
+        var errMsg by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showPasteBackup = false },
+            containerColor = MythosColors.Abyss,
+            title = { Text("Paste Settings Backup (JSON)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        val clip = clipboard.getText()?.text.orEmpty()
+                        if (clip.isBlank()) errMsg = "Clipboard is empty."
+                        else { jsonDraft = clip; errMsg = null }
+                    }) {
+                        Text("Paste from Clipboard", color = accent)
+                    }
+                    MythosInputField(
+                        value = jsonDraft,
+                        onValueChange = { jsonDraft = it; errMsg = null },
+                        placeholder = "{ \"schemaVersion\": 1, ... }",
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp).verticalScroll(rememberScrollState()),
+                    )
+                    if (!errMsg.isNullOrBlank()) {
+                        Text(errMsg.orEmpty(), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = jsonDraft.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            val res = onImportJson(jsonDraft.trim())
+                            if (res.isSuccess) {
+                                showPasteBackup = false
+                                onNotice("Settings backup imported successfully.")
+                            } else {
+                                errMsg = res.exceptionOrNull()?.message ?: "Invalid backup JSON."
+                            }
+                        }
+                    },
+                ) { Text("Import", color = accent) }
+            },
+            dismissButton = { TextButton(onClick = { showPasteBackup = false }) { Text("Cancel") } },
+        )
     }
 
     val confirmJson = pendingImportJson
@@ -476,8 +527,17 @@ internal fun NuvioBackupSection(
             )
             NuvioGroupDivider(isTablet = isTablet)
             NuvioNavigationRow(
-                title = "Import Settings (JSON)",
-                description = "Restore settings from a previously exported JSON backup.",
+                title = "Paste Settings (JSON)",
+                description = "Paste an exported MYTHOS settings backup directly from clipboard.",
+                icon = Icons.Rounded.ContentPaste,
+                accent = accent,
+                isTablet = isTablet,
+                onClick = { showPasteBackup = true },
+            )
+            NuvioGroupDivider(isTablet = isTablet)
+            NuvioNavigationRow(
+                title = "Import Settings (File)",
+                description = "Restore settings from a JSON backup file on storage.",
                 icon = Icons.Rounded.Download,
                 accent = accent,
                 isTablet = isTablet,
@@ -587,12 +647,12 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• Full NuvioMobile-Enhanced Settings layout & categories")
-                        appendLine("• All 14 Nuvio accent themes (Gold, Jade, Rose Gold, Arctic Blue, Graphite, Crimson, Ocean, Violet, Emerald, Amber, Rose, White + legacy)")
-                        appendLine("• Added Poster Card Style, Collections & Folders manager, Video, MDBList, OMDb, Notifications, Debug Logs, JSON Backup & Restore")
-                        appendLine("• Added full Playback, Interface, Audio Downmix, Subtitle, Buffer, Ratings, Downloads, Nav Glass & all 12 TMDB module controls")
-                        appendLine("• Updated GitHub Actions CI & Release workflows to Node 24")
-                        appendLine("• Preserved v1.8.38 playback stability & crash log capture")
+                        appendLine("• Fixed Settings scroll jumping by moving save notice to a floating bottom toast, adding persistent LazyListState per page, stable keys, imePadding & compact cached JSON")
+                        appendLine("• Wired App Font live into MythosTheme (Default / Clean Sans / Serif / Monospace)")
+                        appendLine("• Wired App Language live (9 languages + RTL Arabic layout + Locale formatting) across Settings navigation & headers")
+                        appendLine("• Added Paste JSON (with Append/Replace & Nuvio JSON compatibility) for both Collections and Settings Backup")
+                        appendLine("• Fixed Save/Update button and Switch thumb contrast on light accent themes (White / Gold)")
+                        appendLine("• All 14 Nuvio accent themes, Collections & Folders manager, Video, MDBList, OMDb, Notifications, Debug Logs & Node 24 CI workflows")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

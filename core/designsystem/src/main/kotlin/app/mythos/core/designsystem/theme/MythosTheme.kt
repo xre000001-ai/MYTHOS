@@ -9,13 +9,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.AppFontOption
+import app.mythos.core.model.AppLanguageOption
 import app.mythos.core.model.GlassUiIntensity
 
 /**
@@ -164,64 +168,377 @@ data class MythosTokens(
 
 val LocalMythosTokens = staticCompositionLocalOf { MythosTokens() }
 val LocalMythosLayout = staticCompositionLocalOf { MythosLayoutSpec() }
+val LocalMythosStrings = staticCompositionLocalOf { mythosStringsFor(AppLanguageOption.ENGLISH) }
 
-private val MythosTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Black,
-        fontSize = 46.sp,
-        lineHeight = 48.sp,
-        letterSpacing = (-1.8).sp,
-        color = MythosColors.TextPrimary,
-    ),
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 28.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.9).sp,
-        color = MythosColors.TextPrimary,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 19.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.35).sp,
-        color = MythosColors.TextPrimary,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-        letterSpacing = (-0.15).sp,
-        color = MythosColors.TextPrimary,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
-        color = MythosColors.TextSecondary,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.1.sp,
-        color = MythosColors.TextSecondary,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.35.sp,
-        color = MythosColors.TextMuted,
-    ),
+@Immutable
+data class MythosStrings(
+    val settingsTitle: String = "Settings",
+    val searchPlaceholder: String = "Search settings...",
+    val groupYou: String = "You",
+    val groupLook: String = "Look",
+    val groupWatch: String = "Watch",
+    val groupServices: String = "Services",
+    val groupSystem: String = "System",
+    val catAccount: String = "Account",
+    val catAppearance: String = "Appearance",
+    val catLayout: String = "Layout",
+    val catContentDiscovery: String = "Content & Discovery",
+    val catPlayback: String = "Playback",
+    val catDownloads: String = "Downloads",
+    val catIntegrations: String = "Integrations",
+    val catTracking: String = "Tracking",
+    val catNotifications: String = "Notifications",
+    val catAdvanced: String = "Advanced",
+    val catAbout: String = "About",
+    val catCollections: String = "Collections",
+    val catCatalogs: String = "Catalogs",
+    val catSearch: String = "Search & Discover",
+    val save: String = "Save",
+    val update: String = "Update",
+    val clear: String = "Clear",
+    val cancel: String = "Cancel",
+    val pasteJson: String = "Paste JSON",
+    val languageAndFont: String = "Language & Font",
 )
+
+fun mythosStringsFor(language: AppLanguageOption): MythosStrings = when (language) {
+    AppLanguageOption.ENGLISH -> MythosStrings()
+    AppLanguageOption.BANGLA -> MythosStrings(
+        settingsTitle = "সেটিংস",
+        searchPlaceholder = "সেটিংস খুঁজুন...",
+        groupYou = "আপনি",
+        groupLook = "চেহারা",
+        groupWatch = "দেখা",
+        groupServices = "সার্ভিস",
+        groupSystem = "সিস্টেম",
+        catAccount = "অ্যাকাউন্ট",
+        catAppearance = "অ্যাপিয়ারেন্স",
+        catLayout = "লেআউট",
+        catContentDiscovery = "কন্টেন্ট ও ডিসকভারি",
+        catPlayback = "প্লেব্যাক",
+        catDownloads = "ডাউনলোড",
+        catIntegrations = "ইন্টিগ্রেশন",
+        catTracking = "ট্র্যাকিং",
+        catNotifications = "নোটিফিকেশন",
+        catAdvanced = "অ্যাডভান্সড",
+        catAbout = "সম্পর্কে",
+        catCollections = "কালেকশন",
+        catCatalogs = "ক্যাটালগ",
+        catSearch = "সার্চ ও ডিসকভার",
+        save = "সেভ",
+        update = "আপডেট",
+        clear = "মুছুন",
+        cancel = "বাতিল",
+        pasteJson = "JSON পেস্ট করুন",
+        languageAndFont = "ভাষা ও ফন্ট",
+    )
+    AppLanguageOption.HINDI -> MythosStrings(
+        settingsTitle = "सेटिंग्स",
+        searchPlaceholder = "सेटिंग्स खोजें...",
+        groupYou = "आप",
+        groupLook = "रूप",
+        groupWatch = "देखें",
+        groupServices = "सेवाएँ",
+        groupSystem = "सिस्टम",
+        catAccount = "खाता",
+        catAppearance = "दिखावट",
+        catLayout = "लेआउट",
+        catContentDiscovery = "सामग्री और खोज",
+        catPlayback = "प्लेबैक",
+        catDownloads = "डाउनलोड",
+        catIntegrations = "एकीकरण",
+        catTracking = "ट्रैकिंग",
+        catNotifications = "सूचनाएँ",
+        catAdvanced = "उन्नत",
+        catAbout = "परिचय",
+        catCollections = "कलेक्शन",
+        catCatalogs = "कैटलॉग",
+        catSearch = "खोज और डिस्कवर",
+        save = "सहेजें",
+        update = "अपडेट",
+        clear = "साफ़ करें",
+        cancel = "रद्द करें",
+        pasteJson = "JSON पेस्ट करें",
+        languageAndFont = "भाषा और फ़ॉन्ट",
+    )
+    AppLanguageOption.SPANISH -> MythosStrings(
+        settingsTitle = "Ajustes",
+        searchPlaceholder = "Buscar ajustes...",
+        groupYou = "Tú",
+        groupLook = "Aspecto",
+        groupWatch = "Ver",
+        groupServices = "Servicios",
+        groupSystem = "Sistema",
+        catAccount = "Cuenta",
+        catAppearance = "Apariencia",
+        catLayout = "Diseño",
+        catContentDiscovery = "Contenido y Descubrimiento",
+        catPlayback = "Reproducción",
+        catDownloads = "Descargas",
+        catIntegrations = "Integraciones",
+        catTracking = "Seguimiento",
+        catNotifications = "Notificaciones",
+        catAdvanced = "Avanzado",
+        catAbout = "Acerca de",
+        catCollections = "Colecciones",
+        catCatalogs = "Catálogos",
+        catSearch = "Buscar y Descubrir",
+        save = "Guardar",
+        update = "Actualizar",
+        clear = "Limpiar",
+        cancel = "Cancelar",
+        pasteJson = "Pegar JSON",
+        languageAndFont = "Idioma y Fuente",
+    )
+    AppLanguageOption.FRENCH -> MythosStrings(
+        settingsTitle = "Paramètres",
+        searchPlaceholder = "Rechercher...",
+        groupYou = "Vous",
+        groupLook = "Apparence",
+        groupWatch = "Regarder",
+        groupServices = "Services",
+        groupSystem = "Système",
+        catAccount = "Compte",
+        catAppearance = "Apparence",
+        catLayout = "Disposition",
+        catContentDiscovery = "Contenu et Découverte",
+        catPlayback = "Lecture",
+        catDownloads = "Téléchargements",
+        catIntegrations = "Intégrations",
+        catTracking = "Suivi",
+        catNotifications = "Notifications",
+        catAdvanced = "Avancé",
+        catAbout = "À propos",
+        catCollections = "Collections",
+        catCatalogs = "Catalogues",
+        catSearch = "Recherche et Découverte",
+        save = "Enregistrer",
+        update = "Mettre à jour",
+        clear = "Effacer",
+        cancel = "Annuler",
+        pasteJson = "Coller JSON",
+        languageAndFont = "Langue et Police",
+    )
+    AppLanguageOption.GERMAN -> MythosStrings(
+        settingsTitle = "Einstellungen",
+        searchPlaceholder = "Einstellungen suchen...",
+        groupYou = "Du",
+        groupLook = "Optik",
+        groupWatch = "Ansehen",
+        groupServices = "Dienste",
+        groupSystem = "System",
+        catAccount = "Konto",
+        catAppearance = "Erscheinungsbild",
+        catLayout = "Layout",
+        catContentDiscovery = "Inhalt & Entdecken",
+        catPlayback = "Wiedergabe",
+        catDownloads = "Downloads",
+        catIntegrations = "Integrationen",
+        catTracking = "Tracking",
+        catNotifications = "Benachrichtigungen",
+        catAdvanced = "Erweitert",
+        catAbout = "Über",
+        catCollections = "Sammlungen",
+        catCatalogs = "Kataloge",
+        catSearch = "Suche & Entdecken",
+        save = "Speichern",
+        update = "Aktualisieren",
+        clear = "Löschen",
+        cancel = "Abbrechen",
+        pasteJson = "JSON einfügen",
+        languageAndFont = "Sprache & Schrift",
+    )
+    AppLanguageOption.ARABIC -> MythosStrings(
+        settingsTitle = "الإعدادات",
+        searchPlaceholder = "ابحث في الإعدادات...",
+        groupYou = "أنت",
+        groupLook = "المظهر",
+        groupWatch = "المشاهدة",
+        groupServices = "الخدمات",
+        groupSystem = "النظام",
+        catAccount = "الحساب",
+        catAppearance = "المظهر",
+        catLayout = "التخطيط",
+        catContentDiscovery = "المحتوى والاستكشاف",
+        catPlayback = "التشغيل",
+        catDownloads = "التنزيلات",
+        catIntegrations = "التكاملات",
+        catTracking = "التتبع",
+        catNotifications = "الإشعارات",
+        catAdvanced = "متقدم",
+        catAbout = "حول",
+        catCollections = "المجموعات",
+        catCatalogs = "الكتالوجات",
+        catSearch = "البحث والاستكشاف",
+        save = "حفظ",
+        update = "تحديث",
+        clear = "مسح",
+        cancel = "إلغاء",
+        pasteJson = "لصق JSON",
+        languageAndFont = "اللغة والخط",
+    )
+    AppLanguageOption.JAPANESE -> MythosStrings(
+        settingsTitle = "設定",
+        searchPlaceholder = "設定を検索...",
+        groupYou = "アカウント",
+        groupLook = "外観",
+        groupWatch = "視聴",
+        groupServices = "サービス",
+        groupSystem = "システム",
+        catAccount = "アカウント",
+        catAppearance = "外観",
+        catLayout = "レイアウト",
+        catContentDiscovery = "コンテンツと探索",
+        catPlayback = "再生",
+        catDownloads = "ダウンロード",
+        catIntegrations = "連携",
+        catTracking = "トラッキング",
+        catNotifications = "通知",
+        catAdvanced = "詳細",
+        catAbout = "アプリ情報",
+        catCollections = "コレクション",
+        catCatalogs = "カタログ",
+        catSearch = "検索と探索",
+        save = "保存",
+        update = "更新",
+        clear = "クリア",
+        cancel = "キャンセル",
+        pasteJson = "JSON を貼り付け",
+        languageAndFont = "言語とフォント",
+    )
+    AppLanguageOption.KOREAN -> MythosStrings(
+        settingsTitle = "설정",
+        searchPlaceholder = "설정 검색...",
+        groupYou = "계정",
+        groupLook = "화면",
+        groupWatch = "시청",
+        groupServices = "서비스",
+        groupSystem = "시스템",
+        catAccount = "계정",
+        catAppearance = "테마 및 모양",
+        catLayout = "레이아웃",
+        catContentDiscovery = "콘텐츠 및 탐색",
+        catPlayback = "재생",
+        catDownloads = "다운로드",
+        catIntegrations = "연동",
+        catTracking = "트래킹",
+        catNotifications = "알림",
+        catAdvanced = "고급",
+        catAbout = "정보",
+        catCollections = "컬렉션",
+        catCatalogs = "카탈로그",
+        catSearch = "검색 및 탐색",
+        save = "저장",
+        update = "업데이트",
+        clear = "지우기",
+        cancel = "취소",
+        pasteJson = "JSON 붙여넣기",
+        languageAndFont = "언어 및 글꼴",
+    )
+}
+
+private fun buildMythosTypography(appFont: AppFontOption): Typography {
+    val family = when (appFont) {
+        AppFontOption.DEFAULT -> FontFamily.Default
+        AppFontOption.INTER -> FontFamily.SansSerif
+        AppFontOption.SERIF -> FontFamily.Serif
+        AppFontOption.MONO -> FontFamily.Monospace
+    }
+    val trackingScale = if (appFont == AppFontOption.MONO) 0.2f else 1.0f
+    return Typography(
+        displayLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Black,
+            fontSize = 46.sp,
+            lineHeight = 48.sp,
+            letterSpacing = (-1.8f * trackingScale).sp,
+            color = MythosColors.TextPrimary,
+        ),
+        displaySmall = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 28.sp,
+            lineHeight = 32.sp,
+            letterSpacing = (-0.9f * trackingScale).sp,
+            color = MythosColors.TextPrimary,
+        ),
+        headlineLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 26.sp,
+            lineHeight = 32.sp,
+            letterSpacing = (-0.4f * trackingScale).sp,
+            color = MythosColors.TextPrimary,
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Bold,
+            fontSize = 19.sp,
+            lineHeight = 24.sp,
+            letterSpacing = (-0.35f * trackingScale).sp,
+            color = MythosColors.TextPrimary,
+        ),
+        titleLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            lineHeight = 24.sp,
+            color = MythosColors.TextPrimary,
+        ),
+        titleMedium = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            letterSpacing = (-0.15f * trackingScale).sp,
+            color = MythosColors.TextPrimary,
+        ),
+        titleSmall = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = MythosColors.TextPrimary,
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
+            color = MythosColors.TextSecondary,
+        ),
+        bodySmall = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = MythosColors.TextSecondary,
+        ),
+        labelLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            color = MythosColors.TextPrimary,
+        ),
+        labelMedium = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            letterSpacing = 0.1.sp,
+            color = MythosColors.TextSecondary,
+        ),
+        labelSmall = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            letterSpacing = 0.35.sp,
+            color = MythosColors.TextMuted,
+        ),
+    )
+}
 
 @Composable
 fun MythosTheme(
@@ -231,6 +548,8 @@ fun MythosTheme(
     glassIntensity: GlassUiIntensity = GlassUiIntensity.BALANCED,
     dynamicBackgroundEnabled: Boolean = true,
     catalogAccentUnderline: Boolean = false,
+    appFont: AppFontOption = AppFontOption.DEFAULT,
+    appLanguage: AppLanguageOption = AppLanguageOption.ENGLISH,
     content: @Composable () -> Unit,
 ) {
     val layout = rememberMythosLayoutSpec()
@@ -260,9 +579,12 @@ fun MythosTheme(
     }
 
     val colorScheme = androidx.compose.runtime.remember(accentTheme, backgroundMode) {
+        val primaryColor = Color(accentTheme.primaryHex)
+        val lum = primaryColor.red * 0.299f + primaryColor.green * 0.587f + primaryColor.blue * 0.114f
+        val onPrimaryColor = if (lum > 0.58f) Color(0xFF101014) else Color.White
         darkColorScheme(
-            primary = Color(accentTheme.primaryHex),
-            onPrimary = Color.White,
+            primary = primaryColor,
+            onPrimary = onPrimaryColor,
             secondary = Color(accentTheme.secondaryHex),
             onSecondary = Color.White,
             background = Color(backgroundMode.canvasHex),
@@ -275,14 +597,19 @@ fun MythosTheme(
             outlineVariant = MythosColors.HairlineSubtle,
         )
     }
+    val typography = androidx.compose.runtime.remember(appFont) { buildMythosTypography(appFont) }
+    val strings = androidx.compose.runtime.remember(appLanguage) { mythosStringsFor(appLanguage) }
+    val layoutDirection = if (appLanguage == AppLanguageOption.ARABIC) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(
         LocalMythosTokens provides tokens,
         LocalMythosLayout provides layout,
+        LocalMythosStrings provides strings,
+        LocalLayoutDirection provides layoutDirection,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = MythosTypography,
+            typography = typography,
             content = content,
         )
     }

@@ -484,6 +484,7 @@ data class MythosSettingsBackup(
 )
 
 object NuvioExtendedSettingsCodec {
+    /** Pretty JSON used for clipboard copy and exported backup files. */
     val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -491,13 +492,34 @@ object NuvioExtendedSettingsCodec {
         prettyPrint = true
     }
 
+    /** Compact JSON used for fast DataStore persistence. */
+    private val storageJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        encodeDefaults = true
+        prettyPrint = false
+    }
+
+    @Volatile private var lastRaw: String? = null
+    @Volatile private var lastDecoded: NuvioExtendedSettings = NuvioExtendedSettings()
+
     fun encode(settings: NuvioExtendedSettings): String =
-        runCatching { json.encodeToString(NuvioExtendedSettings.serializer(), settings) }.getOrDefault("")
+        runCatching { storageJson.encodeToString(NuvioExtendedSettings.serializer(), settings) }
+            .onSuccess { encoded ->
+                lastRaw = encoded
+                lastDecoded = settings
+            }
+            .getOrDefault("")
 
     fun decode(raw: String?): NuvioExtendedSettings {
         val clean = raw?.trim().orEmpty()
         if (clean.isEmpty()) return NuvioExtendedSettings()
-        return runCatching { json.decodeFromString(NuvioExtendedSettings.serializer(), clean) }
+        if (clean == lastRaw) return lastDecoded
+        return runCatching { storageJson.decodeFromString(NuvioExtendedSettings.serializer(), clean) }
+            .onSuccess { decoded ->
+                lastRaw = clean
+                lastDecoded = decoded
+            }
             .getOrDefault(NuvioExtendedSettings())
     }
 }

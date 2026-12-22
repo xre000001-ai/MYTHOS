@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,13 +25,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +92,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +115,7 @@ import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.ObsidianSectionCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
+import app.mythos.core.designsystem.theme.LocalMythosStrings
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.AccentTheme
@@ -378,8 +386,12 @@ fun SettingsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val tokens = LocalMythosTokens.current
+    val strings = LocalMythosStrings.current
     val layout = LocalMythosLayout.current
     val isTablet = layout.isExpanded
+    val phoneRootListState = rememberLazyListState()
+    val tabletRootListState = rememberLazyListState()
+    val detailListStates = remember { mutableMapOf<SettingsCategory, LazyListState>() }
 
     val catalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
@@ -499,7 +511,7 @@ fun SettingsScreen(
 
     fun pageBreadcrumb(cat: SettingsCategory): String {
         val parent = if (cat == SettingsCategory.STREAMS && layoutStreamsOrigin) SettingsCategory.LAYOUT else cat.parent
-        return if (parent != null) "${parent.title} › ${cat.title}" else cat.group.label
+        return if (parent != null) "${parent.localizedTitle(strings)} › ${cat.localizedTitle(strings)}" else cat.group.localizedLabel(strings)
     }
 
     fun dynamicSummary(cat: SettingsCategory): String = when (cat) {
@@ -723,7 +735,7 @@ fun SettingsScreen(
         NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
             groupItems.forEachIndexed { idx, cat ->
                 NuvioNavigationRow(
-                    title = cat.title,
+                    title = cat.localizedTitle(strings),
                     description = cat.description,
                     icon = cat.icon,
                     accent = tokens.accent,
@@ -740,7 +752,11 @@ fun SettingsScreen(
     @Composable
     fun renderCategoryContent(activeCat: SettingsCategory) {
         val horizPad = if (isTablet) 36.dp else layout.edgePadding
+        val catListState = remember(activeCat) {
+            detailListStates.getOrPut(activeCat) { LazyListState() }
+        }
         LazyColumn(
+            state = catListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = horizPad,
@@ -750,30 +766,14 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(if (isTablet) 22.dp else 18.dp),
         ) {
-            item {
+            item(key = "header_${activeCat.name}") {
                 NuvioPageHeader(
-                    title = activeCat.title,
+                    title = activeCat.localizedTitle(strings),
                     subtitle = pageBreadcrumb(activeCat),
                     surfaceColor = tokens.surfaceColor,
                     isTablet = isTablet,
                     onBack = { navigateBack() },
                 )
-            }
-
-            if (cacheNotice != null) {
-                item {
-                    Text(
-                        cacheNotice.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.accent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tokens.accent.copy(alpha = 0.14f))
-                            .border(0.75.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
             }
 
             when (activeCat) {
@@ -895,7 +895,7 @@ fun SettingsScreen(
                         }
                     }
                     item {
-                        NuvioSettingsSection(title = "Language & Font", isTablet = isTablet) {
+                        NuvioSettingsSection(title = strings.languageAndFont, isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     NuvioChipGroup("App Language", AppLanguageOption.entries, ext.appLanguage, { it.label }, tokens.accent) { v ->
@@ -2768,7 +2768,7 @@ fun SettingsScreen(
 
     // === Root & Two-Pane Tablet Scaffold ===
     Box(
-        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding().imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         if (isTablet) {
@@ -2780,7 +2780,7 @@ fun SettingsScreen(
                         .padding(top = 24.dp),
                 ) {
                     Text(
-                        text = "Settings",
+                        text = strings.settingsTitle,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 18.dp),
                         style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
@@ -2789,7 +2789,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     SettingsGroup.entries.forEach { group ->
                         NuvioSidebarItem(
-                            label = group.label,
+                            label = group.localizedLabel(strings),
                             icon = group.icon,
                             selected = selectedGroup == group,
                             accent = tokens.accent,
@@ -2806,6 +2806,7 @@ fun SettingsScreen(
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     AnimatedContent(
                         targetState = selectedCategory,
+                        contentKey = { it },
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "tabletSettingsDetail",
                     ) { activeCat ->
@@ -2813,6 +2814,7 @@ fun SettingsScreen(
                             renderCategoryContent(activeCat)
                         } else {
                             LazyColumn(
+                                state = tabletRootListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = 40.dp,
@@ -2822,25 +2824,25 @@ fun SettingsScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) {
-                                item {
+                                item(key = "tablet_header") {
                                     Text(
-                                        text = selectedGroup.label,
+                                        text = selectedGroup.localizedLabel(strings),
                                         style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = Color.White,
                                     )
                                 }
-                                item {
+                                item(key = "tablet_search") {
                                     MythosInputField(
                                         value = searchQuery,
                                         onValueChange = { searchQuery = it },
-                                        placeholder = "Search settings...",
+                                        placeholder = strings.searchPlaceholder,
                                         shape = RoundedCornerShape(16.dp),
                                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
                                         trailingIcon = if (searchQuery.isNotEmpty()) {
                                             {
                                                 Icon(
                                                     Icons.Rounded.Close,
-                                                    contentDescription = "Clear",
+                                                    contentDescription = strings.clear,
                                                     tint = MythosColors.TextMuted,
                                                     modifier = Modifier.size(18.dp).clickable { searchQuery = "" },
                                                 )
@@ -2849,7 +2851,7 @@ fun SettingsScreen(
                                     )
                                 }
                                 if (searchQuery.isNotBlank()) {
-                                    item {
+                                    item(key = "tablet_search_results") {
                                         if (searchMatches.isEmpty()) {
                                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                                 Text(
@@ -2863,7 +2865,7 @@ fun SettingsScreen(
                                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                                 searchMatches.forEachIndexed { idx, cat ->
                                                     NuvioNavigationRow(
-                                                        title = cat.title,
+                                                        title = cat.localizedTitle(strings),
                                                         description = pageBreadcrumb(cat),
                                                         icon = cat.icon,
                                                         accent = tokens.accent,
@@ -2878,14 +2880,14 @@ fun SettingsScreen(
                                         }
                                     }
                                 } else {
-                                    item {
+                                    item(key = "tablet_group_${selectedGroup.name}") {
                                         renderGroupCard(
                                             group = selectedGroup,
                                             showProfileCardFirst = selectedGroup == SettingsGroup.YOU,
                                         )
                                     }
                                     if (selectedGroup == SettingsGroup.SYSTEM) {
-                                        item { NuvioSettingsFooter(accent = tokens.accent) }
+                                        item(key = "tablet_footer") { NuvioSettingsFooter(accent = tokens.accent) }
                                     }
                                 }
                             }
@@ -2896,6 +2898,7 @@ fun SettingsScreen(
         } else {
             AnimatedContent(
                 targetState = selectedCategory,
+                contentKey = { it },
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                 label = "phoneSettingsNav",
                 modifier = Modifier.widthIn(max = 860.dp).fillMaxSize(),
@@ -2904,6 +2907,7 @@ fun SettingsScreen(
                     renderCategoryContent(activeCat)
                 } else {
                     LazyColumn(
+                        state = phoneRootListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = layout.edgePadding,
@@ -2913,26 +2917,26 @@ fun SettingsScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        item {
+                        item(key = "phone_header") {
                             Text(
-                                text = "Settings",
+                                text = strings.settingsTitle,
                                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
-                        item {
+                        item(key = "phone_search") {
                             MythosInputField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = "Search settings...",
+                                placeholder = strings.searchPlaceholder,
                                 shape = RoundedCornerShape(16.dp),
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = if (searchQuery.isNotEmpty()) {
                                     {
                                         Icon(
                                             Icons.Rounded.Close,
-                                            contentDescription = "Clear",
+                                            contentDescription = strings.clear,
                                             tint = MythosColors.TextMuted,
                                             modifier = Modifier.size(18.dp).clickable { searchQuery = "" },
                                         )
@@ -2941,7 +2945,7 @@ fun SettingsScreen(
                             )
                         }
                         if (searchQuery.isNotBlank()) {
-                            item {
+                            item(key = "phone_search_results") {
                                 if (searchMatches.isEmpty()) {
                                     NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                         Text(
@@ -2955,7 +2959,7 @@ fun SettingsScreen(
                                     NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                         searchMatches.forEachIndexed { idx, cat ->
                                             NuvioNavigationRow(
-                                                title = cat.title,
+                                                title = cat.localizedTitle(strings),
                                                 description = pageBreadcrumb(cat),
                                                 icon = cat.icon,
                                                 accent = tokens.accent,
@@ -2978,13 +2982,39 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            item {
+                            item(key = "phone_footer") {
                                 NuvioSettingsFooter(accent = tokens.accent)
                             }
                         }
                     }
                 }
             }
+        }
+
+        // Floating toast notice — NEVER shifts LazyColumn indices or jumps scroll position!
+        val activeNotice = cacheNotice
+        AnimatedVisibility(
+            visible = activeNotice != null,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = layout.bottomContentPadding.coerceAtLeast(24.dp)),
+        ) {
+            val lum = tokens.accent.red * 0.299f + tokens.accent.green * 0.587f + tokens.accent.blue * 0.114f
+            Text(
+                text = activeNotice.orEmpty(),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (lum > 0.6f) Color.Black else Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(tokens.accent.copy(alpha = 0.94f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+            )
         }
     }
 }
@@ -3320,8 +3350,12 @@ private fun ByoKeyField(
     onSave: (String) -> Unit,
 ) {
     val tokens = LocalMythosTokens.current
+    val strings = LocalMythosStrings.current
+    val focusManager = LocalFocusManager.current
     val isDirty = value.trim() != storedValue.trim()
     val isSaved = storedValue.isNotBlank() && !isDirty
+    val accentLum = tokens.accent.red * 0.299f + tokens.accent.green * 0.587f + tokens.accent.blue * 0.114f
+    val onAccent = if (accentLum > 0.6f) Color.Black else Color.White
     Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3348,20 +3382,24 @@ private fun ByoKeyField(
         MythosInputField(value = value, onValueChange = onValueChange, placeholder = placeholder)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
-                onClick = { onSave(value.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                onClick = {
+                    focusManager.clearFocus()
+                    onSave(value.trim())
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = onAccent),
                 shape = RoundedCornerShape(8.dp),
             ) {
-                Text(if (storedValue.isBlank()) "Save" else "Update")
+                Text(if (storedValue.isBlank()) strings.save else strings.update)
             }
             if (value.isNotBlank() || storedValue.isNotBlank()) {
                 TextButton(
                     onClick = {
+                        focusManager.clearFocus()
                         onValueChange("")
                         onSave("")
                     },
                 ) {
-                    Text("Clear", color = MythosColors.TextSecondary)
+                    Text(strings.clear, color = MythosColors.TextSecondary)
                 }
             }
         }
@@ -3395,6 +3433,7 @@ private fun SettingRow(title: String, value: String, showDivider: Boolean = true
 @Composable
 private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = true, onToggle: (Boolean) -> Unit) {
     val tokens = LocalMythosTokens.current
+    val accentLum = tokens.accent.red * 0.299f + tokens.accent.green * 0.587f + tokens.accent.blue * 0.114f
     Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
@@ -3402,7 +3441,7 @@ private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = tr
                 checked = checked,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
+                    checkedThumbColor = if (accentLum > 0.72f) Color(0xFF141414) else Color.White,
                     checkedTrackColor = tokens.accent,
                     checkedBorderColor = tokens.accent,
                     uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
