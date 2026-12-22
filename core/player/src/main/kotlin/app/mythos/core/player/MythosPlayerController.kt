@@ -475,13 +475,7 @@ class MythosPlayerController @Inject constructor(
     ) {
         if (lastUrl.isBlank()) return
         val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
-        val source = runCatching {
-            buildMediaSourceFactory(builtWithFallbackHttp, lastHeaders).createMediaSource(mediaItem)
-        }.getOrElse { err ->
-            _errorMessage.value = err.message ?: "Failed to create media source"
-            _isBuffering.value = false
-            return
-        }
+        val source = buildMediaSourceFactory(builtWithFallbackHttp, lastHeaders).createMediaSource(mediaItem)
         if (positionMs == C.TIME_UNSET) {
             player.setMediaSource(source)
         } else {
@@ -581,7 +575,6 @@ class MythosPlayerController @Inject constructor(
                 .build()
         }.getOrElse {
             builtForMode = DecoderMode.HARDWARE
-            _decoderNotice.value = "Using hardware decoder fallback"
             ExoPlayer.Builder(context, buildRenderersFactory(DecoderMode.HARDWARE))
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(newSelector)

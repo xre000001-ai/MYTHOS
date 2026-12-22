@@ -25,12 +25,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,12 +37,9 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -52,7 +47,6 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
@@ -115,10 +109,6 @@ import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRef
-import app.mythos.core.model.CollectionFolder
-import app.mythos.core.model.CollectionFolderSource
-import app.mythos.core.model.CollectionOrganizer
-import app.mythos.core.model.CollectionSourceKind
 import app.mythos.core.model.CustomCatalogKind
 import app.mythos.core.model.CustomCatalogSpec
 import app.mythos.core.model.DecoderMode
@@ -126,7 +116,6 @@ import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
-import app.mythos.core.model.HomeCollection
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NextEpisodeThresholdMode
@@ -135,14 +124,13 @@ import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerToolbarButton
 import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.PlayerToolbarPlacement
-import app.mythos.core.model.PosterShape
-import app.mythos.core.model.RailStyle
 import app.mythos.core.model.SearchGroupingMode
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.StreamSortMode
 import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.model.SubtitleFontFamily
 import app.mythos.core.model.SubtitleStyleConfig
+import app.mythos.core.model.UpgradedCatalogPreset
 import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
 import app.mythos.core.preferences.MythosAppPreferences
@@ -311,9 +299,9 @@ class SettingsViewModel @Inject constructor(
     // Appearance & Navigation
     fun setAccent(t: AccentTheme) = viewModelScope.launch { repo.setAccentTheme(t) }
     fun setBackgroundMode(m: BackgroundMode) = viewModelScope.launch { repo.setBackgroundMode(m) }
+    fun toggleUpgradedCatalog(key: String, enabled: Boolean) = viewModelScope.launch { repo.setUpgradedCatalogEnabled(key, enabled) }
     fun addCustomCatalog(spec: CustomCatalogSpec) = viewModelScope.launch { repo.addCustomCatalog(spec) }
     fun removeCustomCatalog(id: String) = viewModelScope.launch { repo.removeCustomCatalog(id) }
-    fun saveHomeCollections(items: List<HomeCollection>) = viewModelScope.launch { repo.saveHomeCollections(items) }
     fun setGlass(g: GlassUiIntensity) = viewModelScope.launch { repo.setGlassIntensity(g) }
     fun setHeroStyle(s: HeroStyle) = viewModelScope.launch { repo.setHeroStyle(s) }
     fun toggleHeroAutoAdvance(v: Boolean) = viewModelScope.launch { repo.setHeroAutoAdvance(v) }
@@ -465,10 +453,6 @@ fun SettingsScreen(
     var customCatalogName by remember { mutableStateOf("") }
     var customCatalogId by remember { mutableStateOf("") }
     var customCatalogKind by remember { mutableStateOf(CustomCatalogKind.LIST) }
-    var customCatalogStyle by remember { mutableStateOf(RailStyle.POSTER) }
-    var newCollectionTitle by remember { mutableStateOf("") }
-    var newCollectionPinned by remember { mutableStateOf(false) }
-    var addingFolderCollectionId by remember { mutableStateOf<String?>(null) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     var cacheSizeLabel by remember { mutableStateOf("Calculating...") }
     val ioScope = rememberCoroutineScope()
@@ -551,7 +535,7 @@ fun SettingsScreen(
     renamingCatalog?.let { target ->
         AlertDialog(
             onDismissRequest = { renamingCatalog = null },
-            containerColor = tokens.surfaceColor,
+            containerColor = MythosColors.Abyss,
             title = { Text("Rename Catalog") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -602,7 +586,7 @@ fun SettingsScreen(
         val players = remember { queryVideoPlayers(context) }
         AlertDialog(
             onDismissRequest = { showExtPlayerPicker = false },
-            containerColor = tokens.surfaceColor,
+            containerColor = MythosColors.Abyss,
             title = { Text("External Player App") },
             text = {
                 LazyColumn(
@@ -634,7 +618,7 @@ fun SettingsScreen(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            containerColor = tokens.surfaceColor,
+            containerColor = MythosColors.Abyss,
             title = { Text("Reset All Settings?") },
             text = { Text("Restores default preferences without deleting your installed addons or watch history.") },
             confirmButton = {
@@ -644,35 +628,6 @@ fun SettingsScreen(
             },
             dismissButton = { TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") } },
         )
-    }
-
-    addingFolderCollectionId?.let { targetColId ->
-        val targetCol = prefs.homeCollections.firstOrNull { it.id == targetColId }
-        if (targetCol != null) {
-            AddCollectionFolderDialog(
-                collectionTitle = targetCol.title,
-                availableCatalogs = orderedCatalogs,
-                hasTmdbKey = prefs.tmdbApiKey.isNotBlank(),
-                accent = tokens.accent,
-                surfaceColor = tokens.surfaceColor,
-                mistColor = tokens.mistColor,
-                onDismiss = { addingFolderCollectionId = null },
-                onSave = { newFolder ->
-                    val beforeCount = targetCol.folders.size
-                    val updated = CollectionOrganizer.addFolder(prefs.homeCollections, targetColId, newFolder)
-                    val afterCount = updated.firstOrNull { it.id == targetColId }?.folders?.size ?: beforeCount
-                    addingFolderCollectionId = null
-                    if (afterCount > beforeCount) {
-                        viewModel.saveHomeCollections(updated)
-                        cacheNotice = "Added folder \"${newFolder.title}\" to ${targetCol.title}."
-                    } else {
-                        cacheNotice = "Maximum of 40 folders reached in ${targetCol.title}."
-                    }
-                },
-            )
-        } else {
-            addingFolderCollectionId = null
-        }
     }
 
     val filteredCategories = remember(searchQuery) {
@@ -745,8 +700,8 @@ fun SettingsScreen(
                                     Brush.linearGradient(
                                         listOf(
                                             profileColor.copy(alpha = 0.24f),
-                                            tokens.surfaceColor,
-                                            tokens.surfaceColor,
+                                            MythosColors.Abyss,
+                                            MythosColors.Abyss,
                                         ),
                                     ),
                                 )
@@ -1137,13 +1092,8 @@ fun SettingsScreen(
                                         ) {
                                             shownCatalogs.take(8).forEachIndexed { idx, ref ->
                                                 val title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
-                                                val styleTag = when (CatalogOrganizer.resolveStyle(ref.key, prefs.catalogConfig)) {
-                                                    RailStyle.TOP_RANKED -> " · 1-2-3"
-                                                    RailStyle.WIDE_SHOWCASE -> " · 16:9"
-                                                    else -> ""
-                                                }
                                                 Text(
-                                                    text = "${idx + 1}. $title$styleTag",
+                                                    text = "${idx + 1}. $title",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                     color = Color.White,
                                                     maxLines = 1,
@@ -1281,14 +1231,13 @@ fun SettingsScreen(
                                         if (
                                             prefs.catalogConfig.orderedKeys.isNotEmpty() ||
                                             prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
-                                            prefs.catalogConfig.customNames.isNotEmpty() ||
-                                            prefs.catalogConfig.railStyles.isNotEmpty()
+                                            prefs.catalogConfig.customNames.isNotEmpty()
                                         ) {
-                                            BulkActionChip(label = "Reset All", icon = Icons.Rounded.Refresh) {
+                                            BulkActionChip(label = "Reset Order", icon = Icons.Rounded.Refresh) {
                                                 viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
                                                 catalogFilterQuery = ""
                                                 catalogAddonFilter = null
-                                                cacheNotice = "Catalog order, styles, visibility & names reset."
+                                                cacheNotice = "Catalog order, visibility & names reset."
                                             }
                                         }
                                     }
@@ -1303,18 +1252,12 @@ fun SettingsScreen(
                                                 textAlign = TextAlign.Center,
                                             )
                                         } else {
-                                            val vaultStyles = listOf(
-                                                RailStyle.POSTER to "Poster",
-                                                RailStyle.TOP_RANKED to "Ranked 1-2-3",
-                                                RailStyle.WIDE_SHOWCASE to "Wide 16:9",
-                                            )
                                             filteredCatalogs.forEachIndexed { localIdx, ref ->
                                                 val globalIdx = indexByKey[ref.key] ?: localIdx
                                                 val isFirst = globalIdx <= 0
                                                 val isLast = globalIdx >= allCatalogKeys.lastIndex
                                                 val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
                                                 val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
-                                                val currentStyle = CatalogOrganizer.resolveStyle(ref.key, prefs.catalogConfig)
                                                 val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
                                                 val badges = buildList {
                                                     add(ref.addonName)
@@ -1336,7 +1279,7 @@ fun SettingsScreen(
                                                         Box(
                                                             modifier = Modifier
                                                                 .clip(RoundedCornerShape(6.dp))
-                                                                .background(if (isVisible) tokens.accent.copy(alpha = 0.16f) else tokens.mistColor)
+                                                                .background(if (isVisible) tokens.accent.copy(alpha = 0.16f) else MythosColors.Mist)
                                                                 .padding(horizontal = 7.dp, vertical = 4.dp),
                                                             contentAlignment = Alignment.Center,
                                                         ) {
@@ -1369,7 +1312,7 @@ fun SettingsScreen(
                                                             modifier = Modifier
                                                                 .size(32.dp)
                                                                 .clip(RoundedCornerShape(8.dp))
-                                                                .background(if (isVisible) tokens.accent.copy(alpha = 0.18f) else tokens.mistColor)
+                                                                .background(if (isVisible) tokens.accent.copy(alpha = 0.18f) else MythosColors.Mist)
                                                                 .border(
                                                                     0.75.dp,
                                                                     if (isVisible) tokens.accent.copy(alpha = 0.45f) else MythosColors.HairlineSubtle,
@@ -1386,26 +1329,6 @@ fun SettingsScreen(
                                                                 contentDescription = if (isVisible) "Hide catalog" else "Show catalog",
                                                                 tint = if (isVisible) tokens.accent else MythosColors.TextMuted,
                                                                 modifier = Modifier.size(16.dp),
-                                                            )
-                                                        }
-                                                    }
-                                                    // Stylish Vault Template selector for this catalog
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        vaultStyles.forEach { (styleOpt, styleLabel) ->
-                                                            val isSelectedStyle = currentStyle == styleOpt
-                                                            HubStatusChip(
-                                                                label = styleLabel,
-                                                                accent = if (isSelectedStyle) tokens.accent else MythosColors.TextMuted,
-                                                                highlighted = isSelectedStyle,
-                                                                onClick = {
-                                                                    viewModel.saveCatalogConfig(
-                                                                        CatalogOrganizer.setRailStyle(ref.key, styleOpt, prefs.catalogConfig),
-                                                                    )
-                                                                },
                                                             )
                                                         }
                                                     }
@@ -1448,7 +1371,7 @@ fun SettingsScreen(
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        "Pick a vault display style (Poster, Ranked 1-2-3, or Wide 16:9) for any installed catalog. Changes apply immediately to Home and Discover.",
+                                        "Changes sync immediately to Home and Discover. Disabled addons keep their saved position, and hidden catalogs remain searchable in Search.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
                                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -1456,185 +1379,29 @@ fun SettingsScreen(
                                 }
                             }
                             item {
+                                val hasTmdbKey = prefs.tmdbApiKey.isNotBlank()
                                 Spacer(Modifier.height(10.dp))
-                                SettingSectionLabel("Collection Vaults — Folder Hubs (${prefs.homeCollections.size})")
+                                SettingSectionLabel("Upgraded TMDB Catalogs (Optional · Off by Default)")
                                 ObsidianSectionCard {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
+                                    if (!hasTmdbKey) {
                                         Text(
-                                            "Create Nuvio-style Home shelves with clickable folder tiles. Each folder groups one or more installed addon catalogs (and optional TMDB IDs).",
+                                            "Add your own TMDB API key in Settings → Integrations to enable optional high-resolution TMDB catalogs.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MythosColors.TextMuted,
+                                            modifier = Modifier.padding(vertical = 8.dp),
                                         )
-                                        MythosInputField(
-                                            value = newCollectionTitle,
-                                            onValueChange = { newCollectionTitle = it },
-                                            placeholder = "Collection row title (e.g. Streaming Vault)",
-                                        )
+                                    }
+                                    UpgradedCatalogPreset.entries.forEachIndexed { idx, preset ->
+                                        val isOn = preset.key in prefs.enabledUpgradedCatalogs
                                         ToggleRow(
-                                            title = "Pin above catalog rails",
-                                            checked = newCollectionPinned,
-                                            showDivider = false,
-                                        ) { newCollectionPinned = it }
-                                        Button(
-                                            onClick = {
-                                                val clean = newCollectionTitle.trim()
-                                                if (clean.isBlank()) {
-                                                    cacheNotice = "Enter a collection title first."
-                                                } else {
-                                                    val next = CollectionOrganizer.addCollection(
-                                                        existing = prefs.homeCollections,
-                                                        title = clean,
-                                                        pinToTop = newCollectionPinned,
-                                                    )
-                                                    if (next.size == prefs.homeCollections.size) {
-                                                        cacheNotice = "Maximum of 24 collections reached."
-                                                    } else {
-                                                        viewModel.saveHomeCollections(next)
-                                                        newCollectionTitle = ""
-                                                        newCollectionPinned = false
-                                                        cacheNotice = "Created collection \"$clean\"."
-                                                    }
-                                                }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = tokens.accent,
-                                                contentColor = Color.White,
-                                            ),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Create Collection", fontWeight = FontWeight.SemiBold)
-                                        }
-
-                                        if (prefs.homeCollections.isNotEmpty()) {
-                                            HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
-                                            prefs.homeCollections.forEachIndexed { colIdx, col ->
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(tokens.surfaceColor)
-                                                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
-                                                        .padding(12.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Rounded.CollectionsBookmark,
-                                                            contentDescription = null,
-                                                            tint = tokens.accent,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                col.title,
-                                                                style = MaterialTheme.typography.titleMedium,
-                                                                color = Color.White,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                            Text(
-                                                                "${col.folders.size} folder${if (col.folders.size == 1) "" else "s"}" +
-                                                                    if (col.pinToTop) " · Pinned Top" else "",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MythosColors.TextMuted,
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(
-                                                            Icons.Rounded.PushPin,
-                                                            if (col.pinToTop) "Unpin" else "Pin to top",
-                                                            enabled = true,
-                                                        ) {
-                                                            viewModel.saveHomeCollections(
-                                                                CollectionOrganizer.togglePinToTop(prefs.homeCollections, col.id),
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(Icons.Rounded.ArrowUpward, "Move Up", enabled = colIdx > 0) {
-                                                            viewModel.saveHomeCollections(
-                                                                CollectionOrganizer.moveCollection(prefs.homeCollections, col.id, -1),
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(
-                                                            Icons.Rounded.ArrowDownward,
-                                                            "Move Down",
-                                                            enabled = colIdx < prefs.homeCollections.lastIndex,
-                                                        ) {
-                                                            viewModel.saveHomeCollections(
-                                                                CollectionOrganizer.moveCollection(prefs.homeCollections, col.id, +1),
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(Icons.Rounded.DeleteOutline, "Delete", enabled = true) {
-                                                            viewModel.saveHomeCollections(
-                                                                CollectionOrganizer.removeCollection(prefs.homeCollections, col.id),
-                                                            )
-                                                        }
-                                                    }
-
-                                                    if (col.folders.isNotEmpty()) {
-                                                        col.folders.forEachIndexed { fIdx, fld ->
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .clip(RoundedCornerShape(8.dp))
-                                                                    .background(tokens.mistColor.copy(alpha = 0.55f))
-                                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                            ) {
-                                                                Text(
-                                                                    text = fld.coverEmoji?.takeIf { it.isNotBlank() } ?: "📁",
-                                                                    fontSize = 14.sp,
-                                                                )
-                                                                Column(modifier = Modifier.weight(1f)) {
-                                                                    Text(
-                                                                        fld.title,
-                                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                                        color = Color.White,
-                                                                        maxLines = 1,
-                                                                        overflow = TextOverflow.Ellipsis,
-                                                                    )
-                                                                    Text(
-                                                                        "${fld.tileShape.name.lowercase().replaceFirstChar(Char::uppercase)} · ${fld.sources.size} source${if (fld.sources.size == 1) "" else "s"}",
-                                                                        style = MaterialTheme.typography.labelSmall,
-                                                                        color = MythosColors.TextMuted,
-                                                                    )
-                                                                }
-                                                                CatalogOrderIconButton(Icons.Rounded.ArrowUpward, "Move Folder Up", enabled = fIdx > 0) {
-                                                                    viewModel.saveHomeCollections(
-                                                                        CollectionOrganizer.moveFolder(prefs.homeCollections, col.id, fld.id, -1),
-                                                                    )
-                                                                }
-                                                                CatalogOrderIconButton(
-                                                                    Icons.Rounded.ArrowDownward,
-                                                                    "Move Folder Down",
-                                                                    enabled = fIdx < col.folders.lastIndex,
-                                                                ) {
-                                                                    viewModel.saveHomeCollections(
-                                                                        CollectionOrganizer.moveFolder(prefs.homeCollections, col.id, fld.id, +1),
-                                                                    )
-                                                                }
-                                                                CatalogOrderIconButton(Icons.Rounded.Close, "Remove Folder", enabled = true) {
-                                                                    viewModel.saveHomeCollections(
-                                                                        CollectionOrganizer.removeFolder(prefs.homeCollections, col.id, fld.id),
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    BulkActionChip(label = "Add Folder", icon = Icons.Rounded.Add) {
-                                                        addingFolderCollectionId = col.id
-                                                    }
-                                                }
+                                            title = preset.title,
+                                            checked = isOn,
+                                            showDivider = idx < UpgradedCatalogPreset.entries.lastIndex,
+                                        ) { enabled ->
+                                            if (enabled && !hasTmdbKey) {
+                                                cacheNotice = "Add your TMDB API key in Integrations first."
+                                            } else {
+                                                viewModel.toggleUpgradedCatalog(preset.key, enabled)
                                             }
                                         }
                                     }
@@ -1642,45 +1409,29 @@ fun SettingsScreen(
                             }
                             item {
                                 val hasTmdbKey = prefs.tmdbApiKey.isNotBlank()
-                                val vaultStyles = listOf(
-                                    RailStyle.POSTER to "Poster",
-                                    RailStyle.TOP_RANKED to "Ranked 1-2-3",
-                                    RailStyle.WIDE_SHOWCASE to "Wide 16:9",
-                                )
                                 Spacer(Modifier.height(10.dp))
-                                SettingSectionLabel("Custom Vault Collections (${prefs.customCatalogs.size})")
+                                SettingSectionLabel("Custom TMDB Catalogs (${prefs.customCatalogs.size})")
                                 ObsidianSectionCard {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         Text(
-                                            if (hasTmdbKey) {
-                                                "Add your own TMDB List, Collection, or Genre ID as a styled Home vault rail."
-                                            } else {
-                                                "Optional: add your own TMDB API key in Integrations to install custom TMDB List, Collection, or Genre ID vaults."
-                                            },
+                                            "Add any TMDB List, Collection, or Genre ID as its own separate Home rail.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MythosColors.TextMuted,
                                         )
                                         SegmentedSettingBlock(
-                                            title = "Source Type",
+                                            title = "Catalog Type",
                                             options = CustomCatalogKind.entries,
                                             selected = customCatalogKind,
                                             labelOf = { it.label },
                                             showDivider = false,
                                         ) { customCatalogKind = it }
-                                        SegmentedSettingBlock(
-                                            title = "Vault Style",
-                                            options = vaultStyles.map { it.first },
-                                            selected = customCatalogStyle,
-                                            labelOf = { opt -> vaultStyles.first { it.first == opt }.second },
-                                            showDivider = false,
-                                        ) { customCatalogStyle = it }
                                         MythosInputField(
                                             value = customCatalogName,
                                             onValueChange = { customCatalogName = it },
-                                            placeholder = "Vault title (e.g. Sci-Fi Favorites)",
+                                            placeholder = "Rail title (e.g. Sci-Fi Favorites)",
                                         )
                                         MythosInputField(
                                             value = customCatalogId,
@@ -1695,24 +1446,17 @@ fun SettingsScreen(
                                                     !hasTmdbKey -> cacheNotice = "Add your TMDB API key in Integrations first."
                                                     cleanName.isBlank() || cleanId.isBlank() -> cacheNotice = "Enter both a title and numeric TMDB ID."
                                                     else -> {
-                                                        val newSpec = CustomCatalogSpec(
-                                                            id = "${customCatalogKind.name.lowercase()}_$cleanId",
-                                                            name = cleanName.take(48),
-                                                            kind = customCatalogKind,
-                                                            tmdbId = cleanId,
-                                                            style = customCatalogStyle,
+                                                        viewModel.addCustomCatalog(
+                                                            CustomCatalogSpec(
+                                                                id = "${customCatalogKind.name.lowercase()}_$cleanId",
+                                                                name = cleanName.take(48),
+                                                                kind = customCatalogKind,
+                                                                tmdbId = cleanId,
+                                                            ),
                                                         )
-                                                        viewModel.addCustomCatalog(newSpec)
-                                                        if (prefs.catalogConfig.railStyles.containsKey(newSpec.railKey)) {
-                                                            viewModel.saveCatalogConfig(
-                                                                prefs.catalogConfig.copy(
-                                                                    railStyles = prefs.catalogConfig.railStyles - newSpec.railKey,
-                                                                ),
-                                                            )
-                                                        }
                                                         customCatalogName = ""
                                                         customCatalogId = ""
-                                                        cacheNotice = "Added custom vault \"$cleanName\"."
+                                                        cacheNotice = "Added custom catalog \"$cleanName\"."
                                                     }
                                                 }
                                             },
@@ -1723,71 +1467,33 @@ fun SettingsScreen(
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Text("Add Custom Vault", fontWeight = FontWeight.SemiBold)
+                                            Text("Add Custom Catalog", fontWeight = FontWeight.SemiBold)
                                         }
 
                                         if (prefs.customCatalogs.isNotEmpty()) {
                                             HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                                             prefs.customCatalogs.forEachIndexed { idx, spec ->
-                                                val effectiveStyle = prefs.catalogConfig.railStyles[spec.railKey] ?: spec.style
-                                                Column(
+                                                Row(
                                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                spec.name,
-                                                                style = MaterialTheme.typography.titleMedium,
-                                                                color = Color.White,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                            Text(
-                                                                "${spec.kind.label} · ID ${spec.tmdbId}",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MythosColors.TextMuted,
-                                                            )
-                                                        }
-                                                        TextButton(
-                                                            onClick = {
-                                                                viewModel.removeCustomCatalog(spec.id)
-                                                                if (prefs.catalogConfig.railStyles.containsKey(spec.railKey)) {
-                                                                    viewModel.saveCatalogConfig(
-                                                                        prefs.catalogConfig.copy(
-                                                                            railStyles = prefs.catalogConfig.railStyles - spec.railKey,
-                                                                        ),
-                                                                    )
-                                                                }
-                                                            },
-                                                        ) {
-                                                            Text("Remove", color = Color(0xFFFF6B6B), fontWeight = FontWeight.SemiBold)
-                                                        }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            spec.name,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = Color.White,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            "${spec.kind.label} · ID ${spec.tmdbId}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MythosColors.TextMuted,
+                                                        )
                                                     }
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        vaultStyles.forEach { (styleOpt, styleLabel) ->
-                                                            val sel = effectiveStyle == styleOpt
-                                                            HubStatusChip(
-                                                                label = styleLabel,
-                                                                accent = if (sel) tokens.accent else MythosColors.TextMuted,
-                                                                highlighted = sel,
-                                                                onClick = {
-                                                                    // Store explicit override so vaults created as Ranked/Wide can switch back to Poster.
-                                                                    viewModel.saveCatalogConfig(
-                                                                        prefs.catalogConfig.copy(
-                                                                            railStyles = prefs.catalogConfig.railStyles + (spec.railKey to styleOpt),
-                                                                        ),
-                                                                    )
-                                                                },
-                                                            )
-                                                        }
+                                                    TextButton(onClick = { viewModel.removeCustomCatalog(spec.id) }) {
+                                                        Text("Remove", color = Color(0xFFFF6B6B), fontWeight = FontWeight.SemiBold)
                                                     }
                                                 }
                                                 if (idx < prefs.customCatalogs.lastIndex) {
@@ -2316,7 +2022,7 @@ private fun SettingsCategoryCard(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(LocalMythosTokens.current.surfaceColor)
+            .background(MythosColors.Abyss)
             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -2757,7 +2463,7 @@ private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = tr
                     checkedTrackColor = tokens.accent,
                     checkedBorderColor = tokens.accent,
                     uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                    uncheckedTrackColor = tokens.mistColor,
+                    uncheckedTrackColor = MythosColors.Mist,
                     uncheckedBorderColor = MythosColors.HairlineSubtle,
                 ),
             )
@@ -2765,215 +2471,4 @@ private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = tr
         Spacer(Modifier.height(4.dp))
         if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
     }
-}
-
-@Composable
-private fun AddCollectionFolderDialog(
-    collectionTitle: String,
-    availableCatalogs: List<CatalogRef>,
-    hasTmdbKey: Boolean,
-    accent: Color,
-    surfaceColor: Color,
-    mistColor: Color,
-    onDismiss: () -> Unit,
-    onSave: (CollectionFolder) -> Unit,
-) {
-    var title by remember { mutableStateOf("") }
-    var coverUrl by remember { mutableStateOf("") }
-    var coverEmoji by remember { mutableStateOf("") }
-    var tileShape by remember { mutableStateOf(PosterShape.SQUARE) }
-    var hideTitle by remember { mutableStateOf(false) }
-    var selectedCatalogKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var addTmdbSource by remember { mutableStateOf(false) }
-    var tmdbKind by remember { mutableStateOf(CustomCatalogKind.LIST) }
-    var tmdbId by remember { mutableStateOf("") }
-    var validationError by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = surfaceColor,
-        title = {
-            Column {
-                Text("Add Folder", style = MaterialTheme.typography.headlineSmall)
-                Text(collectionTitle, style = MaterialTheme.typography.labelSmall, color = accent)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                MythosInputField(
-                    value = title,
-                    onValueChange = { title = it; validationError = null },
-                    placeholder = "Folder title (e.g. Action, Anime, Classics)",
-                )
-                SegmentedSettingBlock(
-                    title = "Tile Shape",
-                    options = listOf(PosterShape.SQUARE, PosterShape.POSTER, PosterShape.LANDSCAPE),
-                    selected = tileShape,
-                    labelOf = { it.name.lowercase().replaceFirstChar(Char::uppercase) },
-                    showDivider = false,
-                ) { tileShape = it }
-                MythosInputField(
-                    value = coverUrl,
-                    onValueChange = { coverUrl = it; validationError = null },
-                    placeholder = "Optional cover image URL (https://…)",
-                )
-                MythosInputField(
-                    value = coverEmoji,
-                    onValueChange = { coverEmoji = it.take(8).trimEnd(Char::isHighSurrogate) },
-                    placeholder = "Optional emoji (e.g. 🔥 or 🎬)",
-                )
-                ToggleRow(title = "Hide title under tile", checked = hideTitle, showDivider = false) {
-                    hideTitle = it
-                }
-
-                if (availableCatalogs.isNotEmpty()) {
-                    Text(
-                        "Link Addon Catalogs (${selectedCatalogKeys.size} selected)",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        availableCatalogs.forEach { ref ->
-                            val selected = ref.key in selectedCatalogKeys
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) accent.copy(alpha = 0.18f) else mistColor.copy(alpha = 0.50f))
-                                    .border(
-                                        0.75.dp,
-                                        if (selected) accent.copy(alpha = 0.65f) else MythosColors.HairlineSubtle,
-                                        RoundedCornerShape(8.dp),
-                                    )
-                                    .clickable {
-                                        selectedCatalogKeys = if (selected) selectedCatalogKeys - ref.key else selectedCatalogKeys + ref.key
-                                        validationError = null
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        ref.originalName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        "${ref.addonName} · ${ref.type.uppercase()}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MythosColors.TextMuted,
-                                    )
-                                }
-                                Text(
-                                    if (selected) "✓" else "+",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (selected) accent else MythosColors.TextMuted,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Text(
-                        "No addon catalogs available yet. Install an addon or link a TMDB ID below.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MythosColors.TextMuted,
-                    )
-                }
-
-                ToggleRow(
-                    title = "Also link a TMDB List / Collection / Genre",
-                    checked = addTmdbSource,
-                    showDivider = false,
-                ) { addTmdbSource = it }
-
-                if (addTmdbSource) {
-                    if (!hasTmdbKey) {
-                        Text(
-                            "Requires your BYO TMDB API key in Settings → Integrations.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFFB454),
-                        )
-                    }
-                    SegmentedSettingBlock(
-                        title = "TMDB Type",
-                        options = CustomCatalogKind.entries,
-                        selected = tmdbKind,
-                        labelOf = { it.label },
-                        showDivider = false,
-                    ) { tmdbKind = it }
-                    MythosInputField(
-                        value = tmdbId,
-                        onValueChange = { raw -> tmdbId = raw.filter(Char::isDigit); validationError = null },
-                        placeholder = tmdbKind.hint,
-                    )
-                }
-
-                validationError?.let { err ->
-                    Text(err, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val cleanTitle = title.trim()
-                    val sources = mutableListOf<CollectionFolderSource>()
-                    availableCatalogs.filter { it.key in selectedCatalogKeys }.forEach { ref ->
-                        sources += CollectionFolderSource(
-                            kind = CollectionSourceKind.ADDON_CATALOG,
-                            addonId = ref.addonId,
-                            type = ref.type,
-                            catalogId = ref.catalogId,
-                            genre = ref.defaultGenre,
-                            label = ref.originalName,
-                        )
-                    }
-                    if (addTmdbSource && tmdbId.isNotBlank()) {
-                        val srcKind = when (tmdbKind) {
-                            CustomCatalogKind.LIST -> CollectionSourceKind.TMDB_LIST
-                            CustomCatalogKind.COLLECTION -> CollectionSourceKind.TMDB_COLLECTION
-                            CustomCatalogKind.GENRE_MOVIE -> CollectionSourceKind.TMDB_GENRE_MOVIE
-                            CustomCatalogKind.GENRE_TV -> CollectionSourceKind.TMDB_GENRE_TV
-                        }
-                        sources += CollectionFolderSource(
-                            kind = srcKind,
-                            tmdbId = tmdbId.trim(),
-                            label = cleanTitle.ifBlank { tmdbKind.label },
-                        )
-                    }
-                    when {
-                        cleanTitle.isBlank() -> validationError = "Enter a folder title."
-                        coverUrl.isNotBlank() && !CollectionOrganizer.isValidCoverUrl(coverUrl) ->
-                            validationError = "Cover image URL must start with http:// or https://."
-                        sources.isEmpty() -> validationError = "Select at least one addon catalog or enter a TMDB ID."
-                        else -> onSave(
-                            CollectionFolder(
-                                id = CollectionOrganizer.newId("fld"),
-                                title = cleanTitle,
-                                coverImageUrl = coverUrl.trim().takeIf(CollectionOrganizer::isValidCoverUrl),
-                                coverEmoji = coverEmoji.trim().takeIf { it.isNotEmpty() },
-                                tileShape = tileShape,
-                                hideTitle = hideTitle,
-                                sources = sources,
-                            ),
-                        )
-                    }
-                },
-            ) {
-                Text("Save Folder", color = accent, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
 }

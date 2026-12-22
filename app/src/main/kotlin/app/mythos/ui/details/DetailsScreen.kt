@@ -351,6 +351,7 @@ fun DetailsScreen(
 
     val defaultSeasonNum = defaultEp?.seasonNumber ?: -1
     val defaultEpisodeNum = defaultEp?.episodeNumber ?: -1
+    var backdropLoadError by remember(item.id, item.backdropUrl) { mutableStateOf<String?>(null) }
 
     val detailRows = remember(item) {
         val totalEps = item.seasons.sumOf { it.episodes.size }
@@ -386,7 +387,8 @@ fun DetailsScreen(
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
                         onBackdropLoadError = { err ->
-                            if (err != null) viewModel.useTmdbArtworkFallback()
+                            val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
+                            backdropLoadError = if (swapped) null else err
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -567,6 +569,53 @@ fun DetailsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    val missingBackdrop = !ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
+                    val isSeriesLikeItem = item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME ||
+                        mediaType.equals("series", true) || mediaType.equals("anime", true)
+                    val missingEpisodes = isSeriesLikeItem && item.kind != MediaKind.MOVIE &&
+                        item.seasons.none { it.episodes.isNotEmpty() }
+                    val backdropReason = when {
+                        backdropLoadError != null -> "Backdrop failed: $backdropLoadError"
+                        ui.metaAddonErrors.isNotEmpty() -> ui.metaAddonErrors.first()
+                        missingBackdrop -> "No backdrop returned by ${item.sourceName.ifBlank { "addon" }}"
+                        else -> null
+                    }
+                    if (ui.metaFinalized && backdropReason != null && (missingBackdrop || missingEpisodes || backdropLoadError != null)) {
+                        val missingLabel = when {
+                            backdropLoadError != null -> "Artwork load error"
+                            missingBackdrop && missingEpisodes -> "Missing artwork & episodes"
+                            missingEpisodes -> "Missing episodes"
+                            else -> "Missing backdrop artwork"
+                        }
+                        val hint = friendlyMetaErrorHint(backdropReason)
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MythosColors.Elevated.copy(alpha = 0.72f))
+                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    backdropLoadError = null
+                                    viewModel.load(mediaId, mediaType, prefs, forceRefresh = true, sourceAddonId = sourceAddonId)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "$missingLabel · $backdropReason${if (hint != null) " ($hint)" else ""} · Tap to retry",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MythosColors.TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
 

@@ -71,9 +71,6 @@ interface SourceDao {
     @Query("UPDATE sources SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: String, pinned: Boolean)
 
-    @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
-    suspend fun setEnabled(id: String, enabled: Boolean)
-
     @Query("DELETE FROM sources WHERE id = :id")
     suspend fun delete(id: String)
 }

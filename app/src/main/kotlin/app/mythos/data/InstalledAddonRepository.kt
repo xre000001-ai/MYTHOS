@@ -223,34 +223,6 @@ class InstalledAddonRepository @Inject constructor(
      * single-catalog pills, and pagination so switching tabs or reordering/renaming catalogs
      * never re-fetches identical catalog URLs from user addons.
      */
-    suspend fun fetchAddonCatalogByRef(
-        addonId: String,
-        type: String,
-        catalogId: String,
-        genre: String? = null,
-        forceRefresh: Boolean = false,
-    ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
-        val addon = waitForInstalledAddons().firstOrNull { it.enabled && it.id == addonId }
-            ?: return@withContext Result.failure(IllegalStateException("Addon \"$addonId\" is disabled or not installed"))
-        val spec = addon.manifest.catalogs.firstOrNull {
-            it.type.equals(type, ignoreCase = true) && it.id == catalogId
-        }
-        val requiredDefaults = spec?.requiredExtraDefaults().orEmpty()
-        val effectiveGenre = genre?.trim()?.takeIf { it.isNotEmpty() }
-            ?: spec?.requiredGenreDefault()
-            ?: requiredDefaults.entries.firstOrNull { it.key.equals("genre", true) }?.value
-        val client = AddonManifestClient(httpClient, addon.manifestUrl, json)
-        fetchCatalogShared(
-            addon = addon,
-            client = client,
-            type = type,
-            catalogId = catalogId,
-            genre = effectiveGenre,
-            forceRefresh = forceRefresh,
-            extraArgs = requiredDefaults,
-        )
-    }
-
     private suspend fun fetchCatalogShared(
         addon: InstalledAddon,
         client: AddonManifestClient,
@@ -492,9 +464,9 @@ class InstalledAddonRepository @Inject constructor(
             enabled = existingRow?.enabled ?: true,
         )
         sourceDao.upsert(entity)
-        // Preserve insertion order even when updating an existing row before the user ever reorders.
+        // Preserve insertion order: append only genuinely new addons to the end so oldest added stays first.
         val currentOrder = prefsRepo.preferences.first().addonOrder
-        if (currentOrder.isEmpty() || instanceId !in currentOrder) {
+        if (instanceId !in currentOrder) {
             val baseOrder = if (currentOrder.isEmpty()) {
                 allExisting.filter { it.type == SourceProviderType.ADDON_MANIFEST.name }.map { it.id }
             } else {
@@ -527,8 +499,26 @@ class InstalledAddonRepository @Inject constructor(
     }
 
     suspend fun setEnabled(addon: InstalledAddon, enabled: Boolean) {
-        // Use targeted SQL UPDATE so SQLite REPLACE never mutates rowid / jumps addon order.
-        sourceDao.setEnabled(addon.id, enabled)
+        val encodedManifest = json.encodeToString(addon.manifest)
+        val isPinned = try {
+            sourceDao.observeSources().first().firstOrNull { it.id == addon.id }?.isPinned ?: false
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
+        sourceDao.upsert(
+            SourceProviderEntity(
+                id = addon.id,
+                type = SourceProviderType.ADDON_MANIFEST.name,
+                name = addon.manifest.name,
+                baseUrl = addon.manifestUrl,
+                username = addon.manifest.version,
+                authTokenRef = encodedManifest,
+                isPinned = isPinned,
+                enabled = enabled,
+            ),
+        )
         clearResponseCaches()
     }
 
@@ -723,7 +713,6 @@ class InstalledAddonRepository @Inject constructor(
                                             id = railId,
                                             title = displayTitle,
                                             subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
-                                            style = CatalogOrganizer.resolveStyle(ref.key, catalogConfig),
                                             posterShape = dominantPosterShapeOf(trimmed),
                                             items = trimmed,
                                         )

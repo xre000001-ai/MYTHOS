@@ -57,7 +57,6 @@ class CatalogOrganizerTest {
             orderedKeys = listOf(c3.key, c1.key),
             hiddenKeys = setOf(c2.key),
             customNames = mapOf(c1.key to "Custom"),
-            railStyles = mapOf(c1.key to app.mythos.core.model.RailStyle.TOP_RANKED),
             showTopTenRail = false,
             heroBackdropsOnly = true,
             maxItemsPerRail = 15,
@@ -66,22 +65,9 @@ class CatalogOrganizerTest {
         assertThat(reset.orderedKeys).isEmpty()
         assertThat(reset.hiddenKeys).isEmpty()
         assertThat(reset.customNames).isEmpty()
-        assertThat(reset.railStyles).isEmpty()
         assertThat(reset.showTopTenRail).isFalse()
         assertThat(reset.heroBackdropsOnly).isTrue()
         assertThat(reset.maxItemsPerRail).isEqualTo(15)
-    }
-
-    @Test
-    fun railStyle_setsResolvesAndClearsDefault() {
-        var cfg = CatalogOrganizationConfig()
-        assertThat(CatalogOrganizer.resolveStyle(c1.key, cfg)).isEqualTo(app.mythos.core.model.RailStyle.POSTER)
-        cfg = CatalogOrganizer.setRailStyle(c1.key, app.mythos.core.model.RailStyle.TOP_RANKED, cfg)
-        assertThat(CatalogOrganizer.resolveStyle(c1.key, cfg)).isEqualTo(app.mythos.core.model.RailStyle.TOP_RANKED)
-        cfg = CatalogOrganizer.setRailStyle(c1.key, app.mythos.core.model.RailStyle.WIDE_SHOWCASE, cfg)
-        assertThat(CatalogOrganizer.resolveStyle(c1.key, cfg)).isEqualTo(app.mythos.core.model.RailStyle.WIDE_SHOWCASE)
-        cfg = CatalogOrganizer.setRailStyle(c1.key, app.mythos.core.model.RailStyle.POSTER, cfg)
-        assertThat(cfg.railStyles).doesNotContainKey(c1.key)
     }
 
     @Test
@@ -90,7 +76,6 @@ class CatalogOrganizerTest {
             orderedKeys = listOf(c2.key, c1.key, c2.key),
             hiddenKeys = setOf(c3.key),
             customNames = mapOf(c1.key to "Cinema"),
-            railStyles = mapOf(c2.key to app.mythos.core.model.RailStyle.TOP_RANKED),
             showTopTenRail = false,
             heroBackdropsOnly = true,
             maxItemsPerRail = 15,
@@ -100,7 +85,6 @@ class CatalogOrganizerTest {
         assertThat(decoded.orderedKeys).containsExactly(c2.key, c1.key).inOrder()
         assertThat(decoded.hiddenKeys).containsExactly(c3.key)
         assertThat(decoded.customNames[c1.key]).isEqualTo("Cinema")
-        assertThat(decoded.railStyles[c2.key]).isEqualTo(app.mythos.core.model.RailStyle.TOP_RANKED)
         assertThat(decoded.showTopTenRail).isFalse()
         assertThat(decoded.heroBackdropsOnly).isTrue()
         assertThat(decoded.maxItemsPerRail).isEqualTo(15)

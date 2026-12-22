@@ -368,7 +368,7 @@ fun LiveTvScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(tokens.surfaceColor)
+                                .background(MythosColors.Abyss)
                                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -407,7 +407,7 @@ fun LiveTvScreen(
                         .widthIn(max = 720.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(tokens.surfaceColor)
+                        .background(MythosColors.Abyss)
                         .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
                         .padding(24.dp),
                     contentAlignment = Alignment.Center,
@@ -462,7 +462,7 @@ private fun ChannelCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(LocalMythosTokens.current.surfaceColor)
+            .background(MythosColors.Abyss)
             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
             .clickable(onClick = onPlay)
             .padding(14.dp),

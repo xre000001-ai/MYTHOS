@@ -351,7 +351,7 @@ fun AddonsScreen(
     pendingDelete?.let { addon ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            containerColor = tokens.surfaceColor,
+            containerColor = MythosColors.Abyss,
             title = { Text("Remove Addon?") },
             text = {
                 Text(
@@ -382,7 +382,7 @@ fun AddonsScreen(
     diagnostics?.let { report ->
         AlertDialog(
             onDismissRequest = { viewModel.dismissDiagnostics() },
-            containerColor = tokens.surfaceColor,
+            containerColor = MythosColors.Abyss,
             title = {
                 Column {
                     Text("Diagnostics", style = MaterialTheme.typography.headlineSmall)
@@ -509,7 +509,7 @@ fun AddonsScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(tokens.surfaceColor)
+                                .background(MythosColors.Abyss)
                                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
                                 .clickable(enabled = !status.busy) { viewModel.refreshAll() }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -551,7 +551,7 @@ fun AddonsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(tokens.surfaceColor)
+                        .background(MythosColors.Abyss)
                         .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(18.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -743,7 +743,7 @@ fun AddonsScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (selected) tokens.accent.copy(alpha = 0.22f) else tokens.surfaceColor)
+                                    .background(if (selected) tokens.accent.copy(alpha = 0.22f) else MythosColors.Abyss)
                                     .border(
                                         0.75.dp,
                                         if (selected) tokens.accent.copy(alpha = 0.72f) else MythosColors.HairlineSubtle,
@@ -782,7 +782,7 @@ fun AddonsScreen(
                         .widthIn(max = 820.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(tokens.surfaceColor)
+                        .background(MythosColors.Abyss)
                         .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(18.dp))
                         .padding(vertical = 36.dp, horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -792,7 +792,7 @@ fun AddonsScreen(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(CircleShape)
-                            .background(tokens.mistColor),
+                            .background(MythosColors.Mist),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(28.dp))
@@ -814,7 +814,7 @@ fun AddonsScreen(
                         .widthIn(max = 820.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(tokens.surfaceColor)
+                        .background(MythosColors.Abyss)
                         .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
                         .padding(vertical = 28.dp, horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -838,7 +838,6 @@ fun AddonsScreen(
                 }
             }
         } else if (twoCol) {
-            val isUnfilteredList = selectedFilter == AddonFilter.ALL && searchQuery.isBlank()
             val rows = filteredAddons.chunked(2)
             itemsIndexed(rows, key = { idx, pair -> "addon_row_${idx}_${pair.first().id}" }) { _, pair ->
                 Row(
@@ -850,8 +849,8 @@ fun AddonsScreen(
                         AddonCard(
                             addon = addon,
                             accent = tokens.accent,
-                            canMoveUp = isUnfilteredList && globalIdx > 0,
-                            canMoveDown = isUnfilteredList && globalIdx in 0 until installed.lastIndex,
+                            canMoveUp = globalIdx > 0,
+                            canMoveDown = globalIdx in 0 until installed.lastIndex,
                             onMoveUp = { viewModel.moveAddon(addon, -1) },
                             onMoveDown = { viewModel.moveAddon(addon, +1) },
                             onOpenDetails = { selectedAddonId = addon.id },
@@ -863,14 +862,13 @@ fun AddonsScreen(
                 }
             }
         } else {
-            val isUnfilteredList = selectedFilter == AddonFilter.ALL && searchQuery.isBlank()
             itemsIndexed(filteredAddons, key = { _, it -> it.id }) { _, addon ->
                 val globalIdx = installed.indexOfFirst { it.id == addon.id }
                 AddonCard(
                     addon = addon,
                     accent = tokens.accent,
-                    canMoveUp = isUnfilteredList && globalIdx > 0,
-                    canMoveDown = isUnfilteredList && globalIdx in 0 until installed.lastIndex,
+                    canMoveUp = globalIdx > 0,
+                    canMoveDown = globalIdx in 0 until installed.lastIndex,
                     onMoveUp = { viewModel.moveAddon(addon, -1) },
                     onMoveDown = { viewModel.moveAddon(addon, +1) },
                     onOpenDetails = { selectedAddonId = addon.id },
@@ -883,11 +881,10 @@ fun AddonsScreen(
 
 @Composable
 private fun StatPill(label: String, value: String, valueColor: Color) {
-    val tokens = LocalMythosTokens.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(tokens.surfaceColor)
+            .background(MythosColors.Abyss)
             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1167,7 +1164,7 @@ private fun AddonManageSheetContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(LocalMythosTokens.current.surfaceColor)
+                            .background(MythosColors.Abyss)
                             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1263,6 +1260,51 @@ private fun BadgeTag(label: String, background: Color, textColor: Color) {
             .background(background)
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
+}
+
+@Composable
+private fun CompactActionChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    background: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = tint,
+        )
+    }
+}
+
+@Composable
+private fun CardIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(MythosColors.Mist.copy(alpha = 0.55f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(17.dp))
+    }
 }
 
 @Composable

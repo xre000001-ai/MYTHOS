@@ -1777,27 +1777,6 @@ fun PlayerScreen(
                                     NuvioSkipStepIcon(seconds = stepSec, forward = true, size = playIconSize)
                                 }
                             }
-                            session?.nextEpisode?.takeIf { !isLiveStream }?.let { nextEp ->
-                                Box(
-                                    modifier = Modifier
-                                        .nuvioPlayerGlass(CircleShape, enabled = glassControls)
-                                        .clickable {
-                                            if (!nextEpisodeTriggered) {
-                                                nextEpisodeTriggered = true
-                                                latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
-                                            }
-                                        }
-                                        .padding(sidePad),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.SkipNext,
-                                        contentDescription = "Next Episode",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(playIconSize),
-                                    )
-                                }
-                            }
                         }
                     }
 
@@ -1822,14 +1801,6 @@ fun PlayerScreen(
                         this[PlayerToolbarButton.QUALITY] = Triple("Quality", Icons.Rounded.HighQuality) {
                             interactionTick++
                             activeSheet = PlayerSheet.QUALITY
-                        }
-                        session?.nextEpisode?.takeIf { !isLiveStream }?.let { nextEp ->
-                            this[PlayerToolbarButton.NEXT_EPISODE] = Triple("Next", Icons.Rounded.SkipNext) {
-                                if (!nextEpisodeTriggered) {
-                                    nextEpisodeTriggered = true
-                                    latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
-                                }
-                            }
                         }
                         if ((session?.allSources?.size ?: 0) > 1) {
                             this[PlayerToolbarButton.SOURCES] = Triple("Sources", Icons.Rounded.VideoLibrary) {
