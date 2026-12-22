@@ -1,0 +1,503 @@
+package app.mythos.core.model
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+enum class AppLanguageOption(val code: String, val label: String) {
+    ENGLISH("en", "English"),
+    BANGLA("bn", "বাংলা (Bangla)"),
+    HINDI("hi", "हिन्दी (Hindi)"),
+    SPANISH("es", "Español"),
+    FRENCH("fr", "Français"),
+    GERMAN("de", "Deutsch"),
+    ARABIC("ar", "العربية"),
+    JAPANESE("ja", "日本語"),
+    KOREAN("ko", "한국어"),
+}
+
+@Serializable
+enum class AppFontOption(val label: String) {
+    DEFAULT("Default"),
+    INTER("Clean Sans"),
+    SERIF("Editorial Serif"),
+    MONO("Monospace"),
+}
+
+@Serializable
+enum class CwCardStyle(val label: String) {
+    CARD("Card"),
+    WIDE("Wide"),
+    POSTER("Poster"),
+}
+
+@Serializable
+enum class CwClickAction(val label: String) {
+    OPEN_STREAM("Open Stream"),
+    OPEN_DETAILS("Open Details"),
+    DETAILS_UPCOMING("Details (Upcoming)"),
+}
+
+@Serializable
+enum class CwSortMode(val label: String) {
+    DEFAULT("Default"),
+    STREAMING("Streaming Style"),
+    SPLIT_UPCOMING("Separate Upcoming"),
+}
+
+@Serializable
+enum class CardDepthEdge(val label: String) {
+    SUBTLE("Subtle"),
+    BALANCED("Balanced"),
+    BOLD("Bold"),
+}
+
+@Serializable
+enum class CardDepthSheen(val label: String) {
+    OFF("Off"),
+    SOFT("Soft"),
+    BRIGHT("Bright"),
+}
+
+@Serializable
+enum class CardDepthCoverage(val label: String) {
+    TOP("Top only"),
+    HALF("Half"),
+    FULL("Full outline"),
+}
+
+@Serializable
+enum class StreamBadgePosition(val label: String) {
+    TOP("Top"),
+    BOTTOM("Bottom"),
+}
+
+@Serializable
+enum class MetaBackgroundMode(val label: String) {
+    CINEMATIC("Cinematic"),
+    NORMAL("Normal"),
+}
+
+@Serializable
+enum class StreamAutoSelectMode(val label: String) {
+    MANUAL("Manual"),
+    FIRST_STREAM("First Source"),
+    REGEX("Regex Match"),
+}
+
+@Serializable
+enum class PlayerPreferenceMode(val label: String) {
+    INTERNAL("Internal"),
+    EXTERNAL("External"),
+}
+
+@Serializable
+enum class DecoderPriorityMode(val label: String) {
+    AUTO("Auto"),
+    PREFER_DEVICE("Prefer Device"),
+    DEVICE_ONLY("Device Only"),
+    PREFER_APP("Prefer FFmpeg"),
+}
+
+@Serializable
+enum class DownmixChannels(val label: String) {
+    STEREO("Stereo (2.0)"),
+    SURROUND_5_1("Surround (5.1)"),
+}
+
+@Serializable
+enum class RewatchTrackMode(val label: String) {
+    OFF("Off"),
+    SEMI_AUTO("Semi-automatic"),
+    AUTO("Automatic"),
+}
+
+@Serializable
+enum class AnimeIdPreference(val label: String) {
+    IMDB("IMDB"),
+    MAL("MyAnimeList"),
+    KITSU("Kitsu"),
+    TVDB("TVDB"),
+}
+
+@Serializable
+enum class UpdateChannelOption(val label: String) {
+    STABLE("Stable"),
+    BETA("Beta"),
+}
+
+@Serializable
+enum class CollectionViewMode(val label: String) {
+    ROWS("Rows"),
+    TABS("Tabs"),
+}
+
+@Serializable
+enum class CollectionTileShape(val label: String) {
+    POSTER("Poster"),
+    SQUARE("Square"),
+    WIDE("Wide"),
+}
+
+@Serializable
+enum class CollectionTmdbSourceType(val label: String, val placeholder: String) {
+    PUBLIC_LIST("Public List", "TMDB list ID or URL (e.g. 8504994)"),
+    PRODUCTION("Production", "Company ID or URL (e.g. 420)"),
+    NETWORK("Network", "Network ID (e.g. 213 Netflix, 49 HBO)"),
+    COLLECTION("Collection", "Collection ID (e.g. 10 Star Wars)"),
+    PERSON("Person", "Actor/Person ID (e.g. 31)"),
+    DIRECTOR("Director", "Director Person ID (e.g. 525)"),
+    CUSTOM("Custom", "Discover filter / keyword query"),
+}
+
+@Serializable
+enum class DownloadResolutionOption(val label: String) {
+    AUTO("Auto"),
+    HD_720("720p"),
+    FHD_1080("1080p"),
+    UHD_4K("4K"),
+}
+
+@Serializable
+enum class TrackingSourceOption(val label: String) {
+    LOCAL("MYTHOS Local"),
+    TRAKT("Trakt"),
+    MDBLIST("MDBList"),
+    ANILIST("AniList"),
+}
+
+@Serializable
+data class MythosCollectionTmdbSource(
+    val id: String,
+    val type: CollectionTmdbSourceType = CollectionTmdbSourceType.PUBLIC_LIST,
+    val value: String = "",
+    val title: String = "",
+)
+
+@Serializable
+data class MythosCollectionFolder(
+    val id: String,
+    val name: String,
+    val tileShape: CollectionTileShape = CollectionTileShape.POSTER,
+    val hideTitle: Boolean = false,
+    val coverEmoji: String = "",
+    val coverImageUrl: String = "",
+    val catalogKeys: List<String> = emptyList(),
+    val tmdbSources: List<MythosCollectionTmdbSource> = emptyList(),
+)
+
+@Serializable
+data class MythosCollectionSpec(
+    val id: String,
+    val name: String,
+    val viewMode: CollectionViewMode = CollectionViewMode.ROWS,
+    val tileShape: CollectionTileShape = CollectionTileShape.POSTER,
+    val showAllTab: Boolean = true,
+    val pinAboveCatalogs: Boolean = false,
+    val hideTitle: Boolean = false,
+    val coverEmoji: String = "",
+    val coverImageUrl: String = "",
+    val coverGifUrl: String = "",
+    val showGifWhenConfigured: Boolean = false,
+    val genreFilter: String = "",
+    val folders: List<MythosCollectionFolder> = emptyList(),
+)
+
+/**
+ * Full NuvioMobile-Enhanced settings parity model persisted as a single JSON blob
+ * in DataStore alongside MYTHOS's existing preference keys (zero DB migration).
+ */
+@Serializable
+data class NuvioExtendedSettings(
+    // === Appearance ===
+    val appLanguage: AppLanguageOption = AppLanguageOption.ENGLISH,
+    val appFont: AppFontOption = AppFontOption.DEFAULT,
+
+    // === Layout: Home ===
+    val showHeroSection: Boolean = true,
+    val heroTrailerPlayback: Boolean = false,
+    val heroTrailerStartUnmuted: Boolean = false,
+    val heroTrailerStartDelaySec: Int = 2,
+    val showCatalogType: Boolean = false,
+    val hideUnreleasedContent: Boolean = false,
+    val keepHomeFocused: Boolean = false,
+    val followAddonsOrder: Boolean = false,
+
+    // === Layout: Continue Watching ===
+    val showContinueWatching: Boolean = true,
+    val cwCardStyle: CwCardStyle = CwCardStyle.CARD,
+    val cwUseEpisodeThumbnails: Boolean = true,
+    val cwUseEpisodeThumbnailsCalendar: Boolean = true,
+    val cwNextUpFromFurthest: Boolean = false,
+    val cwShowUnairedNextUp: Boolean = false,
+    val cwShowPremieres: Boolean = true,
+    val cwBlurUnwatched: Boolean = false,
+    val cwBlurCalendar: Boolean = false,
+    val cwClickAction: CwClickAction = CwClickAction.OPEN_DETAILS,
+    val cwSortMode: CwSortMode = CwSortMode.DEFAULT,
+    val cwResumePromptOnLaunch: Boolean = false,
+
+    // === Layout: Poster Card Style ===
+    val posterCornerRadiusDp: Int = 12,
+    val posterWidthDp: Int = 124,
+    val posterHideLabels: Boolean = false,
+    val posterLandscapeEnabled: Boolean = false,
+    val landscapeBackdropWithLogo: Boolean = false,
+    val posterShowInLibraryBadge: Boolean = true,
+    val cardDepthEnabled: Boolean = true,
+    val cardDepthEdge: CardDepthEdge = CardDepthEdge.SUBTLE,
+    val cardDepthSheen: CardDepthSheen = CardDepthSheen.SOFT,
+    val cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
+    val customPosterSourceUrl: String = "",
+    val customPosterOnHome: Boolean = true,
+    val customPosterOnCw: Boolean = false,
+    val customPosterOnLibrary: Boolean = true,
+    val customPosterOnSearch: Boolean = true,
+    val customPosterOnDetails: Boolean = false,
+
+    // === Layout: Streams Display ===
+    val streamSizeBadges: Boolean = true,
+    val streamBadgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
+    val streamBadgesInPlayer: Boolean = false,
+    val streamBackgroundMode: MetaBackgroundMode = MetaBackgroundMode.CINEMATIC,
+    val streamShowAddonLogo: Boolean = true,
+    val streamBadgeRuleUrl: String = "",
+
+    // === Layout: Detail Page ===
+    val metaBackgroundMode: MetaBackgroundMode = MetaBackgroundMode.CINEMATIC,
+    val metaPosterTransition: Boolean = true,
+    val metaHeroTrailerPlayback: Boolean = false,
+    val metaTrailerStartUnmuted: Boolean = false,
+    val metaTrailerStartDelaySec: Int = 2,
+    val metaTabLayout: Boolean = false,
+    val metaShowShuffle: Boolean = true,
+    val metaBlurUnwatchedEpisodes: Boolean = false,
+
+    // === Layout: Navigation Bar ===
+    val liquidGlassTabBar: Boolean = true,
+    val navBarGlow: Boolean = true,
+    val navFloatingBar: Boolean = true,
+    val navEdgeHighlight: Boolean = true,
+    val navCornerRadiusDp: Int = 26,
+    val navBlurRadiusDp: Int = 24,
+    val navTintOpacity: Float = 0.65f,
+
+    // === Playback: Player ===
+    val playerPreference: PlayerPreferenceMode = PlayerPreferenceMode.INTERNAL,
+    val externalForwardSubtitles: Boolean = true,
+    val externalSendSkipSegments: Boolean = false,
+    val autoSwitchEngineOnError: Boolean = true,
+
+    // === Playback: Stream Selection ===
+    val reuseLastLink: Boolean = false,
+    val lastLinkCacheHours: Int = 24,
+    val autoStreamSelectionMode: StreamAutoSelectMode = StreamAutoSelectMode.MANUAL,
+    val streamRegexPattern: String = "",
+    val fallbackMaxSources: Int = 3,
+    val fallbackStartupTimeoutSec: Int = 12,
+    val streamSelectionTimeoutSec: Int = 15,
+
+    // === Playback: Up Next ===
+    val autoPlayNextFallback: Boolean = true,
+    val stillWatchingEnabled: Boolean = false,
+    val stillWatchingThreshold: Int = 3,
+    val preferBingeGroup: Boolean = true,
+    val reuseBingeGroup: Boolean = true,
+    val preloadNextEpisode: Boolean = false,
+
+    // === Playback: Skip Segments ===
+    val skipIntroTimingOffsetSec: Int = 0,
+    val animeSkipEnabled: Boolean = false,
+    val animeSkipClientId: String = "",
+    val introSubmitEnabled: Boolean = false,
+    val introDbApiKey: String = "",
+
+    // === Playback: Interface ===
+    val showChapters: Boolean = true,
+    val showChapterTitle: Boolean = true,
+    val pauseOverlayEnabled: Boolean = true,
+    val loadingOverlayEnabled: Boolean = true,
+    val movieRecommendationsEnabled: Boolean = true,
+    val seekBarThumbnailsEnabled: Boolean = false,
+    val seekBarThumbnailsMobileData: Boolean = false,
+    val rememberBrightness: Boolean = false,
+    val holdSpeedMultiplier: Float = 2.0f,
+
+    // === Playback: Audio ===
+    val rememberAudioDelayPerDevice: Boolean = false,
+    val audioDownmixEnabled: Boolean = false,
+    val audioDownmixChannels: DownmixChannels = DownmixChannels.STEREO,
+    val audioDownmixMaintainVolume: Boolean = true,
+
+    // === Playback: Subtitles ===
+    val subtitleBold: Boolean = false,
+    val subtitleOutlineEnabled: Boolean = true,
+    val subtitleOutlineColorArgb: Long = 0xFF000000,
+    val subtitleBackgroundColorArgb: Long = 0xFF000000,
+    val subtitleSecondaryLanguage: String = "",
+    val subtitleStripSdh: Boolean = false,
+    val subtitleUseForced: Boolean = true,
+    val subtitlePreferredOnly: Boolean = false,
+    val subtitleLiftWithControls: Boolean = true,
+    val subtitleAutoShowOnRewind: Boolean = false,
+    val subtitleAutoShowOnMute: Boolean = false,
+
+    // === Playback: Video ===
+    val decoderPriority: DecoderPriorityMode = DecoderPriorityMode.AUTO,
+    val dv7ToHevcFallback: Boolean = true,
+    val tunneledPlayback: Boolean = false,
+    val audioPassthrough: Boolean = false,
+    val animeUpscaleEnabled: Boolean = false,
+    val animeLineSharpenEnabled: Boolean = false,
+
+    // === Playback: Buffer & Cache ===
+    val customBuffersEnabled: Boolean = false,
+    val customMinBufferSec: Int = 12,
+    val customMaxBufferSec: Int = 90,
+    val customStartBufferMs: Int = 1200,
+    val customRebufferMs: Int = 2500,
+    val customBackBufferSec: Int = 30,
+    val customTargetBufferMb: Int = 64,
+    val vodDiskCacheEnabled: Boolean = false,
+    val vodDiskCacheAutoSize: Boolean = true,
+    val vodDiskCacheSizeMb: Int = 512,
+
+    // === Integrations: TMDB Enrichment Modules ===
+    val tmdbEnabled: Boolean = true,
+    val tmdbOriginalTitleLanguage: Boolean = false,
+    val tmdbPreferredLanguage: String = "en-US",
+    val tmdbModuleTrailers: Boolean = true,
+    val tmdbModuleArtwork: Boolean = true,
+    val tmdbModuleBasicInfo: Boolean = true,
+    val tmdbModuleDetails: Boolean = true,
+    val tmdbModuleCredits: Boolean = true,
+    val tmdbModuleProductions: Boolean = true,
+    val tmdbModuleNetworks: Boolean = true,
+    val tmdbModuleEpisodes: Boolean = true,
+    val tmdbModuleEpisodeRatings: Boolean = true,
+    val tmdbModuleSeasonPosters: Boolean = true,
+    val tmdbModuleMoreLikeThis: Boolean = true,
+    val tmdbModuleCollections: Boolean = true,
+
+    // === Integrations: MDBList & OMDb ===
+    val mdbListEnabled: Boolean = false,
+    val mdbListUseOnHero: Boolean = false,
+    val mdbListApiKey: String = "",
+    val omdbApiKey: String = "",
+
+    // === Downloads ===
+    val smartDownloadsAutoNext: Boolean = false,
+    val smartDownloadsAutoDelete: Boolean = false,
+    val downloadPreferredResolution: DownloadResolutionOption = DownloadResolutionOption.AUTO,
+    val downloadsBackgroundMode: Boolean = true,
+
+    // === Ratings ===
+    val showOverallRatings: Boolean = true,
+    val showEpisodeRatings: Boolean = true,
+    val showRatingMap: Boolean = true,
+
+    // === Tracking ===
+    val inAppRatingEnabled: Boolean = false,
+    val rewatchTrackMode: RewatchTrackMode = RewatchTrackMode.OFF,
+    val animeIdPreference: AnimeIdPreference = AnimeIdPreference.IMDB,
+    val trackingLibrarySource: TrackingSourceOption = TrackingSourceOption.LOCAL,
+    val trackingProgressSource: TrackingSourceOption = TrackingSourceOption.LOCAL,
+    val trackingRecommendationsSource: TrackingSourceOption = TrackingSourceOption.LOCAL,
+    val trackingCwWindowDays: Int = 90,
+    val trackingShowComments: Boolean = false,
+
+    // === Collections (Content & Discovery) ===
+    val collections: List<MythosCollectionSpec> = emptyList(),
+
+    // === Notifications ===
+    val episodeReleaseAlertsEnabled: Boolean = false,
+
+    // === Advanced ===
+    val rememberLastProfile: Boolean = true,
+    val backupIncludeSensitive: Boolean = false,
+
+    // === About ===
+    val updateChannel: UpdateChannelOption = UpdateChannelOption.STABLE,
+)
+
+/**
+ * Full portable JSON backup payload mirroring NuvioMobile-Enhanced SettingsConfigTransfer.
+ */
+@Serializable
+data class MythosSettingsBackup(
+    val schemaVersion: Int = 1,
+    val exportedFromVersion: String = "",
+    val includesSensitiveKeys: Boolean = false,
+    val accentThemeId: String = "vermilion",
+    val backgroundMode: String = "AMOLED",
+    val glassIntensity: String = "BALANCED",
+    val heroStyle: String = "FULL_BLEED",
+    val heroAutoAdvance: Boolean = true,
+    val dynamicBackground: Boolean = true,
+    val catalogAccentUnderline: Boolean = false,
+    val landscapeGrid: Boolean = false,
+    val appBackgroundUrl: String = "",
+    val navBarPosition: String = "BOTTOM",
+    val showLiveTvInDock: Boolean = false,
+    val cwShowTitle: Boolean = true,
+    val cwShowBadge: Boolean = true,
+    val searchGroupingMode: String = "UNIFIED",
+    val discoverDefaultLayout: String = "ROWS",
+    val recentSearchesEnabled: Boolean = true,
+    val iconActionRow: Boolean = true,
+    val showDownloadButton: Boolean = true,
+    val smartSortingEnabled: Boolean = true,
+    val showStreamSearchBar: Boolean = true,
+    val hideLowQualityStreams: Boolean = true,
+    val maxResolutionCap: String = "AUTO",
+    val saveDataOnCellular: Boolean = true,
+    val defaultStreamSortMode: String = "PROVIDER_ORDER",
+    val smartAutoPlay: Boolean = false,
+    val fallbackToNextSource: Boolean = true,
+    val preferredAudioLanguage: String = "en",
+    val secondaryAudioLanguage: String = "",
+    val wifiOnlyDownloads: Boolean = true,
+    val smartDownloads: Boolean = false,
+    val downloadSubfolder: String = "MYTHOS",
+    val dohProvider: String = "SYSTEM",
+    val allowUnverifiedImageTls: Boolean = true,
+    val epgAutoDetect: Boolean = true,
+    val customEpgUrl: String = "",
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val defaultResizeMode: Int = 0,
+    val catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    val player: PlayerControlConfig = PlayerControlConfig(),
+    val subtitles: SubtitleStyleConfig = SubtitleStyleConfig(),
+    val extended: NuvioExtendedSettings = NuvioExtendedSettings(),
+    // Sensitive credentials — omitted when includesSensitiveKeys == false
+    val tmdbApiKey: String = "",
+    val traktClientId: String = "",
+    val anilistToken: String = "",
+    val wetrakrKey: String = "",
+    val publicMetaDbKey: String = "",
+    val webDavUrl: String = "",
+    val webDavUsername: String = "",
+    val webDavPassword: String = "",
+    val jellyfinUrl: String = "",
+    val jellyfinUserId: String = "",
+    val jellyfinAccessToken: String = "",
+)
+
+object NuvioExtendedSettingsCodec {
+    val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        encodeDefaults = true
+        prettyPrint = true
+    }
+
+    fun encode(settings: NuvioExtendedSettings): String =
+        runCatching { json.encodeToString(NuvioExtendedSettings.serializer(), settings) }.getOrDefault("")
+
+    fun decode(raw: String?): NuvioExtendedSettings {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return NuvioExtendedSettings()
+        return runCatching { json.decodeFromString(NuvioExtendedSettings.serializer(), clean) }
+            .getOrDefault(NuvioExtendedSettings())
+    }
+}

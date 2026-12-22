@@ -44,10 +44,21 @@ enum class AccentTheme(
     val primaryHex: Long,
     val secondaryHex: Long,
 ) {
-    CRIMSON("vermilion", "Obsidian Vermilion", 0xFFE0243C, 0xFF7F1D1D),
+    // Exact NuvioMobile-Enhanced AppTheme palette + MYTHOS legacy IDs preserved
+    GOLD("gold", "Gold", 0xFFE8A91C, 0xFF9A6200),
+    JADE("jade", "Jade", 0xFF22D37C, 0xFF0BBF9A),
+    ROSE_GOLD("rose_gold", "Rose Gold", 0xFFEC70A9, 0xFFB75AFF),
+    ARCTIC_BLUE("arctic_blue", "Arctic Blue", 0xFF3185F5, 0xFF4D55E8),
+    GRAPHITE("graphite", "Graphite", 0xFFAAB2BE, 0xFF687381),
+    CRIMSON("vermilion", "Crimson", 0xFFE53935, 0xFFC62828),
+    OCEAN("ocean", "Ocean", 0xFF1E88E5, 0xFF1565C0),
+    VIOLET("violet", "Violet", 0xFF8E24AA, 0xFF6A1B9A),
+    EMERALD_VOID("emerald", "Emerald", 0xFF43A047, 0xFF2E7D32),
+    AMBER("amber", "Amber", 0xFFFB8C00, 0xFFEF6C00),
+    ROSE("rose", "Rose", 0xFFD81B60, 0xFFC2185B),
+    WHITE("white", "White", 0xFFF5F5F5, 0xFFBDBDBD),
     CHAMPAGNE("champagne", "Champagne Cinema", 0xFFD8B46C, 0xFF785A28),
     TITANIUM("titanium", "Arctic Titanium", 0xFF93C5FD, 0xFF1D4ED8),
-    EMERALD_VOID("emerald", "Emerald Noir", 0xFF34D399, 0xFF047857),
 }
 
 @Serializable

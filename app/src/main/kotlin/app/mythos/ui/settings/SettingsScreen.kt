@@ -121,8 +121,23 @@ import app.mythos.core.model.CustomCatalogSpec
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
+import app.mythos.core.model.DownloadResolutionOption
 import app.mythos.core.model.GlassUiIntensity
+import app.mythos.core.model.TrackingSourceOption
+import app.mythos.core.model.AnimeIdPreference
+import app.mythos.core.model.AppFontOption
+import app.mythos.core.model.AppLanguageOption
+import app.mythos.core.model.StreamBadgePosition
+import app.mythos.core.model.CwCardStyle
+import app.mythos.core.model.CwClickAction
+import app.mythos.core.model.CwSortMode
+import app.mythos.core.model.MetaBackgroundMode
+import app.mythos.core.model.RewatchTrackMode
+import app.mythos.core.model.DownmixChannels
 import app.mythos.core.model.HeroStyle
+import app.mythos.core.model.NuvioExtendedSettings
+import app.mythos.core.model.PlayerPreferenceMode
+import app.mythos.core.model.StreamAutoSelectMode
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.NextEpisodeThresholdMode
@@ -337,6 +352,12 @@ class SettingsViewModel @Inject constructor(
     fun savePublicMetaDbKey(k: String) = viewModelScope.launch { repo.setPublicMetaDbKey(k) }
     fun saveWebDav(url: String, user: String, pass: String) = viewModelScope.launch { repo.setWebDavConfig(url, user, pass) }
     fun saveJellyfin(url: String, userId: String, token: String) = viewModelScope.launch { repo.setJellyfinConfig(url, userId, token) }
+    fun updateExtended(transform: (NuvioExtendedSettings) -> NuvioExtendedSettings) {
+        viewModelScope.launch { repo.updateExtended(transform) }
+    }
+    fun toggleMovieRecommendations(v: Boolean) = viewModelScope.launch { repo.setMovieRecommendations(v) }
+    suspend fun exportBackupJson(includeSensitive: Boolean): String = repo.exportBackupJson(BuildConfig.VERSION_NAME, includeSensitive)
+    suspend fun importBackupJson(rawJson: String): Result<Int> = repo.importBackupJson(rawJson)
     fun resetAll() = viewModelScope.launch { repo.resetAll() }
 }
 
@@ -416,6 +437,15 @@ fun SettingsScreen(
     var jfUserId by remember(prefs.jellyfinUserId) { mutableStateOf(prefs.jellyfinUserId) }
     var jfToken by remember(prefs.jellyfinAccessToken) { mutableStateOf(prefs.jellyfinAccessToken) }
 
+    val ext = prefs.extended
+    var streamRegexDraft by remember(ext.streamRegexPattern) { mutableStateOf(ext.streamRegexPattern) }
+    var streamBadgeUrlDraft by remember(ext.streamBadgeRuleUrl) { mutableStateOf(ext.streamBadgeRuleUrl) }
+    var animeSkipClientDraft by remember(ext.animeSkipClientId) { mutableStateOf(ext.animeSkipClientId) }
+    var introDbKeyDraft by remember(ext.introDbApiKey) { mutableStateOf(ext.introDbApiKey) }
+    var mdbListKeyDraft by remember(ext.mdbListApiKey) { mutableStateOf(ext.mdbListApiKey) }
+    var omdbKeyDraft by remember(ext.omdbApiKey) { mutableStateOf(ext.omdbApiKey) }
+    var tmdbLangDraft by remember(ext.tmdbPreferredLanguage) { mutableStateOf(ext.tmdbPreferredLanguage) }
+    var secSubLangDraft by remember(ext.subtitleSecondaryLanguage) { mutableStateOf(ext.subtitleSecondaryLanguage) }
     var volBoostDraft by remember(prefs.player.volumeBoostPercent) { mutableFloatStateOf(prefs.player.volumeBoostPercent.toFloat()) }
     var subFontDraft by remember(prefs.subtitles.fontSizeSp) { mutableFloatStateOf(prefs.subtitles.fontSizeSp) }
     var subTextOpacityDraft by remember(prefs.subtitles.textOpacity) { mutableFloatStateOf(prefs.subtitles.textOpacity) }
@@ -477,12 +507,14 @@ fun SettingsScreen(
         SettingsCategory.APPEARANCE -> "${prefs.accentTheme.label.substringBefore(" ")} · ${prefs.backgroundMode.label} · ${prefs.glassIntensity.label}"
         SettingsCategory.LAYOUT -> "Home, streams, detail page, and navigation bar."
         SettingsCategory.LAYOUT_HOME -> "${prefs.heroStyle.label}${if (prefs.catalogConfig.heroBackdropsOnly) " · Backdrops" else ""}${if (prefs.catalogConfig.maxItemsPerRail > 0) " · ${prefs.catalogConfig.maxItemsPerRail}/rail" else ""}"
-        SettingsCategory.LAYOUT_CW -> "Title ${if (prefs.cwShowTitle) "on" else "off"} · Badge ${if (prefs.cwShowBadge) "on" else "off"}"
+        SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
+        SettingsCategory.LAYOUT_POSTER -> "${ext.posterCornerRadiusDp}dp radius · Depth ${if (ext.cardDepthEnabled) "on" else "off"}"
         SettingsCategory.LAYOUT_DETAILS -> "Icon row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
         SettingsCategory.LAYOUT_NAV -> "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CONTENT_DISCOVERY -> "Manage search, addons, Live TV and home catalogs."
         SettingsCategory.SEARCH -> "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}${if (prefs.recentSearchesEnabled) " · ${prefs.recentSearches.size} recent" else " · History off"}"
         SettingsCategory.CATALOGS -> "$shownCatalogCount visible / ${orderedCatalogs.size} catalogs · ${prefs.customCatalogs.size} custom"
+        SettingsCategory.COLLECTIONS -> "${ext.collections.size} collection(s) · ${ext.collections.sumOf { it.folders.size }} folder(s)"
         SettingsCategory.PLAYBACK -> "Player, subtitles, audio, skip and auto-play."
         SettingsCategory.PLAYBACK_PLAYER -> "${prefs.player.decoderMode.shortLabel} · ${prefs.defaultPlaybackSpeed}× · ${prefs.player.seekPrecision.shortLabel}"
         SettingsCategory.STREAMS -> "${prefs.defaultStreamSortMode.name.replace("_", " ")} · Max ${prefs.maxResolutionCap.label}${if (prefs.smartAutoPlay) " · Auto-play" else ""}"
@@ -491,21 +523,26 @@ fun SettingsScreen(
         SettingsCategory.PLAYBACK_INTERFACE -> "${if (prefs.player.glassButtons) "Frosted Glass" else "Nuvio Clean"} · ${prefs.player.controlsAutoHideSec}s hide · ${prefs.player.toolbarAlignment.label}"
         SettingsCategory.AUDIO -> "${prefs.preferredAudioLanguage.uppercase()} · Boost ${prefs.player.volumeBoostPercent}% · ${prefs.player.nightMode.name.lowercase().replaceFirstChar(Char::uppercase)}"
         SettingsCategory.SUBTITLES -> "${prefs.subtitles.fontFamily.label} · ${prefs.subtitles.fontSizeSp.roundToInt()}sp · ${prefs.subtitles.edgeStyle.label}"
-        SettingsCategory.PLAYBACK_BUFFER -> "${prefs.player.bufferProfile.shortLabel} · ${prefs.player.transportMode.shortLabel}"
+        SettingsCategory.PLAYBACK_VIDEO -> "${ext.decoderPriority.label} · DV7 ${if (ext.dv7ToHevcFallback) "fallback" else "off"}"
+        SettingsCategory.PLAYBACK_BUFFER -> "${prefs.player.bufferProfile.shortLabel} · ${prefs.player.transportMode.shortLabel}${if (ext.vodDiskCacheEnabled) " · Disk cache" else ""}"
         SettingsCategory.DOWNLOADS -> "${if (prefs.wifiOnlyDownloads) "Wi-Fi only" else "Any network"} · Movies/${prefs.downloadSubfolder.ifBlank { "MYTHOS" }}"
         SettingsCategory.INTEGRATIONS -> {
-            val n = listOf(prefs.webDavUrl, prefs.jellyfinUrl, prefs.tmdbApiKey).count { it.isNotBlank() }
-            "$n / 3 services configured · DoH ${prefs.dohProvider.label.substringBefore(" ")}"
+            val n = listOf(prefs.webDavUrl, prefs.jellyfinUrl, prefs.tmdbApiKey, ext.mdbListApiKey, ext.omdbApiKey).count { it.isNotBlank() }
+            "$n / 5 services configured · DoH ${prefs.dohProvider.label.substringBefore(" ")}"
         }
         SettingsCategory.INTEGRATIONS_WEBDAV -> if (prefs.webDavUrl.isNotBlank()) "Configured" else "Not configured"
         SettingsCategory.INTEGRATIONS_JELLYFIN -> if (prefs.jellyfinUrl.isNotBlank()) "Configured" else "Not configured"
-        SettingsCategory.INTEGRATIONS_TMDB -> if (prefs.tmdbApiKey.isNotBlank()) "Active" else "Addons only"
+        SettingsCategory.INTEGRATIONS_TMDB -> if (prefs.tmdbApiKey.isNotBlank() && ext.tmdbEnabled) "Active" else "Addons only"
+        SettingsCategory.INTEGRATIONS_MDBLIST -> if (ext.mdbListEnabled && ext.mdbListApiKey.isNotBlank()) "Active" else "Off"
+        SettingsCategory.INTEGRATIONS_OMDB -> if (ext.omdbApiKey.isNotBlank()) "Configured" else "Not configured"
         SettingsCategory.LIVETV_NETWORK -> "DoH ${prefs.dohProvider.label.substringBefore(" ")} · EPG ${if (prefs.epgAutoDetect) "auto" else "manual"}"
         SettingsCategory.TRACKING -> {
             val n = listOf(prefs.traktClientId, prefs.anilistToken, prefs.wetrakrKey, prefs.publicMetaDbKey).count { it.isNotBlank() }
             "$n / 4 keys saved locally"
         }
+        SettingsCategory.NOTIFICATIONS -> if (ext.episodeReleaseAlertsEnabled) "Alerts on" else "Alerts off"
         SettingsCategory.ADVANCED -> "Cache $cacheSizeLabel · ${if (crashLogText != null) "Crash log saved" else "No crashes"}"
+        SettingsCategory.DEBUG_LOGS -> if (crashLogText != null) "Crash report available" else "No logs"
         SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}) · Media3 + NextLib"
     }
 
@@ -846,8 +883,27 @@ fun SettingsScreen(
                                         options = GlassUiIntensity.entries,
                                         selected = prefs.glassIntensity,
                                         labelOf = { it.label },
-                                        showDivider = false,
                                     ) { viewModel.setGlass(it) }
+                                    ToggleRow("AMOLED Black", prefs.backgroundMode == BackgroundMode.AMOLED) { on ->
+                                        viewModel.setBackgroundMode(if (on) BackgroundMode.AMOLED else BackgroundMode.DEEP_DARK)
+                                    }
+                                    ToggleRow("Liquid Glass Effects", prefs.glassIntensity != GlassUiIntensity.OFF, showDivider = false) { on ->
+                                        viewModel.setGlass(if (on) GlassUiIntensity.BALANCED else GlassUiIntensity.OFF)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Language & Font", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    NuvioChipGroup("App Language", AppLanguageOption.entries, ext.appLanguage, { it.label }, tokens.accent) { v ->
+                                        viewModel.updateExtended { it.copy(appLanguage = v) }
+                                    }
+                                    NuvioChipGroup("App Font", AppFontOption.entries, ext.appFont, { it.label }, tokens.accent, showDivider = false) { v ->
+                                        viewModel.updateExtended { it.copy(appFont = v) }
+                                    }
                                 }
                             }
                         }
@@ -874,6 +930,15 @@ fun SettingsScreen(
                                     accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_CW) },
+                                )
+                                NuvioGroupDivider(isTablet = isTablet)
+                                NuvioNavigationRow(
+                                    title = "Poster Card Style",
+                                    description = dynamicSummary(SettingsCategory.LAYOUT_POSTER),
+                                    icon = SettingsCategory.LAYOUT_POSTER.icon,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = { navigateTo(SettingsCategory.LAYOUT_POSTER) },
                                 )
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioSwitchRow(
@@ -948,8 +1013,14 @@ fun SettingsScreen(
                                     SegmentedSettingBlock("Hero Style", HeroStyle.entries, prefs.heroStyle, { it.label }) { viewModel.setHeroStyle(it) }
                                     ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
                                     ToggleRow("Dynamic Hero Background Tint", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
-                                    ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly, showDivider = false) { enabled ->
+                                    ToggleRow("Show Hero Section", ext.showHeroSection) { v -> viewModel.updateExtended { it.copy(showHeroSection = v) } }
+                                    ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly) { enabled ->
                                         viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroBackdropsOnly = enabled))
+                                    }
+                                    ToggleRow("Hero Trailer Playback", ext.heroTrailerPlayback) { v -> viewModel.updateExtended { it.copy(heroTrailerPlayback = v) } }
+                                    ToggleRow("Start Trailer With Sound", ext.heroTrailerStartUnmuted) { v -> viewModel.updateExtended { it.copy(heroTrailerStartUnmuted = v) } }
+                                    SegmentedSettingBlock("Trailer Start Delay", listOf(1, 2, 3, 5, 8), ext.heroTrailerStartDelaySec, { "${it}s" }, showDivider = false) { v ->
+                                        viewModel.updateExtended { it.copy(heroTrailerStartDelaySec = v) }
                                     }
                                 }
                             }
@@ -961,6 +1032,10 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     ToggleRow("Catalog Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) }
                                     ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
+                                    ToggleRow("Show Catalog Type", ext.showCatalogType) { v -> viewModel.updateExtended { it.copy(showCatalogType = v) } }
+                                    ToggleRow("Hide Unreleased Content", ext.hideUnreleasedContent) { v -> viewModel.updateExtended { it.copy(hideUnreleasedContent = v) } }
+                                    ToggleRow("Keep Home Focused", ext.keepHomeFocused) { v -> viewModel.updateExtended { it.copy(keepHomeFocused = v) } }
+                                    ToggleRow("Follow Addons Order", ext.followAddonsOrder) { v -> viewModel.updateExtended { it.copy(followAddonsOrder = v) } }
                                     SegmentedSettingBlock(
                                         title = "Max Items Per Home Rail",
                                         options = listOf(0, 10, 15, 20),
@@ -980,25 +1055,48 @@ fun SettingsScreen(
                     item {
                         NuvioSettingsSection(title = "Card Display", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                NuvioSwitchRow(
-                                    title = "Show Title on Card",
-                                    description = "Display movie or series title below Continue Watching artwork.",
-                                    checked = prefs.cwShowTitle,
-                                    accent = tokens.accent,
-                                    isTablet = isTablet,
-                                    onCheckedChange = { viewModel.toggleCwShowTitle(it) },
-                                )
+                                NuvioSwitchRow("Show Continue Watching", "Display the Continue Watching rail on Home.", ext.showContinueWatching, tokens.accent, isTablet) { v -> viewModel.updateExtended { it.copy(showContinueWatching = v) } }
                                 NuvioPlainDivider(isTablet = isTablet)
-                                NuvioSwitchRow(
-                                    title = "Show Badge on Card",
-                                    description = "Display episode or progress badges on Continue Watching cards.",
-                                    checked = prefs.cwShowBadge,
-                                    accent = tokens.accent,
-                                    isTablet = isTablet,
-                                    onCheckedChange = { viewModel.toggleCwShowBadge(it) },
-                                )
+                                NuvioSwitchRow("Show Title on Card", "Display movie or series title below Continue Watching artwork.", prefs.cwShowTitle, tokens.accent, isTablet) { viewModel.toggleCwShowTitle(it) }
+                                NuvioPlainDivider(isTablet = isTablet)
+                                NuvioSwitchRow("Show Badge on Card", "Display episode or progress badges on Continue Watching cards.", prefs.cwShowBadge, tokens.accent, isTablet) { viewModel.toggleCwShowBadge(it) }
+                                NuvioPlainDivider(isTablet = isTablet)
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    NuvioChipGroup("Card Style", CwCardStyle.entries, ext.cwCardStyle, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(cwCardStyle = v) } }
+                                    NuvioChipGroup("On Select", CwClickAction.entries, ext.cwClickAction, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(cwClickAction = v) } }
+                                    NuvioChipGroup("Sort Order", CwSortMode.entries, ext.cwSortMode, { it.label }, tokens.accent, showDivider = false) { v -> viewModel.updateExtended { it.copy(cwSortMode = v) } }
+                                }
                             }
                         }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Episodes & Spoilers", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Prefer Episode Thumbnails", ext.cwUseEpisodeThumbnails) { v -> viewModel.updateExtended { it.copy(cwUseEpisodeThumbnails = v) } }
+                                    ToggleRow("Calendar Episode Thumbnails", ext.cwUseEpisodeThumbnailsCalendar) { v -> viewModel.updateExtended { it.copy(cwUseEpisodeThumbnailsCalendar = v) } }
+                                    ToggleRow("Next Up From Furthest Episode", ext.cwNextUpFromFurthest) { v -> viewModel.updateExtended { it.copy(cwNextUpFromFurthest = v) } }
+                                    ToggleRow("Show Unaired Next Up", ext.cwShowUnairedNextUp) { v -> viewModel.updateExtended { it.copy(cwShowUnairedNextUp = v) } }
+                                    ToggleRow("Show Premieres", ext.cwShowPremieres) { v -> viewModel.updateExtended { it.copy(cwShowPremieres = v) } }
+                                    ToggleRow("Blur Unwatched Thumbnails", ext.cwBlurUnwatched) { v -> viewModel.updateExtended { it.copy(cwBlurUnwatched = v) } }
+                                    ToggleRow("Blur Calendar Thumbnails", ext.cwBlurCalendar) { v -> viewModel.updateExtended { it.copy(cwBlurCalendar = v) } }
+                                    ToggleRow("Resume Prompt on Launch", ext.cwResumePromptOnLaunch, showDivider = false) { v -> viewModel.updateExtended { it.copy(cwResumePromptOnLaunch = v) } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsCategory.LAYOUT_POSTER -> {
+                    item {
+                        NuvioPosterCustomizationContent(
+                            ext = ext,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onUpdate = viewModel::updateExtended,
+                            onNotice = { cacheNotice = it },
+                        )
                     }
                 }
 
@@ -1023,6 +1121,19 @@ fun SettingsScreen(
                                     isTablet = isTablet,
                                     onCheckedChange = { viewModel.toggleShowDownloadButton(it) },
                                 )
+                                NuvioPlainDivider(isTablet = isTablet)
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.metaBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(metaBackgroundMode = v) } }
+                                    ToggleRow("Poster Transition Animation", ext.metaPosterTransition) { v -> viewModel.updateExtended { it.copy(metaPosterTransition = v) } }
+                                    ToggleRow("Blur Unwatched Episodes", ext.metaBlurUnwatchedEpisodes) { v -> viewModel.updateExtended { it.copy(metaBlurUnwatchedEpisodes = v) } }
+                                    ToggleRow("Tab Layout", ext.metaTabLayout) { v -> viewModel.updateExtended { it.copy(metaTabLayout = v) } }
+                                    ToggleRow("Shuffle Episode Button", ext.metaShowShuffle) { v -> viewModel.updateExtended { it.copy(metaShowShuffle = v) } }
+                                    ToggleRow("Detail Hero Trailer Playback", ext.metaHeroTrailerPlayback) { v -> viewModel.updateExtended { it.copy(metaHeroTrailerPlayback = v) } }
+                                    ToggleRow("Start Trailer With Sound", ext.metaTrailerStartUnmuted) { v -> viewModel.updateExtended { it.copy(metaTrailerStartUnmuted = v) } }
+                                    SegmentedSettingBlock("Trailer Start Delay", listOf(1, 2, 3, 5, 8), ext.metaTrailerStartDelaySec, { "${it}s" }, showDivider = false) { v ->
+                                        viewModel.updateExtended { it.copy(metaTrailerStartDelaySec = v) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1034,7 +1145,14 @@ fun SettingsScreen(
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     SegmentedSettingBlock("Nav Bar Position (Phone)", NavBarPosition.entries, prefs.navBarPosition, { it.label }) { viewModel.setNavPosition(it) }
-                                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock, showDivider = false) { viewModel.toggleLiveTvInDock(it) }
+                                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
+                                    ToggleRow("Liquid Glass Tab Bar", ext.liquidGlassTabBar) { v -> viewModel.updateExtended { it.copy(liquidGlassTabBar = v) } }
+                                    ToggleRow("Glow Accent on Active Tab", ext.navBarGlow) { v -> viewModel.updateExtended { it.copy(navBarGlow = v) } }
+                                    ToggleRow("Floating Bar", ext.navFloatingBar) { v -> viewModel.updateExtended { it.copy(navFloatingBar = v) } }
+                                    ToggleRow("Edge Highlight", ext.navEdgeHighlight) { v -> viewModel.updateExtended { it.copy(navEdgeHighlight = v) } }
+                                    SegmentedSettingBlock("Corner Radius", listOf(16, 20, 26, 32), ext.navCornerRadiusDp, { "${it}dp" }) { v -> viewModel.updateExtended { it.copy(navCornerRadiusDp = v) } }
+                                    SegmentedSettingBlock("Blur Radius", listOf(0, 12, 24, 36), ext.navBlurRadiusDp, { "${it}dp" }) { v -> viewModel.updateExtended { it.copy(navBlurRadiusDp = v) } }
+                                    SegmentedSettingBlock("Tint Opacity", listOf(0.35f, 0.5f, 0.65f, 0.85f), ext.navTintOpacity, { "${(it * 100).roundToInt()}%" }, showDivider = false) { v -> viewModel.updateExtended { it.copy(navTintOpacity = v) } }
                                 }
                             }
                         }
@@ -1099,8 +1217,31 @@ fun SettingsScreen(
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.CATALOGS) },
                                 )
+                                NuvioGroupDivider(isTablet = isTablet)
+                                NuvioNavigationRow(
+                                    title = "Collections",
+                                    description = dynamicSummary(SettingsCategory.COLLECTIONS),
+                                    icon = SettingsCategory.COLLECTIONS.icon,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = { navigateTo(SettingsCategory.COLLECTIONS) },
+                                )
                             }
                         }
+                    }
+                }
+
+                SettingsCategory.COLLECTIONS -> {
+                    item {
+                        NuvioCollectionsContent(
+                            ext = ext,
+                            orderedCatalogs = orderedCatalogs,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onUpdate = viewModel::updateExtended,
+                            onNotice = { cacheNotice = it },
+                        )
                     }
                 }
 
@@ -1615,6 +1756,7 @@ fun SettingsScreen(
                                 SettingsCategory.PLAYBACK_INTERFACE,
                                 SettingsCategory.AUDIO,
                                 SettingsCategory.SUBTITLES,
+                                SettingsCategory.PLAYBACK_VIDEO,
                                 SettingsCategory.PLAYBACK_BUFFER,
                             )
                             playbackSubs.forEachIndexed { idx, sub ->
@@ -1655,6 +1797,10 @@ fun SettingsScreen(
                                     ToggleRow("Auto Picture-in-Picture on Leave", prefs.player.autoPipOnMinimize) { viewModel.toggleAutoPip(it) }
                                     SegmentedSettingBlock("Watched Threshold", listOf(80, 85, 90, 95, 98), prefs.player.watchedThresholdPercent, { "$it%" }) { viewModel.setWatchedThreshold(it) }
                                     ToggleRow("Private Viewing (No History)", prefs.player.privateViewing) { viewModel.togglePrivateViewing(it) }
+                                    NuvioChipGroup("Player Preference", PlayerPreferenceMode.entries, ext.playerPreference, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(playerPreference = v) } }
+                                    ToggleRow("Forward Subtitles to External Player", ext.externalForwardSubtitles) { v -> viewModel.updateExtended { it.copy(externalForwardSubtitles = v) } }
+                                    ToggleRow("Send Intro & Outro Timestamps", ext.externalSendSkipSegments) { v -> viewModel.updateExtended { it.copy(externalSendSkipSegments = v) } }
+                                    ToggleRow("Auto-Switch Engine on Error", ext.autoSwitchEngineOnError) { v -> viewModel.updateExtended { it.copy(autoSwitchEngineOnError = v) } }
                                     SettingRow("External Player App", prefs.player.externalPlayerPackage ?: "System Chooser", showDivider = false) { showExtPlayerPicker = true }
                                 }
                             }
@@ -1678,6 +1824,42 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        NuvioSettingsSection(title = "Stream Card Display", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Show Stream Search Bar", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
+                                    ToggleRow("Size Badges", ext.streamSizeBadges) { v -> viewModel.updateExtended { it.copy(streamSizeBadges = v) } }
+                                    NuvioChipGroup("Badge Position", StreamBadgePosition.entries, ext.streamBadgePosition, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBadgePosition = v) } }
+                                    ToggleRow("Show Badge in Player", ext.streamBadgesInPlayer) { v -> viewModel.updateExtended { it.copy(streamBadgesInPlayer = v) } }
+                                    NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.streamBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBackgroundMode = v) } }
+                                    ToggleRow("Show Addon Logo", ext.streamShowAddonLogo) { v -> viewModel.updateExtended { it.copy(streamShowAddonLogo = v) } }
+                                    ByoKeyField("Fusion Badge Rules URL", streamBadgeUrlDraft, ext.streamBadgeRuleUrl, "Optional JSON rules URL", { streamBadgeUrlDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.updateExtended { it.copy(streamBadgeRuleUrl = cleaned) }
+                                        cacheNotice = if (cleaned.isBlank()) "Badge rules URL cleared." else "Badge rules URL saved."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Auto-Play & Reuse", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Reuse Last Link", ext.reuseLastLink) { v -> viewModel.updateExtended { it.copy(reuseLastLink = v) } }
+                                    SegmentedSettingBlock("Last Link Cache Duration", listOf(1, 6, 12, 24, 72), ext.lastLinkCacheHours, { "${it}h" }) { v -> viewModel.updateExtended { it.copy(lastLinkCacheHours = v) } }
+                                    NuvioChipGroup("Auto Stream Selection", StreamAutoSelectMode.entries, ext.autoStreamSelectionMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(autoStreamSelectionMode = v) } }
+                                    ByoKeyField("Regex Pattern", streamRegexDraft, ext.streamRegexPattern, "e.g. 2160p|HEVC|REMUX", { streamRegexDraft = it }) { cleaned ->
+                                        viewModel.updateExtended { it.copy(streamRegexPattern = cleaned) }
+                                        cacheNotice = if (cleaned.isBlank()) "Regex filter cleared." else "Regex filter saved."
+                                    }
+                                    SegmentedSettingBlock("Sources to Try on Failure", listOf(1, 2, 3, 5), ext.fallbackMaxSources, { "$it" }) { v -> viewModel.updateExtended { it.copy(fallbackMaxSources = v) } }
+                                    SegmentedSettingBlock("Startup Timeout", listOf(5, 10, 15, 25, 40), ext.fallbackStartupTimeoutSec, { "${it}s" }) { v -> viewModel.updateExtended { it.copy(fallbackStartupTimeoutSec = v) } }
+                                    SegmentedSettingBlock("Stream Selection Timeout", listOf(4, 8, 12, 20, 30), ext.streamSelectionTimeoutSec, { "${it}s" }, showDivider = false) { v -> viewModel.updateExtended { it.copy(streamSelectionTimeoutSec = v) } }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 SettingsCategory.PLAYBACK_UP_NEXT -> {
@@ -1697,6 +1879,20 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        NuvioSettingsSection(title = "Binge & Preloading", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Fallback When Binge Fails", ext.autoPlayNextFallback) { v -> viewModel.updateExtended { it.copy(autoPlayNextFallback = v) } }
+                                    ToggleRow("Are You Still Watching?", ext.stillWatchingEnabled) { v -> viewModel.updateExtended { it.copy(stillWatchingEnabled = v) } }
+                                    SegmentedSettingBlock("Still Watching Episode Threshold", listOf(2, 3, 4, 5, 8), ext.stillWatchingThreshold, { "$it eps" }) { v -> viewModel.updateExtended { it.copy(stillWatchingThreshold = v) } }
+                                    ToggleRow("Prefer Binge Group", ext.preferBingeGroup) { v -> viewModel.updateExtended { it.copy(preferBingeGroup = v) } }
+                                    ToggleRow("Reuse Binge Group", ext.reuseBingeGroup) { v -> viewModel.updateExtended { it.copy(reuseBingeGroup = v) } }
+                                    ToggleRow("Preload Next Episode Sources", ext.preloadNextEpisode, showDivider = false) { v -> viewModel.updateExtended { it.copy(preloadNextEpisode = v) } }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 SettingsCategory.PLAYBACK_SKIP -> {
@@ -1711,6 +1907,25 @@ fun SettingsScreen(
                                     ToggleRow("Manual Skip Button When No Data Exists", prefs.player.manualSkipFallbackEnabled, showDivider = !prefs.player.manualSkipFallbackEnabled) { viewModel.toggleManualSkipFallback(it) }
                                     if (prefs.player.manualSkipFallbackEnabled) {
                                         SegmentedSettingBlock("Manual Skip Jump", listOf(15, 30, 60, 85, 120), prefs.player.skipIntroOffsetSec, { "${it}s" }, showDivider = false) { viewModel.setSkipIntroOffset(it) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Timing & Skip Providers", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    SegmentedSettingBlock("Skip Intro Timing Offset", listOf(-5, -2, 0, 2, 5), ext.skipIntroTimingOffsetSec, { if (it > 0) "+${it}s" else "${it}s" }) { v -> viewModel.updateExtended { it.copy(skipIntroTimingOffsetSec = v) } }
+                                    ToggleRow("Anime Skip Provider", ext.animeSkipEnabled) { v -> viewModel.updateExtended { it.copy(animeSkipEnabled = v) } }
+                                    ByoKeyField("AnimeSkip Client ID", animeSkipClientDraft, ext.animeSkipClientId, "Optional AnimeSkip client ID", { animeSkipClientDraft = it }) { cleaned ->
+                                        viewModel.updateExtended { it.copy(animeSkipClientId = cleaned) }
+                                        cacheNotice = "AnimeSkip client ID updated."
+                                    }
+                                    ToggleRow("Enable Intro Submission", ext.introSubmitEnabled) { v -> viewModel.updateExtended { it.copy(introSubmitEnabled = v) } }
+                                    ByoKeyField("IntroDB API Key", introDbKeyDraft, ext.introDbApiKey, "Optional IntroDB API key", { introDbKeyDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.updateExtended { it.copy(introDbApiKey = cleaned) }
+                                        cacheNotice = "IntroDB API key updated."
                                     }
                                 }
                             }
@@ -1805,7 +2020,24 @@ fun SettingsScreen(
                                     SegmentedSettingBlock("Double-Tap / Skip Step", listOf(5, 10, 15, 20, 30), prefs.player.doubleTapSeekSec, { "${it}s" }) { viewModel.setDoubleTapSeekSec(it) }
                                     ToggleRow("Press-and-Hold 2× Speed Boost", prefs.player.holdToSpeedEnabled) { viewModel.toggleHoldToSpeed(it) }
                                     ToggleRow("Side Swipe Brightness / Volume", prefs.player.sideGesturesEnabled) { viewModel.toggleSideGestures(it) }
-                                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek, showDivider = false) { viewModel.toggleSwipeToSeek(it) }
+                                    ToggleRow("Horizontal Swipe-to-Seek", prefs.player.swipeToSeek) { viewModel.toggleSwipeToSeek(it) }
+                                    SegmentedSettingBlock("Hold-to-Speed Multiplier", listOf(1.5f, 2.0f, 2.5f, 3.0f), ext.holdSpeedMultiplier, { "${it}×" }) { v -> viewModel.updateExtended { it.copy(holdSpeedMultiplier = v) } }
+                                    ToggleRow("Remember Brightness", ext.rememberBrightness, showDivider = false) { v -> viewModel.updateExtended { it.copy(rememberBrightness = v) } }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Chapters & Overlays", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Show Chapters", ext.showChapters) { v -> viewModel.updateExtended { it.copy(showChapters = v) } }
+                                    ToggleRow("Show Chapter Title", ext.showChapterTitle) { v -> viewModel.updateExtended { it.copy(showChapterTitle = v) } }
+                                    ToggleRow("Pause Overlay", ext.pauseOverlayEnabled) { v -> viewModel.updateExtended { it.copy(pauseOverlayEnabled = v) } }
+                                    ToggleRow("Loading Overlay", ext.loadingOverlayEnabled) { v -> viewModel.updateExtended { it.copy(loadingOverlayEnabled = v) } }
+                                    ToggleRow("Movie Recommendations on End", prefs.player.movieRecommendations) { viewModel.toggleMovieRecommendations(it) }
+                                    ToggleRow("Seek Bar Thumbnails", ext.seekBarThumbnailsEnabled) { v -> viewModel.updateExtended { it.copy(seekBarThumbnailsEnabled = v) } }
+                                    ToggleRow("Seek Bar Thumbnails on Mobile", ext.seekBarThumbnailsMobileData, showDivider = false) { v -> viewModel.updateExtended { it.copy(seekBarThumbnailsMobileData = v) } }
                                 }
                             }
                         }
@@ -1837,7 +2069,19 @@ fun SettingsScreen(
                                     val langs = listOf("en", "bn", "hi", "ja", "ko", "es", "fr", "de", "ar")
                                     SegmentedSettingBlock("Preferred Audio Language", langs, prefs.preferredAudioLanguage, { it.uppercase() }) { viewModel.setPreferredAudio(it) }
                                     val secLangs = listOf("", "en", "bn", "hi", "ja", "ko", "es", "fr")
-                                    SegmentedSettingBlock("Secondary Audio Language", secLangs, prefs.secondaryAudioLanguage, { it.ifBlank { "Off" }.uppercase() }, showDivider = false) { viewModel.setSecondaryAudio(it) }
+                                    SegmentedSettingBlock("Secondary Audio Language", secLangs, prefs.secondaryAudioLanguage, { it.ifBlank { "Off" }.uppercase() }) { viewModel.setSecondaryAudio(it) }
+                                    ToggleRow("Remember Audio Delay per Device", ext.rememberAudioDelayPerDevice, showDivider = false) { v -> viewModel.updateExtended { it.copy(rememberAudioDelayPerDevice = v) } }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Channel Downmix", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Enable Downmix", ext.audioDownmixEnabled) { v -> viewModel.updateExtended { it.copy(audioDownmixEnabled = v) } }
+                                    NuvioChipGroup("Number of Channels", DownmixChannels.entries, ext.audioDownmixChannels, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(audioDownmixChannels = v) } }
+                                    ToggleRow("Maintain Volume on Downmix", ext.audioDownmixMaintainVolume, showDivider = false) { v -> viewModel.updateExtended { it.copy(audioDownmixMaintainVolume = v) } }
                                 }
                             }
                         }
@@ -1890,6 +2134,45 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        NuvioSettingsSection(title = "Extra Styling & Behavior", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Bold Subtitles", ext.subtitleBold) { v -> viewModel.updateExtended { it.copy(subtitleBold = v) } }
+                                    ToggleRow("Subtitle Outline", ext.subtitleOutlineEnabled) { v -> viewModel.updateExtended { it.copy(subtitleOutlineEnabled = v) } }
+                                    SegmentedColorSettingBlock(
+                                        title = "Outline Color",
+                                        options = SubtitleTextColor.entries,
+                                        selected = SubtitleTextColor.entries.firstOrNull { it.argb == ext.subtitleOutlineColorArgb } ?: SubtitleTextColor.WHITE,
+                                        labelOf = { it.label },
+                                        colorOf = { Color(it.argb) },
+                                    ) { c -> viewModel.updateExtended { it.copy(subtitleOutlineColorArgb = c.argb) } }
+                                    ByoKeyField("Secondary Subtitle Language (ISO)", secSubLangDraft, ext.subtitleSecondaryLanguage, "e.g. bn, hi, es (blank = off)", { secSubLangDraft = it }) { cleaned ->
+                                        viewModel.updateExtended { it.copy(subtitleSecondaryLanguage = cleaned.lowercase()) }
+                                        cacheNotice = "Secondary subtitle language saved."
+                                    }
+                                    ToggleRow("Strip SDH Subtitles", ext.subtitleStripSdh) { v -> viewModel.updateExtended { it.copy(subtitleStripSdh = v) } }
+                                    ToggleRow("Use Forced Subtitles", ext.subtitleUseForced) { v -> viewModel.updateExtended { it.copy(subtitleUseForced = v) } }
+                                    ToggleRow("Show Only Preferred Languages", ext.subtitlePreferredOnly) { v -> viewModel.updateExtended { it.copy(subtitlePreferredOnly = v) } }
+                                    ToggleRow("Lift Subtitles With Controls", ext.subtitleLiftWithControls) { v -> viewModel.updateExtended { it.copy(subtitleLiftWithControls = v) } }
+                                    ToggleRow("Auto-Show on Rewind", ext.subtitleAutoShowOnRewind) { v -> viewModel.updateExtended { it.copy(subtitleAutoShowOnRewind = v) } }
+                                    ToggleRow("Auto-Show on Mute", ext.subtitleAutoShowOnMute, showDivider = false) { v -> viewModel.updateExtended { it.copy(subtitleAutoShowOnMute = v) } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsCategory.PLAYBACK_VIDEO -> {
+                    item {
+                        NuvioVideoSettingsContent(
+                            ext = ext,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onUpdate = viewModel::updateExtended,
+                        )
+                    }
                 }
 
                 SettingsCategory.PLAYBACK_BUFFER -> {
@@ -1899,6 +2182,36 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     SegmentedSettingBlock("Buffer & Cache Profile", BufferProfile.entries, prefs.player.bufferProfile, { it.shortLabel }) { viewModel.setBufferProfile(it) }
                                     SegmentedSettingBlock("HTTP Transport", TransportMode.entries, prefs.player.transportMode, { it.shortLabel }, showDivider = false) { viewModel.setTransportMode(it) }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Custom Playback Buffers", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Enable Custom Buffers", ext.customBuffersEnabled, showDivider = ext.customBuffersEnabled) { v -> viewModel.updateExtended { it.copy(customBuffersEnabled = v) } }
+                                    if (ext.customBuffersEnabled) {
+                                        SegmentedSettingBlock("Minimum Buffer", listOf(5, 10, 15, 30, 60), ext.customMinBufferSec, { "${it}s" }) { v -> viewModel.updateExtended { it.copy(customMinBufferSec = v) } }
+                                        SegmentedSettingBlock("Maximum Buffer", listOf(30, 60, 120, 180, 300), ext.customMaxBufferSec, { "${it}s" }) { v -> viewModel.updateExtended { it.copy(customMaxBufferSec = v) } }
+                                        SegmentedSettingBlock("Start Playback Buffer", listOf(1000, 1200, 2000, 3000, 5000), ext.customStartBufferMs, { "${it}ms" }) { v -> viewModel.updateExtended { it.copy(customStartBufferMs = v) } }
+                                        SegmentedSettingBlock("Buffer After Stall", listOf(1500, 2500, 4000, 6000, 8000), ext.customRebufferMs, { "${it}ms" }) { v -> viewModel.updateExtended { it.copy(customRebufferMs = v) } }
+                                        SegmentedSettingBlock("Back Buffer", listOf(0, 15, 30, 60, 120), ext.customBackBufferSec, { "${it}s" }) { v -> viewModel.updateExtended { it.copy(customBackBufferSec = v) } }
+                                        SegmentedSettingBlock("Target Buffer Size", listOf(64, 128, 256, 512), ext.customTargetBufferMb, { "${it} MB" }, showDivider = false) { v -> viewModel.updateExtended { it.copy(customTargetBufferMb = v) } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "VOD Disk Cache", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Enable VOD Disk Cache", ext.vodDiskCacheEnabled) { v -> viewModel.updateExtended { it.copy(vodDiskCacheEnabled = v) } }
+                                    ToggleRow("Automatic Cache Size", ext.vodDiskCacheAutoSize, showDivider = !ext.vodDiskCacheAutoSize) { v -> viewModel.updateExtended { it.copy(vodDiskCacheAutoSize = v) } }
+                                    if (!ext.vodDiskCacheAutoSize) {
+                                        SegmentedSettingBlock("Disk Cache Size", listOf(512, 1024, 2048, 4096), ext.vodDiskCacheSizeMb, { "${it} MB" }, showDivider = false) { v -> viewModel.updateExtended { it.copy(vodDiskCacheSizeMb = v) } }
+                                    }
                                 }
                             }
                         }
@@ -1918,7 +2231,20 @@ fun SettingsScreen(
                                     onCheckedChange = { viewModel.toggleWifiOnlyDownloads(it) },
                                 )
                                 NuvioPlainDivider(isTablet = isTablet)
+                                NuvioSwitchRow(
+                                    title = "Smart Downloads",
+                                    description = "Saved preference for automatic next-episode downloads on Wi-Fi.",
+                                    checked = prefs.smartDownloads,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onCheckedChange = { viewModel.toggleSmartDownloads(it) },
+                                )
+                                NuvioPlainDivider(isTablet = isTablet)
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Auto-Download Next Episode", ext.smartDownloadsAutoNext) { v -> viewModel.updateExtended { it.copy(smartDownloadsAutoNext = v) } }
+                                    ToggleRow("Auto-Delete Watched Downloads", ext.smartDownloadsAutoDelete) { v -> viewModel.updateExtended { it.copy(smartDownloadsAutoDelete = v) } }
+                                    NuvioChipGroup("Preferred Resolution", DownloadResolutionOption.entries, ext.downloadPreferredResolution, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(downloadPreferredResolution = v) } }
+                                    ToggleRow("Background Downloads", ext.downloadsBackgroundMode) { v -> viewModel.updateExtended { it.copy(downloadsBackgroundMode = v) } }
                                     ByoKeyField("Download Subfolder (under Movies/)", subfolderDraft, prefs.downloadSubfolder, "MYTHOS", { subfolderDraft = it }, showDivider = false) { cleaned ->
                                         viewModel.saveDownloadSubfolder(cleaned)
                                         cacheNotice = "Download folder updated."
@@ -1936,6 +2262,8 @@ fun SettingsScreen(
                                 SettingsCategory.INTEGRATIONS_WEBDAV,
                                 SettingsCategory.INTEGRATIONS_JELLYFIN,
                                 SettingsCategory.INTEGRATIONS_TMDB,
+                                SettingsCategory.INTEGRATIONS_MDBLIST,
+                                SettingsCategory.INTEGRATIONS_OMDB,
                                 SettingsCategory.LIVETV_NETWORK,
                             )
                             subIntegrations.forEachIndexed { idx, sub ->
@@ -2050,17 +2378,74 @@ fun SettingsScreen(
                         NuvioSettingsSection(title = "Metadata Enrichment", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Enable TMDB Enrichment", ext.tmdbEnabled) { v -> viewModel.updateExtended { it.copy(tmdbEnabled = v) } }
                                     ByoKeyField(
                                         label = "TMDB API Key / Read Access Token",
                                         value = tmdbDraft,
                                         storedValue = prefs.tmdbApiKey,
                                         placeholder = "Paste TMDB v3 API key or v4 Read Access Token",
                                         onValueChange = { tmdbDraft = it },
-                                        showDivider = false,
                                         helperText = "Optional BYO key (strict HTTPS). Fills missing backdrop, logo, cast photos, overview, collections & recommendations when addons lack data or fail TLS.",
                                     ) { cleaned ->
                                         viewModel.saveTmdbKey(cleaned)
                                         cacheNotice = if (cleaned.isBlank()) "TMDB enrichment disabled (key cleared)." else "TMDB enrichment enabled!"
+                                    }
+                                    ToggleRow("Use Original Language", ext.tmdbOriginalTitleLanguage) { v -> viewModel.updateExtended { it.copy(tmdbOriginalTitleLanguage = v) } }
+                                    ByoKeyField("Preferred Language Code", tmdbLangDraft, ext.tmdbPreferredLanguage, "e.g. en, bn, hi, ja", { tmdbLangDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.updateExtended { it.copy(tmdbPreferredLanguage = cleaned.lowercase().ifBlank { "en" }) }
+                                        cacheNotice = "TMDB language saved."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "TMDB Data Modules", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Trailers", ext.tmdbModuleTrailers) { v -> viewModel.updateExtended { it.copy(tmdbModuleTrailers = v) } }
+                                    ToggleRow("Artwork & Logos", ext.tmdbModuleArtwork) { v -> viewModel.updateExtended { it.copy(tmdbModuleArtwork = v) } }
+                                    ToggleRow("Basic Info", ext.tmdbModuleBasicInfo) { v -> viewModel.updateExtended { it.copy(tmdbModuleBasicInfo = v) } }
+                                    ToggleRow("Details", ext.tmdbModuleDetails) { v -> viewModel.updateExtended { it.copy(tmdbModuleDetails = v) } }
+                                    ToggleRow("Cast & Crew Credits", ext.tmdbModuleCredits) { v -> viewModel.updateExtended { it.copy(tmdbModuleCredits = v) } }
+                                    ToggleRow("Production Companies", ext.tmdbModuleProductions) { v -> viewModel.updateExtended { it.copy(tmdbModuleProductions = v) } }
+                                    ToggleRow("Networks", ext.tmdbModuleNetworks) { v -> viewModel.updateExtended { it.copy(tmdbModuleNetworks = v) } }
+                                    ToggleRow("Episodes", ext.tmdbModuleEpisodes) { v -> viewModel.updateExtended { it.copy(tmdbModuleEpisodes = v) } }
+                                    ToggleRow("Episode Ratings", ext.tmdbModuleEpisodeRatings) { v -> viewModel.updateExtended { it.copy(tmdbModuleEpisodeRatings = v) } }
+                                    ToggleRow("Season Posters", ext.tmdbModuleSeasonPosters) { v -> viewModel.updateExtended { it.copy(tmdbModuleSeasonPosters = v) } }
+                                    ToggleRow("More Like This", ext.tmdbModuleMoreLikeThis) { v -> viewModel.updateExtended { it.copy(tmdbModuleMoreLikeThis = v) } }
+                                    ToggleRow("Collections", ext.tmdbModuleCollections, showDivider = false) { v -> viewModel.updateExtended { it.copy(tmdbModuleCollections = v) } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsCategory.INTEGRATIONS_MDBLIST -> {
+                    item {
+                        NuvioSettingsSection(title = "MDBList Ratings", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Enable MDBList Ratings", ext.mdbListEnabled) { v -> viewModel.updateExtended { it.copy(mdbListEnabled = v) } }
+                                    ToggleRow("Use Ratings on Hero", ext.mdbListUseOnHero) { v -> viewModel.updateExtended { it.copy(mdbListUseOnHero = v) } }
+                                    ByoKeyField("MDBList API Key", mdbListKeyDraft, ext.mdbListApiKey, "Paste personal MDBList API key", { mdbListKeyDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.updateExtended { it.copy(mdbListApiKey = cleaned) }
+                                        cacheNotice = if (cleaned.isBlank()) "MDBList key cleared." else "MDBList key saved locally."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsCategory.INTEGRATIONS_OMDB -> {
+                    item {
+                        NuvioSettingsSection(title = "OMDb Ratings", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ByoKeyField("Personal OMDb API Key", omdbKeyDraft, ext.omdbApiKey, "Paste personal OMDb API key", { omdbKeyDraft = it }, showDivider = false) { cleaned ->
+                                        viewModel.updateExtended { it.copy(omdbApiKey = cleaned) }
+                                        cacheNotice = if (cleaned.isBlank()) "OMDb key cleared." else "OMDb key saved locally."
                                     }
                                 }
                             }
@@ -2160,11 +2545,95 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        NuvioSettingsSection(title = "Ratings", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Overall Ratings", ext.showOverallRatings) { v -> viewModel.updateExtended { it.copy(showOverallRatings = v) } }
+                                    ToggleRow("Episode Ratings", ext.showEpisodeRatings) { v -> viewModel.updateExtended { it.copy(showEpisodeRatings = v) } }
+                                    ToggleRow("Rating Map", ext.showRatingMap, showDivider = false) { v -> viewModel.updateExtended { it.copy(showRatingMap = v) } }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Sources & Window", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    NuvioChipGroup("Library Source", TrackingSourceOption.entries, ext.trackingLibrarySource, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(trackingLibrarySource = v) } }
+                                    NuvioChipGroup("Watch Progress Source", TrackingSourceOption.entries, ext.trackingProgressSource, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(trackingProgressSource = v) } }
+                                    NuvioChipGroup("More Like This Source", TrackingSourceOption.entries, ext.trackingRecommendationsSource, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(trackingRecommendationsSource = v) } }
+                                    SegmentedSettingBlock("Continue Watching Window", listOf(30, 60, 90, 180, 0), ext.trackingCwWindowDays, { if (it == 0) "All" else "${it}d" }) { v -> viewModel.updateExtended { it.copy(trackingCwWindowDays = v) } }
+                                    ToggleRow("Show Comments", ext.trackingShowComments, showDivider = false) { v -> viewModel.updateExtended { it.copy(trackingShowComments = v) } }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Tracking Preferences", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("In-App Rating Prompt", ext.inAppRatingEnabled) { v -> viewModel.updateExtended { it.copy(inAppRatingEnabled = v) } }
+                                    NuvioChipGroup("Track Rewatches", RewatchTrackMode.entries, ext.rewatchTrackMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(rewatchTrackMode = v) } }
+                                    NuvioChipGroup("Anime ID Preference", AnimeIdPreference.entries, ext.animeIdPreference, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(animeIdPreference = v) } }
+                                    SegmentedSettingBlock("Watched Threshold", listOf(80, 85, 90, 95, 98), prefs.player.watchedThresholdPercent, { "$it%" }, showDivider = false) { viewModel.setWatchedThreshold(it) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsCategory.NOTIFICATIONS -> {
+                    item {
+                        NuvioNotificationsContent(
+                            ext = ext,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onUpdate = viewModel::updateExtended,
+                            onNotice = { cacheNotice = it },
+                        )
+                    }
                 }
 
                 SettingsCategory.ADVANCED -> {
                     item {
-                        NuvioSettingsSection(title = "Maintenance & Diagnostics", isTablet = isTablet) {
+                        NuvioSettingsSection(title = "Startup", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                NuvioSwitchRow(
+                                    title = "Remember Last Profile",
+                                    description = "Open directly into the last active profile on app launch.",
+                                    checked = ext.rememberLastProfile,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onCheckedChange = { v -> viewModel.updateExtended { it.copy(rememberLastProfile = v) } },
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Network", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    SegmentedSettingBlock("DNS-over-HTTPS Provider", DohProvider.entries, prefs.dohProvider, { it.label.substringBefore(" ") }, showDivider = false) { viewModel.setDoh(it) }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        NuvioBackupSection(
+                            ext = ext,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onUpdate = viewModel::updateExtended,
+                            onExportJson = { viewModel.exportBackupJson(ext.backupIncludeSensitive) },
+                            onImportJson = { raw -> viewModel.importBackupJson(raw) },
+                            onNotice = { cacheNotice = it },
+                        )
+                    }
+                    item {
+                        NuvioSettingsSection(title = "Cache & Maintenance", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
                                     title = "Clear Subtitle & Image Cache",
@@ -2194,12 +2663,27 @@ fun SettingsScreen(
                                 )
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
-                                    title = "Last Crash Log",
-                                    description = if (crashLogText != null) "Tap to view, copy or clear saved report." else "No crash recorded on this device.",
-                                    icon = Icons.Rounded.BugReport,
+                                    title = "Clear Metadata Cache",
+                                    description = "Clears HTTP response cache and cached artwork.",
+                                    icon = Icons.Rounded.DeleteSweep,
                                     accent = tokens.accent,
                                     isTablet = isTablet,
-                                    onClick = { showCrashLogDialog = true },
+                                    onClick = {
+                                        ioScope.launch {
+                                            val (freedMb, nextLabel) = withContext(Dispatchers.IO) {
+                                                val before = computeCacheSizeBytes(context)
+                                                runCatching {
+                                                    File(context.cacheDir, "http_cache").deleteRecursively()
+                                                    SingletonImageLoader.get(context).diskCache?.clear()
+                                                }
+                                                val after = computeCacheSizeBytes(context)
+                                                val freed = ((before - after).coerceAtLeast(0L) / (1024.0 * 1024.0))
+                                                freed to formatBytesLabel(after)
+                                            }
+                                            cacheSizeLabel = nextLabel
+                                            cacheNotice = "Metadata cache cleared (${String.format(Locale.US, "%.1f", freedMb)} MB freed)."
+                                        }
+                                    },
                                 )
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
@@ -2214,6 +2698,29 @@ fun SettingsScreen(
                         }
                     }
                     item {
+                        NuvioSettingsSection(title = "Debugging", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                NuvioNavigationRow(
+                                    title = "Debug Logs",
+                                    description = if (crashLogText != null) "Crash report available — tap to inspect, copy or clear." else "No logs captured on this device.",
+                                    icon = Icons.Rounded.BugReport,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = { navigateTo(SettingsCategory.DEBUG_LOGS) },
+                                )
+                                NuvioGroupDivider(isTablet = isTablet)
+                                NuvioNavigationRow(
+                                    title = "Quick Crash Popup",
+                                    description = if (crashLogText != null) "Open crash report dialog." else "No crash recorded.",
+                                    icon = Icons.Rounded.BugReport,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = { showCrashLogDialog = true },
+                                )
+                            }
+                        }
+                    }
+                    item {
                         NuvioSettingsSection(title = "Active Configuration Check", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2221,7 +2728,8 @@ fun SettingsScreen(
                                     SettingRow("Catalogs", "$shownCatalogCount visible / ${orderedCatalogs.size} total")
                                     SettingRow("Search & Discover", "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}")
                                     SettingRow("Decoder / Buffer / DNS", "${prefs.player.decoderMode.shortLabel} · ${prefs.player.bufferProfile.shortLabel} · ${prefs.dohProvider.label.substringBefore(" ")}")
-                                    SettingRow("Metadata Source", if (prefs.tmdbApiKey.isNotBlank()) "Addons + TMDB enrichment (active)" else "Installed addons only (add TMDB key)")
+                                    SettingRow("Metadata Source", if (prefs.tmdbApiKey.isNotBlank() && ext.tmdbEnabled) "Addons + TMDB enrichment (active)" else "Installed addons only (add TMDB key)")
+                                    SettingRow("Ratings Keys", "MDBList: ${if (ext.mdbListApiKey.isNotBlank()) "set" else "off"} · OMDb: ${if (ext.omdbApiKey.isNotBlank()) "set" else "off"}")
                                     SettingRow("Self-Hosted Cloud", "${listOf(prefs.webDavUrl, prefs.jellyfinUrl).count { it.isNotBlank() }} / 2 configured", showDivider = false)
                                 }
                             }
@@ -2229,21 +2737,29 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsCategory.DEBUG_LOGS -> {
+                    item {
+                        NuvioDebugLogsContent(
+                            crashLogText = crashLogText,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onCleared = { crashLogText = null },
+                            onNotice = { cacheNotice = it },
+                        )
+                    }
+                }
+
                 SettingsCategory.ABOUT -> {
                     item {
-                        NuvioSettingsSection(title = "About MYTHOS", isTablet = isTablet) {
-                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
-                                    SettingRow("Version", "${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})")
-                                    SettingRow("Playback Stack", "Media3 1.11.1 + NextLib 0.19 (FFmpeg, AV1, libass)")
-                                    SettingRow("Licenses", "App: MIT · FFmpeg: GPL-3.0")
-                                    SettingRow("Catalog Source", "User-installed HTTP/HTTPS Stremio v3 addons only", showDivider = false)
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        NuvioSettingsFooter(accent = tokens.accent)
+                        NuvioAboutContent(
+                            ext = ext,
+                            accent = tokens.accent,
+                            surfaceColor = tokens.surfaceColor,
+                            isTablet = isTablet,
+                            onUpdate = viewModel::updateExtended,
+                            onNotice = { cacheNotice = it },
+                        )
                     }
                 }
             }

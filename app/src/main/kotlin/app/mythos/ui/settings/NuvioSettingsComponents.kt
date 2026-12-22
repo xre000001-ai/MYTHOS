@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -45,10 +47,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.HorizontalDivider
@@ -145,10 +150,18 @@ internal enum class SettingsCategory(
     ),
     LAYOUT_CW(
         title = "Continue Watching",
-        description = "Title and badge display on Continue Watching cards.",
+        description = "Style, thumbnails, sorting and launch prompt.",
         icon = Icons.Rounded.ViewStream,
         group = SettingsGroup.LOOK,
-        searchKeywords = "continue watching card title badge episode progress resume",
+        searchKeywords = "continue watching card style wide poster title badge episode thumbnails blur unwatched unaired premieres click action sort order resume prompt",
+        parent = LAYOUT,
+    ),
+    LAYOUT_POSTER(
+        title = "Poster Card Style",
+        description = "Corner radius, depth effect and custom poster source.",
+        icon = Icons.Rounded.Style,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "poster card style corner radius depth effect edge sheen coverage custom poster source rpdb home library search details",
         parent = LAYOUT,
     ),
     LAYOUT_DETAILS(
@@ -191,6 +204,14 @@ internal enum class SettingsCategory(
         icon = Icons.Rounded.ViewCarousel,
         group = SettingsGroup.WATCH,
         searchKeywords = "catalog organize reorder move top bottom up down hide all show all rename rail row home discover curated tmdb custom list genre collection",
+        parent = CONTENT_DISCOVERY,
+    ),
+    COLLECTIONS(
+        title = "Collections",
+        description = "Create custom Home collections, folders, covers and TMDB sources.",
+        icon = Icons.Rounded.CollectionsBookmark,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "collections folders pin above catalogs tile shape poster square wide rows tabs show all tab emoji cover gif url tmdb source public list production network person director export import json",
         parent = CONTENT_DISCOVERY,
     ),
     PLAYBACK(
@@ -251,18 +272,26 @@ internal enum class SettingsCategory(
     ),
     SUBTITLES(
         title = "Subtitles",
-        description = "Live preview, font, color, opacity, shadow and language.",
+        description = "Live preview, font, bold, outline, color and behavior.",
         icon = Icons.Rounded.Subtitles,
         group = SettingsGroup.WATCH,
-        searchKeywords = "font family sans serif monospace color swatch opacity edge shadow outline size background per line bottom offset preferred language preview",
+        searchKeywords = "font family sans serif monospace bold color swatch opacity edge shadow outline size background per line bottom offset preferred secondary language sdh forced lift rewind mute preview",
+        parent = PLAYBACK,
+    ),
+    PLAYBACK_VIDEO(
+        title = "Video",
+        description = "Decoder priority, DV7 fallback, passthrough and anime.",
+        icon = Icons.Rounded.VideoSettings,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "video decoder priority dv7 hevc fallback tunneled playback audio passthrough anime upscale line sharpen",
         parent = PLAYBACK,
     ),
     PLAYBACK_BUFFER(
-        title = "Buffer & Network",
-        description = "Buffer profile and HTTP transport mode.",
+        title = "Buffer and cache",
+        description = "Buffer profile, custom buffers, transport and disk cache.",
         icon = Icons.Rounded.Speed,
         group = SettingsGroup.WATCH,
-        searchKeywords = "buffer cache profile http transport network streaming",
+        searchKeywords = "buffer cache profile custom min max start stall back target mb vod disk cache http transport network streaming",
         parent = PLAYBACK,
     ),
     DOWNLOADS(
@@ -301,10 +330,26 @@ internal enum class SettingsCategory(
     ),
     INTEGRATIONS_TMDB(
         title = "TMDB Enrichment",
-        description = "BYO API key for backdrops, logos, cast and custom lists.",
+        description = "API key, localization and all 12 metadata modules.",
         icon = Icons.Rounded.AutoAwesome,
         group = SettingsGroup.SERVICES,
-        searchKeywords = "tmdb api key read access token enrichment metadata backdrop logo cast",
+        searchKeywords = "tmdb api key read access token enrichment metadata backdrop logo cast trailers artwork details credits productions networks episodes ratings season posters collections more like this language",
+        parent = INTEGRATIONS,
+    ),
+    INTEGRATIONS_MDBLIST(
+        title = "MDBList Ratings",
+        description = "Enable external ratings, hero ratings and API key.",
+        icon = Icons.Rounded.Star,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "mdblist ratings api key hero external ratings imdb rotten tomatoes",
+        parent = INTEGRATIONS,
+    ),
+    INTEGRATIONS_OMDB(
+        title = "OMDb Ratings",
+        description = "Personal OMDb API key for ratings enrichment.",
+        icon = Icons.Rounded.Star,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "omdb ratings api key imdb metacritic",
         parent = INTEGRATIONS,
     ),
     LIVETV_NETWORK(
@@ -325,21 +370,37 @@ internal enum class SettingsCategory(
     ),
 
     // === SYSTEM ===
+    NOTIFICATIONS(
+        title = "Notifications",
+        description = "Manage episode release alerts and send a test alert.",
+        icon = Icons.Rounded.Notifications,
+        group = SettingsGroup.SYSTEM,
+        searchKeywords = "notifications episode release alerts test notification permission",
+        rootOrder = 9,
+    ),
     ADVANCED(
         title = "Advanced",
-        description = "Cache cleanup, crash log, config check and reset.",
+        description = "Startup, DNS, JSON backup, cache and debugging.",
         icon = Icons.Rounded.Build,
         group = SettingsGroup.SYSTEM,
-        searchKeywords = "advanced cache clear crash log diagnostics status check reset preferences",
-        rootOrder = 9,
+        searchKeywords = "advanced startup remember last profile dns doh backup export import json sensitive cache clear cw metadata debug logs crash log diagnostics reset preferences",
+        rootOrder = 10,
+    ),
+    DEBUG_LOGS(
+        title = "Debug Logs",
+        description = "Inspect, copy or clear local crash & diagnostic logs.",
+        icon = Icons.Rounded.Info,
+        group = SettingsGroup.SYSTEM,
+        searchKeywords = "debug logs crash report copy clear stack trace",
+        parent = ADVANCED,
     ),
     ABOUT(
         title = "About",
-        description = "Version, playback engine and open-source licenses.",
+        description = "Version, updates, what's new, privacy and licenses.",
         icon = Icons.Rounded.Info,
         group = SettingsGroup.SYSTEM,
-        searchKeywords = "about version build media3 nextlib ffmpeg license mit gpl catalog source",
-        rootOrder = 10,
+        searchKeywords = "about version update channel check updates changelog what's new privacy policy licenses attribution media3 nextlib ffmpeg mit gpl",
+        rootOrder = 11,
     ),
 }
 
@@ -608,11 +669,12 @@ internal fun NuvioSwitchRow(
                 )
             }
         }
+        val accentLum = accent.red * 0.299f + accent.green * 0.587f + accent.blue * 0.114f
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = if (accentLum > 0.72f) Color(0xFF141414) else Color.White,
                 checkedTrackColor = accent,
                 checkedBorderColor = accent,
                 uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
@@ -712,7 +774,7 @@ internal fun AppearanceThemeSelector(
                     .fillMaxWidth()
                     .padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = if (isTablet) 18.dp else 14.dp),
             ) {
-                val cols = if (isTablet) 4 else 2
+                val cols = if (isTablet) 4 else 3
                 val spacing = if (isTablet) 16.dp else 12.dp
                 Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
                     AccentTheme.entries.chunked(cols).forEach { rowThemes ->
@@ -749,10 +811,11 @@ internal fun AppearanceThemeSelector(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (isSel) {
+                                                val lum = primary.red * 0.299f + primary.green * 0.587f + primary.blue * 0.114f
                                                 Icon(
                                                     imageVector = Icons.Rounded.Check,
                                                     contentDescription = "Selected",
-                                                    tint = Color.White,
+                                                    tint = if (lum > 0.65f) Color.Black else Color.White,
                                                     modifier = Modifier.size(22.dp),
                                                 )
                                             }

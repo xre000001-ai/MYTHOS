@@ -22,8 +22,11 @@ import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MaxResolutionCap
 import app.mythos.core.model.NavBarPosition
+import app.mythos.core.model.MythosSettingsBackup
 import app.mythos.core.model.NextEpisodeThresholdMode
 import app.mythos.core.model.NightModeLevel
+import app.mythos.core.model.NuvioExtendedSettings
+import app.mythos.core.model.NuvioExtendedSettingsCodec
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerControlConfig
 import app.mythos.core.model.SearchGroupingMode
@@ -35,6 +38,7 @@ import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.TransportMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -113,6 +117,7 @@ data class MythosAppPreferences(
     val defaultResizeMode: Int = 0, // 0=Fit, 1=Crop/Zoom, 2=Fill
     val player: PlayerControlConfig = PlayerControlConfig(),
     val subtitles: SubtitleStyleConfig = SubtitleStyleConfig(),
+    val extended: NuvioExtendedSettings = NuvioExtendedSettings(),
 )
 
 @Singleton
@@ -234,6 +239,7 @@ class MythosPreferencesRepository @Inject constructor(
         val SUB_OUTLINE_BLUR = floatPreferencesKey("sub_outline_blur")
         val SUB_BOTTOM_FRAC = floatPreferencesKey("sub_bottom_frac")
         val SUB_PREF_LANG = stringPreferencesKey("sub_pref_lang")
+        val NUVIO_EXTENDED = stringPreferencesKey("nuvio_extended_settings_json")
     }
 
     val preferences: Flow<MythosAppPreferences> = context.mythosDataStore.data.map { p ->
@@ -347,7 +353,206 @@ class MythosPreferencesRepository @Inject constructor(
                 bottomPaddingFraction = (p[Keys.SUB_BOTTOM_FRAC] ?: 0.08f).coerceIn(0.02f, 0.30f),
                 preferredLanguage = p[Keys.SUB_PREF_LANG] ?: "en",
             ),
+            extended = NuvioExtendedSettingsCodec.decode(p[Keys.NUVIO_EXTENDED]),
         )
+    }
+
+    suspend fun updateExtended(transform: (NuvioExtendedSettings) -> NuvioExtendedSettings) {
+        context.mythosDataStore.edit { prefs ->
+            val current = NuvioExtendedSettingsCodec.decode(prefs[Keys.NUVIO_EXTENDED])
+            prefs[Keys.NUVIO_EXTENDED] = NuvioExtendedSettingsCodec.encode(transform(current))
+        }
+    }
+
+    suspend fun exportBackupJson(versionName: String, includeSensitive: Boolean): String {
+        val current = preferences.first()
+        val payload = MythosSettingsBackup(
+            schemaVersion = 1,
+            exportedFromVersion = versionName,
+            includesSensitiveKeys = includeSensitive,
+            accentThemeId = current.accentTheme.id,
+            backgroundMode = current.backgroundMode.name,
+            glassIntensity = current.glassIntensity.name,
+            heroStyle = current.heroStyle.name,
+            heroAutoAdvance = current.heroAutoAdvance,
+            dynamicBackground = current.dynamicBackground,
+            catalogAccentUnderline = current.catalogAccentUnderline,
+            landscapeGrid = current.landscapeGrid,
+            appBackgroundUrl = current.appBackgroundUrl,
+            navBarPosition = current.navBarPosition.name,
+            showLiveTvInDock = current.showLiveTvInDock,
+            cwShowTitle = current.cwShowTitle,
+            cwShowBadge = current.cwShowBadge,
+            searchGroupingMode = current.searchGroupingMode.name,
+            discoverDefaultLayout = current.discoverDefaultLayout.name,
+            recentSearchesEnabled = current.recentSearchesEnabled,
+            iconActionRow = current.iconActionRow,
+            showDownloadButton = current.showDownloadButton,
+            smartSortingEnabled = current.smartSortingEnabled,
+            showStreamSearchBar = current.showStreamSearchBar,
+            hideLowQualityStreams = current.hideLowQualityStreams,
+            maxResolutionCap = current.maxResolutionCap.name,
+            saveDataOnCellular = current.saveDataOnCellular,
+            defaultStreamSortMode = current.defaultStreamSortMode.name,
+            smartAutoPlay = current.smartAutoPlay,
+            fallbackToNextSource = current.fallbackToNextSource,
+            preferredAudioLanguage = current.preferredAudioLanguage,
+            secondaryAudioLanguage = current.secondaryAudioLanguage,
+            wifiOnlyDownloads = current.wifiOnlyDownloads,
+            smartDownloads = current.smartDownloads,
+            downloadSubfolder = current.downloadSubfolder,
+            dohProvider = current.dohProvider.name,
+            allowUnverifiedImageTls = current.allowUnverifiedImageTls,
+            epgAutoDetect = current.epgAutoDetect,
+            customEpgUrl = current.customEpgUrl,
+            defaultPlaybackSpeed = current.defaultPlaybackSpeed,
+            defaultResizeMode = current.defaultResizeMode,
+            catalogConfig = current.catalogConfig,
+            player = current.player,
+            subtitles = current.subtitles,
+            extended = if (includeSensitive) current.extended else current.extended.copy(
+                animeSkipClientId = "",
+                introDbApiKey = "",
+                mdbListApiKey = "",
+                omdbApiKey = "",
+            ),
+            tmdbApiKey = if (includeSensitive) current.tmdbApiKey else "",
+            traktClientId = if (includeSensitive) current.traktClientId else "",
+            anilistToken = if (includeSensitive) current.anilistToken else "",
+            wetrakrKey = if (includeSensitive) current.wetrakrKey else "",
+            publicMetaDbKey = if (includeSensitive) current.publicMetaDbKey else "",
+            webDavUrl = if (includeSensitive) current.webDavUrl else "",
+            webDavUsername = if (includeSensitive) current.webDavUsername else "",
+            webDavPassword = if (includeSensitive) current.webDavPassword else "",
+            jellyfinUrl = if (includeSensitive) current.jellyfinUrl else "",
+            jellyfinUserId = if (includeSensitive) current.jellyfinUserId else "",
+            jellyfinAccessToken = if (includeSensitive) current.jellyfinAccessToken else "",
+        )
+        return NuvioExtendedSettingsCodec.json.encodeToString(MythosSettingsBackup.serializer(), payload)
+    }
+
+    suspend fun importBackupJson(rawJson: String): Result<Int> = runCatching {
+        val backup = NuvioExtendedSettingsCodec.json.decodeFromString(MythosSettingsBackup.serializer(), rawJson)
+        var restored = 0
+        context.mythosDataStore.edit { p ->
+            AccentTheme.entries.firstOrNull { it.id == backup.accentThemeId }?.let { p[Keys.ACCENT] = it.id; restored++ }
+            BackgroundMode.entries.firstOrNull { it.name == backup.backgroundMode }?.let { p[Keys.BACKGROUND_MODE] = it.name; restored++ }
+            GlassUiIntensity.entries.firstOrNull { it.name == backup.glassIntensity }?.let { p[Keys.GLASS] = it.name; restored++ }
+            HeroStyle.entries.firstOrNull { it.name == backup.heroStyle }?.let { p[Keys.HERO_STYLE] = it.name; restored++ }
+            p[Keys.HERO_AUTO_ADVANCE] = backup.heroAutoAdvance
+            p[Keys.DYNAMIC_BG] = backup.dynamicBackground
+            p[Keys.ACCENT_UNDERLINE] = backup.catalogAccentUnderline
+            p[Keys.LANDSCAPE_GRID] = backup.landscapeGrid
+            p[Keys.APP_BG_URL] = backup.appBackgroundUrl.trim()
+            NavBarPosition.entries.firstOrNull { it.name == backup.navBarPosition }?.let { p[Keys.NAV_POS] = it.name }
+            p[Keys.SHOW_LIVETV_DOCK] = backup.showLiveTvInDock
+            p[Keys.CW_SHOW_TITLE] = backup.cwShowTitle
+            p[Keys.CW_SHOW_BADGE] = backup.cwShowBadge
+            SearchGroupingMode.entries.firstOrNull { it.name == backup.searchGroupingMode }?.let { p[Keys.SEARCH_GROUPING] = it.name }
+            DiscoverLayoutMode.entries.firstOrNull { it.name == backup.discoverDefaultLayout }?.let { p[Keys.DISCOVER_LAYOUT] = it.name }
+            p[Keys.RECENT_SEARCHES_ENABLED] = backup.recentSearchesEnabled
+            p[Keys.ICON_ACTION_ROW] = backup.iconActionRow
+            p[Keys.SHOW_DL_BUTTON] = backup.showDownloadButton
+            p[Keys.SMART_SORT] = backup.smartSortingEnabled
+            p[Keys.SHOW_STREAM_SEARCH] = backup.showStreamSearchBar
+            p[Keys.HIDE_LOW_QUALITY] = backup.hideLowQualityStreams
+            MaxResolutionCap.entries.firstOrNull { it.name == backup.maxResolutionCap }?.let { p[Keys.MAX_RES_CAP] = it.name }
+            p[Keys.SAVE_DATA_CELL] = backup.saveDataOnCellular
+            StreamSortMode.entries.firstOrNull { it.name == backup.defaultStreamSortMode }?.let { p[Keys.DEFAULT_STREAM_SORT] = it.name }
+            p[Keys.SMART_AUTOPLAY] = backup.smartAutoPlay
+            p[Keys.FALLBACK_NEXT] = backup.fallbackToNextSource
+            p[Keys.PREF_AUDIO_LANG] = backup.preferredAudioLanguage.trim().lowercase().ifBlank { "en" }
+            p[Keys.SEC_AUDIO_LANG] = backup.secondaryAudioLanguage.trim().lowercase()
+            p[Keys.WIFI_ONLY_DL] = backup.wifiOnlyDownloads
+            p[Keys.SMART_DL] = backup.smartDownloads
+            p[Keys.DL_SUBFOLDER] = backup.downloadSubfolder.replace(SAFE_SUBFOLDER_REGEX, "_").ifBlank { "MYTHOS" }
+            DohProvider.entries.firstOrNull { it.name == backup.dohProvider }?.let { p[Keys.DOH_PROVIDER] = it.name }
+            p[Keys.ALLOW_UNVERIFIED_IMAGE_TLS] = backup.allowUnverifiedImageTls
+            p[Keys.EPG_AUTO_DETECT] = backup.epgAutoDetect
+            p[Keys.CUSTOM_EPG_URL] = backup.customEpgUrl.trim()
+            p[Keys.DEFAULT_SPEED] = backup.defaultPlaybackSpeed.coerceIn(0.25f, 3.0f)
+            p[Keys.DEFAULT_RESIZE] = backup.defaultResizeMode.coerceIn(0, 2)
+            p[Keys.CATALOG_CONFIG] = CatalogOrganizer.encode(backup.catalogConfig)
+            // Player
+            val pl = backup.player
+            p[Keys.GLASS_CONTROLS] = pl.glassButtons
+            p[Keys.SHOW_SKIP_BUTTONS] = pl.showSkipButtons
+            p[Keys.SHOW_END_TIME] = pl.showEndTime
+            p[Keys.SHOW_TITLE_LOGO] = pl.showTitleLogo
+            p[Keys.SWIPE_SEEK] = pl.swipeToSeek
+            p[Keys.AVOID_NOTCH] = pl.avoidNotchAndCorners
+            p[Keys.SKIP_INTRO_ENABLED] = pl.skipIntroEnabled
+            p[Keys.AUTO_SKIP_INTRO] = pl.autoSkipIntro
+            p[Keys.AUTO_SKIP_RECAP] = pl.autoSkipRecap
+            p[Keys.AUTO_SKIP_OUTRO] = pl.autoSkipOutro
+            p[Keys.MANUAL_SKIP_FALLBACK] = pl.manualSkipFallbackEnabled
+            p[Keys.SKIP_INTRO_SEC] = pl.skipIntroOffsetSec.coerceIn(10, 300)
+            p[Keys.NEXT_EP_PROMPT] = pl.nextEpisodePromptEnabled
+            p[Keys.AUTO_PLAY_NEXT_EP] = pl.autoPlayNextEpisode
+            p[Keys.NEXT_EP_THRESHOLD_MODE] = pl.nextEpisodeThresholdMode.name
+            p[Keys.NEXT_EP_THRESHOLD_PCT] = pl.nextEpisodeThresholdPercent.coerceIn(85, 99)
+            p[Keys.NEXT_EP_THRESHOLD_MIN] = pl.nextEpisodeThresholdMinutes.coerceIn(0.5f, 3.5f)
+            p[Keys.AUTO_PIP] = pl.autoPipOnMinimize
+            p[Keys.WATCHED_THRESHOLD] = pl.watchedThresholdPercent.coerceIn(80, 99)
+            p[Keys.PRIVATE_VIEWING] = pl.privateViewing
+            p[Keys.MOVIE_RECS] = pl.movieRecommendations
+            p[Keys.NIGHT_MODE] = pl.nightMode.name
+            p[Keys.VOLUME_BOOST] = pl.volumeBoostPercent.coerceIn(100, 200)
+            p[Keys.EXT_PLAYER_PKG] = pl.externalPlayerPackage?.trim().orEmpty()
+            p[Keys.DECODER_MODE] = pl.decoderMode.name
+            p[Keys.SEEK_PRECISION] = pl.seekPrecision.name
+            p[Keys.BUFFER_PROFILE] = pl.bufferProfile.name
+            p[Keys.TRANSPORT_MODE] = pl.transportMode.name
+            p[Keys.SKIP_SILENCE] = pl.skipSilence
+            p[Keys.DEFAULT_LANDSCAPE_LOCK] = pl.defaultLandscapeLock
+            p[Keys.DOUBLE_TAP_ENABLED] = pl.doubleTapSeekEnabled
+            p[Keys.DOUBLE_TAP_SEC] = pl.doubleTapSeekSec.coerceIn(5, 60)
+            p[Keys.HOLD_SPEED_ENABLED] = pl.holdToSpeedEnabled
+            p[Keys.SIDE_GESTURES_ENABLED] = pl.sideGesturesEnabled
+            p[Keys.SHOW_SPEED_RAIL] = pl.showSpeedRail
+            p[Keys.SHOW_QUALITY_CHIPS] = pl.showQualityChipsOnPause
+            p[Keys.SHOW_BUFFERED_RANGE] = pl.showBufferedRange
+            p[Keys.AUTO_HIDE_SEC] = pl.controlsAutoHideSec.coerceIn(2, 12)
+            p[Keys.TOOLBAR_ALIGNMENT] = pl.toolbarAlignment.name
+            p[Keys.TOOLBAR_LAYOUT] = pl.toolbarLayoutEncoded
+            // Subtitles
+            val sb = backup.subtitles
+            p[Keys.SUB_FONT_SP] = sb.fontSizeSp.coerceIn(12f, 60f)
+            p[Keys.SUB_TEXT_COLOR] = sb.textColorArgb.toString()
+            p[Keys.SUB_TEXT_OPACITY] = sb.textOpacity.coerceIn(0.2f, 1.0f)
+            p[Keys.SUB_FONT_FAMILY] = sb.fontFamily.name
+            p[Keys.SUB_EDGE_STYLE] = sb.edgeStyle.name
+            p[Keys.SUB_BG_ALPHA] = sb.backgroundOpacity.coerceIn(0f, 1f)
+            p[Keys.SUB_PER_LINE] = sb.backgroundPerLine
+            p[Keys.SUB_SHADOW] = sb.shadowStrength.coerceIn(0f, 1f)
+            p[Keys.SUB_OUTLINE_BLUR] = sb.outlineBlurRadius.coerceIn(0f, 8f)
+            p[Keys.SUB_BOTTOM_FRAC] = sb.bottomPaddingFraction.coerceIn(0.02f, 0.30f)
+            p[Keys.SUB_PREF_LANG] = sb.preferredLanguage.trim().lowercase()
+            // Extended (keep local keys if backup didn't include sensitive keys)
+            val prevExt = NuvioExtendedSettingsCodec.decode(p[Keys.NUVIO_EXTENDED])
+            val nextExt = if (backup.includesSensitiveKeys) backup.extended else backup.extended.copy(
+                animeSkipClientId = prevExt.animeSkipClientId,
+                introDbApiKey = prevExt.introDbApiKey,
+                mdbListApiKey = prevExt.mdbListApiKey,
+                omdbApiKey = prevExt.omdbApiKey,
+            )
+            p[Keys.NUVIO_EXTENDED] = NuvioExtendedSettingsCodec.encode(nextExt)
+            if (backup.includesSensitiveKeys) {
+                p[Keys.TMDB_KEY] = backup.tmdbApiKey.trim()
+                p[Keys.TRAKT_CLIENT_ID] = backup.traktClientId.trim()
+                p[Keys.ANILIST_TOKEN] = backup.anilistToken.trim()
+                p[Keys.WETRAKR_KEY] = backup.wetrakrKey.trim()
+                p[Keys.PMDB_KEY] = backup.publicMetaDbKey.trim()
+                p[Keys.WEBDAV_URL] = backup.webDavUrl.trim()
+                p[Keys.WEBDAV_USER] = backup.webDavUsername.trim()
+                p[Keys.WEBDAV_PASS] = backup.webDavPassword
+                p[Keys.JELLYFIN_URL] = backup.jellyfinUrl.trim()
+                p[Keys.JELLYFIN_USER_ID] = backup.jellyfinUserId.trim()
+                p[Keys.JELLYFIN_TOKEN] = backup.jellyfinAccessToken.trim()
+            }
+            restored += 40
+        }
+        restored
     }
 
     suspend fun setAccentTheme(theme: AccentTheme) { context.mythosDataStore.edit { it[Keys.ACCENT] = theme.id } }
