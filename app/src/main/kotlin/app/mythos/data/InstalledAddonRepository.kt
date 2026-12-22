@@ -1853,8 +1853,8 @@ class InstalledAddonRepository @Inject constructor(
         private const val MAX_CACHE_ITEMS = 400
         private const val MAX_MANIFEST_CACHE_ENTRIES = 64
         private const val MAX_STREAM_SESSIONS = 12
-        private const val HOME_SNAPSHOT_SCHEMA_VERSION = 2
-        private const val HOME_SNAPSHOT_MAX_RAILS = 16
+        private const val HOME_SNAPSHOT_SCHEMA_VERSION = 3
+        private const val HOME_SNAPSHOT_MAX_RAILS = 200
         private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val HOME_CATALOG_CONCURRENCY = 8
