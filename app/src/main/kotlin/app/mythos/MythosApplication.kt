@@ -1,7 +1,11 @@
 package app.mythos
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
+import app.mythos.core.network.DynamicDohResolver
 import app.mythos.image.ArtworkFallbackInterceptor
 import app.mythos.image.StaleWhileRevalidateCacheStrategy
 import coil3.ImageLoader
@@ -31,6 +35,34 @@ import javax.inject.Inject
 class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject lateinit var okHttpClient: OkHttpClient
+
+    @Volatile private var lastNetwork: Network? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        // Flush stale DNS cache only when the default Network handle actually switches (Wi-Fi <-> Mobile <-> VPN),
+        // without evicting healthy live ConnectionPool sockets.
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        val prev = lastNetwork
+                        lastNetwork = network
+                        if (prev != null && prev != network) {
+                            DynamicDohResolver.clearCache()
+                        }
+                    }
+
+                    override fun onLost(network: Network) {
+                        if (lastNetwork == network) {
+                            DynamicDohResolver.clearCache()
+                        }
+                    }
+                },
+            )
+        }
+    }
 
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader {

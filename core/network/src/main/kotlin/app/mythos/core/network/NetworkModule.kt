@@ -1,6 +1,7 @@
 package app.mythos.core.network
 
 import android.content.Context
+import android.util.Log
 import app.mythos.core.model.DohProvider
 import dagger.Module
 import dagger.Provides
@@ -30,6 +31,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /**
  * Runtime-switchable DNS-over-HTTPS router shared by Ktor, Coil, and Media3 ExoPlayer.
@@ -43,6 +46,7 @@ import javax.inject.Singleton
 object DynamicDohResolver : Dns {
     private const val DNS_CACHE_TTL_NS = 5L * 60L * 1_000_000_000L
     private const val DOH_COOLDOWN_NS = 60L * 1_000_000_000L
+    private const val FORCE_DOH_TTL_NS = 10L * 60L * 1_000_000_000L
     private const val MAX_CACHE_ENTRIES = 256
     private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
@@ -58,6 +62,9 @@ object DynamicDohResolver : Dns {
     private var dohBypassUntilNs: Long = 0L
 
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    // Hosts that hit SSLPeerUnverifiedException / SSLHandshakeException on system DNS (e.g. ISP DNS poisoning).
+    // While active, bypasses Dns.SYSTEM and resolves via verified encrypted DoH endpoints (1.1.1.1 / 8.8.8.8 / 9.9.9.9).
+    private val forceDohHosts = ConcurrentHashMap<String, Long>()
 
     private fun String.isIpLiteral(): Boolean = contains(':') || ipv4LiteralRegex.matches(this)
 
@@ -72,14 +79,55 @@ object DynamicDohResolver : Dns {
         .retryOnConnectionFailure(true)
         .build()
 
+    private val fallbackDohDelegates: List<Dns> by lazy {
+        listOf(
+            "https://1.1.1.1/dns-query" to listOf("1.1.1.1", "1.0.0.1"),
+            "https://8.8.8.8/dns-query" to listOf("8.8.8.8", "8.8.4.4"),
+            "https://9.9.9.9/dns-query" to listOf("9.9.9.9", "149.112.112.112"),
+            "https://dns.adguard-dns.com/dns-query" to listOf("94.140.14.14", "94.140.15.15"),
+        ).mapNotNull { (url, bootstraps) ->
+            runCatching {
+                val builder = DnsOverHttps.Builder()
+                    .client(bootstrapClient)
+                    .url(url.toHttpUrl())
+                val hosts = bootstraps.mapNotNull { ip -> runCatching { InetAddress.getByName(ip) }.getOrNull() }
+                if (hosts.isNotEmpty()) builder.bootstrapDnsHosts(hosts)
+                builder.build()
+            }.getOrNull()
+        }
+    }
+
     private fun bootstrapHostsFor(provider: DohProvider): List<InetAddress> = runCatching {
         when (provider) {
             DohProvider.CLOUDFLARE -> listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
+            DohProvider.GOOGLE -> listOf(InetAddress.getByName("8.8.8.8"), InetAddress.getByName("8.8.4.4"))
             DohProvider.QUAD9 -> listOf(InetAddress.getByName("9.9.9.9"), InetAddress.getByName("149.112.112.112"))
             DohProvider.ADGUARD -> listOf(InetAddress.getByName("94.140.14.14"), InetAddress.getByName("94.140.15.15"))
             DohProvider.SYSTEM -> emptyList()
         }
     }.getOrDefault(emptyList())
+
+    fun clearCache() {
+        dohBypassUntilNs = 0L
+        dnsCache.clear()
+    }
+
+    /**
+     * Evicts [hostname] from cache and pins it to encrypted DoH fallback for 10 minutes
+     * after a TLS peer/hostname verification failure (keeps strict TLS verification intact).
+     */
+    fun markHostNeedsDoh(hostname: String) {
+        val clean = hostname.trim()
+        if (clean.isEmpty() || clean.isIpLiteral() || clean.equals("localhost", ignoreCase = true)) return
+        val key = clean.lowercase()
+        dnsCache.remove(key)
+        forceDohHosts[key] = System.nanoTime() + FORCE_DOH_TTL_NS
+    }
+
+    fun isLocalOrIpHost(hostname: String): Boolean {
+        val clean = hostname.trim()
+        return clean.isEmpty() || clean.isIpLiteral() || clean.equals("localhost", ignoreCase = true)
+    }
 
     fun setProvider(provider: DohProvider) {
         if (provider == activeProvider) return
@@ -102,6 +150,14 @@ object DynamicDohResolver : Dns {
         }
     }
 
+    private fun resolveViaFallbackDoh(hostname: String): List<InetAddress>? {
+        for (doh in fallbackDohDelegates) {
+            val addrs = runCatching { doh.lookup(hostname) }.getOrNull()
+            if (!addrs.isNullOrEmpty()) return addrs.preferIpv4First()
+        }
+        return null
+    }
+
     override fun lookup(hostname: String): List<InetAddress> {
         val cleanHost = hostname.trim()
         if (cleanHost.isIpLiteral() || cleanHost.equals("localhost", ignoreCase = true)) {
@@ -114,16 +170,34 @@ object DynamicDohResolver : Dns {
             return cachedEntry.addresses
         }
         val staleAddresses = cachedEntry?.addresses?.takeIf { it.isNotEmpty() }
+        val forceDohUntil = forceDohHosts[key]
+        val mustUseDoh = forceDohUntil != null && forceDohUntil > now
+        if (forceDohUntil != null && forceDohUntil <= now) {
+            forceDohHosts.remove(key)
+        }
         val delegate = activeDelegate
-        val resolved = if (delegate === Dns.SYSTEM || now < dohBypassUntilNs) {
-            runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
-                staleAddresses ?: throw err
+        val resolved = when {
+            mustUseDoh -> {
+                val fromActive = if (delegate !== Dns.SYSTEM) {
+                    runCatching { delegate.lookup(cleanHost) }.getOrNull()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+                fromActive ?: resolveViaFallbackDoh(cleanHost) ?: runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
+                    staleAddresses ?: throw err
+                }
             }
-        } else {
-            runCatching { delegate.lookup(cleanHost) }.getOrElse {
-                dohBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
+            delegate === Dns.SYSTEM || now < dohBypassUntilNs -> {
                 runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
                     staleAddresses ?: throw err
+                }
+            }
+            else -> {
+                runCatching { delegate.lookup(cleanHost) }.getOrElse {
+                    dohBypassUntilNs = System.nanoTime() + DOH_COOLDOWN_NS
+                    resolveViaFallbackDoh(cleanHost) ?: runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrElse { err ->
+                        staleAddresses ?: throw err
+                    }
                 }
             }
         }.preferIpv4First()
@@ -135,6 +209,39 @@ object DynamicDohResolver : Dns {
             dnsCache[key] = CachedDnsEntry(resolved, System.nanoTime() + DNS_CACHE_TTL_NS)
         }
         return resolved
+    }
+}
+
+/**
+ * Recovers from DNS-poisoned / sinkholed TLS failures (`SSLPeerUnverifiedException` or
+ * `SSLHandshakeException` caused by ISP/proxy returning the wrong IP & certificate) by pinning
+ * that host to encrypted DoH (`1.1.1.1` / `8.8.8.8` / `9.9.9.9` / AdGuard) and retrying ONCE
+ * with 100% strict TLS certificate & hostname verification preserved.
+ */
+private class SslHostRecoveryInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        return try {
+            chain.proceed(request)
+        } catch (err: SSLPeerUnverifiedException) {
+            retryViaDoh(chain, request, err)
+        } catch (err: SSLHandshakeException) {
+            retryViaDoh(chain, request, err)
+        }
+    }
+
+    private fun retryViaDoh(
+        chain: Interceptor.Chain,
+        request: okhttp3.Request,
+        err: IOException,
+    ): Response {
+        val host = request.url.host
+        if (DynamicDohResolver.isLocalOrIpHost(host)) throw err
+        runCatching {
+            Log.w("MythosTls", "TLS failure on $host (${err.javaClass.simpleName}: ${err.message}); retrying via DoH")
+        }
+        DynamicDohResolver.markHostNeedsDoh(host)
+        return chain.proceed(request)
     }
 }
 
@@ -196,6 +303,7 @@ object NetworkModule {
                 }
                 chain.proceed(updated)
             }
+            .addInterceptor(SslHostRecoveryInterceptor())
             .addInterceptor(NetworkErrorInterceptor())
             // Official NuvioTV guard: never persist 4xx/5xx error bodies into OkHttp's disk cache.
             .addNetworkInterceptor { chain ->
