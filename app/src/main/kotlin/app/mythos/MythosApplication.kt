@@ -1,10 +1,12 @@
 package app.mythos
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.util.Log
 import app.mythos.core.network.DynamicDohResolver
 import app.mythos.image.ArtworkFallbackInterceptor
 import app.mythos.image.StaleWhileRevalidateCacheStrategy
@@ -24,12 +26,21 @@ import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.Dispatcher
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okio.Path.Companion.toOkioPath
 import java.io.File
 import java.net.SocketTimeoutException
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 @HiltAndroidApp
 class MythosApplication : Application(), SingletonImageLoader.Factory {
@@ -62,8 +73,10 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
      * with SSLPeerUnverifiedException / SSLHandshakeException (e.g. ISP/proxy middlebox or broken SNI).
      * Never used for APIs, TMDB API keys, Trakt, AniList, WebDAV, Jellyfin, or authenticated endpoints.
      */
+    private val imageTlsFallbackClient: OkHttpClient by lazy { createImageTlsFallbackClient() }
+
     @SuppressLint("TrustAllX509TrustManager", "CustomX509TrustManager", "BadHostnameVerifier")
-    private val imageTlsFallbackClient: OkHttpClient by lazy {
+    private fun createImageTlsFallbackClient(): OkHttpClient {
         val trustAll = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
@@ -72,7 +85,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
         val sslContext = SSLContext.getInstance("TLS").apply {
             init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
         }
-        OkHttpClient.Builder()
+        return OkHttpClient.Builder()
             .cache(null)
             .dns(DynamicDohResolver)
             .dispatcher(
@@ -134,12 +147,25 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Dedicated Dispatcher on v1.8.15's proven okHttpClient (default SocketFactory, no H2
-        // pingInterval, no NetworkChangeMonitor) so poster bursts never starve addon/meta JSON
-        // while keeping the warm ConnectionPool and DynamicDohResolver.
-        // Disable OkHttp disk cache here so Coil's 150MB DiskCache handles images and the 40MB HTTP
+        // Dedicated Dispatcher on v1.8.15's proven okHttpClient so poster bursts never starve addon/meta JSON
+        // while keeping the warm ConnectionPool, DynamicDohResolver, and SslHostRecoveryInterceptor.
+        // Disable OkHttp disk cache here so Coil's 200MB DiskCache handles images and the 50MB HTTP
         // disk cache stays strictly reserved for addon manifest/catalog/meta/subtitle JSON.
-        val imageClient = okHttpClient.newBuilder()
+        val imageTlsFallbackInterceptor = Interceptor { chain ->
+            val req = chain.request()
+            try {
+                chain.proceed(req)
+            } catch (err: SSLPeerUnverifiedException) {
+                if (!allowUnverifiedImageTls || !isSafePublicImageRequest(req)) throw err
+                Log.w("MythosTls", "Image-only TLS fallback for ${req.url.host}: ${err.message}")
+                imageTlsFallbackClient.newCall(stripSensitiveHeadersForFallback(req)).execute()
+            } catch (err: SSLHandshakeException) {
+                if (!allowUnverifiedImageTls || !isSafePublicImageRequest(req)) throw err
+                Log.w("MythosTls", "Image-only TLS fallback for ${req.url.host}: ${err.message}")
+                imageTlsFallbackClient.newCall(stripSensitiveHeadersForFallback(req)).execute()
+            }
+        }
+        val imageClientBuilder = okHttpClient.newBuilder()
             .cache(null)
             .dispatcher(
                 Dispatcher().apply {
@@ -157,7 +183,10 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                         .proceed(chain.request())
                 }
             }
-            .build()
+        // Place image-only TLS fallback OUTERMOST so strict TLS + SslHostRecoveryInterceptor DoH retry
+        // always run first before ever invoking the credential-free image fallback client.
+        imageClientBuilder.interceptors().add(0, imageTlsFallbackInterceptor)
+        val imageClient = imageClientBuilder.build()
         val imageLoaderRef: () -> ImageLoader = { SingletonImageLoader.get(this) }
         return ImageLoader.Builder(context)
             .components {
