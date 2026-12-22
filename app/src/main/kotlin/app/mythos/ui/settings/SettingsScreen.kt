@@ -451,7 +451,13 @@ fun SettingsScreen(
         runCatching { Color(activeProfile?.avatarColorHex ?: 0xFFE50914) }.getOrDefault(Color(0xFFE50914))
     }
     val orderedCatalogs = remember(catalogRefs, prefs.catalogConfig) {
-        CatalogOrganizer.order(catalogRefs, prefs.catalogConfig)
+        CatalogOrganizer.sortAndFilter(catalogRefs, prefs.catalogConfig, includeHidden = true)
+    }
+    val allCatalogKeys = remember(orderedCatalogs) { orderedCatalogs.map { it.key } }
+    LaunchedEffect(orderedCatalogs, catalogAddonFilter) {
+        if (catalogAddonFilter != null && orderedCatalogs.none { it.addonId == catalogAddonFilter }) {
+            catalogAddonFilter = null
+        }
     }
     val activeAddonCount = remember(orderedCatalogs) { orderedCatalogs.map { it.addonId }.distinct().size }
     val shownCatalogCount = remember(orderedCatalogs, prefs.catalogConfig) {
@@ -525,29 +531,27 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
-                        val trimmed = renameCatalogDraft.trim()
-                        val nextTitles = prefs.catalogConfig.customTitles.toMutableMap()
-                        if (trimmed.isEmpty() || trimmed == renameTarget.originalName) {
-                            nextTitles.remove(renameTarget.key)
-                        } else {
-                            nextTitles[renameTarget.key] = trimmed
-                        }
-                        viewModel.saveCatalogConfig(prefs.catalogConfig.copy(customTitles = nextTitles))
+                        viewModel.saveCatalogConfig(
+                            CatalogOrganizer.rename(renameTarget.key, renameCatalogDraft, prefs.catalogConfig),
+                        )
                         renamingCatalog = null
+                        cacheNotice = if (renameCatalogDraft.isBlank()) "Restored original catalog name." else "Catalog renamed."
                     },
-                ) { Text("Save", color = tokens.accent) }
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                ) { Text("Save") }
             },
             dismissButton = {
-                Row {
-                    if (prefs.catalogConfig.customTitles.containsKey(renameTarget.key)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (prefs.catalogConfig.customNames.containsKey(renameTarget.key)) {
                         TextButton(
                             onClick = {
-                                val nextTitles = prefs.catalogConfig.customTitles.toMutableMap()
-                                nextTitles.remove(renameTarget.key)
-                                viewModel.saveCatalogConfig(prefs.catalogConfig.copy(customTitles = nextTitles))
+                                viewModel.saveCatalogConfig(
+                                    CatalogOrganizer.rename(renameTarget.key, "", prefs.catalogConfig),
+                                )
                                 renamingCatalog = null
+                                cacheNotice = "Restored original catalog name."
                             },
                         ) { Text("Reset", color = MythosColors.TextSecondary) }
                     }
