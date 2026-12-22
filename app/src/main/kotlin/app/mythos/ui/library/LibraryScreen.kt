@@ -246,7 +246,7 @@ fun LibraryScreen(
     if (confirmClearHistory) {
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
-            containerColor = MythosColors.Abyss,
+            containerColor = tokens.surfaceColor,
             title = { Text("Clear Watch History?") },
             text = { Text("Removes all resume points and watched flags for this profile.") },
             confirmButton = {
@@ -380,7 +380,7 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(MythosColors.Abyss)
+                                        .background(tokens.surfaceColor)
                                         .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                                         .clickable { onPlayDirect(stream.title, stream.url, stream.headers) }
                                         .padding(14.dp),
@@ -404,7 +404,7 @@ fun LibraryScreen(
                         .widthIn(max = 680.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(MythosColors.Abyss)
+                        .background(tokens.surfaceColor)
                         .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -429,10 +429,10 @@ fun LibraryScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MythosColors.Abyss)
-                                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
-                                    .padding(14.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tokens.surfaceColor)
+                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
+                                .padding(14.dp),
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -492,7 +492,7 @@ private fun ProgressGrid(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MythosColors.Abyss)
+                    .background(tokens.surfaceColor)
                     .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
                     .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId) }
                     .padding(14.dp),

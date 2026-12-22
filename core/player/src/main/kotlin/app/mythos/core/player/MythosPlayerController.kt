@@ -31,7 +31,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -48,7 +51,9 @@ import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.TransportMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -207,6 +212,12 @@ class MythosPlayerController @Inject constructor(
             DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
         )
+        .setTsExtractorTimestampSearchBytes(188 * 1000)
+
+    // Unlocks native libass ASS/SSA styling (w/ Matroska font attachments) + PGS, VobSub & DVB bitmap subtitles.
+    private val subtitleExtractorsFactory by lazy {
+        FfmpegSubtitleExtractorsFactory(extractorsFactory)
+    }
 
     private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -325,23 +336,47 @@ class MythosPlayerController @Inject constructor(
     private fun activeTransportLabel(): String =
         if (builtWithFallbackHttp) "Android HTTP" else "OkHttp H1"
 
+    private fun buildAudioSinkInternal(ctx: Context, enableFloat: Boolean): AudioSink =
+        DefaultAudioSink.Builder(ctx)
+            .setEnableFloatOutput(enableFloat)
+            .setEnableAudioTrackPlaybackParams(true)
+            .build()
+
     private fun buildRenderersFactory(mode: DecoderMode): DefaultRenderersFactory {
         val extMode = when (mode) {
             DecoderMode.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
         }
+        // Enable 32-bit float PCM headroom in AUTO/HARDWARE for Night Mode & Boost;
+        // fall back to universal 16-bit PCM in SOFTWARE mode for older OEM audio HALs.
+        val enableFloat = mode != DecoderMode.SOFTWARE
+        val fallbackFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = buildAudioSinkInternal(context, enableFloat)
+        }
         val factory: DefaultRenderersFactory = if (ffmpegAvailable && mode != DecoderMode.HARDWARE) {
-            runCatching { NextRenderersFactory(context) }.getOrElse { DefaultRenderersFactory(context) }
+            runCatching {
+                object : NextRenderersFactory(context) {
+                    override fun buildAudioSink(
+                        context: Context,
+                        enableFloatOutput: Boolean,
+                        enableAudioTrackPlaybackParams: Boolean,
+                    ): AudioSink = buildAudioSinkInternal(context, enableFloat)
+                }
+            }.getOrElse { fallbackFactory }
         } else {
-            DefaultRenderersFactory(context)
+            fallbackFactory
         }
         return factory
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(extMode)
     }
 
-    private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
+    private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): MediaSource.Factory {
         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headers)
         val effectiveUa = userAgentForHost(lastUrl, sanitized)
         val httpFactory: HttpDataSource.Factory = if (useFallback) {
@@ -359,8 +394,20 @@ class MythosPlayerController @Inject constructor(
                 .setUserAgent(effectiveUa)
                 .setDefaultRequestProperties(sanitized.headers)
         }
-        return DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory), extractorsFactory)
-            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        return if (ffmpegAvailable && builtForMode != DecoderMode.HARDWARE) {
+            runCatching {
+                DefaultMediaSourceFactory(dataSourceFactory, subtitleExtractorsFactory)
+                    .withFfmpegSubtitles(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            }.getOrElse {
+                DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            }
+        } else {
+            DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        }
     }
 
     private inline fun <reified T : Throwable> findCause(throwable: Throwable?): T? {
@@ -402,6 +449,13 @@ class MythosPlayerController @Inject constructor(
             .clearVideoSizeConstraints()
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setExceedRendererCapabilitiesIfNecessary(true)
+            .setAllowVideoMixedMimeTypeAdaptiveness(true)
+            .setAllowVideoNonSeamlessAdaptiveness(true)
+            .setAllowAudioMixedMimeTypeAdaptiveness(true)
+            .setAllowAudioMixedChannelCountAdaptiveness(true)
+            .setAllowAudioMixedSampleRateAdaptiveness(true)
+            .setAllowMultipleAdaptiveSelections(true)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, lastPreferredSub.isBlank())
         val preferredAudioList = listOf(lastPreferredAudio, lastSecondaryAudio)
             .map { it.trim() }
@@ -572,11 +626,15 @@ class MythosPlayerController @Inject constructor(
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setReleaseTimeoutMs(4_000L)
+                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                 .build()
         }.getOrElse {
             builtForMode = DecoderMode.HARDWARE
+            _decoderNotice.value = "Using hardware decoder fallback"
+            val hwMediaSourceFactory = buildMediaSourceFactory(fallbackHttpNow, lastHeaders)
             ExoPlayer.Builder(context, buildRenderersFactory(DecoderMode.HARDWARE))
-                .setMediaSourceFactory(mediaSourceFactory)
+                .setMediaSourceFactory(hwMediaSourceFactory)
                 .setTrackSelector(newSelector)
                 .setBandwidthMeter(bandwidthMeter)
                 .setLoadControl(loadControl)
@@ -585,6 +643,8 @@ class MythosPlayerController @Inject constructor(
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setReleaseTimeoutMs(4_000L)
+                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                 .build()
         }
 

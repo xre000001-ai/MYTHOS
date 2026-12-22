@@ -430,38 +430,6 @@ class TmdbClient @Inject constructor(
     }
 
     /**
-     * Fetches an opt-in upgraded TMDB preset catalog (Trending, Top Rated, Popular, In Theaters, On The Air).
-     * Strictly cached for 15 minutes and filters out unreleased items.
-     */
-    suspend fun fetchUpgradedCatalog(
-        preset: app.mythos.core.model.UpgradedCatalogPreset,
-        apiKey: String,
-    ): List<MediaItem> {
-        val key = apiKey.trim()
-        if (key.isBlank()) return emptyList()
-        val cacheKey = preset.key
-        val now = System.nanoTime()
-        synchronized(lock) {
-            topCatalogCache[cacheKey]?.takeIf { it.expiresAtNs > now }?.let { return it.items }
-        }
-        val todayIso = LocalDate.now().toString()
-        val defaultType = if (preset.typeScope == "series") "series" else "movie"
-        val obj = getJsonObject(preset.tmdbPath, key) ?: return emptyList()
-        val items = TmdbParser.parseRecommendations(
-            results = obj["results"] as? JsonArray,
-            mediaType = defaultType,
-            todayIso = todayIso,
-            limit = 20,
-        ).distinctBy { it.id }
-        if (items.isNotEmpty()) {
-            synchronized(lock) {
-                topCatalogCache[cacheKey] = CachedTopEntry(items, System.nanoTime() + 15L * 60L * 1_000_000_000L)
-            }
-        }
-        return items
-    }
-
-    /**
      * Fetches a user-defined custom TMDB catalog by List ID, Collection ID, or Movie/TV Genre ID.
      */
     suspend fun fetchCustomCatalog(

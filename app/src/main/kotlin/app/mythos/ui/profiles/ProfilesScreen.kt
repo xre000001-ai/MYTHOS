@@ -192,7 +192,7 @@ fun ProfilesScreen(
     editing?.let { p ->
         AlertDialog(
             onDismissRequest = { editing = null },
-            containerColor = MythosColors.Abyss,
+            containerColor = tokens.surfaceColor,
             title = { Text("Edit Profile") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -376,10 +376,11 @@ fun ProfilesScreen(
 
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
+    val tokens = LocalMythosTokens.current
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(MythosColors.Abyss)
+            .background(tokens.surfaceColor)
             .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(14.dp))
             .padding(16.dp),
     ) {

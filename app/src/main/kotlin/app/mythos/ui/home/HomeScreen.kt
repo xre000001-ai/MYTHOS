@@ -54,6 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.HomeLoadingSkeleton
@@ -78,7 +83,9 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogRail
+import app.mythos.core.model.CollectionFolder
 import app.mythos.core.model.HeroStyle
+import app.mythos.core.model.HomeCollection
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.PosterShape
@@ -100,6 +107,7 @@ fun HomeScreen(
     prefs: MythosAppPreferences,
     homeReselectTick: Int = 0,
     onOpenDetails: (type: String, id: String, autoOpenSources: Boolean, sourceAddonId: String) -> Unit,
+    onOpenCollectionFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     onOpenAddons: () -> Unit,
     onOpenSearch: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -113,6 +121,12 @@ fun HomeScreen(
     val layout = LocalMythosLayout.current
     val heroScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val pinnedCollections = remember(prefs.homeCollections) {
+        prefs.homeCollections.filter { it.pinToTop && it.folders.isNotEmpty() }
+    }
+    val regularCollections = remember(prefs.homeCollections) {
+        prefs.homeCollections.filter { !it.pinToTop && it.folders.isNotEmpty() }
+    }
 
     LaunchedEffect(prefs.activeProfileId) {
         viewModel.setProfile(prefs.activeProfileId)
@@ -122,10 +136,9 @@ fun HomeScreen(
         viewModel.setCatalogConfig(prefs.catalogConfig)
     }
 
-    LaunchedEffect(prefs.tmdbApiKey, prefs.enabledUpgradedCatalogs, prefs.customCatalogs) {
+    LaunchedEffect(prefs.tmdbApiKey, prefs.customCatalogs) {
         viewModel.setTmdbCatalogOptions(
             apiKey = prefs.tmdbApiKey,
-            upgradedKeys = prefs.enabledUpgradedCatalogs,
             customSpecs = prefs.customCatalogs,
         )
     }
@@ -585,7 +598,7 @@ fun HomeScreen(
                                         .aspectRatio(16f / 9f)
                                         .netflixPress { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, false, "") }
                                         .clip(cwShape)
-                                        .background(MythosColors.Abyss)
+                                        .background(tokens.surfaceColor)
                                         .border(0.75.dp, MythosColors.HairlineSubtle, cwShape),
                                 ) {
                                     cachedMeta?.let { m ->
@@ -660,6 +673,14 @@ fun HomeScreen(
                 }
             }
 
+            items(pinnedCollections, key = { "col_top_${it.id}" }) { collection ->
+                Spacer(Modifier.height(24.dp))
+                CollectionVaultRow(
+                    collection = collection,
+                    onFolderClick = { folderId -> onOpenCollectionFolder(collection.id, folderId) },
+                )
+            }
+
             items(ui.rails, key = { it.id }) { rail ->
                 Spacer(Modifier.height(26.dp))
                 AddonCatalogRail(
@@ -682,6 +703,160 @@ fun HomeScreen(
                     },
                 )
             }
+
+            items(regularCollections, key = { "col_reg_${it.id}" }) { collection ->
+                Spacer(Modifier.height(26.dp))
+                CollectionVaultRow(
+                    collection = collection,
+                    onFolderClick = { folderId -> onOpenCollectionFolder(collection.id, folderId) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionVaultRow(
+    collection: HomeCollection,
+    onFolderClick: (folderId: String) -> Unit,
+) {
+    val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = layout.edgePadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NetflixBadge(
+                label = "VAULT",
+                backgroundColor = tokens.accent.copy(alpha = 0.20f),
+                borderColor = tokens.accent.copy(alpha = 0.45f),
+                contentColor = tokens.accent,
+            )
+            Text(
+                text = collection.title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = layout.edgePadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(collection.folders, key = { "col_${collection.id}_fld_${it.id}" }) { folder ->
+                CollectionFolderTile(
+                    folder = folder,
+                    onClick = { onFolderClick(folder.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionFolderTile(
+    folder: CollectionFolder,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalMythosTokens.current
+    val layout = LocalMythosLayout.current
+    val context = LocalContext.current
+    val (tileWidth, aspectRatio) = when (folder.tileShape) {
+        PosterShape.LANDSCAPE -> layout.landscapeCardWidth to (16f / 9f)
+        PosterShape.POSTER -> layout.posterWidth to (2f / 3f)
+        PosterShape.SQUARE -> (layout.posterWidth * 1.10f) to 1f
+    }
+    val shape = RoundedCornerShape(14.dp)
+    val coverReq = remember(folder.coverImageUrl) {
+        folder.coverImageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context).data(url).size(640, 640).precision(Precision.INEXACT).build()
+        }
+    }
+    val monogram = remember(folder.title) {
+        folder.title.trim().split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "V" }
+    }
+
+    Column(
+        modifier = Modifier.width(tileWidth),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio)
+                .netflixPress(onClick = onClick)
+                .clip(shape)
+                .background(tokens.surfaceColor)
+                .border(0.75.dp, MythosColors.HairlineStrong, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (coverReq != null) {
+                AsyncImage(
+                    model = coverReq,
+                    contentDescription = folder.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.45f),
+                            ),
+                        ),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    tokens.accent.copy(alpha = 0.28f),
+                                    tokens.surfaceColor,
+                                    tokens.mistColor,
+                                ),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = folder.coverEmoji?.takeIf { it.isNotBlank() } ?: monogram,
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (folder.coverEmoji.isNullOrBlank()) tokens.accent else Color.White,
+                    )
+                }
+            }
+            if (folder.sources.size > 1) {
+                Text(
+                    text = "${folder.sources.size}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (!folder.hideTitle) {
+            Text(
+                text = folder.title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -769,9 +944,10 @@ private fun AddonCatalogRail(
         }
     }
     val isTopRanked = rail.style == RailStyle.TOP_RANKED
+    val isWideShowcase = rail.style == RailStyle.WIDE_SHOWCASE
     val isNativeLandscape = rail.posterShape == PosterShape.LANDSCAPE
     val isNativeSquare = rail.posterShape == PosterShape.SQUARE
-    val effectiveLandscape = !isTopRanked && (isNativeLandscape || (landscape && !isNativeSquare))
+    val effectiveLandscape = !isTopRanked && (isWideShowcase || isNativeLandscape || (landscape && !isNativeSquare))
     val effectiveSquare = !isTopRanked && isNativeSquare && !effectiveLandscape
     val cardWidth = when {
         effectiveLandscape -> layout.landscapeCardWidth

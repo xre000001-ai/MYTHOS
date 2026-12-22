@@ -983,7 +983,7 @@ fun DiscoverScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(MythosColors.Abyss)
+                                .background(tokens.surfaceColor)
                                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
                                 .clickable {
                                     viewModel.selectRecentSearch(recent)
@@ -1890,7 +1890,7 @@ private fun TopResultHeroCard(
                 .aspectRatio(16f / 9f)
                 .netflixPress(onClick = onClick)
                 .clip(shape)
-                .background(MythosColors.Abyss)
+                .background(LocalMythosTokens.current.surfaceColor)
                 .border(0.75.dp, MythosColors.HairlineStrong, shape),
         ) {
             PortraitSafeLandscapeArtwork(

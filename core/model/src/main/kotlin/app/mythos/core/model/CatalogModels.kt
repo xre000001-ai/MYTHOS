@@ -25,6 +25,7 @@ data class CatalogOrganizationConfig(
     val orderedKeys: List<String> = emptyList(),
     val hiddenKeys: Set<String> = emptySet(),
     val customNames: Map<String, String> = emptyMap(),
+    val railStyles: Map<String, RailStyle> = emptyMap(),
     val showTopTenRail: Boolean = true,
     val heroBackdropsOnly: Boolean = false,
     val maxItemsPerRail: Int = 0, // 0 = All, otherwise 10 / 15 / 20
@@ -56,70 +57,13 @@ data class CustomCatalogSpec(
     val name: String,
     val kind: CustomCatalogKind,
     val tmdbId: String,
+    val style: RailStyle = RailStyle.POSTER,
 ) {
     val railKey: String get() = "tmdb_custom::${kind.name.lowercase()}::${tmdbId.trim()}"
 }
 
-enum class UpgradedCatalogPreset(
-    val key: String,
-    val title: String,
-    val typeScope: String, // "all" | "movie" | "series"
-    val tmdbPath: String,
-    val subtitle: String,
-) {
-    TRENDING_ALL(
-        key = "tmdb_up::all::trending_week",
-        title = "Trending This Week",
-        typeScope = "all",
-        tmdbPath = "/trending/all/week",
-        subtitle = "TMDB · Upgraded",
-    ),
-    TOP_MOVIES(
-        key = "tmdb_up::movie::top_rated",
-        title = "Top Rated Movies",
-        typeScope = "movie",
-        tmdbPath = "/movie/top_rated",
-        subtitle = "TMDB · Upgraded",
-    ),
-    TOP_SERIES(
-        key = "tmdb_up::series::top_rated",
-        title = "Top Rated Series",
-        typeScope = "series",
-        tmdbPath = "/tv/top_rated",
-        subtitle = "TMDB · Upgraded",
-    ),
-    POPULAR_MOVIES(
-        key = "tmdb_up::movie::popular",
-        title = "Popular Movies",
-        typeScope = "movie",
-        tmdbPath = "/movie/popular",
-        subtitle = "TMDB · Upgraded",
-    ),
-    POPULAR_SERIES(
-        key = "tmdb_up::series::popular",
-        title = "Popular Series",
-        typeScope = "series",
-        tmdbPath = "/tv/popular",
-        subtitle = "TMDB · Upgraded",
-    ),
-    IN_THEATERS(
-        key = "tmdb_up::movie::now_playing",
-        title = "In Theaters",
-        typeScope = "movie",
-        tmdbPath = "/movie/now_playing",
-        subtitle = "TMDB · Upgraded",
-    ),
-    ON_THE_AIR(
-        key = "tmdb_up::series::on_the_air",
-        title = "On The Air",
-        typeScope = "series",
-        tmdbPath = "/tv/on_the_air",
-        subtitle = "TMDB · Upgraded",
-    ),
-}
-
 /**
- * Pure, deterministic rules for organizing, reordering, hiding, and renaming
+ * Pure, deterministic rules for organizing, reordering, hiding, renaming, and styling
  * addon catalogs across Home and Discover, plus recent search history management.
  */
 object CatalogOrganizer {
@@ -180,6 +124,22 @@ object CatalogOrganizer {
 
     fun resolveTitle(key: String, fallbackName: String, config: CatalogOrganizationConfig): String =
         config.customNames[key]?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackName
+
+    fun resolveStyle(key: String, config: CatalogOrganizationConfig): RailStyle =
+        config.railStyles[key] ?: RailStyle.POSTER
+
+    fun setRailStyle(
+        key: String,
+        style: RailStyle,
+        config: CatalogOrganizationConfig,
+    ): CatalogOrganizationConfig {
+        val next = if (style == RailStyle.POSTER) {
+            config.railStyles - key
+        } else {
+            config.railStyles + (key to style)
+        }
+        return config.copy(railStyles = next)
+    }
 
     fun moveUp(allKeys: List<String>, key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
         val (active, inactive) = splitMaterializedOrder(allKeys, config.orderedKeys)
@@ -274,7 +234,12 @@ object CatalogOrganizer {
     }
 
     fun resetOrganization(config: CatalogOrganizationConfig): CatalogOrganizationConfig =
-        config.copy(orderedKeys = emptyList(), hiddenKeys = emptySet(), customNames = emptyMap())
+        config.copy(
+            orderedKeys = emptyList(),
+            hiddenKeys = emptySet(),
+            customNames = emptyMap(),
+            railStyles = emptyMap(),
+        )
 
     fun clampMaxItems(raw: Int): Int = when {
         raw <= 0 -> 0

@@ -421,7 +421,7 @@ fun StreamsScreen(
         val top = ui.rankedStreams.firstOrNull()
         AlertDialog(
             onDismissRequest = { showDeviceCapsDialog = false },
-            containerColor = MythosColors.Abyss,
+            containerColor = tokens.surfaceColor,
             title = { Text("Device Capability & Best Match") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1049,8 +1049,8 @@ private fun EpisodeHeroBlock(
                         0.0f to Color.Black.copy(alpha = 0.25f),
                         0.45f to Color.Transparent,
                         0.76f to Color.Black.copy(alpha = 0.56f),
-                        0.92f to MythosColors.Void.copy(alpha = 0.88f),
-                        1.0f to MythosColors.Void,
+                        0.92f to tokens.canvasColor.copy(alpha = 0.88f),
+                        1.0f to tokens.canvasColor,
                     ),
                 ),
         )
@@ -1690,7 +1690,7 @@ private fun StreamActionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MythosColors.Abyss,
+        containerColor = LocalMythosTokens.current.surfaceColor,
         contentColor = Color.White,
     ) {
         Column(

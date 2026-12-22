@@ -14,7 +14,9 @@ import app.mythos.core.model.BackgroundMode
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
+import app.mythos.core.model.CollectionOrganizer
 import app.mythos.core.model.CustomCatalogSpec
+import app.mythos.core.model.HomeCollection
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
@@ -57,8 +59,8 @@ data class MythosAppPreferences(
     val cwShowTitle: Boolean = true,
     val cwShowBadge: Boolean = true,
     val catalogConfig: CatalogOrganizationConfig = CatalogOrganizationConfig(),
-    val enabledUpgradedCatalogs: Set<String> = emptySet(),
     val customCatalogs: List<CustomCatalogSpec> = emptyList(),
+    val homeCollections: List<HomeCollection> = emptyList(),
     val addonOrder: List<String> = emptyList(),
 
     // Search & Discover
@@ -134,8 +136,8 @@ class MythosPreferencesRepository @Inject constructor(
         val CW_SHOW_TITLE = booleanPreferencesKey("cw_show_title")
         val CW_SHOW_BADGE = booleanPreferencesKey("cw_show_badge")
         val CATALOG_CONFIG = stringPreferencesKey("catalog_organization_config")
-        val UPGRADED_CATALOGS = stringPreferencesKey("enabled_upgraded_catalogs")
         val CUSTOM_CATALOGS = stringPreferencesKey("custom_tmdb_catalogs_json")
+        val HOME_COLLECTIONS = stringPreferencesKey("home_collections_json")
         val ADDON_ORDER = stringPreferencesKey("installed_addon_order_json")
         val SEARCH_GROUPING = stringPreferencesKey("search_grouping_mode")
         val DISCOVER_LAYOUT = stringPreferencesKey("discover_default_layout")
@@ -252,8 +254,8 @@ class MythosPreferencesRepository @Inject constructor(
             cwShowTitle = p[Keys.CW_SHOW_TITLE] ?: true,
             cwShowBadge = p[Keys.CW_SHOW_BADGE] ?: true,
             catalogConfig = CatalogOrganizer.decode(p[Keys.CATALOG_CONFIG]),
-            enabledUpgradedCatalogs = decodeStringSet(p[Keys.UPGRADED_CATALOGS]),
             customCatalogs = decodeCustomCatalogs(p[Keys.CUSTOM_CATALOGS]),
+            homeCollections = CollectionOrganizer.decode(p[Keys.HOME_COLLECTIONS]),
             addonOrder = decodeStringList(p[Keys.ADDON_ORDER]),
             searchGroupingMode = SearchGroupingMode.entries.firstOrNull { it.name == p[Keys.SEARCH_GROUPING] } ?: SearchGroupingMode.UNIFIED,
             discoverDefaultLayout = DiscoverLayoutMode.entries.firstOrNull { it.name == p[Keys.DISCOVER_LAYOUT] } ?: DiscoverLayoutMode.ROWS,
@@ -359,13 +361,6 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setCatalogConfig(config: CatalogOrganizationConfig) {
         context.mythosDataStore.edit { it[Keys.CATALOG_CONFIG] = CatalogOrganizer.encode(config) }
     }
-    suspend fun setUpgradedCatalogEnabled(key: String, enabled: Boolean) {
-        context.mythosDataStore.edit { prefs ->
-            val current = decodeStringSet(prefs[Keys.UPGRADED_CATALOGS])
-            val next = if (enabled) current + key else current - key
-            prefs[Keys.UPGRADED_CATALOGS] = encodeStringSet(next)
-        }
-    }
     suspend fun addCustomCatalog(spec: CustomCatalogSpec) {
         context.mythosDataStore.edit { prefs ->
             val current = decodeCustomCatalogs(prefs[Keys.CUSTOM_CATALOGS])
@@ -378,6 +373,9 @@ class MythosPreferencesRepository @Inject constructor(
             val current = decodeCustomCatalogs(prefs[Keys.CUSTOM_CATALOGS])
             prefs[Keys.CUSTOM_CATALOGS] = encodeCustomCatalogs(current.filterNot { it.id == id })
         }
+    }
+    suspend fun saveHomeCollections(items: List<HomeCollection>) {
+        context.mythosDataStore.edit { it[Keys.HOME_COLLECTIONS] = CollectionOrganizer.encode(items) }
     }
     suspend fun setAddonOrder(ids: List<String>) {
         context.mythosDataStore.edit { it[Keys.ADDON_ORDER] = encodeStringList(ids.distinct()) }
