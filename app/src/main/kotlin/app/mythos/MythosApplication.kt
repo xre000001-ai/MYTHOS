@@ -31,7 +31,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Path.Companion.toOkioPath
 import java.io.File
-import java.net.SocketTimeoutException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -132,12 +131,14 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                         lastNetwork = network
                         if (prev != null && prev != network) {
                             DynamicDohResolver.clearCache()
+                            ArtworkFallbackInterceptor.clearBlockedHosts()
                         }
                     }
 
                     override fun onLost(network: Network) {
                         if (lastNetwork == network) {
                             DynamicDohResolver.clearCache()
+                            ArtworkFallbackInterceptor.clearBlockedHosts()
                         }
                     }
                 },
@@ -167,22 +168,15 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
         }
         val imageClientBuilder = okHttpClient.newBuilder()
             .cache(null)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .dispatcher(
                 Dispatcher().apply {
                     maxRequests = 32
                     maxRequestsPerHost = 16
                 },
             )
-            // Official NuvioTV 1-time SocketTimeoutException retry for flaky mobile/CDN image loads.
-            .addInterceptor { chain ->
-                try {
-                    chain.proceed(chain.request())
-                } catch (_: SocketTimeoutException) {
-                    chain.withConnectTimeout(10, TimeUnit.SECONDS)
-                        .withReadTimeout(15, TimeUnit.SECONDS)
-                        .proceed(chain.request())
-                }
-            }
         // Place image-only TLS fallback OUTERMOST so strict TLS + SslHostRecoveryInterceptor DoH retry
         // always run first before ever invoking the credential-free image fallback client.
         imageClientBuilder.interceptors().add(0, imageTlsFallbackInterceptor)

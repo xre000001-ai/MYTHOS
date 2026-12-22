@@ -5,22 +5,49 @@ import app.mythos.core.designsystem.components.MythosImageExtras
 import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
 
 /**
- * Exact NuvioTV `CustomPosterFallbackInterceptor` pattern generalized for backdrops, logos,
- * posters, and cast avatars:
- * - Intercepts failed image loads (`ErrorResult`) globally inside the Coil pipeline without
- *   modifying Compose screens or flashing blank frames.
- * - Consumes explicit caller-supplied fallback URLs (`MythosImageExtras.FALLBACK_URLS_KEY`),
- *   AND synthesizes safe CDN fallbacks for common Cinemeta/Metahub/TMDB failure patterns
- *   (e.g. Metahub `/large/` 404 -> `/medium/`, `images.metahub.space` -> `live.metahub.space`,
- *   TMDB `/original/` -> `/w1280/` -> `/w780/`).
+ * Resilient Coil image fallback pipeline (matching official NuvioTV's CustomPosterFallbackInterceptor
+ * + official NuvioTV/NuvioMobile's Cloudflare-backed `wsrv.nl` image CDN proxy pattern):
+ * - Intercepts failed image loads (`ErrorResult`) without blank Compose flashes.
+ * - Consumes caller-supplied fallback URLs (`MythosImageExtras.FALLBACK_URLS_KEY`).
+ * - Rewrites Metahub `/large/` -> `/medium/`, `images.metahub.space` -> `live.metahub.space`,
+ *   TMDB `/original/` -> `/w1280/` -> `/w780/`.
+ * - When a known public artwork CDN (such as `image.tmdb.org` on BunnyCDN) is blocked or throws
+ *   ConnectException / SocketTimeoutException / SSLException on the user's ISP, seamlessly routes
+ *   that public image through Cloudflare-backed `wsrv.nl` (official NuvioTV/NuvioMobile pattern)
+ *   and remembers the blocked host for 10 minutes so subsequent posters/backdrops/logos/cast load
+ *   instantly without waiting on repeated timeouts.
+ * - Never proxies private/LAN URLs, URLs with query params/tokens, or SVG files through `wsrv.nl`.
  */
 class ArtworkFallbackInterceptor : Interceptor {
 
     companion object {
         private const val TRIED_URLS_KEY = "mythos_artwork_tried"
-        private const val MAX_FALLBACK_HOPS = 2
+        private const val MAX_FALLBACK_HOPS = 3
+        private const val BLOCKED_HOST_TTL_NS = 10L * 60L * 1_000_000_000L
+
+        private val blockedHosts = ConcurrentHashMap<String, Long>()
+
+        private val PROXY_ELIGIBLE_HOSTS = setOf(
+            "image.tmdb.org",
+            "images.tmdb.org",
+            "media.themoviedb.org",
+            "images.metahub.space",
+            "live.metahub.space",
+            "m.media-amazon.com",
+            "image.myanimelist.net",
+            "cdn.myanimelist.net",
+            "media.kitsu.io",
+            "artworks.thetvdb.com",
+            "assets.fanart.tv",
+        )
 
         private val metahubLargeRegex = Regex(
             """(https?://(?:images|live)\.metahub\.space/(?:poster|background|logo)/)large/""",
@@ -34,10 +61,80 @@ class ArtworkFallbackInterceptor : Interceptor {
             """(https?://image\.tmdb\.org/t/p/)(original|w1280|w780)/""",
             RegexOption.IGNORE_CASE,
         )
+
+        fun clearBlockedHosts() {
+            blockedHosts.clear()
+        }
+
+        private fun isNetworkOrTlsFailure(t: Throwable): Boolean {
+            var cur: Throwable? = t
+            repeat(4) {
+                when (cur) {
+                    null -> return false
+                    is ConnectException,
+                    is SocketTimeoutException,
+                    is UnknownHostException,
+                    is SSLException -> return true
+                }
+                cur = cur?.cause
+            }
+            return false
+        }
+
+        private fun extractHost(url: String): String? {
+            val afterScheme = url.substringAfter("://", "")
+            if (afterScheme.isEmpty()) return null
+            val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            if (authority.isEmpty() || '@' in authority) return null
+            return authority.substringBefore(':').lowercase()
+        }
+
+        private fun isProxyEligible(url: String): Boolean {
+            if (!url.startsWith("https://", ignoreCase = true)) return false
+            if ('?' in url || '#' in url) return false
+            if (url.lowercase().endsWith(".svg")) return false
+            val host = extractHost(url) ?: return false
+            return host in PROXY_ELIGIBLE_HOSTS
+        }
+
+        private fun toCloudflareProxyUrl(url: String): String {
+            val encoded = URLEncoder.encode(url, "UTF-8")
+            val isJpeg = url.lowercase().let { it.endsWith(".jpg") || it.endsWith(".jpeg") }
+            return if (isJpeg) {
+                "https://wsrv.nl/?url=$encoded&q=85"
+            } else {
+                "https://wsrv.nl/?url=$encoded"
+            }
+        }
     }
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         var currentChain = chain
+        val initialUrl = (currentChain.request.data as? String)?.trim().orEmpty()
+        val initialHost = if (initialUrl.isNotEmpty()) extractHost(initialUrl) else null
+        val now = System.nanoTime()
+
+        // Fast-path: if this public CDN host recently failed with a network/TLS block on the current
+        // network, route straight through Cloudflare `wsrv.nl` to avoid stalling every image on timeouts.
+        if (initialHost != null && isProxyEligible(initialUrl)) {
+            val blockedUntil = blockedHosts[initialHost]
+            if (blockedUntil != null && blockedUntil > now) {
+                val proxied = toCloudflareProxyUrl(initialUrl)
+                val nextExtras = currentChain.request.memoryCacheKeyExtras.toMutableMap().apply {
+                    put(TRIED_URLS_KEY, "$initialUrl\n$proxied")
+                }
+                val fastReq = currentChain.request.newBuilder()
+                    .data(proxied)
+                    .memoryCacheKey(null as String?)
+                    .diskCacheKey(null)
+                    .memoryCacheKeyExtras(nextExtras)
+                    .build()
+                currentChain = currentChain.withRequest(fastReq)
+            } else if (blockedUntil != null) {
+                blockedHosts.remove(initialHost)
+            }
+        }
+
         var result = currentChain.proceed()
         var hops = 0
 
@@ -45,6 +142,12 @@ class ArtworkFallbackInterceptor : Interceptor {
             val request = currentChain.request
             val currentUrl = (request.data as? String)?.trim().orEmpty()
             if (currentUrl.isEmpty()) return result
+
+            val failedHost = extractHost(currentUrl)
+            val isNetOrTls = isNetworkOrTlsFailure(result.throwable)
+            if (isNetOrTls && failedHost != null && failedHost in PROXY_ELIGIBLE_HOSTS) {
+                blockedHosts[failedHost] = System.nanoTime() + BLOCKED_HOST_TTL_NS
+            }
 
             val alreadyTried = request.memoryCacheKeyExtras[TRIED_URLS_KEY]
                 ?.split('\n')
@@ -60,12 +163,18 @@ class ArtworkFallbackInterceptor : Interceptor {
                 ?.filter { it.isNotEmpty() && it !in alreadyTried }
                 .orEmpty()
 
-            val nextUrl = explicitQueue.firstOrNull()
-                ?: deriveCdnFallback(currentUrl, alreadyTried)
-                ?: run {
-                    Log.w("MythosImg", "Image load failed (exhausted): $currentUrl -> ${result.throwable.javaClass.simpleName}: ${result.throwable.message}")
-                    return result
+            val nextUrl = when {
+                // On ISP/network/TLS blocks, jump straight to Cloudflare `wsrv.nl` before trying another size on the same blocked host.
+                isNetOrTls && isProxyEligible(currentUrl) -> {
+                    val proxied = toCloudflareProxyUrl(currentUrl)
+                    if (proxied !in alreadyTried) proxied else explicitQueue.firstOrNull()
                 }
+                explicitQueue.isNotEmpty() -> explicitQueue.first()
+                else -> deriveCdnFallback(currentUrl, alreadyTried)
+            } ?: run {
+                Log.w("MythosImg", "Image load failed (exhausted): $currentUrl -> ${result.throwable.javaClass.simpleName}: ${result.throwable.message}")
+                return result
+            }
 
             val remainingQueue = explicitQueue.dropWhile { it == nextUrl }.filter { it != nextUrl }
             val nextExtras = request.memoryCacheKeyExtras.toMutableMap().apply {
@@ -112,6 +221,10 @@ class ArtworkFallbackInterceptor : Interceptor {
                 val stepped = tmdbSizeRegex.replaceFirst(url, "$1$nextSize/")
                 if (stepped != url && stepped !in tried) return stepped
             }
+        }
+        if (isProxyEligible(url)) {
+            val proxied = toCloudflareProxyUrl(url)
+            if (proxied != url && proxied !in tried) return proxied
         }
         return null
     }

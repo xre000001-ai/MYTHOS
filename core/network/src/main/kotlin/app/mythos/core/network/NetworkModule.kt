@@ -68,8 +68,11 @@ object DynamicDohResolver : Dns {
 
     private fun String.isIpLiteral(): Boolean = contains(':') || ipv4LiteralRegex.matches(this)
 
-    private fun List<InetAddress>.preferIpv4First(): List<InetAddress> =
-        if (size <= 1) this else sortedBy { if (it is Inet4Address) 0 else 1 }
+    private fun List<InetAddress>.preferIpv4First(): List<InetAddress> {
+        if (size <= 1) return this
+        val ipv4Only = filterIsInstance<Inet4Address>()
+        return if (ipv4Only.isNotEmpty()) ipv4Only else this
+    }
 
     private val bootstrapClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))

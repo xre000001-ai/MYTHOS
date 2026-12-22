@@ -1120,6 +1120,8 @@ private fun ActionIcon(icon: ImageVector, label: String, tint: Color = Color.Whi
 private fun friendlyMetaErrorHint(raw: String): String? {
     val lower = raw.lowercase()
     return when {
+        "connectexception" in lower || "failed to connect" in lower ->
+            "ISP/network blocked image host — retrying via CDN fallback"
         "sslpeerunverified" in lower || "hostname" in lower || "ssl" in lower || "certificate" in lower ->
             "TLS cert mismatch — try Settings → DoH (Cloudflare/Google) or check device date/time"
         "429" in lower || "rate limit" in lower -> "rate limited — retry shortly"
