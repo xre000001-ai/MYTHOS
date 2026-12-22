@@ -1,0 +1,822 @@
+package app.mythos.ui.settings
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.ViewStream
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.mythos.BuildConfig
+import app.mythos.core.designsystem.theme.LocalMythosTokens
+import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.AccentTheme
+
+internal val NuvioCardShape = RoundedCornerShape(24.dp)
+internal val NuvioCompactShape = RoundedCornerShape(12.dp)
+
+/**
+ * Exact NuvioMobile-Enhanced root groups (You, Look, Watch, Services, System).
+ */
+internal enum class SettingsGroup(val label: String, val icon: ImageVector) {
+    YOU("You", Icons.Rounded.Person),
+    LOOK("Look", Icons.Rounded.Palette),
+    WATCH("Watch", Icons.Rounded.PlayArrow),
+    SERVICES("Services", Icons.Rounded.Link),
+    SYSTEM("System", Icons.Rounded.Settings),
+}
+
+/**
+ * Exact NuvioMobile-Enhanced Settings page hierarchy mapped 1:1 onto MYTHOS preferences.
+ */
+internal enum class SettingsCategory(
+    val title: String,
+    val description: String,
+    val icon: ImageVector,
+    val group: SettingsGroup,
+    val searchKeywords: String,
+    val parent: SettingsCategory? = null,
+    val rootOrder: Int = 99,
+) {
+    // === YOU ===
+    ACCOUNT(
+        title = "Account & Insights",
+        description = "Watch stats, library summary and active profile.",
+        icon = Icons.Rounded.Person,
+        group = SettingsGroup.YOU,
+        searchKeywords = "account profile insights watched time library rating switch",
+        rootOrder = 1,
+    ),
+
+    // === LOOK ===
+    APPEARANCE(
+        title = "Appearance",
+        description = "Theme, background surface, wallpaper and glass.",
+        icon = Icons.Rounded.Palette,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "accent theme color swatch background surface amoled obsidian dark glass ui mode wallpaper image url",
+        rootOrder = 2,
+    ),
+    LAYOUT(
+        title = "Layout",
+        description = "Home, streams, detail page, and navigation bar.",
+        icon = Icons.Rounded.Dashboard,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "layout home continue watching streams detail page navigation bar dock hero poster card grid landscape",
+        rootOrder = 3,
+    ),
+    LAYOUT_HOME(
+        title = "Home Layout",
+        description = "Hero style, backdrops, rail limit and 16:9 grid.",
+        icon = Icons.Rounded.Home,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "hero style full bleed card auto advance dynamic background tint accent underline landscape catalog grid 16:9 widescreen backdrops max items per rail",
+        parent = LAYOUT,
+    ),
+    LAYOUT_CW(
+        title = "Continue Watching",
+        description = "Title and badge display on Continue Watching cards.",
+        icon = Icons.Rounded.ViewStream,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "continue watching card title badge episode progress resume",
+        parent = LAYOUT,
+    ),
+    LAYOUT_DETAILS(
+        title = "Detail Page",
+        description = "Action row layout and download button on details.",
+        icon = Icons.Rounded.Tune,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "detail page icon action row download button meta screen",
+        parent = LAYOUT,
+    ),
+    LAYOUT_NAV(
+        title = "Navigation Bar",
+        description = "Bar placement on phones and Live TV tab visibility.",
+        icon = Icons.Rounded.ViewCarousel,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "navigation bar position bottom top phone dock live tv tab",
+        parent = LAYOUT,
+    ),
+
+    // === WATCH ===
+    CONTENT_DISCOVERY(
+        title = "Content & Discovery",
+        description = "Manage search, addons, Live TV and home catalogs.",
+        icon = Icons.Rounded.Explore,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "content discovery search recent history addons live tv catalogs collections lists",
+        rootOrder = 4,
+    ),
+    SEARCH(
+        title = "Search & Discover",
+        description = "Grouping mode, default discover view and history.",
+        icon = Icons.Rounded.Search,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "search discover unified per addon grouping recent history clear browse rows catalog grid top result",
+        parent = CONTENT_DISCOVERY,
+    ),
+    CATALOGS(
+        title = "Catalogs",
+        description = "Reorder, hide, rename and add custom TMDB lists.",
+        icon = Icons.Rounded.ViewCarousel,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "catalog organize reorder move top bottom up down hide all show all rename rail row home discover curated tmdb custom list genre collection",
+        parent = CONTENT_DISCOVERY,
+    ),
+    PLAYBACK(
+        title = "Playback",
+        description = "Player, subtitles, audio, skip and auto-play.",
+        icon = Icons.Rounded.PlayCircle,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "playback player stream up next skip interface audio subtitles buffer network",
+        rootOrder = 5,
+    ),
+    PLAYBACK_PLAYER(
+        title = "Player",
+        description = "Decoder engine, seek precision, speed and external app.",
+        icon = Icons.Rounded.PlayCircle,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "decoder engine ffmpeg hardware software seek precision default speed aspect resize landscape lock auto pip watched threshold private viewing external player",
+        parent = PLAYBACK,
+    ),
+    STREAMS(
+        title = "Stream Selection",
+        description = "Smart sorting, resolution cap and auto-play rules.",
+        icon = Icons.Rounded.AutoAwesome,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "smart sorting ranking cam ts low quality default sort resolution cap cellular mobile data auto play fallback next source",
+        parent = PLAYBACK,
+    ),
+    PLAYBACK_UP_NEXT(
+        title = "Up Next",
+        description = "Next episode card, auto-play countdown and threshold.",
+        icon = Icons.Rounded.SkipNext,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "next episode up next card auto play countdown trigger mode percentage minutes fallback",
+        parent = PLAYBACK,
+    ),
+    PLAYBACK_SKIP(
+        title = "Skip Segments",
+        description = "Intro, recap and outro auto-skip and manual jump.",
+        icon = Icons.Rounded.FastForward,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "skip intro recap outro credits theintrodb introdb aniskip manual skip offset jump",
+        parent = PLAYBACK,
+    ),
+    PLAYBACK_INTERFACE(
+        title = "Interface",
+        description = "Presets, glass controls, toolbar and touch gestures.",
+        icon = Icons.Rounded.Tune,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "nuvio clean frosted glass preset skip buttons speed rail toolbar quality badges buffered range ends at clock title logo notch auto hide alignment double tap hold 2x speed side gestures brightness volume swipe seek",
+        parent = PLAYBACK,
+    ),
+    AUDIO(
+        title = "Audio",
+        description = "Dialogue lift, volume boost, silence skip and languages.",
+        icon = Icons.Rounded.GraphicEq,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "night mode dialogue lift volume boost loudness preferred audio language secondary skip silence dsp",
+        parent = PLAYBACK,
+    ),
+    SUBTITLES(
+        title = "Subtitles",
+        description = "Live preview, font, color, opacity, shadow and language.",
+        icon = Icons.Rounded.Subtitles,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "font family sans serif monospace color swatch opacity edge shadow outline size background per line bottom offset preferred language preview",
+        parent = PLAYBACK,
+    ),
+    PLAYBACK_BUFFER(
+        title = "Buffer & Network",
+        description = "Buffer profile and HTTP transport mode.",
+        icon = Icons.Rounded.Speed,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "buffer cache profile http transport network streaming",
+        parent = PLAYBACK,
+    ),
+    DOWNLOADS(
+        title = "Downloads",
+        description = "Manage offline folder and Wi-Fi only downloads.",
+        icon = Icons.Rounded.Download,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "wifi only download subfolder folder storage movies offline",
+        rootOrder = 6,
+    ),
+
+    // === SERVICES ===
+    INTEGRATIONS(
+        title = "Integrations",
+        description = "WebDAV, Jellyfin, TMDB and Live TV network.",
+        icon = Icons.Rounded.Hub,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "integrations webdav jellyfin emby tmdb live tv dns epg cloud",
+        rootOrder = 7,
+    ),
+    INTEGRATIONS_WEBDAV(
+        title = "WebDAV",
+        description = "Connect a WebDAV server for Library → Cloud.",
+        icon = Icons.Rounded.Cloud,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "webdav server url username password cloud",
+        parent = INTEGRATIONS,
+    ),
+    INTEGRATIONS_JELLYFIN(
+        title = "Jellyfin / Emby",
+        description = "Connect a Jellyfin or Emby server for Library → Cloud.",
+        icon = Icons.Rounded.Storage,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "jellyfin emby server url user id access token cloud",
+        parent = INTEGRATIONS,
+    ),
+    INTEGRATIONS_TMDB(
+        title = "TMDB Enrichment",
+        description = "BYO API key for backdrops, logos, cast and custom lists.",
+        icon = Icons.Rounded.AutoAwesome,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "tmdb api key read access token enrichment metadata backdrop logo cast",
+        parent = INTEGRATIONS,
+    ),
+    LIVETV_NETWORK(
+        title = "Live TV & Network",
+        description = "Encrypted DNS (DoH), image TLS and XMLTV EPG.",
+        icon = Icons.Rounded.LiveTv,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "dns https doh cloudflare quad9 adguard epg xmltv auto detect playlist xtream stalker unverified tls",
+        parent = INTEGRATIONS,
+    ),
+    TRACKING(
+        title = "Tracking",
+        description = "Trakt, AniList, WeTrakr, PublicMetaDB and privacy.",
+        icon = Icons.Rounded.Sync,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "tracking trakt client id anilist token wetrakr publicmetadb private viewing history",
+        rootOrder = 8,
+    ),
+
+    // === SYSTEM ===
+    ADVANCED(
+        title = "Advanced",
+        description = "Cache cleanup, crash log, config check and reset.",
+        icon = Icons.Rounded.Build,
+        group = SettingsGroup.SYSTEM,
+        searchKeywords = "advanced cache clear crash log diagnostics status check reset preferences",
+        rootOrder = 9,
+    ),
+    ABOUT(
+        title = "About",
+        description = "Version, playback engine and open-source licenses.",
+        icon = Icons.Rounded.Info,
+        group = SettingsGroup.SYSTEM,
+        searchKeywords = "about version build media3 nextlib ffmpeg license mit gpl catalog source",
+        rootOrder = 10,
+    ),
+}
+
+@Composable
+internal fun NuvioSettingsCard(
+    surfaceColor: Color,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = surfaceColor,
+        shape = NuvioCardShape,
+        border = BorderStroke(0.5.dp, MythosColors.HairlineSubtle),
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+internal fun NuvioGroupDivider(isTablet: Boolean) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = if (isTablet) 78.dp else 66.dp),
+        thickness = 0.5.dp,
+        color = MythosColors.HairlineSubtle,
+    )
+}
+
+@Composable
+internal fun NuvioPlainDivider(isTablet: Boolean) {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp),
+        thickness = 0.5.dp,
+        color = MythosColors.HairlineSubtle,
+    )
+}
+
+@Composable
+internal fun NuvioSettingsSection(
+    title: String,
+    isTablet: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp),
+            color = MythosColors.TextMuted,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+        Spacer(Modifier.height(if (isTablet) 12.dp else 10.dp))
+        content()
+    }
+}
+
+@Composable
+internal fun NuvioPageHeader(
+    title: String,
+    subtitle: String,
+    surfaceColor: Color,
+    isTablet: Boolean,
+    onBack: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            modifier = Modifier.size(36.dp).clickable(onClick = onBack),
+            color = surfaceColor,
+            shape = NuvioCompactShape,
+            border = BorderStroke(0.5.dp, MythosColors.HairlineSubtle),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = if (isTablet) MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold)
+                else MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 23.sp),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MythosColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NuvioProfileCard(
+    profileName: String,
+    profileColor: Color,
+    subtitle: String,
+    accent: Color,
+    isTablet: Boolean,
+    onClick: () -> Unit,
+) {
+    val avatarSize = if (isTablet) 84.dp else 72.dp
+    Surface(
+        modifier = Modifier.fillMaxWidth().clip(NuvioCardShape).clickable(onClick = onClick),
+        color = LocalMythosTokens.current.surfaceColor,
+        shape = NuvioCardShape,
+        border = BorderStroke(0.5.dp, MythosColors.HairlineSubtle),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (isTablet) 24.dp else 20.dp, vertical = if (isTablet) 22.dp else 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(avatarSize)
+                    .border(2.5.dp, Brush.linearGradient(listOf(accent, accent.copy(alpha = 0.45f))), CircleShape)
+                    .padding(4.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(profileColor, profileColor.copy(alpha = 0.55f)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = profileName.take(1).uppercase(),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
+            }
+            Spacer(Modifier.width(if (isTablet) 20.dp else 16.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = profileName,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MythosColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MythosColors.TextMuted,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun NuvioNavigationRow(
+    title: String,
+    description: String?,
+    icon: ImageVector,
+    accent: Color,
+    isTablet: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val iconSize = if (isTablet) 42.dp else 36.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(
+                horizontal = if (isTablet) 20.dp else 16.dp,
+                vertical = if (isTablet) 16.dp else 14.dp,
+            )
+            .alpha(if (enabled) 1f else 0.5f),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier.size(iconSize),
+            color = accent.copy(alpha = 0.12f),
+            shape = NuvioCompactShape,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(if (isTablet) 22.dp else 20.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(if (isTablet) 16.dp else 14.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!description.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MythosColors.TextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MythosColors.TextMuted,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+internal fun NuvioSwitchRow(
+    title: String,
+    description: String?,
+    checked: Boolean,
+    accent: Color,
+    isTablet: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(
+                horizontal = if (isTablet) 20.dp else 16.dp,
+                vertical = if (isTablet) 14.dp else 12.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = Color.White,
+            )
+            if (!description.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MythosColors.TextMuted,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = accent,
+                checkedBorderColor = accent,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
+                uncheckedTrackColor = MythosColors.Mist,
+                uncheckedBorderColor = MythosColors.HairlineSubtle,
+            ),
+        )
+    }
+}
+
+@Composable
+internal fun NuvioSidebarItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val bg = if (selected) accent.copy(alpha = 0.08f) else Color.Transparent
+    val chip = if (selected) accent.copy(alpha = 0.15f) else Color.Transparent
+    val fg = if (selected) Color.White else MythosColors.TextMuted
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier.size(32.dp),
+            color = chip,
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) accent else fg,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = fg,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+internal fun AppearanceThemeSelector(
+    selectedTheme: AccentTheme,
+    isTablet: Boolean,
+    onThemeSelected: (AccentTheme) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(if (expanded) 90f else 0f, label = "themeChevron")
+    val brush = Brush.linearGradient(listOf(Color(selectedTheme.primaryHex), Color(selectedTheme.secondaryHex)))
+    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = if (isTablet) 16.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (isTablet) 36.dp else 32.dp)
+                    .clip(CircleShape)
+                    .background(brush),
+            )
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = selectedTheme.label,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MythosColors.TextMuted,
+                modifier = Modifier.rotate(chevronRotation),
+            )
+        }
+        if (expanded) {
+            HorizontalDivider(thickness = 0.5.dp, color = MythosColors.HairlineSubtle)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = if (isTablet) 18.dp else 14.dp),
+            ) {
+                val cols = if (isTablet) 4 else 2
+                val spacing = if (isTablet) 16.dp else 12.dp
+                Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+                    AccentTheme.entries.chunked(cols).forEach { rowThemes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(spacing),
+                        ) {
+                            rowThemes.forEach { theme ->
+                                val isSel = theme == selectedTheme
+                                val primary = Color(theme.primaryHex)
+                                val secondary = Color(theme.secondaryHex)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(NuvioCompactShape)
+                                        .selectable(selected = isSel, role = Role.RadioButton, onClick = { onThemeSelected(theme) })
+                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .then(
+                                                if (isSel) Modifier.border(2.dp, primary, CircleShape)
+                                                else Modifier,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(Brush.linearGradient(listOf(primary, secondary))),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (isSel) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = theme.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSel) Color.White else MythosColors.TextSecondary,
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            repeat(cols - rowThemes.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NuvioSettingsFooter(accent: Color) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "MYTHOS",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black, letterSpacing = 3.sp),
+            color = accent,
+        )
+        Text(
+            text = "Built for Stremio v3 addons",
+            style = MaterialTheme.typography.labelSmall,
+            color = MythosColors.TextMuted,
+        )
+        Text(
+            text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = MythosColors.TextMuted.copy(alpha = 0.72f),
+        )
+    }
+}
+
+@Composable
+internal fun InsightStatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.34f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(vertical = 9.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, softWrap = false)
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MythosColors.TextMuted, maxLines = 1, softWrap = false)
+    }
+}
