@@ -366,7 +366,10 @@ fun DetailsScreen(
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
-                        onBackdropLoadError = { backdropLoadError = it },
+                        onBackdropLoadError = { err ->
+                            val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
+                            backdropLoadError = if (swapped) null else err
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(

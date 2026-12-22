@@ -41,6 +41,7 @@ data class TmdbEnrichment(
  */
 object TmdbParser {
     private const val IMAGE_W780 = "https://image.tmdb.org/t/p/w780"
+    private const val IMAGE_W500 = "https://image.tmdb.org/t/p/w500"
     private const val IMAGE_W342 = "https://image.tmdb.org/t/p/w342"
     private const val IMAGE_W1280 = "https://image.tmdb.org/t/p/w1280"
     private const val IMAGE_ORIGINAL = "https://image.tmdb.org/t/p/original"
@@ -316,7 +317,8 @@ object TmdbParser {
             ?: logos.firstOrNull()
             ?: return null
         val path = chosen.str("file_path") ?: return null
-        return imageUrl(path, IMAGE_ORIGINAL)
+        val size = if (path.endsWith(".svg", ignoreCase = true)) IMAGE_ORIGINAL else IMAGE_W500
+        return imageUrl(path, size)
     }
 
     private fun JsonObject.str(key: String): String? =
@@ -540,7 +542,7 @@ class TmdbClient @Inject constructor(
         path: String,
         apiKey: String,
         params: Map<String, String> = emptyMap(),
-    ): JsonObject? = withTimeoutOrNull(5_000L) {
+    ): JsonObject? = withTimeoutOrNull(8_000L) {
         try {
             val useBearer = TmdbParser.isBearerToken(apiKey)
             val response = httpClient.get("$baseUrl$path") {

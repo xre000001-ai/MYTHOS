@@ -1735,15 +1735,15 @@ fun SettingsScreen(
                                 SettingSectionLabel("BYO API Keys & Tracking")
                                 ObsidianSectionCard {
                                     ByoKeyField(
-                                        label = "TMDB API Key (Disabled)",
+                                        label = "TMDB API Key / Read Access Token",
                                         value = tmdbDraft,
                                         storedValue = prefs.tmdbApiKey,
-                                        placeholder = "Not used — strict addon-only metadata",
+                                        placeholder = "Paste TMDB v3 API key or v4 Read Access Token",
                                         onValueChange = { tmdbDraft = it },
-                                        helperText = "Disabled by policy: metadata comes strictly from installed addons only (app zero). Any saved key is ignored.",
+                                        helperText = "Optional BYO key (strict HTTPS). Fills missing backdrop, logo, cast photos, overview, collections & recommendations when addons lack data or fail TLS.",
                                     ) { cleaned ->
                                         viewModel.saveTmdbKey(cleaned)
-                                        cacheNotice = if (cleaned.isBlank()) "TMDB API key cleared." else "Saved locally (ignored — addon-only metadata active)."
+                                        cacheNotice = if (cleaned.isBlank()) "TMDB enrichment disabled (key cleared)." else "TMDB enrichment enabled!"
                                     }
                                     ByoKeyField(
                                         label = "Trakt Client ID",
@@ -1827,7 +1827,7 @@ fun SettingsScreen(
                                     SettingRow("Catalogs", "${orderedCatalogs.count { it.key !in prefs.catalogConfig.hiddenKeys }} visible / ${orderedCatalogs.size} total")
                                     SettingRow("Search & Discover", "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}")
                                     SettingRow("Decoder / Buffer / DNS", "${prefs.player.decoderMode.shortLabel} · ${prefs.player.bufferProfile.shortLabel} · ${prefs.dohProvider.label.substringBefore(" ")}")
-                                    SettingRow("Metadata Source", "Installed addons only (App Zero · TMDB off)")
+                                    SettingRow("Metadata Source", if (prefs.tmdbApiKey.isNotBlank()) "Addons + TMDB enrichment (active)" else "Installed addons only (add TMDB key)")
                                     SettingRow("Self-Hosted Cloud", "${listOf(prefs.webDavUrl, prefs.jellyfinUrl).count { it.isNotBlank() }} / 2 configured", showDivider = false)
                                 }
                             }

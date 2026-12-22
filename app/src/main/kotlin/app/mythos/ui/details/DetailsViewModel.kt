@@ -31,6 +31,9 @@ import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.core.sources.remote.AddonSubtitleDto
+import app.mythos.core.sources.remote.MetaMerger
+import app.mythos.core.sources.remote.TmdbClient
+import app.mythos.core.sources.remote.TmdbEnrichment
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.FallbackStreamCandidate
 import app.mythos.data.InstalledAddonRepository
@@ -118,6 +121,7 @@ data class DetailsUiState(
 class DetailsViewModel @Inject constructor(
     @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val addonRepo: InstalledAddonRepository,
+    private val tmdbClient: TmdbClient,
     private val ranker: SmartStreamRanker,
     private val capabilityProbe: DeviceCapabilityProbe,
     private val libraryDao: LibraryDao,
@@ -138,6 +142,8 @@ class DetailsViewModel @Inject constructor(
     private var loadedRootMediaId: String? = null
     private var loadedMediaType: String = "movie"
     private var loadedSourceAddonId: String = ""
+    @Volatile private var tmdbEnrichmentItem: MediaItem? = null
+    @Volatile private var lastFailedBackdropUrl: String? = null
     private data class DetailsDbSnapshot(
         val savedRow: LibraryItemEntity?,
         val lastUrl: String?,
@@ -179,6 +185,11 @@ class DetailsViewModel @Inject constructor(
             rootSubtitles = emptyList()
             rootSubtitlesFetchedForId = null
             loadedRootMediaId = mediaId
+            tmdbEnrichmentItem = null
+            lastFailedBackdropUrl = null
+        } else if (forceRefresh) {
+            tmdbEnrichmentItem = null
+            lastFailedBackdropUrl = null
         }
 
         loadJob = viewModelScope.launch {
@@ -312,14 +323,32 @@ class DetailsViewModel @Inject constructor(
                 )
             }
 
-            // Strict addon-only metadata across movie, series, and anime — APP ZERO:
-            // - Zero TMDB API calls, zero app-generated metadata, zero catalog-stub patching.
-            // - Queries the user's enabled addons strictly in priority order (`isPinned DESC, name ASC`).
-            // - If no enabled addon returns `/meta/`, exposes an honest error state instead of fabricating metadata.
+            // Priority addon metadata + optional BYO-key TMDB enrichment (strict HTTPS, zero bundled keys):
+            // - When no TMDB key is configured: ZERO TMDB API calls (strict addon-only).
+            // - When user configured a TMDB v3/v4 key in Settings:
+            //   1) Translates `tmdb:` -> `imdbId` when possible so IMDb-only addons stay primary.
+            //   2) Fills missing backdrop, logo, cast photos, overview, credits, collections & recommendations
+            //      non-destructively (`mergePreservePrimary`) — preserving addon seasons/episodes.
+            //   3) Falls back directly to TMDB if the metadata addon fails (e.g. TLS/SSL error or 404).
+            val tmdbKey = prefs.tmdbApiKey.trim()
+            var preloadedTmdb: TmdbEnrichment? = null
+            var lookupId = mediaId
+            if (tmdbKey.isNotBlank() && mediaId.startsWith("tmdb:", ignoreCase = true)) {
+                preloadedTmdb = tmdbClient.fetchEnrichment(
+                    rawId = mediaId,
+                    mediaType = mediaType,
+                    title = "",
+                    year = 0,
+                    apiKey = tmdbKey,
+                )
+                preloadedTmdb?.meta?.let { tmdbEnrichmentItem = it }
+                preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() }?.let { lookupId = it }
+            }
+
             val metaAddonErrors = Collections.synchronizedList(mutableListOf<String>())
-            val meta = addonRepo.fetchMetaProgressive(
+            var meta = addonRepo.fetchMetaProgressive(
                 type = mediaType,
-                id = mediaId,
+                id = lookupId,
                 forceRefresh = forceRefresh,
                 preferredAddonId = cleanSourceAddon.takeIf { it.isNotEmpty() },
                 onErrors = { errs ->
@@ -337,6 +366,47 @@ class DetailsViewModel @Inject constructor(
                             item = partial,
                         )
                     }
+                }
+            }
+
+            // If `lookupId` was translated from `tmdb:` -> `tt...` and no addon served `tt...`, retry raw `mediaId`.
+            if (meta == null && lookupId != mediaId) {
+                meta = addonRepo.fetchMetaProgressive(
+                    type = mediaType,
+                    id = mediaId,
+                    forceRefresh = forceRefresh,
+                    preferredAddonId = cleanSourceAddon.takeIf { it.isNotEmpty() },
+                    onErrors = { errs ->
+                        synchronized(metaAddonErrors) {
+                            metaAddonErrors.clear()
+                            metaAddonErrors += errs
+                        }
+                    },
+                ) { partial ->
+                    if (loadedMediaKey == mediaKey) {
+                        _state.update { cur ->
+                            cur.copy(
+                                loading = false,
+                                metaError = null,
+                                item = partial,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (meta == null && tmdbKey.isNotBlank()) {
+                val fallbackTmdb = preloadedTmdb ?: tmdbClient.fetchEnrichment(
+                    rawId = mediaId,
+                    mediaType = mediaType,
+                    title = "",
+                    year = 0,
+                    apiKey = tmdbKey,
+                )
+                if (fallbackTmdb != null) {
+                    preloadedTmdb = fallbackTmdb
+                    tmdbEnrichmentItem = fallbackTmdb.meta
+                    meta = fallbackTmdb.meta
                 }
             }
 
@@ -384,10 +454,13 @@ class DetailsViewModel @Inject constructor(
                 return@launch
             }
 
-            val resolvedMeta = if (mediaType.equals("anime", true) && meta.kind == MediaKind.SERIES) {
-                meta.copy(kind = MediaKind.ANIME)
+            val mergedBase = preloadedTmdb?.meta?.takeIf { meta !== it }?.let { tmdbMeta ->
+                MetaMerger.mergePreservePrimary(meta, tmdbMeta)
+            } ?: meta
+            val resolvedMeta = if (mediaType.equals("anime", true) && mergedBase.kind == MediaKind.SERIES) {
+                mergedBase.copy(kind = MediaKind.ANIME)
             } else {
-                meta
+                mergedBase
             }
 
             val currentBgMissing = !ArtworkPolicy.hasRealBackdrop(resolvedMeta.backdropUrl, resolvedMeta.posterUrl)
@@ -403,9 +476,9 @@ class DetailsViewModel @Inject constructor(
                     metaError = null,
                     metaAddonErrors = if (currentBgMissing || currentEpisodesMissing) errorsSnapshot else emptyList(),
                     item = resolvedMeta,
-                    recommendations = emptyList(),
-                    collectionTitle = "",
-                    collectionItems = emptyList(),
+                    recommendations = preloadedTmdb?.recommendations.orEmpty(),
+                    collectionTitle = preloadedTmdb?.collectionTitle.orEmpty(),
+                    collectionItems = preloadedTmdb?.collectionItems.orEmpty(),
                     isSaved = savedRow != null,
                     userRating = savedRow?.userRating ?: 0,
                     subtitles = mergeAddonSubtitles(
@@ -424,6 +497,56 @@ class DetailsViewModel @Inject constructor(
                 )
             }
 
+            // Non-blocking TMDB enrichment when user saved a key in Settings (for non-tmdb: IDs or delayed swap).
+            if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
+                launch {
+                    val enriched = tmdbClient.fetchEnrichment(
+                        rawId = resolvedMeta.imdbId?.takeIf { it.isNotBlank() } ?: resolvedMeta.id,
+                        mediaType = mediaType,
+                        title = resolvedMeta.title,
+                        year = resolvedMeta.year,
+                        apiKey = tmdbKey,
+                    ) ?: return@launch
+                    if (loadedMediaKey != mediaKey) return@launch
+                    tmdbEnrichmentItem = enriched.meta
+                    _state.update { cur ->
+                        val curItem = cur.item
+                        val baseMerged = if (curItem == null) {
+                            enriched.meta
+                        } else {
+                            MetaMerger.mergePreservePrimary(curItem, enriched.meta)
+                        }
+                        val tmdbBg = enriched.meta.backdropUrl?.takeIf {
+                            ArtworkPolicy.hasRealBackdrop(it, baseMerged.posterUrl)
+                        }
+                        val shouldSwapFailedBackdrop = tmdbBg != null &&
+                            lastFailedBackdropUrl != null &&
+                            baseMerged.backdropUrl == lastFailedBackdropUrl &&
+                            tmdbBg != lastFailedBackdropUrl
+                        val updatedItem = if (shouldSwapFailedBackdrop) {
+                            tmdbEnrichmentItem = null
+                            lastFailedBackdropUrl = null
+                            baseMerged.copy(
+                                backdropUrl = tmdbBg,
+                                logoUrl = enriched.meta.logoUrl?.takeIf { it.isNotBlank() } ?: baseMerged.logoUrl,
+                            )
+                        } else {
+                            baseMerged
+                        }
+                        val bgNowMissing = !ArtworkPolicy.hasRealBackdrop(updatedItem.backdropUrl, updatedItem.posterUrl)
+                        val epsNowMissing = isSeriesLikeResolved && updatedItem.kind != MediaKind.MOVIE &&
+                            updatedItem.seasons.none { it.episodes.isNotEmpty() }
+                        cur.copy(
+                            item = updatedItem,
+                            metaAddonErrors = if (bgNowMissing || epsNowMissing) cur.metaAddonErrors else emptyList(),
+                            recommendations = enriched.recommendations,
+                            collectionTitle = enriched.collectionTitle,
+                            collectionItems = enriched.collectionItems,
+                        )
+                    }
+                }
+            }
+
             // Non-blocking subtitle resolution STRICTLY for movie-like titles so episode 1 subs
             // never contaminate later episodes of a series/anime (episodes fetch their own subs in loadStreams).
             val isSeriesLike = when (resolvedMeta.kind) {
@@ -436,6 +559,7 @@ class DetailsViewModel @Inject constructor(
             if (!isSeriesLike) {
                 val subLookupIds = listOfNotNull(
                     resolvedMeta.imdbId?.takeIf { it.isNotBlank() },
+                    preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() },
                     resolvedMeta.defaultVideoId?.takeIf { it.isNotBlank() },
                     mediaId.takeIf { it.isNotBlank() },
                 ).distinct()
@@ -480,6 +604,31 @@ class DetailsViewModel @Inject constructor(
     fun hasCachedStreams(streamId: String, mediaType: String): Boolean {
         val effectiveType = resolveEffectiveType(mediaType, _state.value.item)
         return "$effectiveType::$streamId" in streamCache
+    }
+
+    /**
+     * When the primary addon's backdrop URL fails to load in Coil (e.g., TLS/SSL error or 404)
+     * and the user has TMDB enrichment enabled, swaps in the already-fetched TMDB backdrop & logo.
+     * Records the failed URL so an in-flight TMDB response arriving moments later can still swap.
+     */
+    fun useTmdbArtworkFallback(): Boolean {
+        val cur = _state.value.item ?: return false
+        lastFailedBackdropUrl = cur.backdropUrl
+        val fb = tmdbEnrichmentItem ?: return false
+        val fbBg = fb.backdropUrl?.takeIf {
+            ArtworkPolicy.hasRealBackdrop(it, cur.posterUrl) && it != cur.backdropUrl
+        } ?: return false
+        tmdbEnrichmentItem = null
+        lastFailedBackdropUrl = null
+        _state.update { state ->
+            state.copy(
+                item = cur.copy(
+                    backdropUrl = fbBg,
+                    logoUrl = fb.logoUrl?.takeIf { it.isNotBlank() } ?: cur.logoUrl,
+                ),
+            )
+        }
+        return true
     }
 
     fun cancelStreamFetch() {
