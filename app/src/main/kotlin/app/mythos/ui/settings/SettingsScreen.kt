@@ -40,17 +40,22 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -155,9 +160,10 @@ import javax.inject.Inject
 import kotlin.math.roundToInt
 
 private enum class SettingsGroup(val label: String) {
-    PERSONALIZATION("Personalization"),
-    PLAYBACK("Playback & Media"),
-    SOURCES("Sources & Network"),
+    YOU("You"),
+    LOOK("Look"),
+    WATCH("Watch"),
+    SERVICES("Services"),
     SYSTEM("System"),
 }
 
@@ -166,67 +172,116 @@ private enum class SettingsCategory(
     val icon: ImageVector,
     val group: SettingsGroup,
     val searchKeywords: String,
+    val parent: SettingsCategory? = null,
+    val showInRoot: Boolean = true,
 ) {
+    // === LOOK ===
     APPEARANCE(
-        title = "Appearance & Layout",
+        title = "Appearance",
         icon = Icons.Rounded.Palette,
-        group = SettingsGroup.PERSONALIZATION,
-        searchKeywords = "accent theme color swatch glass hero style auto advance dynamic background underline landscape grid navigation bar dock live tv continue watching title badge wallpaper",
+        group = SettingsGroup.LOOK,
+        searchKeywords = "accent theme color swatch background surface amoled obsidian dark glass ui mode wallpaper image url",
     ),
-    CATALOGS(
-        title = "Home & Catalogs",
+    LAYOUT(
+        title = "Layout",
+        icon = Icons.Rounded.Dashboard,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "layout home continue watching streams detail page navigation bar dock hero poster card grid landscape",
+    ),
+    LAYOUT_HOME(
+        title = "Home Layout",
+        icon = Icons.Rounded.Home,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "hero style full bleed card auto advance dynamic background tint accent underline landscape catalog grid 16:9 widescreen backdrops max items per rail",
+        parent = LAYOUT,
+        showInRoot = false,
+    ),
+    LAYOUT_CW(
+        title = "Continue Watching",
+        icon = Icons.Rounded.ViewStream,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "continue watching card title badge episode progress resume",
+        parent = LAYOUT,
+        showInRoot = false,
+    ),
+    LAYOUT_DETAILS(
+        title = "Detail Page",
+        icon = Icons.Rounded.Tune,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "detail page icon action row download button meta screen",
+        parent = LAYOUT,
+        showInRoot = false,
+    ),
+    LAYOUT_NAV(
+        title = "Navigation Bar",
         icon = Icons.Rounded.ViewCarousel,
-        group = SettingsGroup.PERSONALIZATION,
-        searchKeywords = "catalog organize reorder move top bottom up down hide all show all rename rail row home discover curated backdrop hero limit max items addon preview filter",
+        group = SettingsGroup.LOOK,
+        searchKeywords = "navigation bar position bottom top phone dock live tv tab",
+        parent = LAYOUT,
+        showInRoot = false,
+    ),
+    STREAMS(
+        title = "Streams",
+        icon = Icons.Rounded.AutoAwesome,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "smart sorting ranking cam ts low quality default sort resolution cap cellular mobile data auto play fallback next source",
+        parent = LAYOUT,
+        showInRoot = false,
+    ),
+
+    // === WATCH ===
+    CATALOGS(
+        title = "Content & Discovery",
+        icon = Icons.Rounded.ViewCarousel,
+        group = SettingsGroup.WATCH,
+        searchKeywords = "catalog organize reorder move top bottom up down hide all show all rename rail row home discover curated tmdb custom list genre collection",
     ),
     SEARCH(
         title = "Search & Discover",
         icon = Icons.Rounded.Search,
-        group = SettingsGroup.PERSONALIZATION,
+        group = SettingsGroup.WATCH,
         searchKeywords = "search discover unified per addon grouping recent history clear browse rows catalog grid top result",
     ),
     PLAYER(
-        title = "Player & Controls",
+        title = "Playback",
         icon = Icons.Rounded.PlayCircle,
-        group = SettingsGroup.PLAYBACK,
-        searchKeywords = "decoder engine ffmpeg hardware software seek precision buffer cache http transport speed aspect resize landscape lock glass controls nuvio clean frosted preset skip buttons double tap hold 2x speed rail side gestures brightness volume swipe ends at title logo notch auto hide bar alignment skip intro pip watched threshold private viewing external player",
+        group = SettingsGroup.WATCH,
+        searchKeywords = "decoder engine ffmpeg hardware software seek precision buffer cache http transport speed aspect resize landscape lock glass controls nuvio clean frosted preset skip buttons next episode double tap hold 2x speed rail side gestures brightness volume swipe ends at title logo notch auto hide bar alignment skip intro pip watched threshold private viewing external player",
     ),
     AUDIO(
         title = "Audio & DSP",
         icon = Icons.Rounded.GraphicEq,
-        group = SettingsGroup.PLAYBACK,
+        group = SettingsGroup.WATCH,
         searchKeywords = "night mode dialogue lift volume boost loudness preferred audio language secondary skip silence dsp",
     ),
     SUBTITLES(
         title = "Subtitles & Styling",
         icon = Icons.Rounded.Subtitles,
-        group = SettingsGroup.PLAYBACK,
+        group = SettingsGroup.WATCH,
         searchKeywords = "font family sans serif monospace color swatch opacity edge shadow outline size background per line bottom offset preferred language preview",
     ),
-    STREAMS(
-        title = "Details & Smart Streams",
-        icon = Icons.Rounded.AutoAwesome,
-        group = SettingsGroup.PLAYBACK,
-        searchKeywords = "icon action row download button smart sorting ranking search bar cam ts low quality default sort resolution cap cellular mobile data auto play fallback next source",
-    ),
-    DOWNLOADS(
-        title = "Downloads",
-        icon = Icons.Rounded.Download,
-        group = SettingsGroup.SOURCES,
-        searchKeywords = "wifi only download subfolder folder storage movies",
+
+    // === SERVICES ===
+    INTEGRATIONS(
+        title = "Integrations",
+        icon = Icons.Rounded.Cloud,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "webdav jellyfin emby tmdb trakt anilist wetrakr publicmetadb api key token cloud",
     ),
     LIVETV_NETWORK(
         title = "Live TV & Network",
         icon = Icons.Rounded.LiveTv,
-        group = SettingsGroup.SOURCES,
+        group = SettingsGroup.SERVICES,
         searchKeywords = "dns https doh cloudflare quad9 adguard epg xmltv auto detect playlist xtream stalker",
     ),
-    INTEGRATIONS(
-        title = "Cloud & Integrations",
-        icon = Icons.Rounded.Cloud,
-        group = SettingsGroup.SOURCES,
-        searchKeywords = "webdav jellyfin emby tmdb trakt anilist wetrakr publicmetadb api key token cloud",
+    DOWNLOADS(
+        title = "Downloads",
+        icon = Icons.Rounded.Download,
+        group = SettingsGroup.SERVICES,
+        searchKeywords = "wifi only download subfolder folder storage movies",
     ),
+
+    // === SYSTEM ===
     ABOUT(
         title = "Storage & About",
         icon = Icons.Rounded.Info,
@@ -489,7 +544,7 @@ fun SettingsScreen(
     var subShadowDraft by remember(prefs.subtitles.shadowStrength) { mutableFloatStateOf(prefs.subtitles.shadowStrength) }
 
     BackHandler(enabled = selectedCategory != null) {
-        selectedCategory = null
+        selectedCategory = selectedCategory?.parent
     }
 
     val activeProfile = profiles.firstOrNull { it.id == prefs.activeProfileId }
@@ -509,7 +564,12 @@ fun SettingsScreen(
     }
 
     fun categorySummary(cat: SettingsCategory): String = when (cat) {
-        SettingsCategory.APPEARANCE -> "${prefs.accentTheme.label} · ${prefs.glassIntensity.label} · ${prefs.heroStyle.label}"
+        SettingsCategory.APPEARANCE -> "${prefs.backgroundMode.label} · ${prefs.accentTheme.label} · ${prefs.glassIntensity.label}"
+        SettingsCategory.LAYOUT -> "Home Layout · Continue Watching · Streams · Detail Page · Navigation Bar"
+        SettingsCategory.LAYOUT_HOME -> "${prefs.heroStyle.label} · ${if (prefs.landscapeGrid) "16:9 Grid" else "Poster Grid"} · ${if (prefs.catalogConfig.maxItemsPerRail == 0) "All items" else "${prefs.catalogConfig.maxItemsPerRail}/rail"}"
+        SettingsCategory.LAYOUT_CW -> "Title ${if (prefs.cwShowTitle) "on" else "off"} · Badge ${if (prefs.cwShowBadge) "on" else "off"}"
+        SettingsCategory.LAYOUT_DETAILS -> "Icon Row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
+        SettingsCategory.LAYOUT_NAV -> "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CATALOGS -> {
             if (orderedCatalogs.isEmpty()) "Reorder, hide & rename addon catalogs"
             else {
@@ -632,7 +692,7 @@ fun SettingsScreen(
 
     val filteredCategories = remember(searchQuery) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) SettingsCategory.entries
+        if (q.isEmpty()) SettingsCategory.entries.filter { it.showInRoot }
         else SettingsCategory.entries.filter {
             it.title.lowercase().contains(q) || it.searchKeywords.contains(q)
         }
@@ -901,38 +961,37 @@ fun SettingsScreen(
                             }
                         } else {
                             SettingsGroup.entries.forEach { group ->
-                                val groupItems = filteredCategories.filter { it.group == group }
-                                if (groupItems.isNotEmpty()) {
-                                    item(key = "grp_${group.name}") {
+                                if (group == SettingsGroup.YOU) {
+                                    item(key = "grp_YOU") {
                                         SettingSectionLabel(group.label)
+                                        ObsidianSectionCard {
+                                            SettingsNavigationRow(
+                                                title = "Switch Profile",
+                                                description = "Active: $profileName · ${profiles.size} profile(s)",
+                                                icon = Icons.Rounded.People,
+                                                accent = tokens.accent,
+                                                showDivider = false,
+                                                onClick = onOpenProfiles,
+                                            )
+                                        }
                                     }
-                                    if (layout.isMediumOrWider) {
-                                        items(groupItems.chunked(2), key = { pair -> "cat_row_${pair.joinToString("_") { it.name }}" }) { pair ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            ) {
-                                                pair.forEach { cat ->
-                                                    SettingsCategoryCard(
-                                                        category = cat,
-                                                        summary = categorySummary(cat),
+                                } else {
+                                    val groupItems = filteredCategories.filter { it.group == group }
+                                    if (groupItems.isNotEmpty()) {
+                                        item(key = "grp_${group.name}") {
+                                            SettingSectionLabel(group.label)
+                                            ObsidianSectionCard {
+                                                groupItems.forEachIndexed { idx, cat ->
+                                                    SettingsNavigationRow(
+                                                        title = cat.title,
+                                                        description = categorySummary(cat),
+                                                        icon = cat.icon,
                                                         accent = tokens.accent,
+                                                        showDivider = idx < groupItems.lastIndex,
                                                         onClick = { selectedCategory = cat },
-                                                        modifier = Modifier.weight(1f),
                                                     )
                                                 }
-                                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                                             }
-                                        }
-                                    } else {
-                                        items(groupItems, key = { it.name }) { cat ->
-                                            SettingsCategoryCard(
-                                                category = cat,
-                                                summary = categorySummary(cat),
-                                                accent = tokens.accent,
-                                                onClick = { selectedCategory = cat },
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
                                         }
                                     }
                                 }
@@ -964,7 +1023,7 @@ fun SettingsScreen(
                                     .clip(CircleShape)
                                     .background(MythosColors.Mist)
                                     .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape)
-                                    .clickable { selectedCategory = null },
+                                    .clickable { selectedCategory = activeCat.parent },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -995,7 +1054,7 @@ fun SettingsScreen(
                     when (activeCat) {
                         SettingsCategory.APPEARANCE -> {
                             item {
-                                SettingSectionLabel("Theme & Surfaces")
+                                SettingSectionLabel("Theme")
                                 ObsidianSectionCard {
                                     SegmentedSettingBlock(
                                         title = "Background Surface",
@@ -1010,21 +1069,12 @@ fun SettingsScreen(
                                         labelOf = { it.label.substringBefore(" ") },
                                         colorOf = { Color(it.primaryHex) },
                                     ) { viewModel.setAccent(it) }
-                                    SegmentedSettingBlock("Glass UI Mode", GlassUiIntensity.entries, prefs.glassIntensity, { it.label }) { viewModel.setGlass(it) }
-                                    SegmentedSettingBlock("Hero Style", HeroStyle.entries, prefs.heroStyle, { it.label }) { viewModel.setHeroStyle(it) }
-                                    ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
-                                    ToggleRow("Dynamic Hero Background Tint", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
-                                    ToggleRow("Catalog Rail Accent Underline", prefs.catalogAccentUnderline, showDivider = false) { viewModel.toggleAccentUnderline(it) }
+                                    SegmentedSettingBlock("Glass UI Mode", GlassUiIntensity.entries, prefs.glassIntensity, { it.label }, showDivider = false) { viewModel.setGlass(it) }
                                 }
                             }
                             item {
-                                SettingSectionLabel("Navigation & Home Cards")
+                                SettingSectionLabel("Display")
                                 ObsidianSectionCard {
-                                    SegmentedSettingBlock("Nav Bar Position (Phone)", NavBarPosition.entries, prefs.navBarPosition, { it.label }) { viewModel.setNavPosition(it) }
-                                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
-                                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
-                                    ToggleRow("Continue Watching: Show Title", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) }
-                                    ToggleRow("Continue Watching: Show Badge", prefs.cwShowBadge) { viewModel.toggleCwShowBadge(it) }
                                     ByoKeyField("App Background Image URL", appBgDraft, prefs.appBackgroundUrl, "https://.../bg.jpg (optional)", { appBgDraft = it }, showDivider = false) { cleaned ->
                                         val trimmed = cleaned.trim()
                                         if (trimmed.isNotEmpty() && !CatalogOrganizer.isHttpUrl(trimmed)) {
@@ -1038,13 +1088,86 @@ fun SettingsScreen(
                             }
                         }
 
-                        SettingsCategory.CATALOGS -> {
+                        SettingsCategory.LAYOUT -> {
                             item {
-                                SettingSectionLabel("Home & Hero Behavior")
+                                SettingSectionLabel("Home")
                                 ObsidianSectionCard {
-                                    ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly) { enabled ->
+                                    SettingsNavigationRow(
+                                        title = "Home Layout",
+                                        description = "Hero style, backdrop tint, rail underline, grid & item limits.",
+                                        icon = Icons.Rounded.Home,
+                                        accent = tokens.accent,
+                                        showDivider = true,
+                                        onClick = { selectedCategory = SettingsCategory.LAYOUT_HOME },
+                                    )
+                                    SettingsNavigationRow(
+                                        title = "Continue Watching",
+                                        description = "Title & episode badge visibility on Continue Watching cards.",
+                                        icon = Icons.Rounded.ViewStream,
+                                        accent = tokens.accent,
+                                        showDivider = false,
+                                        onClick = { selectedCategory = SettingsCategory.LAYOUT_CW },
+                                    )
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Streams")
+                                ObsidianSectionCard {
+                                    SettingsNavigationRow(
+                                        title = "Streams",
+                                        description = "Smart ranking, resolution cap, sort order & auto-play rules.",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        accent = tokens.accent,
+                                        showDivider = false,
+                                        onClick = { selectedCategory = SettingsCategory.STREAMS },
+                                    )
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Detail Page")
+                                ObsidianSectionCard {
+                                    SettingsNavigationRow(
+                                        title = "Detail Page",
+                                        description = "Action row layout and download button on title detail screens.",
+                                        icon = Icons.Rounded.Tune,
+                                        accent = tokens.accent,
+                                        showDivider = false,
+                                        onClick = { selectedCategory = SettingsCategory.LAYOUT_DETAILS },
+                                    )
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Navigation Bar")
+                                ObsidianSectionCard {
+                                    SettingsNavigationRow(
+                                        title = "Navigation Bar",
+                                        description = "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}",
+                                        icon = Icons.Rounded.ViewCarousel,
+                                        accent = tokens.accent,
+                                        showDivider = false,
+                                        onClick = { selectedCategory = SettingsCategory.LAYOUT_NAV },
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsCategory.LAYOUT_HOME -> {
+                            item {
+                                SettingSectionLabel("Hero Section")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Hero Style", HeroStyle.entries, prefs.heroStyle, { it.label }) { viewModel.setHeroStyle(it) }
+                                    ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
+                                    ToggleRow("Dynamic Hero Background Tint", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
+                                    ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly, showDivider = false) { enabled ->
                                         viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroBackdropsOnly = enabled))
                                     }
+                                }
+                            }
+                            item {
+                                SettingSectionLabel("Catalog Rails & Cards")
+                                ObsidianSectionCard {
+                                    ToggleRow("Catalog Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) }
+                                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
                                     SegmentedSettingBlock(
                                         title = "Max Items Per Home Rail",
                                         options = listOf(0, 10, 15, 20),
@@ -1054,6 +1177,52 @@ fun SettingsScreen(
                                     ) { limit ->
                                         viewModel.saveCatalogConfig(prefs.catalogConfig.copy(maxItemsPerRail = limit))
                                     }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.LAYOUT_CW -> {
+                            item {
+                                SettingSectionLabel("Card Display")
+                                ObsidianSectionCard {
+                                    ToggleRow("Show Title on Card", prefs.cwShowTitle) { viewModel.toggleCwShowTitle(it) }
+                                    ToggleRow("Show Badge on Card", prefs.cwShowBadge, showDivider = false) { viewModel.toggleCwShowBadge(it) }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.LAYOUT_DETAILS -> {
+                            item {
+                                SettingSectionLabel("Detail Screen Controls")
+                                ObsidianSectionCard {
+                                    ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) }
+                                    ToggleRow("Show Download Button on Details", prefs.showDownloadButton, showDivider = false) { viewModel.toggleShowDownloadButton(it) }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.LAYOUT_NAV -> {
+                            item {
+                                SettingSectionLabel("Dock & Tabs")
+                                ObsidianSectionCard {
+                                    SegmentedSettingBlock("Nav Bar Position (Phone)", NavBarPosition.entries, prefs.navBarPosition, { it.label }) { viewModel.setNavPosition(it) }
+                                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock, showDivider = false) { viewModel.toggleLiveTvInDock(it) }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.CATALOGS -> {
+                            item {
+                                SettingSectionLabel("Home Layout")
+                                ObsidianSectionCard {
+                                    SettingsNavigationRow(
+                                        title = "Home Layout & Hero Options",
+                                        description = "Hero style, widescreen backdrops, rail limit & 16:9 grid live under Look → Layout.",
+                                        icon = Icons.Rounded.Home,
+                                        accent = tokens.accent,
+                                        showDivider = false,
+                                        onClick = { selectedCategory = SettingsCategory.LAYOUT_HOME },
+                                    )
                                 }
                             }
                             item {
@@ -1756,10 +1925,8 @@ fun SettingsScreen(
 
                         SettingsCategory.STREAMS -> {
                             item {
-                                SettingSectionLabel("Details Page & Smart Ranking")
+                                SettingSectionLabel("Smart Ranking & Auto-Play")
                                 ObsidianSectionCard {
-                                    ToggleRow("Icon Action Row on Details", prefs.iconActionRow) { viewModel.toggleIconActionRow(it) }
-                                    ToggleRow("Show Download Button on Details", prefs.showDownloadButton) { viewModel.toggleShowDownloadButton(it) }
                                     ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) }
                                     ToggleRow("Hide CAM / TS Low Quality", prefs.hideLowQualityStreams) { viewModel.toggleHideLowQuality(it) }
                                     SegmentedSettingBlock("Default Stream Sort", StreamSortMode.entries, prefs.defaultStreamSortMode, { it.name.replace("_", " ") }) { viewModel.setDefaultStreamSort(it) }
@@ -2008,6 +2175,58 @@ private fun InsightStatTile(label: String, value: String, modifier: Modifier = M
     ) {
         Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, softWrap = false)
         Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MythosColors.TextMuted, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    title: String,
+    description: String,
+    icon: ImageVector,
+    accent: Color,
+    showDivider: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(0.75.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MythosColors.TextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(20.dp))
+        }
+        if (showDivider) {
+            HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        }
     }
 }
 

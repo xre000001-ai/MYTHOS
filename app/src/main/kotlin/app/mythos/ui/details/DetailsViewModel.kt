@@ -1270,7 +1270,11 @@ class DetailsViewModel @Inject constructor(
                 episodeKey.endsWith(":${ep.seasonNumber}:${ep.episodeNumber}")
         }
         val matchedEpisode = sortedEpisodes.getOrNull(matchedIndex)
-        val nextEp = if (matchedIndex >= 0) sortedEpisodes.getOrNull(matchedIndex + 1) else null
+        val rawNextEp = if (matchedIndex >= 0) sortedEpisodes.getOrNull(matchedIndex + 1) else null
+        val nextEp = rawNextEp?.takeIf { candidate ->
+            // Do not auto-advance from a regular season finale into Season 0 Specials/Extras.
+            matchedEpisode?.seasonNumber == 0 || candidate.seasonNumber != 0
+        }
         val nextEpisodeInfo = nextEp?.let { ep ->
             NextEpisodeInfo(
                 videoId = ep.id,

@@ -76,6 +76,7 @@ enum class PlayerBarAlignment(val label: String) {
 
 @Serializable
 enum class PlayerToolbarButton(val storageId: String, val label: String) {
+    NEXT_EPISODE("next_episode", "Next Episode"),
     SUBTITLES("subtitles", "Subtitles"),
     AUDIO("audio", "Audio"),
     QUALITY("quality", "Quality"),
@@ -148,6 +149,7 @@ data class PlayerToolbarLayout(
     companion object {
         val Default = PlayerToolbarLayout(
             entries = listOf(
+                PlayerToolbarEntry(PlayerToolbarButton.NEXT_EPISODE, PlayerToolbarPlacement.BAR),
                 PlayerToolbarEntry(PlayerToolbarButton.SUBTITLES, PlayerToolbarPlacement.BAR),
                 PlayerToolbarEntry(PlayerToolbarButton.AUDIO, PlayerToolbarPlacement.BAR),
                 PlayerToolbarEntry(PlayerToolbarButton.QUALITY, PlayerToolbarPlacement.BAR),
@@ -170,7 +172,8 @@ data class PlayerToolbarLayout(
                 PlayerToolbarEntry(btn, placement)
             }.distinctBy { it.button }
             val missing = Default.entries.filter { def -> parsed.none { it.button == def.button } }
-            return PlayerToolbarLayout(parsed + missing)
+            val (prepend, append) = missing.partition { it.button == PlayerToolbarButton.NEXT_EPISODE }
+            return PlayerToolbarLayout(prepend + parsed + append)
         }
     }
 }

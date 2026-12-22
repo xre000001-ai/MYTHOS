@@ -1700,13 +1700,20 @@ fun PlayerScreen(
                         }
                     }
 
-                    // 2. CENTER CONTROLS — Single loading ring inside Play/Pause button + exact SkipStepIcon
+                    // 2. CENTER CONTROLS — Single loading ring inside Play/Pause button + exact SkipStepIcon + Next Episode (series only)
+                    val nextSession = session?.takeIf { !isLiveStream && it.nextEpisode != null }
+                    val activeNextEp = nextSession?.nextEpisode
+                    val effectiveCenterGap = when {
+                        nextSession != null && activeNextEp != null && isCompactPlayerWidth -> 20.dp
+                        nextSession != null && activeNextEp != null -> 44.dp
+                        else -> centerGap
+                    }
                     if (seekRippleSide == null) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .graphicsLayer { alpha = scrubFadeAlpha },
-                            horizontalArrangement = Arrangement.spacedBy(centerGap),
+                            horizontalArrangement = Arrangement.spacedBy(effectiveCenterGap),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (prefs.player.showSkipButtons && isSeekable) {
@@ -1777,6 +1784,28 @@ fun PlayerScreen(
                                     NuvioSkipStepIcon(seconds = stepSec, forward = true, size = playIconSize)
                                 }
                             }
+                            if (nextSession != null && activeNextEp != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .nuvioPlayerGlass(CircleShape, enabled = glassControls)
+                                        .clickable {
+                                            if (!nextEpisodeTriggered) {
+                                                nextEpisodeTriggered = true
+                                                latestOnPlayNextEpisode(nextSession.mediaId, nextSession.mediaType, activeNextEp.videoId)
+                                            }
+                                            interactionTick++
+                                        }
+                                        .padding(sidePad),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = "Next Episode",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(playIconSize * 0.88f),
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1790,6 +1819,15 @@ fun PlayerScreen(
                     }.joinToString(" · ")
 
                     val availableActions = buildMap<PlayerToolbarButton, Triple<String, ImageVector, () -> Unit>> {
+                        if (nextSession != null && activeNextEp != null) {
+                            this[PlayerToolbarButton.NEXT_EPISODE] = Triple("Next Episode", Icons.Rounded.SkipNext) {
+                                if (!nextEpisodeTriggered) {
+                                    nextEpisodeTriggered = true
+                                    latestOnPlayNextEpisode(nextSession.mediaId, nextSession.mediaType, activeNextEp.videoId)
+                                }
+                                interactionTick++
+                            }
+                        }
                         this[PlayerToolbarButton.SUBTITLES] = Triple("Subtitles", Icons.Rounded.Subtitles) {
                             interactionTick++
                             activeSheet = PlayerSheet.SUBTITLES
