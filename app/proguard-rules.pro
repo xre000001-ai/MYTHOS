@@ -1,5 +1,5 @@
 # Keep Kotlinx Serialization models & serializers across ALL modules (R8 full mode safe)
--keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod
+-keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod, SourceFile, LineNumberTable
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** { *; }
 -keep,includedescriptorclasses class **$$serializer { *; }

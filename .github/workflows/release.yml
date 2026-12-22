@@ -72,6 +72,9 @@ jobs:
           APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n1)
           cp "$APK_SRC" "dist/MYTHOS-${TAG}-universal.apk"
           cp app/build/outputs/bundle/release/*.aab "dist/MYTHOS-${TAG}.aab"
+          if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
+            cp app/build/outputs/mapping/release/mapping.txt "dist/mapping-${TAG}.txt"
+          fi
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=$(ls "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | tail -n1)
           "$APKSIGNER" verify --verbose "dist/MYTHOS-${TAG}-universal.apk"
@@ -88,4 +91,5 @@ jobs:
           files: |
             dist/MYTHOS-*.apk
             dist/MYTHOS-*.aab
+            dist/mapping-*.txt
             dist/SHA256SUMS.txt

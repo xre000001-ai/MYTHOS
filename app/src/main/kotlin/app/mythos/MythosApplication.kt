@@ -120,6 +120,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        MythosCrashLog.install(this)
         // Flush stale DNS cache only when the default Network handle actually switches (Wi-Fi <-> Mobile <-> VPN),
         // without evicting healthy live ConnectionPool sockets.
         runCatching {
