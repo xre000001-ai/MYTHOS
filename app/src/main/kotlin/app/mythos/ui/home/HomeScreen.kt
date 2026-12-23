@@ -157,13 +157,20 @@ fun HomeScreen(
     val standardCollections = remember(ext.collections) {
         ext.collections.filterNot { it.pinAboveCatalogs }
     }
-    val sortedCwItems = remember(cwItems, ext.cwSortMode) {
+    val sortedCwItems = remember(cwItems, ext.cwSortMode, ext.trackingCwWindowDays) {
+        val windowDays = ext.trackingCwWindowDays.coerceAtLeast(0)
+        val windowed = if (windowDays > 0) {
+            val cutoffMs = System.currentTimeMillis() - (windowDays.toLong() * 86_400_000L)
+            cwItems.filter { it.updatedAtEpochMs >= cutoffMs }
+        } else {
+            cwItems
+        }
         when (ext.cwSortMode) {
-            CwSortMode.DEFAULT -> cwItems
-            CwSortMode.STREAMING -> cwItems.sortedByDescending {
+            CwSortMode.DEFAULT -> windowed
+            CwSortMode.STREAMING -> windowed.sortedByDescending {
                 if (it.durationMs > 0L) it.positionMs.toFloat() / it.durationMs.toFloat() else 0f
             }
-            CwSortMode.SPLIT_UPCOMING -> cwItems.sortedByDescending { it.episodeKey.isNotBlank() && it.episodeKey != "main" }
+            CwSortMode.SPLIT_UPCOMING -> windowed.sortedByDescending { it.episodeKey.isNotBlank() && it.episodeKey != "main" }
         }
     }
     val visibleRails = remember(ui.rails, ext.hideUnreleasedContent, ext.followAddonsOrder, prefs.addonOrder, currentYear) {

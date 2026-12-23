@@ -112,6 +112,10 @@ data class DetailsUiState(
     val episodePositionMsMap: Map<String, Long> = emptyMap(),
     val episodeLastStreamUrlMap: Map<String, String> = emptyMap(),
     val externalRatings: List<app.mythos.core.sources.remote.ExternalRatingBadge> = emptyList(),
+    val studios: List<String> = emptyList(),
+    val networks: List<String> = emptyList(),
+    val artworkUrls: List<String> = emptyList(),
+    val seasonPosters: List<Pair<Int, String>> = emptyList(),
     val skippedP2pCount: Int = 0,
     val streamsError: String? = null,
     val downloadNotice: String? = null,
@@ -485,6 +489,10 @@ class DetailsViewModel @Inject constructor(
                     recommendations = preloadedTmdb?.recommendations.orEmpty(),
                     collectionTitle = preloadedTmdb?.collectionTitle.orEmpty(),
                     collectionItems = preloadedTmdb?.collectionItems.orEmpty(),
+                    studios = preloadedTmdb?.studios.orEmpty(),
+                    networks = preloadedTmdb?.networks.orEmpty(),
+                    artworkUrls = preloadedTmdb?.artworkUrls.orEmpty(),
+                    seasonPosters = preloadedTmdb?.seasonPosters.orEmpty(),
                     isSaved = savedRow != null,
                     userRating = savedRow?.userRating ?: 0,
                     subtitles = mergeAddonSubtitles(
@@ -566,6 +574,10 @@ class DetailsViewModel @Inject constructor(
                             recommendations = enriched.recommendations,
                             collectionTitle = enriched.collectionTitle,
                             collectionItems = enriched.collectionItems,
+                            studios = enriched.studios,
+                            networks = enriched.networks,
+                            artworkUrls = enriched.artworkUrls,
+                            seasonPosters = enriched.seasonPosters,
                         )
                     }
                 }

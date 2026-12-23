@@ -37,6 +37,10 @@ data class TmdbEnrichment(
     val collectionTitle: String = "",
     val collectionItems: List<MediaItem> = emptyList(),
     val collectionId: Long? = null,
+    val studios: List<String> = emptyList(),
+    val networks: List<String> = emptyList(),
+    val artworkUrls: List<String> = emptyList(),
+    val seasonPosters: List<Pair<Int, String>> = emptyList(),
 )
 
 /**
@@ -184,6 +188,28 @@ object TmdbParser {
         val collectionId = collectionObj?.long("id")
         val collectionName = collectionObj?.str("name").orEmpty()
 
+        val studios = (obj["production_companies"] as? JsonArray)?.mapNotNull { el ->
+            (el as? JsonObject)?.str("name")?.trim()?.takeIf { it.isNotEmpty() }
+        }?.distinct()?.take(12).orEmpty()
+
+        val networks = (obj["networks"] as? JsonArray)?.mapNotNull { el ->
+            (el as? JsonObject)?.str("name")?.trim()?.takeIf { it.isNotEmpty() }
+        }?.distinct()?.take(10).orEmpty()
+
+        val artworkUrls = ((obj["images"] as? JsonObject)?.get("backdrops") as? JsonArray)
+            ?.mapNotNull { el -> imageUrl((el as? JsonObject)?.str("file_path"), IMAGE_W780) }
+            ?.distinct()
+            ?.take(12)
+            .orEmpty()
+
+        val seasonPosters = (obj["seasons"] as? JsonArray)?.mapNotNull { el ->
+            val s = el as? JsonObject ?: return@mapNotNull null
+            val num = s.int("season_number") ?: return@mapNotNull null
+            if (num < 1) return@mapNotNull null
+            val poster = imageUrl(s.str("poster_path"), IMAGE_W342) ?: return@mapNotNull null
+            num to poster
+        }?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
+
         val recommendations = parseRecommendations(
             results = (obj["recommendations"] as? JsonObject)?.get("results") as? JsonArray,
             mediaType = if (isSeries) "series" else "movie",
@@ -228,6 +254,10 @@ object TmdbParser {
             recommendations = recommendations,
             collectionTitle = collectionName,
             collectionId = collectionId,
+            studios = studios,
+            networks = networks,
+            artworkUrls = artworkUrls,
+            seasonPosters = seasonPosters,
         )
     }
 

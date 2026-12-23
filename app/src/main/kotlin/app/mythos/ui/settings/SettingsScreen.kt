@@ -479,6 +479,7 @@ fun SettingsScreen(
     var subOpacityDraft by remember(prefs.subtitles.backgroundOpacity) { mutableFloatStateOf(prefs.subtitles.backgroundOpacity) }
     var subOffsetDraft by remember(prefs.subtitles.bottomPaddingFraction) { mutableFloatStateOf(prefs.subtitles.bottomPaddingFraction) }
     var subShadowDraft by remember(prefs.subtitles.shadowStrength) { mutableFloatStateOf(prefs.subtitles.shadowStrength) }
+    var subBlurDraft by remember(prefs.subtitles.outlineBlurRadius) { mutableFloatStateOf(prefs.subtitles.outlineBlurRadius) }
 
     fun navigateTo(cat: SettingsCategory?, fromLayoutStreams: Boolean = false) {
         focusManager.clearFocus()
@@ -2159,6 +2160,7 @@ fun SettingsScreen(
                             bold = ext.subtitleBold,
                             outlineEnabled = ext.subtitleOutlineEnabled,
                             outlineColor = Color(ext.subtitleOutlineColorArgb),
+                            outlineBlurRadius = subBlurDraft,
                         )
                     }
                     item(key = "subtitles_1") {
@@ -2185,6 +2187,8 @@ fun SettingsScreen(
                                         Slider(value = subOffsetDraft, onValueChange = { subOffsetDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(bottomPaddingFraction = subOffsetDraft)) }, valueRange = 0.02f..0.30f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
                                         SliderHeader("Edge / Shadow Strength", "${(subShadowDraft * 100).roundToInt()}%")
                                         Slider(value = subShadowDraft, onValueChange = { subShadowDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(shadowStrength = subShadowDraft)) }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
+                                        SliderHeader("Outline / Shadow Blur Radius", "${String.format(Locale.US, "%.1f", subBlurDraft)} px")
+                                        Slider(value = subBlurDraft, onValueChange = { subBlurDraft = it }, onValueChangeFinished = { viewModel.updateSubtitles(prefs.subtitles.copy(outlineBlurRadius = subBlurDraft)) }, valueRange = 0f..8f, colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent))
                                     }
                                     HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                                     ToggleRow("Per-Line Background Box", prefs.subtitles.backgroundPerLine) { viewModel.updateSubtitles(prefs.subtitles.copy(backgroundPerLine = it)) }
@@ -3132,6 +3136,7 @@ private fun SubtitleLivePreview(
     bold: Boolean = false,
     outlineEnabled: Boolean = true,
     outlineColor: Color = Color.Black,
+    outlineBlurRadius: Float = 0f,
 ) {
     val fam = when (fontFamily) {
         SubtitleFontFamily.SANS_SERIF -> FontFamily.SansSerif
@@ -3140,11 +3145,12 @@ private fun SubtitleLivePreview(
         SubtitleFontFamily.DEFAULT -> FontFamily.Default
     }
     val clampedShadow = shadowStrength.coerceIn(0f, 1f)
+    val clampedBlur = outlineBlurRadius.coerceIn(0f, 8f)
     val shadow = if (outlineEnabled && (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW || edgeStyle == SubtitleEdgeStyle.OUTLINE)) {
         Shadow(
             color = outlineColor.copy(alpha = clampedShadow),
             offset = Offset(1.5f, 1.5f),
-            blurRadius = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + clampedShadow * 8f) else (1f + clampedShadow * 2f),
+            blurRadius = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + clampedShadow * 8f + clampedBlur * 1.5f) else (1f + clampedShadow * 2f + clampedBlur * 1.2f),
         )
     } else null
     val previewSp = fontSizeSp.coerceIn(13f, 28f).sp

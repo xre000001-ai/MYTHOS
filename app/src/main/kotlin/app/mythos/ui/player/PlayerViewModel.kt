@@ -183,6 +183,7 @@ class PlayerViewModel @Inject constructor(
         animeSkipEnabled: Boolean = false,
         animeSkipClientId: String = "",
         introDbApiKey: String = "",
+        preferredAnimeSource: String = "IMDB",
     ) {
         val s = sessionStore.current ?: return
         if (!enabled || s.mediaId.isBlank() || s.mediaType.equals("live", ignoreCase = true)) {
@@ -214,7 +215,7 @@ class PlayerViewModel @Inject constructor(
             }
         }
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
-        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket:$timingOffsetSec:$animeSkipEnabled:${animeSkipClientId.take(6)}:${introDbApiKey.take(6)}"
+        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket:$timingOffsetSec:$animeSkipEnabled:${animeSkipClientId.take(6)}:${introDbApiKey.take(6)}:$preferredAnimeSource"
         if (key == lastSkipFetchKey) return
         lastSkipFetchKey = key
         if (embedded.isNotEmpty() && _skipIntervals.value.isEmpty()) {
@@ -230,6 +231,7 @@ class PlayerViewModel @Inject constructor(
                 animeSkipEnabled = animeSkipEnabled,
                 animeSkipClientId = animeSkipClientId,
                 introDbApiKey = introDbApiKey,
+                preferredAnimeSource = preferredAnimeSource,
             )
             val merged = SkipIntervalRules.mergeByPriority(
                 theIntroDb = remote,
@@ -240,6 +242,56 @@ class PlayerViewModel @Inject constructor(
             if (lastSkipFetchKey == key) {
                 _skipIntervals.value = merged.map(::shiftInterval).filter { it.endMs > it.startMs }
             }
+        }
+    }
+
+    private var preloadedNextEpKey: String = ""
+
+    fun preloadNextEpisodeSkipSegments(
+        nextSeason: Int?,
+        nextEpisode: Int?,
+        animeSkipEnabled: Boolean,
+        animeSkipClientId: String,
+        introDbApiKey: String,
+        preferredAnimeSource: String,
+    ) {
+        val s = sessionStore.current ?: return
+        val key = "${s.mediaId}:${nextSeason ?: -1}:${nextEpisode ?: -1}"
+        if (key == preloadedNextEpKey || s.mediaId.isBlank() || s.mediaType.equals("live", true)) return
+        preloadedNextEpKey = key
+        viewModelScope.launch {
+            skipSegmentsClient.fetchSegments(
+                mediaId = s.mediaId,
+                mediaType = s.mediaType,
+                seasonNumber = nextSeason,
+                episodeNumber = nextEpisode,
+                durationMs = 0L,
+                animeSkipEnabled = animeSkipEnabled,
+                animeSkipClientId = animeSkipClientId,
+                introDbApiKey = introDbApiKey,
+                preferredAnimeSource = preferredAnimeSource,
+            )
+        }
+    }
+
+    fun submitIntroSegment(
+        startMs: Long,
+        endMs: Long,
+        apiKey: String,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val s = sessionStore.current ?: run { onResult(false); return }
+        viewModelScope.launch {
+            val ok = skipSegmentsClient.submitIntroDbSegment(
+                imdbId = s.mediaId.substringBefore(':'),
+                season = s.seasonNumber,
+                episode = s.episodeNumber,
+                segmentType = "intro",
+                startSec = startMs.coerceAtLeast(0L) / 1_000.0,
+                endSec = endMs.coerceAtLeast(0L) / 1_000.0,
+                apiKey = apiKey,
+            )
+            onResult(ok)
         }
     }
 

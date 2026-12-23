@@ -79,7 +79,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -154,6 +156,8 @@ private const val CT_STREAM = "streams_stream"
 private const val CT_FOOTER_LOADING = "streams_footer_loading"
 private const val CT_EXTERNAL = "streams_external"
 private const val CT_NOTE = "streams_note"
+
+private val LocalCustomBadgeRules = compositionLocalOf<List<app.mythos.core.sources.remote.StreamBadgeRule>> { emptyList() }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -261,6 +265,34 @@ fun StreamsScreen(
 
     val streamMemoryPrefs = remember(context) {
         context.getSharedPreferences("mythos_stream_memory", android.content.Context.MODE_PRIVATE)
+    }
+    var customBadgeRules by remember { mutableStateOf<List<app.mythos.core.sources.remote.StreamBadgeRule>>(emptyList()) }
+    LaunchedEffect(prefs.extended.streamBadgeRuleUrl) {
+        val url = prefs.extended.streamBadgeRuleUrl.trim()
+        if (url.isBlank() || !app.mythos.core.sources.remote.CustomStreamBadgeRules.isSafeRuleUrl(url)) {
+            customBadgeRules = emptyList()
+            return@LaunchedEffect
+        }
+        val cachePrefs = context.getSharedPreferences("mythos_badge_rules", android.content.Context.MODE_PRIVATE)
+        val cachedUrl = cachePrefs.getString("url", null)
+        val cachedJson = cachePrefs.getString("json", null)
+        val cachedTs = cachePrefs.getLong("ts", 0L)
+        if (cachedUrl == url && !cachedJson.isNullOrBlank()) {
+            customBadgeRules = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(cachedJson)
+        }
+        val stale = cachedUrl != url || (System.currentTimeMillis() - cachedTs) > 6L * 3_600_000L
+        if (stale) {
+            val fresh = app.mythos.core.sources.remote.CustomStreamBadgeRules.fetchRawJson(url)
+            if (!fresh.isNullOrBlank()) {
+                val parsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(fresh)
+                customBadgeRules = parsed
+                cachePrefs.edit()
+                    .putString("url", url)
+                    .putString("json", fresh)
+                    .putLong("ts", System.currentTimeMillis())
+                    .apply()
+            }
+        }
     }
 
     fun rememberChosenStream(safeMediaId: String, candidate: StreamCandidate) {
@@ -656,6 +688,7 @@ fun StreamsScreen(
             ).show()
         }
 
+        CompositionLocalProvider(LocalCustomBadgeRules provides customBadgeRules) {
         if (isTabletLayout) {
             TabletStreamsLayout(
                 isEpisode = isEpisode,
@@ -745,6 +778,7 @@ fun StreamsScreen(
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
                 },
             )
+        }
         }
 
         // Floating top bar: Nuvio-style circular Back button on left + subtle Refresh & Device Info on right.
@@ -1744,7 +1778,17 @@ private fun NuvioStreamCard(
     val s = ranked.candidate
     val isCurrent = s.isLastUsed
     val cardShape = RoundedCornerShape(12.dp)
-    val badges = remember(s, showSizeBadges) { buildStreamBadges(s, showSizeBadges) }
+    val customRules = LocalCustomBadgeRules.current
+    val badges = remember(s, showSizeBadges, customRules) {
+        val base = buildStreamBadges(s, showSizeBadges)
+        if (customRules.isEmpty()) base else {
+            val extra = app.mythos.core.sources.remote.CustomStreamBadgeRules.matchLabels(
+                "${s.title} ${s.rawDescription} ${s.providerName} ${s.addonDisplayName}",
+                customRules,
+            )
+            (base + extra).distinctBy { it.lowercase() }
+        }
+    }
     val titleText = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
     val subtitleText = s.rawDescription.ifBlank { s.title }.takeIf { it.isNotBlank() && it != titleText }
 

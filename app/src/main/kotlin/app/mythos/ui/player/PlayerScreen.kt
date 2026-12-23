@@ -377,6 +377,7 @@ fun PlayerScreen(
     var seekRippleTick by remember { mutableIntStateOf(0) }
 
     var showStillWatchingPrompt by remember(streamUrl) { mutableStateOf(false) }
+    var introDraftStartMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
     var rewindSubtitleUntilMs by remember(streamUrl) { mutableLongStateOf(0L) }
     val audioDelayPrefs = remember(context) {
         context.getSharedPreferences("mythos_audio_delay", android.content.Context.MODE_PRIVATE)
@@ -649,6 +650,7 @@ fun PlayerScreen(
                 animeSkipEnabled = prefs.extended.animeSkipEnabled,
                 animeSkipClientId = prefs.extended.animeSkipClientId,
                 introDbApiKey = prefs.extended.introDbApiKey,
+                preferredAnimeSource = prefs.extended.animeIdPreference.name,
             )
         }
     }
@@ -660,6 +662,7 @@ fun PlayerScreen(
         prefs.extended.animeSkipEnabled,
         prefs.extended.animeSkipClientId,
         prefs.extended.introDbApiKey,
+        prefs.extended.animeIdPreference,
         streamUrl,
     ) {
         if (streamUrl.isNotBlank() && prefs.player.skipIntroEnabled && durationMs > 30_000L) {
@@ -670,6 +673,7 @@ fun PlayerScreen(
                 animeSkipEnabled = prefs.extended.animeSkipEnabled,
                 animeSkipClientId = prefs.extended.animeSkipClientId,
                 introDbApiKey = prefs.extended.introDbApiKey,
+                preferredAnimeSource = prefs.extended.animeIdPreference.name,
             )
         }
     }
@@ -1627,6 +1631,19 @@ fun PlayerScreen(
             }
         }
         val nextEp = session?.nextEpisode
+        val pastPreloadThreshold = durationMs > 60_000L && positionMs >= (durationMs * 3L) / 4L
+        LaunchedEffect(prefs.extended.preloadNextEpisode, pastPreloadThreshold, nextEp?.videoId) {
+            if (prefs.extended.preloadNextEpisode && pastPreloadThreshold && nextEp != null && prefs.player.skipIntroEnabled) {
+                viewModel.preloadNextEpisodeSkipSegments(
+                    nextSeason = nextEp.seasonNumber,
+                    nextEpisode = nextEp.episodeNumber,
+                    animeSkipEnabled = prefs.extended.animeSkipEnabled,
+                    animeSkipClientId = prefs.extended.animeSkipClientId,
+                    introDbApiKey = prefs.extended.introDbApiKey,
+                    preferredAnimeSource = prefs.extended.animeIdPreference.name,
+                )
+            }
+        }
         val shouldShowNextEp = remember(
             nextEp,
             positionMs,
@@ -1683,6 +1700,50 @@ fun PlayerScreen(
                     viewModel.recordAutoPlayedEpisode()
                     latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
                 }
+            }
+        }
+        if (!isInPipMode &&
+            controlsVisible &&
+            !isLocked &&
+            activeSheet == PlayerSheet.NONE &&
+            prefs.extended.introSubmitEnabled &&
+            prefs.extended.introDbApiKey.isNotBlank() &&
+            session?.mediaId?.startsWith("tt", ignoreCase = true) == true
+        ) {
+            val markStart = introDraftStartMs
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .then(safeMarginMod)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, bottom = 172.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (markStart != null) tokens.accent.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.65f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                    .clickable {
+                        if (markStart == null) {
+                            introDraftStartMs = positionMs
+                            gestureHud = "Intro start marked (${formatTime(positionMs)})"
+                        } else if (positionMs > markStart + 2_000L) {
+                            val start = markStart
+                            val end = positionMs
+                            introDraftStartMs = null
+                            gestureHud = "Submitting intro..."
+                            viewModel.submitIntroSegment(start, end, prefs.extended.introDbApiKey) { ok ->
+                                gestureHud = if (ok) "Intro submitted!" else "Intro submit failed"
+                            }
+                        } else {
+                            introDraftStartMs = null
+                            gestureHud = "Intro mark cleared"
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = if (markStart == null) "Mark Intro" else "Submit Intro",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                )
             }
         }
         if (!isInPipMode && showStillWatchingPrompt && nextEp != null) {
@@ -2758,12 +2819,13 @@ fun PlayerScreen(
                             SubtitleFontFamily.MONOSPACE -> FontFamily.Monospace
                             SubtitleFontFamily.DEFAULT -> FontFamily.Default
                         }
-                        val previewShadow = if (subEdgeStyle == SubtitleEdgeStyle.DROP_SHADOW || subEdgeStyle == SubtitleEdgeStyle.OUTLINE) {
+                        val previewShadow = if (prefs.extended.subtitleOutlineEnabled && (subEdgeStyle == SubtitleEdgeStyle.DROP_SHADOW || subEdgeStyle == SubtitleEdgeStyle.OUTLINE)) {
                             val sAlpha = prefs.subtitles.shadowStrength.coerceIn(0f, 1f)
+                            val bRad = prefs.subtitles.outlineBlurRadius.coerceIn(0f, 8f)
                             Shadow(
-                                color = Color.Black.copy(alpha = sAlpha),
+                                color = Color(prefs.extended.subtitleOutlineColorArgb).copy(alpha = sAlpha),
                                 offset = Offset(1.5f, 1.5f),
-                                blurRadius = if (subEdgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + sAlpha * 6f) else 2f,
+                                blurRadius = if (subEdgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + sAlpha * 6f + bRad * 1.5f) else (2f + bRad * 1.2f),
                             )
                         } else null
                         Box(

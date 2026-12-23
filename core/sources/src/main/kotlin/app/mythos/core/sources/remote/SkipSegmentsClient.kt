@@ -47,6 +47,7 @@ class SkipSegmentsClient @Inject constructor(
         animeSkipEnabled: Boolean = false,
         animeSkipClientId: String = "",
         introDbApiKey: String = "",
+        preferredAnimeSource: String = "IMDB",
     ): List<SkipInterval> = coroutineScope {
         val cleanId = mediaId.trim()
         if (cleanId.isBlank() || mediaType.equals("live", ignoreCase = true)) {
@@ -76,8 +77,10 @@ class SkipSegmentsClient @Inject constructor(
             return@coroutineScope emptyList()
         }
 
+        val animePref = preferredAnimeSource.trim().uppercase()
+        val preferAnimeDb = animePref == "MAL" || animePref == "KITSU"
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
-        val keySuffix = "${if (animeSkipEnabled && animeSkipClientId.isNotBlank()) ":as1" else ""}${if (introDbApiKey.isNotBlank()) ":idb1" else ""}"
+        val keySuffix = "${if (animeSkipEnabled && animeSkipClientId.isNotBlank()) ":as1" else ""}${if (introDbApiKey.isNotBlank()) ":idb1" else ""}:$animePref"
         val cacheKey = if (isMovie) {
             "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:$durBucket$keySuffix"
         } else {
@@ -98,9 +101,14 @@ class SkipSegmentsClient @Inject constructor(
         val aniSkipJob = async {
             val ep = episodeNumber ?: return@async emptyList()
             if (isMovie) return@async emptyList()
-            val malId = directMalId
-                ?: kitsuId?.let { resolveKitsuToMal(it) }
-                ?: imdbId?.let { if ((seasonNumber ?: 1) == 1) resolveImdbToMal(it) else null }
+            val malId = when (animePref) {
+                "KITSU" -> kitsuId?.let { resolveKitsuToMal(it) }
+                    ?: directMalId
+                    ?: imdbId?.let { if ((seasonNumber ?: 1) == 1) resolveImdbToMal(it) else null }
+                else -> directMalId
+                    ?: kitsuId?.let { resolveKitsuToMal(it) }
+                    ?: imdbId?.let { if ((seasonNumber ?: 1) == 1) resolveImdbToMal(it) else null }
+            }
             val fromAniSkip = if (malId != null) fetchFromAniSkip(malId, ep) else emptyList()
             if (fromAniSkip.isNotEmpty() || !animeSkipEnabled || animeSkipClientId.isBlank() || malId == null) {
                 fromAniSkip
@@ -112,19 +120,28 @@ class SkipSegmentsClient @Inject constructor(
         val theIntroDb = theIntroDbJob.await()
         val introDb = introDbJob.await()
         val hasPrimaryIntro = (theIntroDb + introDb).any { it.type == SkipSegmentType.INTRO }
-        val aniSkip = if (hasPrimaryIntro && directMalId == null && kitsuId == null) {
+        val aniSkip = if (hasPrimaryIntro && !preferAnimeDb && directMalId == null && kitsuId == null) {
             aniSkipJob.cancel()
             emptyList()
         } else {
             aniSkipJob.await()
         }
 
-        val merged = SkipIntervalRules.mergeByPriority(
-            theIntroDb = theIntroDb,
-            introDb = introDb,
-            aniSkip = aniSkip,
-            isMovie = isMovie,
-        )
+        val merged = if (preferAnimeDb && aniSkip.isNotEmpty()) {
+            SkipIntervalRules.mergeByPriority(
+                theIntroDb = aniSkip,
+                introDb = theIntroDb,
+                aniSkip = introDb,
+                isMovie = isMovie,
+            )
+        } else {
+            SkipIntervalRules.mergeByPriority(
+                theIntroDb = theIntroDb,
+                introDb = introDb,
+                aniSkip = aniSkip,
+                isMovie = isMovie,
+            )
+        }
         // Only cache definitive results or empty when duration is known (so open-ended credits resolve properly later).
         if (merged.isNotEmpty() || durationMs > 0L) {
             if (cache.size > MAX_CACHE_ENTRIES) cache.clear()
@@ -231,11 +248,15 @@ class SkipSegmentsClient @Inject constructor(
         endSec: Double,
         apiKey: String,
     ): Boolean = withTimeoutOrNull(6_000L) {
-        if (imdbId.isBlank() || apiKey.isBlank() || endSec <= startSec) return@withTimeoutOrNull false
+        val cleanImdb = IMDB_REGEX.find(imdbId.trim())?.value ?: return@withTimeoutOrNull false
+        val cleanType = segmentType.trim().lowercase()
+        if (cleanType !in ALLOWED_INTRO_DB_TYPES || apiKey.isBlank() || !startSec.isFinite() || !endSec.isFinite() || startSec < 0.0 || endSec <= startSec) {
+            return@withTimeoutOrNull false
+        }
         runCatching {
             val payload = buildString {
-                append("""{"imdb_id":"$imdbId","type":"$segmentType","start_sec":$startSec,"end_sec":$endSec""")
-                if (season != null && episode != null) {
+                append("""{"imdb_id":"$cleanImdb","type":"$cleanType","start_sec":$startSec,"end_sec":$endSec""")
+                if (season != null && episode != null && season >= 0 && episode >= 0) {
                     append(""","season":$season,"episode":$episode""")
                 }
                 append("}")
@@ -266,6 +287,7 @@ class SkipSegmentsClient @Inject constructor(
         private const val MAX_CACHE_ENTRIES = 200
         private const val NONE_MARKER = "__none__"
         private val IMDB_REGEX = Regex("""tt\d{7,9}""")
+        private val ALLOWED_INTRO_DB_TYPES = setOf("intro", "recap", "outro", "credits", "preview")
 
         internal fun parseAnimeSkipGraphQl(
             raw: String,

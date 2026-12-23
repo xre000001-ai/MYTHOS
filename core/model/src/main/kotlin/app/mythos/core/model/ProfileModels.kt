@@ -177,13 +177,21 @@ data class AddonCatalogSpec(
     }
     /** Matches official NuvioTV `requiredExtraDefaults()`: returns manifest defaults for all required extras except `search`/`skip`. */
     fun requiredExtraDefaults(): Map<String, String> = extra
-        .filter { ex ->
-            ex.isRequired &&
-                !ex.name.trim().equals("search", true) &&
-                !ex.name.trim().equals("skip", true) &&
-                !ex.defaultValue.isNullOrBlank()
+        .mapNotNull { ex ->
+            val name = ex.name.trim()
+            val value = ex.defaultValue?.trim()
+            if (
+                ex.isRequired &&
+                !name.equals("search", true) &&
+                !name.equals("skip", true) &&
+                !value.isNullOrEmpty()
+            ) {
+                name to value
+            } else {
+                null
+            }
         }
-        .associate { it.name.trim() to it.defaultValue!!.trim() }
+        .toMap()
     /** Matches official NuvioTV `isHomeRequestEligible()`. */
     fun canShowInHome(): Boolean {
         if (isSearchOnlyCatalog()) return false

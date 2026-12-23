@@ -824,9 +824,14 @@ internal fun NuvioAboutContent(
     onNotice: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showChangelog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatusBadge by remember { mutableStateOf<String?>(null) }
+    var updateSummary by remember { mutableStateOf<String?>(null) }
+    var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
     if (showChangelog) {
         AlertDialog(
@@ -836,10 +841,11 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• FIXED Settings Sub-Page Scroll Bug: replaced non-saveable LazyListState map + default AnimatedContent SizeTransform clipping with isolated key(activeCat) rememberLazyListState(), converted all nested horizontalScroll chip rows to wrapping FlowRow (eliminates diagonal upward-swipe hijack), split Catalogs into recycled keyed LazyColumn items, fixed navigation bar / floating dock bottom clearance, and stopped Slider DataStore write storms during drags")
-                        appendLine("• POLISHED Settings UI: elevated tonal card borders, crisp breadcrumbs & 42dp back pill, active profile glow & status badge, uppercase group headers, value pill badges on sliders, unified NuvioSettingsCard across Catalogs, whole-row switch tap targets, and v1.8.49 root header badge")
-                        appendLine("• FIXED Playback & Details Audit Bugs: forced-only subtitle auto-selection when preferred subtitle is blank (no longer enables full subtitles), Details Overview tab gating for Metadata/Credits, and manual Next Episode resets Still Watching auto-play counter")
-                        appendLine("• Includes v1.8.48 Media3/NuvioTV engine, SDH filter, per-device Audio Delay, AnimeSkip/IntroDB, MDBList/OMDb ratings & external player forwarding")
+                        appendLine("• WIRED Details & Ratings Modules: MDBList/IMDb hero badge (mdbListUseOnHero), interactive 1–5 star local rating bar (inAppRatingEnabled), TMDB Studios & Networks chips (tmdbModuleProductions / tmdbModuleNetworks), Artwork gallery strip (tmdbModuleArtwork), and clickable Season Poster thumbnails (tmdbModuleSeasonPosters)")
+                        appendLine("• WIRED Player & Skip Intelligence: Mark/Submit Intro button for IntroDB (introSubmitEnabled), Anime ID preference routing in SkipSegmentsClient (IMDB/MAL/KITSU/TVDB), 75%-progress next-episode skip preload (preloadNextEpisode), Subtitle Outline Blur Radius slider & Player preview sync (outlineBlurRadius + outlineColorArgb + outlineEnabled)")
+                        appendLine("• WIRED Streams, Home & Updates: HTTPS Custom Stream Badge Rules JSON loader/cache (streamBadgeRuleUrl), Continue Watching age window filter (trackingCwWindowDays), and live GitHub Releases update checker honoring Update Channel (STABLE vs BETA)")
+                        appendLine("• FIXED Audit Bugs: eliminated the last unsafe !! in ProfileModels.requiredExtraDefaults(), hardened IntroDB submit payload validation, and fixed hardcoded black shadow in Player inline subtitle preview")
+                        appendLine("• Includes v1.8.49 Settings scroll-up stuck bug fix (FlowRow chips, isolated rememberLazyListState, keyed Catalogs cards, nav-bar dock clearance) & UI redesign")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,
@@ -896,21 +902,64 @@ internal fun NuvioAboutContent(
             NuvioSettingsCard(surfaceColor = surfaceColor) {
                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                     NuvioChipGroup("Update Channel", UpdateChannelOption.entries, ext.updateChannel, { it.label }, accent, showDivider = false) { v ->
+                        latestReleaseUrl = null
+                        updateStatusBadge = null
+                        updateSummary = null
                         onUpdate { it.copy(updateChannel = v) }
                     }
                 }
                 NuvioPlainDivider(isTablet = isTablet)
                 NuvioNavigationRow(
-                    title = "Check for updates",
-                    description = "Current version v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}) · Open releases",
+                    title = if (checkingUpdate) "Checking for updates..." else "Check for updates",
+                    description = updateSummary
+                        ?: "Current version v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}) · ${ext.updateChannel.label} channel",
                     icon = Icons.Rounded.Update,
                     accent = accent,
                     isTablet = isTablet,
+                    enabled = !checkingUpdate,
+                    badge = updateStatusBadge,
                     onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, RELEASES_URL.toUri()))
-                        }.onFailure {
-                            onNotice("Could not open browser for releases page.")
+                        val openUrl = latestReleaseUrl
+                        if (openUrl != null) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, openUrl.toUri()))
+                            }.onFailure {
+                                onNotice("Could not open browser for releases page.")
+                            }
+                            return@NuvioNavigationRow
+                        }
+                        checkingUpdate = true
+                        updateStatusBadge = "Checking"
+                        scope.launch {
+                            val res = app.mythos.core.sources.remote.ReleaseUpdateChecker.checkLatest(
+                                currentVersion = BuildConfig.VERSION_NAME,
+                                includePrereleases = ext.updateChannel == UpdateChannelOption.BETA,
+                            )
+                            checkingUpdate = false
+                            res.onSuccess { info ->
+                                when {
+                                    info == null -> {
+                                        updateStatusBadge = "None"
+                                        updateSummary = "No ${ext.updateChannel.label.lowercase()} releases found. Tap to open releases."
+                                        latestReleaseUrl = RELEASES_URL
+                                    }
+                                    info.isNewer -> {
+                                        updateStatusBadge = info.tagName
+                                        updateSummary = "Update available (${info.tagName}). Tap again to download."
+                                        latestReleaseUrl = info.htmlUrl.ifBlank { RELEASES_URL }
+                                        onNotice("New version ${info.tagName} available!")
+                                    }
+                                    else -> {
+                                        updateStatusBadge = "Up to date"
+                                        updateSummary = "You're on the latest ${ext.updateChannel.label.lowercase()} build (${info.tagName})."
+                                        onNotice("MYTHOS v${BuildConfig.VERSION_NAME} is up to date.")
+                                    }
+                                }
+                            }.onFailure {
+                                updateStatusBadge = "Releases"
+                                updateSummary = "Could not check GitHub right now. Tap to open releases."
+                                latestReleaseUrl = RELEASES_URL
+                            }
                         }
                     },
                 )

@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -488,6 +490,24 @@ fun DetailsScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
+                            if (prefs.extended.mdbListUseOnHero && ui.externalRatings.isNotEmpty()) {
+                                val heroBadge = ui.externalRatings.firstOrNull {
+                                    it.source.contains("mdblist", true) || it.source.contains("imdb", true)
+                                } ?: ui.externalRatings.first()
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(tokens.accent.copy(alpha = 0.22f))
+                                        .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(heroBadge.label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextPrimary)
+                                    Text(heroBadge.scoreText, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                                }
+                            }
                             if (item.tagline.isNotBlank() && prefs.extended.tmdbModuleDetails && !layout.isShortLandscape) {
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -543,6 +563,24 @@ fun DetailsScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
+                        if (prefs.extended.mdbListUseOnHero && ui.externalRatings.isNotEmpty()) {
+                            val heroBadge = ui.externalRatings.firstOrNull {
+                                it.source.contains("mdblist", true) || it.source.contains("imdb", true)
+                            } ?: ui.externalRatings.first()
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(tokens.accent.copy(alpha = 0.22f))
+                                    .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(heroBadge.label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextPrimary)
+                                Text(heroBadge.scoreText, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                            }
+                        }
                         if (prefs.extended.showRatingMap && ui.externalRatings.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -806,6 +844,132 @@ fun DetailsScreen(
                 }
             }
 
+            if (showOverviewTab && prefs.extended.inAppRatingEnabled) {
+                item(key = "details_user_rating", contentType = "user_rating") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = layout.edgePadding)
+                            .padding(top = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = if (ui.userRating > 0) "Your Rating" else "Rate this title",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MythosColors.TextMuted,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            (1..5).forEach { star ->
+                                val filled = star <= ui.userRating
+                                Icon(
+                                    imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    contentDescription = "Rate $star stars",
+                                    tint = if (filled) tokens.accent else MythosColors.TextMuted.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val next = if (star == ui.userRating) 0 else star
+                                            viewModel.setRating(prefs.activeProfileId, item, next)
+                                        }
+                                        .padding(2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showOverviewTab && prefs.extended.tmdbEnabled &&
+                ((prefs.extended.tmdbModuleProductions && ui.studios.isNotEmpty()) ||
+                    (prefs.extended.tmdbModuleNetworks && ui.networks.isNotEmpty()))
+            ) {
+                item(key = "details_studios_networks", contentType = "chips") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = layout.edgePadding)
+                            .padding(top = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (prefs.extended.tmdbModuleNetworks && ui.networks.isNotEmpty()) {
+                            Text("Networks", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MythosColors.TextMuted)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(ui.networks, key = { "net_$it" }) { net ->
+                                    Text(
+                                        text = net,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(tokens.accent.copy(alpha = 0.14f))
+                                            .border(0.75.dp, tokens.accent.copy(alpha = 0.32f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (prefs.extended.tmdbModuleProductions && ui.studios.isNotEmpty()) {
+                            Text("Productions", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MythosColors.TextMuted)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(ui.studios, key = { "studio_$it" }) { studio ->
+                                    Text(
+                                        text = studio,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextSecondary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showOverviewTab && prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleArtwork && ui.artworkUrls.isNotEmpty()) {
+                item(key = "details_artwork", contentType = "artwork") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Artwork",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = layout.edgePadding),
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = layout.edgePadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            itemsIndexed(ui.artworkUrls, key = { idx, url -> "art_${idx}_$url" }) { _, artUrl ->
+                                val artReq = remember(artUrl) {
+                                    ImageRequest.Builder(context).data(artUrl).size(640, 360).precision(Precision.INEXACT).build()
+                                }
+                                AsyncImage(
+                                    model = artReq,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(210.dp)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(tokens.mistColor)
+                                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp)),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Organized Metadata & Credits Card (memoized for smooth scrolling)
             if (showOverviewTab && detailRows.isNotEmpty()) {
                 item(key = "details_credits", contentType = "credits") {
@@ -912,6 +1076,48 @@ fun DetailsScreen(
                                         .clip(CircleShape)
                                         .background(tokens.accent),
                                 )
+                            }
+                        }
+                    }
+                    if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleSeasonPosters && ui.seasonPosters.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = layout.edgePadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(ui.seasonPosters, key = { "sp_${it.first}" }) { (sNum, posterUrl) ->
+                                val sel = sNum == selectedSeason
+                                val req = remember(posterUrl) {
+                                    ImageRequest.Builder(context).data(posterUrl).size(240, 360).precision(Precision.INEXACT).build()
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(74.dp)
+                                        .clickable { if (item.seasons.any { it.number == sNum }) selectedSeason = sNum },
+                                ) {
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = "Season $sNum",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(2f / 3f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(tokens.mistColor)
+                                            .border(
+                                                if (sel) 1.5.dp else 0.75.dp,
+                                                if (sel) tokens.accent else MythosColors.HairlineSubtle,
+                                                RoundedCornerShape(8.dp),
+                                            ),
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "S$sNum",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                                        color = if (sel) tokens.accent else MythosColors.TextMuted,
+                                    )
+                                }
                             }
                         }
                     }
