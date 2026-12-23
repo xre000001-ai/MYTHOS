@@ -180,6 +180,29 @@ class EnhancementsV1853Test {
         assertFalse(CustomStreamBadgeRules.isValidPattern("(a+)+$", isRegex = true))
         assertFalse(CustomStreamBadgeRules.hasNestedQuantifierRisk("(?i)^(?=.*(?:2160p|4k))(?!.*1080p)"))
         assertTrue(CustomStreamBadgeRules.isValidPattern("(?i)^(?=.*(?:2160p|4k))(?!.*1080p)", isRegex = true))
+
+        // Long community Nuvio patterns (>360 chars) are preserved instead of silently dropped.
+        val longAlternation = "(?i)\\b(?:" + (1..80).joinToString("|") { "RELGRP$it" } + ")\\b"
+        assertTrue(longAlternation.length > 500)
+        assertTrue(CustomStreamBadgeRules.isValidPattern(longAlternation, isRegex = true))
+    }
+
+    @Test
+    fun keepsDistinctImageBadgesWithSameLabelAndRejectsDuplicates() {
+        val rules = listOf(
+            StreamBadgeRule(id = "a", label = "HDR", regex = "hdr10\\+", imageUrl = "https://cdn.example.com/hdr10p.png"),
+            StreamBadgeRule(id = "b", label = "HDR", regex = "\\bhdr\\b", imageUrl = "https://cdn.example.com/hdr.png"),
+            StreamBadgeRule(id = "c", label = "HDR dup", regex = "hdr", imageUrl = "https://cdn.example.com/hdr.png"),
+        )
+        val matched = CustomStreamBadgeRules.matchRulesFields(
+            fields = listOf("Movie.2160p.HDR10+.HDR.mkv"),
+            rules = rules,
+            exclusiveGroups = false,
+        )
+        assertEquals(
+            listOf("https://cdn.example.com/hdr10p.png", "https://cdn.example.com/hdr.png"),
+            matched.map { it.imageUrl },
+        )
     }
 
     @Test

@@ -1655,6 +1655,7 @@ class AddonManifestClient(
                     !streamUrl.isNullOrBlank() -> {
                         val reqHeaders = dto.headers + dto.behaviorHints?.proxyHeaders?.request.orEmpty()
                         val filename = dto.behaviorHints?.filename.orEmpty()
+                        val bingeGroup = dto.behaviorHints?.bingeGroup.orEmpty()
                         val inspect = "$displayTitle $filename ${dto.resolution.orEmpty()}"
                         val streamSubs = dto.subtitles.mapNotNull { sub ->
                             val subUrl = sub.url.cleanHttpUrl(manifestUrl) ?: return@mapNotNull null
@@ -1683,6 +1684,7 @@ class AddonManifestClient(
                             addonDisplayName = rawName,
                             rawDescription = rawDesc,
                             filename = filename,
+                            bingeGroup = bingeGroup,
                             resolution = parseResolution(inspect),
                             hdr = parseHdr(inspect),
                             codec = parseCodec(inspect),

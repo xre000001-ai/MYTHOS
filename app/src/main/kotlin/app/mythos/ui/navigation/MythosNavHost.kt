@@ -60,6 +60,7 @@ import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
 import app.mythos.ui.addons.AddonsScreen
+import app.mythos.ui.plugins.PluginsScreen
 import app.mythos.ui.details.DetailsScreen
 import app.mythos.ui.details.DetailsViewModel
 import app.mythos.ui.discover.DiscoverScreen
@@ -104,6 +105,7 @@ object MythosRoutes {
     const val HOME = "home"
     const val SEARCH = "search"
     const val ADDONS = "addons"
+    const val PLUGINS = "plugins"
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
     const val LIVE_TV = "livetv"
@@ -342,7 +344,15 @@ fun MythosNavHost(
                     )
                 }
                 composable(MythosRoutes.ADDONS) {
-                    AddonsScreen()
+                    AddonsScreen(
+                        onOpenPlugins = { navController.navigate(MythosRoutes.PLUGINS) { launchSingleTop = true } },
+                    )
+                }
+                composable(MythosRoutes.PLUGINS) {
+                    PluginsScreen(
+                        prefs = prefs,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(MythosRoutes.LIVE_TV) {
                     LiveTvScreen(
@@ -375,6 +385,7 @@ fun MythosNavHost(
                         onOpenLiveTv = { navController.navigate(MythosRoutes.LIVE_TV) { launchSingleTop = true } },
                         onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true } },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
+                        onOpenPlugins = { navController.navigate(MythosRoutes.PLUGINS) { launchSingleTop = true } },
                         onOpenCollectionFolder = { colId, folId ->
                             navController.navigate("collection/${Uri.encode(colId)}/${Uri.encode(folId)}") {
                                 launchSingleTop = true

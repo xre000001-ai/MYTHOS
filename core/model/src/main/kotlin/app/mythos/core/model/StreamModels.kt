@@ -89,6 +89,7 @@ data class StreamCandidate(
     val addonDisplayName: String = "",
     val rawDescription: String = "",
     val filename: String = "",
+    val bingeGroup: String = "",
     val resolution: VideoResolution = VideoResolution.FHD_1080,
     val hdr: HdrFormat = HdrFormat.SDR,
     val codec: VideoCodec = VideoCodec.HEVC,

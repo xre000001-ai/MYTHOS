@@ -706,6 +706,14 @@ class TmdbClient @Inject constructor(
         return parsed
     }
 
+    suspend fun resolveTmdbIdPublic(
+        rawId: String,
+        isSeries: Boolean,
+        title: String,
+        year: Int,
+        apiKey: String,
+    ): Long? = if (apiKey.isBlank()) null else resolveTmdbId(rawId, isSeries, title, year, apiKey.trim())
+
     private suspend fun resolveTmdbId(
         rawId: String,
         isSeries: Boolean,

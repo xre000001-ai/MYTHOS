@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
@@ -393,6 +394,7 @@ fun SettingsScreen(
     onOpenLiveTv: () -> Unit,
     onOpenProfiles: () -> Unit,
     onOpenAddons: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
     onOpenCollectionFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -1259,6 +1261,15 @@ fun SettingsScreen(
                                 )
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
+                                    title = "JS Plugins",
+                                    description = "Nuvio QuickJS scraper repositories & local providers",
+                                    icon = Icons.Rounded.Code,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = onOpenPlugins,
+                                )
+                                NuvioGroupDivider(isTablet = isTablet)
+                                NuvioNavigationRow(
                                     title = "Live TV",
                                     description = "Open IPTV playlists, Xtream & Stalker providers.",
                                     icon = Icons.Rounded.LiveTv,
@@ -1985,7 +1996,7 @@ fun SettingsScreen(
                                         cacheNotice = if (cleaned.isBlank()) "Regex filter cleared." else "Regex filter saved."
                                     }
                                     SegmentedSettingBlock("Sources to Try on Failure", listOf(1, 2, 3, 5), ext.fallbackMaxSources, { "$it" }) { v -> viewModel.updateExtended { it.copy(fallbackMaxSources = v) } }
-                                    SegmentedSettingBlock("Startup Timeout", listOf(5, 10, 15, 25, 40), ext.fallbackStartupTimeoutSec, { "${it}s" }) { v -> viewModel.updateExtended { it.copy(fallbackStartupTimeoutSec = v) } }
+                                    SegmentedSettingBlock("Startup Timeout", listOf(5, 10, 15, 20, 25, 40), ext.fallbackStartupTimeoutSec, { "${it}s" }) { v -> viewModel.updateExtended { it.copy(fallbackStartupTimeoutSec = v) } }
                                     SegmentedSettingBlock("Stream Selection Timeout", listOf(4, 8, 12, 20, 30), ext.streamSelectionTimeoutSec, { "${it}s" }, showDivider = false) { v -> viewModel.updateExtended { it.copy(streamSelectionTimeoutSec = v) } }
                                 }
                             }

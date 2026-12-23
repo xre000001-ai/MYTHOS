@@ -345,7 +345,7 @@ data class NuvioExtendedSettings(
     val streamShowAddonLogo: Boolean = true,
     val streamBadgeRuleUrl: String = "",
     val streamBadgeRuleUrls: List<String> = emptyList(),
-    val streamBadgeExclusiveGroups: Boolean = true,
+    val streamBadgeExclusiveGroups: Boolean = false,
     val streamBadgeDisabledRemoteIds: List<String> = emptyList(),
     val streamBadgeMaxPerStream: Int = 12,
     val customBadgeRulesJson: String = "",
@@ -381,7 +381,7 @@ data class NuvioExtendedSettings(
     val autoStreamSelectionMode: StreamAutoSelectMode = StreamAutoSelectMode.MANUAL,
     val streamRegexPattern: String = "",
     val fallbackMaxSources: Int = 3,
-    val fallbackStartupTimeoutSec: Int = 12,
+    val fallbackStartupTimeoutSec: Int = 20,
     val streamSelectionTimeoutSec: Int = 15,
 
     // === Playback: Up Next ===

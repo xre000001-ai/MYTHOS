@@ -29,6 +29,14 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.kotlinx.coroutines.android)
 
+    // Nuvio-compatible JS Plugin runtime (QuickJS + Jsoup Cheerio + CryptoJS WebJar)
+    implementation(libs.quickjs.kt.android) {
+        // Keep kotlin-stdlib aligned with project Kotlin 2.2.10 instead of bumping to 2.3.20
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+    }
+    implementation(libs.jsoup)
+    implementation(libs.crypto.js)
+
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)

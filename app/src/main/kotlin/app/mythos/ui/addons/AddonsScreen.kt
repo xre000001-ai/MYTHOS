@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -282,6 +283,7 @@ class AddonsViewModel @Inject constructor(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddonsScreen(
+    onOpenPlugins: () -> Unit = {},
     viewModel: AddonsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -505,28 +507,55 @@ fun AddonsScreen(
                             color = MythosColors.TextMuted,
                         )
                     }
-                    if (installed.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(MythosColors.Abyss)
-                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                                .clickable(enabled = !status.busy) { viewModel.refreshAll() }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .clickable { onOpenPlugins() }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Refresh,
+                                Icons.Rounded.Code,
                                 contentDescription = null,
-                                tint = if (status.busy) MythosColors.TextMuted else tokens.accent,
+                                tint = tokens.accent,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                "Refresh All",
+                                "Plugins",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                             )
+                        }
+                        if (installed.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MythosColors.Abyss)
+                                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
+                                    .clickable(enabled = !status.busy) { viewModel.refreshAll() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = if (status.busy) MythosColors.TextMuted else tokens.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    "Refresh All",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                )
+                            }
                         }
                     }
                 }

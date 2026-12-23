@@ -88,6 +88,7 @@ import okhttp3.Response
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.net.SocketTimeoutException
 import java.util.Collections
 import java.util.LinkedHashMap
 import java.util.Locale
@@ -345,7 +346,27 @@ class MythosPlayerController @Inject constructor(
         /* exposeCea608WhenMissingDeclarations = */ true,
     )
 
-    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
+    private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
+        override fun getFallbackSelectionFor(
+            fallbackOptions: LoadErrorHandlingPolicy.FallbackOptions,
+            loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo,
+        ): LoadErrorHandlingPolicy.FallbackSelection? {
+            val responseCode = findCause<HttpDataSource.InvalidResponseCodeException>(loadErrorInfo.exception)?.responseCode
+            // Nuvio parity: a media-segment 404 belongs to the selected HLS rendition — exclude it first
+            // so playback seamlessly switches to another compatible track instead of dying.
+            if (
+                responseCode == 404 &&
+                loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MEDIA &&
+                fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK)
+            ) {
+                return LoadErrorHandlingPolicy.FallbackSelection(
+                    LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK,
+                    DefaultLoadErrorHandlingPolicy.DEFAULT_TRACK_EXCLUSION_MS,
+                )
+            }
+            return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+        }
+
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val ex = loadErrorInfo.exception
             if (ex is FileNotFoundException || ex is ParserException) return C.TIME_UNSET
@@ -353,6 +374,13 @@ class MythosPlayerController @Inject constructor(
                 !StreamPlaybackPolicy.shouldRetryHttpStatus(ex.responseCode)
             ) {
                 return C.TIME_UNSET
+            }
+            if (findCause<SocketTimeoutException>(ex) != null) {
+                return when (loadErrorInfo.errorCount) {
+                    1 -> 750L
+                    2 -> 1_500L
+                    else -> 3_000L
+                }
             }
             return StreamPlaybackPolicy.backoffDelayMs(loadErrorInfo.errorCount)
         }
@@ -633,6 +661,7 @@ class MythosPlayerController @Inject constructor(
     private fun isCacheableVodUrl(url: String): Boolean {
         val clean = url.trim().lowercase(Locale.ROOT)
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false
+        if (StreamPlaybackPolicy.looksLikeManifestRelayUrl(url)) return false
         val path = clean.substringBefore('#').substringBefore('?')
         if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".isml")) return false
         val mime = mimeOverride ?: StreamPlaybackPolicy.guessContainerMimeType(url)
@@ -811,6 +840,7 @@ class MythosPlayerController @Inject constructor(
             mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
         }
         val hlsSource = HlsMediaSource.Factory(hlsDataSourceFactory)
+            .setAllowChunklessPreparation(true)
             .setExtractorFactory(hlsExtractorFactory)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
             .setTimestampAdjusterInitializationTimeoutMs(5_000L)
@@ -932,9 +962,10 @@ class MythosPlayerController @Inject constructor(
         sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         reqBuilder.header("User-Agent", userAgentForHost(targetUrl, sanitized))
         reqBuilder.header("Accept-Encoding", "identity")
+        val connectSec = timeoutSec.coerceAtMost(6L)
         val client = streamingOkHttpClient.newBuilder()
-            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
-            .callTimeout(timeoutSec, TimeUnit.SECONDS)
+            .connectTimeout(connectSec, TimeUnit.SECONDS)
+            .callTimeout(timeoutSec + 2L, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
             .build()
         val rangedReq = reqBuilder.header("Range", "bytes=0-2047").build()
@@ -1167,8 +1198,11 @@ class MythosPlayerController @Inject constructor(
                 }
 
                 val httpStatus = findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
-                val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO && autoSwitchEngineOnErrorEnabled
-                val maxIoAttempts = if (canAutoSwitchTransport) 2 else 1
+                val isUpstreamGatewayFailure = httpStatus in setOf(502, 503, 504)
+                val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO &&
+                    autoSwitchEngineOnErrorEnabled &&
+                    !isUpstreamGatewayFailure
+                val maxIoAttempts = if (canAutoSwitchTransport) 2 else if (isUpstreamGatewayFailure) 0 else 1
 
                 // Automatic seek/stream IO recovery:
                 // Handle HTTP 403/428 User-Agent challenge on Android DefaultHttpDataSource path
@@ -1280,14 +1314,18 @@ class MythosPlayerController @Inject constructor(
                     val headersSnap = lastHeaders
                     val currentMime = lastContainerMime
                     val errDetail = deepCauseMsg ?: error.errorCodeName
-                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    val resumePos = if (player.isCurrentMediaItemLive || player.currentPosition <= 0L) {
+                        C.TIME_UNSET
+                    } else {
+                        player.currentPosition
+                    }
                     val wasPlaying = player.playWhenReady
                     _isBuffering.value = true
                     _errorMessage.value = null
                     _decoderNotice.value = "Detecting stream format..."
                     probeExecutor.execute {
                         if (gen != streamGeneration) return@execute
-                        val sniffed = sniffRemoteManifestMime(targetUrl, headersSnap, timeoutSec = 4L)
+                        val sniffed = sniffRemoteManifestMime(targetUrl, headersSnap, timeoutSec = 12L)
                         val nextMime = when {
                             sniffed != null && sniffed != currentMime -> sniffed
                             else -> StreamPlaybackPolicy.alternateManifestMime(currentMime, errDetail)
@@ -1675,12 +1713,13 @@ class MythosPlayerController @Inject constructor(
         applyLanguagePreferences(trackSelector)
 
         val startPos = if (startPositionMs > 0L) startPositionMs else C.TIME_UNSET
-        // Fast-path pre-probe relay URLs (e.g. Vidy Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>`)
-        // so playback starts with the exact real MIME on attempt #1 without a parser error flash!
+        // Fast-path pre-probe relay URLs (e.g. Vidy `/vh/<b64>/p.m3u8` serving DASH `<MPD>`,
+        // Phoenix/Nexa `/t/<tok>`, or extensionless `/proxy/hls/<id>`) so playback starts with
+        // the exact real MIME on attempt #1 without a parser error flash or timeout.
         if (StreamPlaybackPolicy.looksLikeManifestRelayUrl(url)) {
             probeExecutor.execute {
                 if (gen != streamGeneration) return@execute
-                val sniffed = sniffRemoteManifestMime(url, headers, timeoutSec = 2L)
+                val sniffed = sniffRemoteManifestMime(url, headers, timeoutSec = 10L)
                 mainHandler.post {
                     if (gen != streamGeneration || exoPlayer !== player || lastUrl != url) return@post
                     if (sniffed != null) {

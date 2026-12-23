@@ -68,6 +68,16 @@ class StreamPlaybackPolicyTest {
             .isEqualTo("video/x-flv")
         assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://a.com/opaque/stream123?id=42"))
             .isNull()
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://api.cyneva.space/api/v1/proxy/hls/3xt1vVAT?token=abc"))
+            .isEqualTo("application/x-mpegURL")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://cdn.example/stream/m3u8_master"))
+            .isEqualTo("application/x-mpegURL")
+        assertThat(StreamPlaybackPolicy.guessContainerMimeType("https://cdn.example/hls/movie.mp4"))
+            .isEqualTo("video/mp4")
+        val sanitizedAscii = StreamPlaybackPolicy.sanitizeHeaders(
+            mapOf("Referer" to "https://valid.example/", "X-Bad" to "café", "Bad\nKey" to "x"),
+        )
+        assertThat(sanitizedAscii.headers.keys).containsExactly("Referer")
     }
 
     @Test
@@ -169,6 +179,10 @@ class StreamPlaybackPolicyTest {
     fun manifestParsingAndAlternateMime_handleVidyNashvilleMismatch() {
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://vidy.example/vh/abc123/p.m3u8")).isTrue()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun4.warmsquare.top/fine/token")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://293c2a7d7dd6-phoenix.baby-beamup.club/t/MTc5ODA2NjI")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://293c2a7d7dd6-nexa.baby-beamup.club/t/eyJ1Ijoi")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://api.cyneva.space/api/v1/proxy/hls/3xt1vVAT?token=abc")).isTrue()
+        assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://cdn.example/t/movie.mp4")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun1.warmsquare.top/b3f8/master.m3u8")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun2.warmsquare.top/hls/index.m3u8?t=1")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://cdn.example/movie.mp4")).isFalse()

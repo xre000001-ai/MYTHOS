@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -135,7 +136,9 @@ import app.mythos.ui.details.DetailsUiState
 import app.mythos.ui.details.DetailsViewModel
 import app.mythos.ui.player.ExternalPlayerLauncher
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
 import kotlinx.coroutines.delay
@@ -1851,23 +1854,25 @@ private fun NuvioStreamCard(
     val badgeConfig = LocalBadgeMatchConfig.current
     // MYTHOS never emits automatic stream badges — only user-configured custom badge rules match here.
     val matchedBadges = remember(
+        s.filename,
+        s.bingeGroup,
+        s.addonDisplayName,
         s.title,
         s.rawDescription,
-        s.filename,
         s.providerName,
-        s.addonDisplayName,
         customRules,
         badgeConfig,
     ) {
         if (customRules.isEmpty()) emptyList() else {
             app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRulesFields(
-                fields = listOf(s.title, s.rawDescription, s.filename, s.providerName, s.addonDisplayName),
+                fields = listOf(s.filename, s.bingeGroup, s.addonDisplayName, s.title, s.rawDescription, s.providerName),
                 rules = customRules,
                 maxMatches = badgeConfig.maxBadges,
                 exclusiveGroups = badgeConfig.exclusiveGroups,
             )
         }
     }
+    val sizeBytes = s.fileSizeBytes?.takeIf { showSizeBadges && it > 0L }
     val titleText = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
     val subtitleText = s.rawDescription.ifBlank { s.title }.takeIf { it.isNotBlank() && it != titleText }
 
@@ -1898,14 +1903,17 @@ private fun NuvioStreamCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            if (badgePosition == StreamBadgePosition.TOP && matchedBadges.isNotEmpty()) {
+            if (badgePosition == StreamBadgePosition.TOP && (matchedBadges.isNotEmpty() || sizeBytes != null)) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     matchedBadges.forEach { rule ->
-                        CustomStreamBadgeChip(rule = rule, fallbackAccent = accent)
+                        CustomStreamBadgeChip(rule = rule)
+                    }
+                    if (sizeBytes != null) {
+                        StreamFileSizeBadge(bytes = sizeBytes)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -1943,15 +1951,18 @@ private fun NuvioStreamCard(
                 )
             }
 
-            if (badgePosition == StreamBadgePosition.BOTTOM && matchedBadges.isNotEmpty()) {
+            if (badgePosition == StreamBadgePosition.BOTTOM && (matchedBadges.isNotEmpty() || sizeBytes != null)) {
                 Spacer(Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     matchedBadges.forEach { rule ->
-                        CustomStreamBadgeChip(rule = rule, fallbackAccent = accent)
+                        CustomStreamBadgeChip(rule = rule)
+                    }
+                    if (sizeBytes != null) {
+                        StreamFileSizeBadge(bytes = sizeBytes)
                     }
                 }
             }
@@ -1999,62 +2010,129 @@ private fun NuvioStreamCard(
     }
 }
 
+// Exact NuvioTV StreamBadgeChips geometry & request cache (20dp chip, 16dp image, 34..92dp width, 6dp radius).
+private val NuvioBadgeChipShape = RoundedCornerShape(6.dp)
+private val NuvioBadgeDefaultBg = Color(0xFF0A0C0C)
+private val nuvioBadgeRequestCache = object : LinkedHashMap<String, ImageRequest>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageRequest>?): Boolean = size > 128
+}
+
+@Composable
+private fun StreamFileSizeBadge(bytes: Long) {
+    val label = remember(bytes) {
+        val gib = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        if (gib >= 1.0) {
+            val rounded = (kotlin.math.round(gib * 10.0) / 10.0)
+            "SIZE ${String.format(Locale.US, "%.1f GB", rounded)}"
+        } else {
+            val mib = kotlin.math.round(bytes.toDouble() / (1024.0 * 1024.0)).toInt().coerceAtLeast(1)
+            "SIZE $mib MB"
+        }
+    }
+    Box(
+        modifier = Modifier
+            .height(20.dp)
+            .clip(NuvioBadgeChipShape)
+            .background(NuvioBadgeDefaultBg, NuvioBadgeChipShape)
+            .border(0.5.dp, NuvioBadgeDefaultBg, NuvioBadgeChipShape)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 12.sp,
+            ),
+            color = Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 private fun CustomStreamBadgeChip(
     rule: app.mythos.core.sources.remote.StreamBadgeRule,
-    fallbackAccent: Color,
 ) {
+    val style = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle)
+    val fillParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
+    val borderParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
+    val textParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
+    val wantsFill = style == "filled" || style == "filled and bordered"
+    val backgroundColor = fillParsed?.takeIf { wantsFill }?.let { Color(it.first) }
+    val outlineColor = borderParsed?.let { Color(it.first) }
+
     if (rule.imageUrl.isNotBlank()) {
         val context = LocalContext.current
+        val density = LocalDensity.current
         var imgFailed by remember(rule.imageUrl) { mutableStateOf(false) }
         if (!imgFailed) {
-            val req = remember(context, rule.imageUrl) {
-                ImageRequest.Builder(context)
-                    .data(rule.imageUrl)
-                    // Downsample 1920px-wide Xperience WebPs to crisp badge size (~20x lower RAM per card).
-                    .size(360, 96)
-                    .precision(Precision.INEXACT)
-                    .build()
+            val decodeHeight = remember(density) { with(density) { 16.dp.roundToPx() } * 2 }
+            val decodeWidth = remember(density) { with(density) { 92.dp.roundToPx() } * 2 }
+            val cacheKey = "${rule.imageUrl}_${decodeWidth}x${decodeHeight}"
+            val req = remember(cacheKey) {
+                synchronized(nuvioBadgeRequestCache) {
+                    nuvioBadgeRequestCache.getOrPut(cacheKey) {
+                        ImageRequest.Builder(context.applicationContext)
+                            .data(rule.imageUrl)
+                            .size(width = decodeWidth, height = decodeHeight)
+                            .precision(Precision.INEXACT)
+                            .memoryCacheKey(cacheKey)
+                            .diskCacheKey(rule.imageUrl)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .crossfade(false)
+                            .build()
+                    }
+                }
             }
-            AsyncImage(
-                model = req,
-                contentDescription = rule.label,
-                contentScale = ContentScale.Fit,
-                onError = { imgFailed = true },
-                modifier = Modifier
-                    .height(22.dp)
-                    .widthIn(min = 24.dp, max = 112.dp),
-            )
+            val chipModifier = Modifier
+                .height(20.dp)
+                .then(if (backgroundColor != null) Modifier.background(backgroundColor, NuvioBadgeChipShape) else Modifier)
+                .then(if (outlineColor != null) Modifier.border(0.5.dp, outlineColor, NuvioBadgeChipShape) else Modifier)
+                .padding(horizontal = 3.dp, vertical = 2.dp)
+            Box(modifier = chipModifier, contentAlignment = Alignment.Center) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = rule.label,
+                    contentScale = ContentScale.Fit,
+                    onError = { imgFailed = true },
+                    modifier = Modifier
+                        .height(16.dp)
+                        .widthIn(min = 34.dp, max = 92.dp)
+                        .clip(NuvioBadgeChipShape),
+                )
+            }
             return
         }
     }
-    val style = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle).ifEmpty { "bordered" }
-    val fillParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
-    val baseFill = fillParsed?.let { Color(it.first) } ?: fallbackAccent
-    val hasExplicitAlpha = fillParsed?.second == true
-    val borderParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
-    val textParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
 
-    val bg = when (style) {
-        "filled" -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.22f else 0.96f)
-        "filled and bordered" -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.18f else 0.28f)
-        "none" -> Color.Transparent
-        else -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.12f else 0.16f)
+    val minimal = style == "none"
+    val bg = when {
+        minimal -> Color.Transparent
+        backgroundColor != null -> backgroundColor
+        fillParsed != null && style.isEmpty() -> Color(fillParsed.first)
+        else -> NuvioBadgeDefaultBg
     }
-    val border = when (style) {
-        "filled" -> borderParsed?.let { Color(it.first) } ?: Color.Transparent
-        "none" -> Color.Transparent
-        else -> borderParsed?.let { Color(it.first) } ?: baseFill.copy(alpha = 0.60f)
+    val border = when {
+        minimal -> Color.Transparent
+        outlineColor != null -> outlineColor
+        else -> bg
     }
     val lum = bg.red * 0.299f + bg.green * 0.587f + bg.blue * 0.114f
     val fg = textParsed?.let { Color(it.first) }
-        ?: if (style == "filled" && fillParsed != null && !hasExplicitAlpha && lum > 0.62f) Color(0xFF0A0B0E) else Color.White
+        ?: if (!minimal && fillParsed != null && bg != NuvioBadgeDefaultBg && fillParsed.second.not() && lum > 0.62f) {
+            Color(0xFF0A0B0E)
+        } else {
+            Color.White
+        }
     StreamTagPill(
         label = rule.label,
         bg = bg,
         border = border,
         textColor = fg,
-        minimal = style == "none",
+        minimal = minimal,
     )
 }
 
@@ -2066,23 +2144,26 @@ private fun StreamTagPill(
     textColor: Color,
     minimal: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(6.dp)
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = 12.sp,
-            letterSpacing = 0.1.sp,
-        ),
-        color = textColor,
-        maxLines = 1,
+    Box(
         modifier = Modifier
-            .clip(shape)
-            .background(bg)
-            .then(if (border != Color.Transparent) Modifier.border(0.75.dp, border, shape) else Modifier)
-            .padding(horizontal = if (minimal) 2.dp else 7.dp, vertical = 2.5.dp),
-    )
+            .height(20.dp)
+            .clip(NuvioBadgeChipShape)
+            .background(bg, NuvioBadgeChipShape)
+            .then(if (!minimal && border != Color.Transparent) Modifier.border(0.5.dp, border, NuvioBadgeChipShape) else Modifier)
+            .padding(horizontal = if (minimal) 2.dp else 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 12.sp,
+            ),
+            color = textColor,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable

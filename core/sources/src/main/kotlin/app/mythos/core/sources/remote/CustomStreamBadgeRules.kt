@@ -69,15 +69,43 @@ data class FetchBadgeRulesResult(
  */
 object CustomStreamBadgeRules {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
-    private const val MAX_BYTES = 1024 * 1024 // 1 MB — full community packs can exceed 512 KB.
-    private const val MAX_RULES = 300
+    private const val MAX_BYTES = 2 * 1024 * 1024 // 2 MB — accommodates full community Nuvio packs.
+    private const val MAX_RULES = 600
     private const val MAX_GROUPS = 64
-    private const val MAX_REGEX_LEN = 360
-    private const val MAX_LABEL_LEN = 40
+    private const val MAX_REGEX_LEN = 20_000 // Real Nuvio packs (cyrusir, BetterFormatter, skoruppa) ship 500 B–15 KB patterns.
+    private const val MAX_LABEL_LEN = 64
     private const val MAX_REDIRECTS = 3
-    private const val MAX_REGEX_CACHE = 256
-    private const val MAX_HAYSTACK_MATCH_LEN = 1024
+    private const val MAX_REGEX_CACHE = 512
+    private const val MAX_HAYSTACK_MATCH_LEN = 8_192
+    private const val REGEX_MATCH_DEADLINE_NS = 50_000_000L // 50 ms guard against runaway backtracking.
     const val MAX_PACK_URLS = 3
+
+    private class RegexTimeoutException : RuntimeException()
+
+    /**
+     * CharSequence wrapper that aborts catastrophic `java.util.regex` backtracking after [deadlineNs].
+     */
+    private class DeadlineCharSequence(
+        private val delegate: CharSequence,
+        private val deadlineNs: Long,
+    ) : CharSequence {
+        private var steps = 0
+
+        override val length: Int
+            get() = delegate.length
+
+        override fun get(index: Int): Char {
+            if ((++steps and 0x3FF) == 0 && System.nanoTime() > deadlineNs) {
+                throw RegexTimeoutException()
+            }
+            return delegate[index]
+        }
+
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+            DeadlineCharSequence(delegate.subSequence(startIndex, endIndex), deadlineNs)
+
+        override fun toString(): String = delegate.toString()
+    }
 
     private val whitespaceCollapse = Regex("""\s+""")
     private val regexMetaHint = Regex("""[|\\^\[\]{}]|\\[bBdDsSwW]|\(\?[imsxU=!-]|\.[*+]|\$\b|\w\$$""")
@@ -388,7 +416,12 @@ object CustomStreamBadgeRules {
                 tagStyle = tagStyle,
                 caseSensitive = caseSensitive,
             )
-        }.distinctBy { ruleDedupKey(it) }.take(MAX_RULES)
+        // Deduplicate by exact Nuvio dedupeKey `(imageURL ?: name).lowercase()` so two rules with the
+        // same label but distinct artwork/patterns are both preserved in the parsed pack.
+        }.distinctBy { r ->
+            val img = r.imageUrl.trim().lowercase()
+            if (img.isNotEmpty()) "img:$img" else "${r.groupId.trim().lowercase()}|${r.label.trim().lowercase()}"
+        }.take(MAX_RULES)
         return ParsedBadgePack(groups = groups, rules = rules)
     }
 
@@ -478,24 +511,21 @@ object CustomStreamBadgeRules {
 
         val out = ArrayList<StreamBadgeRule>(limit)
         val usedGroups = if (exclusiveGroups) HashSet<String>() else null
-        val usedImages = HashSet<String>()
-        val usedLabels = HashSet<String>()
+        val usedKeys = HashSet<String>()
 
         for (rule in rules) {
             if (!rule.enabled || rule.id in disabledIds) continue
             val groupKey = rule.groupId.trim().lowercase()
             if (usedGroups != null && groupKey.isNotEmpty() && groupKey in usedGroups) continue
             val imageKey = rule.imageUrl.trim().lowercase()
-            if (imageKey.isNotEmpty() && imageKey in usedImages) continue
-            val labelKey = rule.label.trim().lowercase()
-            if (labelKey in usedLabels) continue
+            val dedupKey = if (imageKey.isNotEmpty()) "img:$imageKey" else "lbl:${rule.label.trim().lowercase()}"
+            if (dedupKey in usedKeys) continue
 
             val matched = matchesAnyCandidate(rule, candidates)
             if (matched) {
                 out.add(rule)
                 if (usedGroups != null && groupKey.isNotEmpty()) usedGroups.add(groupKey)
-                if (imageKey.isNotEmpty()) usedImages.add(imageKey)
-                usedLabels.add(labelKey)
+                usedKeys.add(dedupKey)
                 if (out.size >= limit) break
             }
         }
@@ -505,9 +535,12 @@ object CustomStreamBadgeRules {
     private fun matchesAnyCandidate(rule: StreamBadgeRule, candidates: List<String>): Boolean {
         if (rule.isRegex) {
             val compiled = getCompiledRegex(rule.regex, rule.caseSensitive) ?: return false
+            val deadlineNs = System.nanoTime() + REGEX_MATCH_DEADLINE_NS
             for (text in candidates) {
                 val hit = try {
-                    compiled.containsMatchIn(text)
+                    compiled.containsMatchIn(DeadlineCharSequence(text, deadlineNs))
+                } catch (_: RegexTimeoutException) {
+                    false
                 } catch (_: StackOverflowError) {
                     false
                 } catch (_: Exception) {

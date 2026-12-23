@@ -78,6 +78,7 @@ object StreamPlaybackPolicy {
             val v = rawVal.trim()
             if (k.isBlank() || v.isBlank()) continue
             if (k.contains('\r') || k.contains('\n') || v.contains('\r') || v.contains('\n')) continue
+            if (!isValidHttpHeaderName(k) || !isValidHttpHeaderValue(v)) continue
             val lower = k.lowercase(Locale.ROOT)
             if (lower in BLOCKED_HEADERS) continue
             if (lower == "user-agent") {
@@ -92,9 +93,31 @@ object StreamPlaybackPolicy {
         return SanitizedHeaders(userAgent = userAgent, headers = cleaned)
     }
 
+    private val DELIMITED_M3U8_PATTERN = Regex("(^|[=/_.?&-])(m3u8|m3u)($|[=/_.?&-])")
+    private val PLAYLIST_HLS_PATTERN = Regex("/(playlist|hls|manifest|master|vs)/(?!stream$|list$|info$|details$)[a-zA-Z0-9_/-]+$")
+    private val DELIMITED_MPD_PATTERN = Regex("(^|[=/_.?&-])mpd($|[=/_.?&-])")
+    private val DELIMITED_SS_PATTERN = Regex("(^|[=/_.?&-])(ism|isml)($|[=/_.?&-])")
+
+    private fun isValidHttpHeaderName(name: String): Boolean {
+        if (name.isEmpty()) return false
+        for (i in name.indices) {
+            val c = name[i]
+            if (c !in '\u0021'..'\u007e') return false
+        }
+        return true
+    }
+
+    private fun isValidHttpHeaderValue(value: String): Boolean {
+        for (i in value.indices) {
+            val c = value[i]
+            if (c != '\t' && c !in '\u0020'..'\u007e') return false
+        }
+        return true
+    }
+
     /**
      * Guesses explicit Media3 container MIME type when the URL (path or query hint) is unambiguous.
-     * Returns null when ambiguous so Media3 falls back to normal progressive sniffing.
+     * Matches Nuvio PlayerMediaSourceFactory patterns. Returns null when ambiguous.
      */
     fun guessContainerMimeType(url: String): String? {
         val trimmed = url.trim()
@@ -111,16 +134,19 @@ object StreamPlaybackPolicy {
             return "application/vnd.ms-sstr+xml"
         }
         if (query.isNotBlank()) {
-            // Check explicit query hints like ?ext=m3u8, ?format=mpd, ?type=ts, ?file=video.mkv
+            // Check explicit query hints like ?ext=m3u8, ?format=mpd, ?type=ts, ?output=hls, ?file=video.mkv
             for (pair in query.split('&')) {
                 val value = pair.substringAfter('=', "").trim()
                 if (value.isBlank()) continue
                 mimeFromToken(value)?.let { return it }
                 when (value) {
-                    "m3u8", "hls" -> return "application/x-mpegURL"
-                    "mpd", "dash" -> return "application/dash+xml"
-                    "ism", "smooth" -> return "application/vnd.ms-sstr+xml"
-                    "ts", "m2ts", "mpegts" -> return "video/mp2t"
+                    "m3u8", "m3u", "hls", "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/m3u8" ->
+                        return "application/x-mpegURL"
+                    "mpd", "dash", "application/dash+xml" ->
+                        return "application/dash+xml"
+                    "ism", "isml", "smooth", "smoothstreaming", "application/vnd.ms-sstr+xml" ->
+                        return "application/vnd.ms-sstr+xml"
+                    "ts", "m2ts", "mts", "mpegts" -> return "video/mp2t"
                     "mkv", "matroska" -> return "video/x-matroska"
                     "webm" -> return "video/webm"
                     "mp4", "m4v" -> return "video/mp4"
@@ -128,11 +154,20 @@ object StreamPlaybackPolicy {
                 }
             }
         }
-        return null
+        return when {
+            DELIMITED_M3U8_PATTERN.containsMatchIn(path) -> "application/x-mpegURL"
+            PLAYLIST_HLS_PATTERN.containsMatchIn(path) -> "application/x-mpegURL"
+            DELIMITED_MPD_PATTERN.containsMatchIn(path) -> "application/dash+xml"
+            DELIMITED_SS_PATTERN.containsMatchIn(path) -> "application/vnd.ms-sstr+xml"
+            query.isNotBlank() && DELIMITED_M3U8_PATTERN.containsMatchIn(query) -> "application/x-mpegURL"
+            query.isNotBlank() && DELIMITED_MPD_PATTERN.containsMatchIn(query) -> "application/dash+xml"
+            query.isNotBlank() && DELIMITED_SS_PATTERN.containsMatchIn(query) -> "application/vnd.ms-sstr+xml"
+            else -> null
+        }
     }
 
     private fun mimeFromToken(token: String): String? = when {
-        token.endsWith(".m3u8") || token.endsWith(".m3u8/") -> "application/x-mpegURL"
+        token.endsWith(".m3u8") || token.endsWith(".m3u8/") || token.endsWith(".m3u") -> "application/x-mpegURL"
         token.endsWith(".mpd") -> "application/dash+xml"
         token.endsWith(".ism") || token.endsWith(".isml") -> "application/vnd.ms-sstr+xml"
         token.endsWith(".ts") || token.endsWith(".m2ts") || token.endsWith(".mts") -> "video/mp2t"
@@ -275,14 +310,19 @@ object StreamPlaybackPolicy {
 
     /**
      * True for relay/proxy playlist URLs whose path extension may hide the real manifest type
-     * (e.g. Vidy `/vh/<b64>/p.m3u8` serving DASH `.mpd`, or extension-less `warmsquare.top/fine/<tok>`).
-     * Direct `.m3u8` paths on `warmsquare.top/` (e.g. `portland` / `phoenix`) skip the extra pre-probe GET.
+     * (e.g. Vidy `/vh/<b64>/p.m3u8` serving DASH `.mpd`, Phoenix/Nexa `/t/<tok>` serving HLS or DASH,
+     * extensionless `/proxy/hls/<id>`, or `warmsquare.top/fine/<tok>`).
+     * Direct `.m3u8` / `.mpd` / `.mp4` / `.mkv` URLs skip the extra pre-probe GET.
      */
     fun looksLikeManifestRelayUrl(url: String): Boolean {
         val lower = url.trim().lowercase(Locale.ROOT)
         val path = lower.substringBefore('#').substringBefore('?')
+        val hasDirectMediaExt = path.endsWith(".mp4") || path.endsWith(".mkv") ||
+            path.endsWith(".webm") || path.endsWith(".avi") || path.endsWith(".mov") || path.endsWith(".ts")
         return lower.contains("/vh/") ||
             lower.contains("/fine/") ||
+            (lower.contains("/t/") && !hasDirectMediaExt && !path.endsWith(".m3u8") && !path.endsWith(".mpd")) ||
+            (lower.contains("/proxy/hls/") && !path.endsWith(".m3u8")) ||
             (lower.contains("warmsquare.top/") && !path.endsWith(".m3u8"))
     }
 

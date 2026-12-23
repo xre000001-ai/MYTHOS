@@ -2110,13 +2110,13 @@ fun PlayerScreen(
                         }
                         val streamLabel = session?.streamLabel.orEmpty()
                         val providerName = session?.providerName.orEmpty()
-                        val titleText = session?.title.orEmpty()
+                        val bingeGroup = session?.bingeGroup.orEmpty()
                         val exclusive = prefs.extended.streamBadgeExclusiveGroups
                         val maxCount = prefs.extended.streamBadgeMaxPerStream.coerceIn(1, 6)
-                        remember(streamLabel, providerName, titleText, allCustomRules, exclusive, maxCount) {
+                        remember(streamLabel, providerName, bingeGroup, allCustomRules, exclusive, maxCount) {
                             app.mythos.core.sources.remote.CustomStreamBadgeRules
                                 .matchRulesFields(
-                                    fields = listOf(streamLabel, providerName, titleText),
+                                    fields = listOf(streamLabel, bingeGroup, providerName),
                                     rules = allCustomRules,
                                     maxMatches = maxCount,
                                     exclusiveGroups = exclusive,

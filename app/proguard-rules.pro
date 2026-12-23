@@ -55,3 +55,9 @@
 # Keep Coil GIF / AnimatedImageDecoder classes & ServiceLoader target under R8 full mode
 -keep class coil3.gif.** { *; }
 -dontwarn coil3.gif.**
+
+# Keep QuickJS JS plugin engine & Jsoup Cheerio under R8 full mode
+-keep class com.dokar.quickjs.** { *; }
+-dontwarn com.dokar.quickjs.**
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**

@@ -27,6 +27,7 @@ import app.mythos.core.model.VideoCodec
 import app.mythos.core.model.VideoResolution
 import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.sources.plugin.PluginManager
 import app.mythos.core.sources.ranking.DeviceCapabilityProbe
 import app.mythos.core.sources.ranking.SmartStreamRanker
 import app.mythos.core.sources.remote.AddonExternalLink
@@ -128,6 +129,7 @@ data class DetailsUiState(
 class DetailsViewModel @Inject constructor(
     @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val addonRepo: InstalledAddonRepository,
+    private val pluginManager: PluginManager,
     private val tmdbClient: TmdbClient,
     private val externalRatingsClient: app.mythos.core.sources.remote.ExternalRatingsClient,
     private val ranker: SmartStreamRanker,
@@ -843,6 +845,134 @@ class DetailsViewModel @Inject constructor(
                 } else {
                     null
                 }
+                val pluginStreams = Collections.synchronizedList(mutableListOf<StreamCandidate>())
+                val pluginQueried = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+                val pluginLoading = Collections.synchronizedSet(mutableSetOf<String>())
+                @Volatile var lastAddonResult: app.mythos.data.AddonStreamsFetchResult? = null
+                @Volatile var addonsDone = false
+                @Volatile var pluginsDone = false
+
+                suspend fun publishMergedProgress() {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (inFlightStreamKey != cacheKey) return@withContext
+                        val addonPart = lastAddonResult
+                        val addonStreams = addonPart?.bundle?.directPlayable.orEmpty()
+                        val pluginCopy = synchronized(pluginStreams) { pluginStreams.toList() }
+                        val combined = (embeddedStreams + addonStreams + pluginCopy)
+                            .distinctBy { it.providerId to it.url }
+                        val addonQueried = addonPart?.queriedAddons.orEmpty()
+                        val pQueriedCopy = synchronized(pluginQueried) { pluginQueried.toList() }
+                        val allQueried = (addonQueried + pQueriedCopy).distinctBy { it.first }
+                        val allLoading = addonPart?.loadingAddonIds.orEmpty() +
+                            synchronized(pluginLoading) { pluginLoading.toSet() }
+                        val stillLoading = !(addonsDone && pluginsDone) || allLoading.isNotEmpty()
+                        val partialBundle = CachedStreamBundle(
+                            directPlayable = combined,
+                            externalLinks = addonPart?.bundle?.externalLinks.orEmpty(),
+                            skippedP2pCount = addonPart?.bundle?.skippedP2pHashes?.size ?: 0,
+                            addonErrors = addonPart?.errors.orEmpty(),
+                            fetchedAtEpochMs = System.currentTimeMillis(),
+                            queriedAddonCount = (addonPart?.queriedAddonCount ?: 0) + pQueriedCopy.size,
+                            enabledStreamAddonCount = (addonPart?.enabledStreamAddonCount ?: 0) + pQueriedCopy.size,
+                            queriedAddons = allQueried,
+                            loadingAddonIds = if (stillLoading) allLoading else emptySet(),
+                        )
+                        applyStreamBundle(
+                            streamId = streamId,
+                            bundle = partialBundle,
+                            prefs = prefs,
+                            fromCache = false,
+                            stillLoading = stillLoading,
+                        )
+                    }
+                }
+
+                val pluginJob = async {
+                    try {
+                        val matchingScrapers = suspendOrNull {
+                            pluginManager.getMatchingEnabledScrapers(effectiveType)
+                        }.orEmpty()
+                        if (matchingScrapers.isEmpty()) return@async
+
+                        val isSeriesLike = effectiveType.equals("series", true) ||
+                            effectiveType.equals("tv", true) ||
+                            effectiveType.equals("anime", true)
+                        val streamParts = streamId.split(':')
+                        val seasonNum = if (isSeriesLike && streamParts.size >= 3) {
+                            streamParts[streamParts.size - 2].toIntOrNull()
+                        } else null
+                        val episodeNum = if (isSeriesLike && streamParts.size >= 3) {
+                            streamParts[streamParts.size - 1].toIntOrNull()
+                        } else null
+
+                        val resolvedTmdbId = _state.value.tmdbId.takeIf { it > 0L }?.toString()
+                            ?: sequenceOf(streamId, currentItem?.id.orEmpty())
+                                .firstNotNullOfOrNull { candidate ->
+                                    if (candidate.startsWith("tmdb:", ignoreCase = true)) {
+                                        candidate.split(':').drop(1)
+                                            .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+                                    } else null
+                                }
+                            ?: if (prefs.tmdbApiKey.isNotBlank()) {
+                                val yearInt = currentItem?.year ?: 0
+                                suspendOrNull {
+                                    tmdbClient.resolveTmdbIdPublic(
+                                        rawId = streamId.substringBefore(':'),
+                                        isSeries = isSeriesLike,
+                                        title = currentItem?.title.orEmpty(),
+                                        year = yearInt,
+                                        apiKey = prefs.tmdbApiKey,
+                                    )?.toString()
+                                }
+                            } else null
+
+                        if (resolvedTmdbId.isNullOrBlank()) return@async
+
+                        val groupByRepo = pluginManager.groupStreamsByRepository.value
+                        val repoNames = pluginManager.repositories.value.associate { it.id to it.name }
+                        matchingScrapers.forEach { scraper ->
+                            val pid = if (groupByRepo) "plugin-repo:${scraper.repositoryId}" else "plugin:${scraper.id}"
+                            val pname = if (groupByRepo) repoNames[scraper.repositoryId] ?: scraper.name else scraper.name
+                            synchronized(pluginQueried) {
+                                if (pluginQueried.none { it.first == pid }) {
+                                    pluginQueried.add(pid to pname)
+                                }
+                            }
+                            pluginLoading.add(pid)
+                        }
+                        publishMergedProgress()
+
+                        pluginManager.executeScrapersStreaming(
+                            tmdbId = resolvedTmdbId,
+                            mediaType = effectiveType,
+                            season = seasonNum,
+                            episode = episodeNum,
+                            tmdbApiKey = prefs.tmdbApiKey.trim(),
+                        ).collect { emission ->
+                            val pid = if (emission.groupByRepository) {
+                                "plugin-repo:${emission.scraper.repositoryId}"
+                            } else {
+                                "plugin:${emission.scraper.id}"
+                            }
+                            synchronized(pluginStreams) {
+                                pluginStreams.addAll(emission.streams)
+                            }
+                            if (!emission.groupByRepository) {
+                                pluginLoading.remove(pid)
+                            }
+                            publishMergedProgress()
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        // Never let a plugin failure disrupt addon stream fetching
+                    } finally {
+                        synchronized(pluginLoading) { pluginLoading.clear() }
+                        pluginsDone = true
+                        publishMergedProgress()
+                    }
+                }
+
                 val res = addonRepo.fetchStreamsProgressive(
                     type = effectiveType,
                     id = streamId,
@@ -850,48 +980,35 @@ class DetailsViewModel @Inject constructor(
                     forceRefresh = forceRefresh,
                     profileId = prefs.activeProfileId,
                 ) { partial ->
-                    withContext(Dispatchers.Main.immediate) {
-                        if (inFlightStreamKey == cacheKey) {
-                            val combined = (embeddedStreams + partial.bundle.directPlayable).distinctBy { it.providerId to it.url }
-                            val partialBundle = CachedStreamBundle(
-                                directPlayable = combined,
-                                externalLinks = partial.bundle.externalLinks,
-                                skippedP2pCount = partial.bundle.skippedP2pHashes.size,
-                                addonErrors = partial.errors,
-                                fetchedAtEpochMs = System.currentTimeMillis(),
-                                queriedAddonCount = partial.queriedAddonCount,
-                                enabledStreamAddonCount = partial.enabledStreamAddonCount,
-                                queriedAddons = partial.queriedAddons,
-                                loadingAddonIds = partial.loadingAddonIds,
-                            )
-                            applyStreamBundle(
-                                streamId = streamId,
-                                bundle = partialBundle,
-                                prefs = prefs,
-                                fromCache = false,
-                                stillLoading = partial.loadingAddonIds.isNotEmpty(),
-                            )
-                        }
-                    }
+                    lastAddonResult = partial
+                    publishMergedProgress()
                 }
+                lastAddonResult = res
+                addonsDone = true
+                publishMergedProgress()
+
+                suspendOrNull { pluginJob.await() }
                 if (episodeSubsJob != null) {
                     val fetchedEpSubs = suspendOrNull { episodeSubsJob.await() }.orEmpty()
                     episodeSubtitleCache[streamId] = fetchedEpSubs
                 }
+                val finalPluginStreams = synchronized(pluginStreams) { pluginStreams.toList() }
+                val finalPluginQueried = synchronized(pluginQueried) { pluginQueried.toList() }
                 val cachedBundle = CachedStreamBundle(
-                    directPlayable = (embeddedStreams + res.bundle.directPlayable).distinctBy { it.providerId to it.url },
+                    directPlayable = (embeddedStreams + res.bundle.directPlayable + finalPluginStreams)
+                        .distinctBy { it.providerId to it.url },
                     externalLinks = res.bundle.externalLinks,
                     skippedP2pCount = res.bundle.skippedP2pHashes.size,
                     addonErrors = res.errors,
                     fetchedAtEpochMs = System.currentTimeMillis(),
-                    queriedAddonCount = res.queriedAddonCount,
-                    enabledStreamAddonCount = res.enabledStreamAddonCount,
-                    queriedAddons = res.queriedAddons,
+                    queriedAddonCount = res.queriedAddonCount + finalPluginQueried.size,
+                    enabledStreamAddonCount = res.enabledStreamAddonCount + finalPluginQueried.size,
+                    queriedAddons = (res.queriedAddons + finalPluginQueried).distinctBy { it.first },
                     loadingAddonIds = emptySet(),
                 )
                 // Never cache an empty result when ANY addon failed (transient timeout / HTTP error / rate limit).
                 val hasContent = cachedBundle.directPlayable.isNotEmpty() || cachedBundle.externalLinks.isNotEmpty()
-                val shouldCache = hasContent || (cachedBundle.addonErrors.isEmpty() && res.queriedAddonCount > 0)
+                val shouldCache = hasContent || (cachedBundle.addonErrors.isEmpty() && cachedBundle.queriedAddonCount > 0)
                 if (shouldCache) {
                     streamCache[cacheKey] = cachedBundle
                 }
@@ -1365,6 +1482,7 @@ class DetailsViewModel @Inject constructor(
                 addonDisplayName = cand.addonDisplayName,
                 streamLabel = cand.title,
                 rawDescription = cand.rawDescription,
+                bingeGroup = cand.bingeGroup,
                 subtitles = (candSubs + addonSubs).distinctBy { it.url },
             )
         }
@@ -1432,6 +1550,7 @@ class DetailsViewModel @Inject constructor(
                     addonDisplayName = stream.addonDisplayName,
                     streamLabel = stream.title,
                     rawDescription = stream.rawDescription,
+                    bingeGroup = stream.bingeGroup,
                     subtitles = extSubs,
                 ),
             )
@@ -1442,6 +1561,7 @@ class DetailsViewModel @Inject constructor(
             }
         }.distinctBy { it.url }
         val canonicalMediaId = loadedRootMediaId?.takeIf { it.isNotBlank() } ?: mediaId
+        pluginManager.recordPluginProviderPlay(stream.bingeGroup)
         sessionStore.current = ActivePlaybackSession(
             title = title,
             streamUrl = stream.url,
@@ -1454,6 +1574,7 @@ class DetailsViewModel @Inject constructor(
             startPositionMs = resumeMs,
             providerName = stream.providerName,
             streamLabel = stream.title,
+            bingeGroup = stream.bingeGroup,
             logoUrl = item?.logoUrl,
             backdropUrl = item?.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
                 ?: matchedEpisode?.stillUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item?.posterUrl) }

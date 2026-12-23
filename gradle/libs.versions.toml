@@ -34,6 +34,11 @@ coroutines = "1.10.1"
 # Imaging
 coil = "3.0.4"
 
+# JS Plugin Engine (exact NuvioTV parity)
+quickjsKt = "1.0.5"
+jsoup = "1.17.2"
+cryptoJs = "4.2.0"
+
 # Testing
 junit = "4.13.2"
 truth = "1.4.4"
@@ -108,6 +113,11 @@ coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version
 coil-network-cache-control = { module = "io.coil-kt.coil3:coil-network-cache-control", version.ref = "coil" }
 coil-svg = { module = "io.coil-kt.coil3:coil-svg", version.ref = "coil" }
 coil-gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
+
+# JS Plugin Engine (exact NuvioTV parity)
+quickjs-kt-android = { module = "io.github.dokar3:quickjs-kt-android", version.ref = "quickjsKt" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+crypto-js = { module = "org.webjars.npm:crypto-js", version.ref = "cryptoJs" }
 
 # Testing
 junit = { module = "junit:junit", version.ref = "junit" }

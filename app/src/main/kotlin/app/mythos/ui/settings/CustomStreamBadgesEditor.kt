@@ -251,7 +251,7 @@ internal fun CustomStreamBadgesEditor(
         NuvioSettingsCard(surfaceColor = surfaceColor) {
             NuvioSwitchRow(
                 title = "One badge per group",
-                description = "Nuvio priority rule: only the first matching badge in each groupId displays.",
+                description = "When on, only the first matching badge in each groupId displays. Leave off to match Nuvio's default (show all matches).",
                 checked = ext.streamBadgeExclusiveGroups,
                 accent = accent,
                 isTablet = isTablet,
@@ -1123,6 +1123,15 @@ private fun EditorBadgeChipPreview(
     rule: StreamBadgeRule,
     fallbackAccent: Color,
 ) {
+    val shape = RoundedCornerShape(6.dp)
+    val style = CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle)
+    val fillParsed = CustomStreamBadgeRules.parseArgb(rule.colorHex)
+    val borderParsed = CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
+    val textParsed = CustomStreamBadgeRules.parseArgb(rule.textColorHex)
+    val wantsFill = style == "filled" || style == "filled and bordered"
+    val backgroundColor = fillParsed?.takeIf { wantsFill }?.let { Color(it.first) }
+    val outlineColor = borderParsed?.let { Color(it.first) }
+
     if (rule.imageUrl.isNotBlank()) {
         val context = LocalContext.current
         var imgFailed by remember(rule.imageUrl) { mutableStateOf(false) }
@@ -1130,56 +1139,65 @@ private fun EditorBadgeChipPreview(
             val req = remember(context, rule.imageUrl) {
                 ImageRequest.Builder(context)
                     .data(rule.imageUrl)
-                    .size(300, 80)
+                    .size(276, 48)
                     .precision(Precision.INEXACT)
                     .build()
             }
-            AsyncImage(
-                model = req,
-                contentDescription = rule.label,
-                contentScale = ContentScale.Fit,
-                onError = { imgFailed = true },
+            Box(
                 modifier = Modifier
-                    .height(22.dp)
-                    .widthIn(min = 24.dp, max = 108.dp),
-            )
+                    .height(20.dp)
+                    .then(if (backgroundColor != null) Modifier.background(backgroundColor, shape) else Modifier)
+                    .then(if (outlineColor != null) Modifier.border(0.5.dp, outlineColor, shape) else Modifier)
+                    .padding(horizontal = 3.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = rule.label,
+                    contentScale = ContentScale.Fit,
+                    onError = { imgFailed = true },
+                    modifier = Modifier
+                        .height(16.dp)
+                        .widthIn(min = 34.dp, max = 92.dp)
+                        .clip(shape),
+                )
+            }
             return
         }
     }
-    val style = CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle).ifEmpty { "bordered" }
-    val fillParsed = CustomStreamBadgeRules.parseArgb(rule.colorHex)
-    val baseFill = fillParsed?.let { Color(it.first) } ?: fallbackAccent
-    val hasExplicitAlpha = fillParsed?.second == true
-    val borderParsed = CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
-    val textParsed = CustomStreamBadgeRules.parseArgb(rule.textColorHex)
-
-    val bg = when (style) {
-        "filled" -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.24f else 0.96f)
-        "filled and bordered" -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.18f else 0.28f)
-        "none" -> Color.Transparent
-        else -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = 0.14f)
+    val minimal = style == "none"
+    val defaultDark = Color(0xFF0A0C0C)
+    val bg = when {
+        minimal -> Color.Transparent
+        backgroundColor != null -> backgroundColor
+        fillParsed != null && style.isEmpty() -> Color(fillParsed.first)
+        else -> if (fillParsed == null && style.isNotEmpty() && style != "bordered") fallbackAccent.copy(alpha = 0.22f) else defaultDark
     }
-    val border = when (style) {
-        "filled" -> borderParsed?.let { Color(it.first) } ?: Color.Transparent
-        "none" -> Color.Transparent
-        else -> borderParsed?.let { Color(it.first) } ?: baseFill.copy(alpha = 0.62f)
+    val border = when {
+        minimal -> Color.Transparent
+        outlineColor != null -> outlineColor
+        else -> bg
     }
     val lum = bg.red * 0.299f + bg.green * 0.587f + bg.blue * 0.114f
     val fg = textParsed?.let { Color(it.first) }
-        ?: if (style == "filled" && fillParsed != null && !hasExplicitAlpha && lum > 0.62f) Color(0xFF0A0B0E) else Color.White
+        ?: if (!minimal && fillParsed != null && bg != defaultDark && !fillParsed.second && lum > 0.62f) Color(0xFF0A0B0E) else Color.White
 
-    val shape = RoundedCornerShape(6.dp)
-    Text(
-        text = rule.label,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, lineHeight = 12.sp),
-        color = fg,
-        maxLines = 1,
+    Box(
         modifier = Modifier
+            .height(20.dp)
             .clip(shape)
-            .background(bg)
-            .then(if (border != Color.Transparent) Modifier.border(0.8.dp, border, shape) else Modifier)
-            .padding(horizontal = if (style == "none") 2.dp else 7.dp, vertical = 2.5.dp),
-    )
+            .background(bg, shape)
+            .then(if (!minimal && border != Color.Transparent) Modifier.border(0.5.dp, border, shape) else Modifier)
+            .padding(horizontal = if (minimal) 2.dp else 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = rule.label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 12.sp),
+            color = fg,
+            maxLines = 1,
+        )
+    }
 }
 
 private fun parseHexColor(colorHex: String, fallback: Color): Color {
