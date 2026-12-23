@@ -981,8 +981,9 @@ fun DiscoverScreen(
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
+                val uniqueRecents = remember(prefs.recentSearches) { prefs.recentSearches.distinct() }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    items(prefs.recentSearches, key = { "recent_$it" }) { recent ->
+                    items(uniqueRecents, key = { "recent_$it" }) { recent ->
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))

@@ -56,4 +56,64 @@ class EnhancementsV1852Test {
         assertEquals("#FF22C55E", CustomStreamBadgeRules.cleanVisibleColor("FF22C55E"))
         assertEquals("#FFFFFF00", CustomStreamBadgeRules.cleanVisibleColor("#FFFFFF00"))
     }
+
+    @Test
+    fun zeroReflectionUserRulesRoundTripAndRegexHint() {
+        val rules = listOf(
+            app.mythos.core.sources.remote.StreamBadgeRule(
+                id = "r1",
+                label = "REMUX",
+                regex = "remux",
+                colorHex = "#E50914",
+                isRegex = false,
+                enabled = true,
+            ),
+            app.mythos.core.sources.remote.StreamBadgeRule(
+                id = "r2",
+                label = "4K DV",
+                regex = "(?=.*(?:2160p|4k))(?=.*\\bDV\\b)",
+                colorHex = "#3B82F6",
+                isRegex = true,
+                enabled = false,
+            ),
+            app.mythos.core.sources.remote.StreamBadgeRule(
+                id = "r3",
+                label = "HDR10+",
+                regex = "HDR10+",
+                colorHex = "#F59E0B",
+                isRegex = false,
+                enabled = true,
+            ),
+        )
+        val encoded = CustomStreamBadgeRules.encodeUserRules(rules)
+        assertTrue(encoded.isNotBlank())
+        val decoded = CustomStreamBadgeRules.decodeUserRules(encoded)
+        assertEquals(3, decoded.size)
+        assertEquals("REMUX", decoded[0].label)
+        assertEquals(false, decoded[0].isRegex)
+        assertEquals(true, decoded[0].enabled)
+        assertEquals("#E50914", decoded[0].colorHex)
+        assertEquals("4K DV", decoded[1].label)
+        assertEquals(true, decoded[1].isRegex)
+        assertEquals(false, decoded[1].enabled)
+        assertEquals("(?=.*(?:2160p|4k))(?=.*\\bDV\\b)", decoded[1].regex)
+        assertEquals("HDR10+", decoded[2].regex)
+
+        // Keyword mode matches HDR10+ literally; disabled rule stays excluded.
+        val matches = CustomStreamBadgeRules.matchRules(
+            "Movie.2025.2160p.DV.HDR10+.REMUX.mkv",
+            decoded,
+        )
+        assertEquals(listOf("REMUX", "HDR10+"), matches.map { it.label })
+
+        // Empty list returns empty string cleanly.
+        assertEquals("", CustomStreamBadgeRules.encodeUserRules(emptyList()))
+
+        // Regex syntax heuristic catches regexes without false-flagging plain keywords like HDR10+.
+        assertTrue(CustomStreamBadgeRules.looksLikeRegex("2160p|4k"))
+        assertTrue(CustomStreamBadgeRules.looksLikeRegex("\\bDV\\b"))
+        assertTrue(CustomStreamBadgeRules.looksLikeRegex("(?i)remux"))
+        assertEquals(false, CustomStreamBadgeRules.looksLikeRegex("remux"))
+        assertEquals(false, CustomStreamBadgeRules.looksLikeRegex("HDR10+"))
+    }
 }

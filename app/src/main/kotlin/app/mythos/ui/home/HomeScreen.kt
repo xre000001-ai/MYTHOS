@@ -152,10 +152,10 @@ fun HomeScreen(
     var resumeBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
     val pinnedCollections = remember(ext.collections) {
-        ext.collections.filter { it.pinAboveCatalogs }
+        ext.collections.filter { it.pinAboveCatalogs }.distinctBy { it.id }
     }
     val standardCollections = remember(ext.collections) {
-        ext.collections.filterNot { it.pinAboveCatalogs }
+        ext.collections.filterNot { it.pinAboveCatalogs }.distinctBy { it.id }
     }
     val sortedCwItems = remember(cwItems, ext.cwSortMode, ext.trackingCwWindowDays) {
         val windowDays = ext.trackingCwWindowDays.coerceAtLeast(0)
@@ -190,7 +190,7 @@ fun HomeScreen(
             }
         } else {
             base
-        }
+        }.distinctBy { it.id }
     }
     val heroItems = remember(ui.heroes, prefs.catalogConfig.heroBackdropsOnly) {
         if (prefs.catalogConfig.heroBackdropsOnly) {

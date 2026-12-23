@@ -1788,10 +1788,10 @@ private fun NuvioStreamCard(
     val cardShape = RoundedCornerShape(12.dp)
     val customRules = LocalCustomBadgeRules.current
     // MYTHOS never emits automatic stream badges — only user-configured custom badge rules match here.
-    val matchedBadges = remember(s, customRules) {
+    val matchedBadges = remember(s.title, s.rawDescription, s.filename, s.providerName, s.addonDisplayName, customRules) {
         if (customRules.isEmpty()) emptyList() else {
             app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRules(
-                "${s.title} ${s.rawDescription} ${s.providerName} ${s.addonDisplayName}",
+                "${s.title} ${s.rawDescription} ${s.filename} ${s.providerName} ${s.addonDisplayName}",
                 customRules,
             )
         }

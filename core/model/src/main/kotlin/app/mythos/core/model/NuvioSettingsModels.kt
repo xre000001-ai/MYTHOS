@@ -627,25 +627,25 @@ object NuvioExtendedSettingsCodec {
         prettyPrint = false
     }
 
-    @Volatile private var lastRaw: String? = null
-    @Volatile private var lastDecoded: NuvioExtendedSettings = NuvioExtendedSettings()
+    @Volatile private var cached: Pair<String, NuvioExtendedSettings>? = null
 
-    fun encode(settings: NuvioExtendedSettings): String =
+    fun encodeOrNull(settings: NuvioExtendedSettings): String? =
         runCatching { storageJson.encodeToString(NuvioExtendedSettings.serializer(), settings) }
             .onSuccess { encoded ->
-                lastRaw = encoded
-                lastDecoded = settings
+                cached = encoded to settings
             }
-            .getOrDefault("")
+            .getOrNull()
+
+    fun encode(settings: NuvioExtendedSettings): String = encodeOrNull(settings).orEmpty()
 
     fun decode(raw: String?): NuvioExtendedSettings {
         val clean = raw?.trim().orEmpty()
         if (clean.isEmpty()) return NuvioExtendedSettings()
-        if (clean == lastRaw) return lastDecoded
+        val snap = cached
+        if (snap != null && snap.first == clean) return snap.second
         return runCatching { storageJson.decodeFromString(NuvioExtendedSettings.serializer(), clean) }
             .onSuccess { decoded ->
-                lastRaw = clean
-                lastDecoded = decoded
+                cached = clean to decoded
             }
             .getOrDefault(NuvioExtendedSettings())
     }

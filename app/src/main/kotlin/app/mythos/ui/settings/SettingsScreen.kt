@@ -628,7 +628,7 @@ fun SettingsScreen(
     }
 
     if (showExtPlayerPicker) {
-        val players = remember { queryVideoPlayers(context) }
+        val players = remember { queryVideoPlayers(context).distinctBy { it.second } }
         AlertDialog(
             onDismissRequest = { showExtPlayerPicker = false },
             containerColor = MythosColors.Abyss,

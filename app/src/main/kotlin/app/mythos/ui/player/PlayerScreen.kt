@@ -2138,7 +2138,7 @@ fun PlayerScreen(
                         val customInline = remember(prefs.extended.customBadgeRulesJson) {
                             app.mythos.core.sources.remote.CustomStreamBadgeRules.decodeUserRules(prefs.extended.customBadgeRulesJson)
                         }
-                        val cachedRemote = remember(context, prefs.extended.streamBadgeRuleUrl) {
+                        val cachedRemote = remember(context, prefs.extended.streamBadgeRuleUrl, session?.streamUrl) {
                             val url = prefs.extended.streamBadgeRuleUrl.trim()
                             if (url.isBlank()) emptyList() else {
                                 val cp = context.getSharedPreferences("mythos_badge_rules", android.content.Context.MODE_PRIVATE)
@@ -2150,10 +2150,13 @@ fun PlayerScreen(
                         val allCustomRules = remember(customInline, cachedRemote) {
                             app.mythos.core.sources.remote.CustomStreamBadgeRules.mergeRules(customInline, cachedRemote)
                         }
-                        val haystack = "${session?.streamLabel.orEmpty()} ${session?.providerName.orEmpty()}"
-                        app.mythos.core.sources.remote.CustomStreamBadgeRules
-                            .matchLabels(haystack, allCustomRules, maxMatches = 4)
-                            .joinToString(" · ")
+                        val streamLabel = session?.streamLabel.orEmpty()
+                        val providerName = session?.providerName.orEmpty()
+                        remember(streamLabel, providerName, allCustomRules) {
+                            app.mythos.core.sources.remote.CustomStreamBadgeRules
+                                .matchLabels("$streamLabel $providerName", allCustomRules, maxMatches = 4)
+                                .joinToString(" · ")
+                        }
                     } else ""
                     val statusTags = buildList {
                         if (prefs.player.privateViewing) add("Private")

@@ -3,13 +3,15 @@ package app.mythos.core.sources.remote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -50,6 +52,13 @@ object CustomStreamBadgeRules {
     private const val MAX_REGEX_LEN = 300
     private const val MAX_LABEL_LEN = 36
     private const val MAX_REDIRECTS = 3
+    private const val MAX_REGEX_CACHE = 128
+
+    private val regexMetaHint = Regex("""[|\\^\[\]{}]|\\[bBdDsSwW]|\(\?[imsxU=!-]|\.[*+]|\$\b|\w\$$""")
+    private val compiledRegexCache = object : LinkedHashMap<String, Regex>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>?): Boolean =
+            size > MAX_REGEX_CACHE
+    }
 
     val PRESET_COLORS = listOf(
         "#E50914" to "Red",
@@ -80,10 +89,29 @@ object CustomStreamBadgeRules {
         val clean = pattern.trim()
         if (clean.isEmpty() || clean.length > MAX_REGEX_LEN) return false
         return if (isRegex) {
-            runCatching { Regex(clean, RegexOption.IGNORE_CASE) }.isSuccess
+            getCompiledRegex(clean) != null
         } else {
             true
         }
+    }
+
+    /** Heuristic helper to warn users when they paste regex syntax while in Keyword mode. */
+    fun looksLikeRegex(pattern: String): Boolean {
+        val clean = pattern.trim()
+        if (clean.isEmpty()) return false
+        if (regexMetaHint.containsMatchIn(clean)) return true
+        return false
+    }
+
+    private fun getCompiledRegex(pattern: String): Regex? {
+        synchronized(compiledRegexCache) {
+            compiledRegexCache[pattern]?.let { return it }
+        }
+        val compiled = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull() ?: return null
+        synchronized(compiledRegexCache) {
+            compiledRegexCache[pattern] = compiled
+        }
+        return compiled
     }
 
     /**
@@ -102,26 +130,44 @@ object CustomStreamBadgeRules {
         }
     }
 
+    /**
+     * Zero-reflection JSON encoder using JsonArray/JsonObject builders so R8 full mode
+     * can never strip or break in-app custom badge persistence.
+     */
     fun encodeUserRules(rules: List<StreamBadgeRule>): String {
         val clean = rules
-            .filter { it.label.isNotBlank() && isValidPattern(it.regex, it.isRegex) }
+            .mapNotNull { r ->
+                val label = r.label.trim().take(MAX_LABEL_LEN)
+                val pattern = r.regex.trim()
+                if (label.isEmpty() || !isValidPattern(pattern, r.isRegex)) null
+                else r.copy(label = label, regex = pattern)
+            }
+            .distinctBy { it.label.lowercase() }
             .take(MAX_RULES)
         if (clean.isEmpty()) return ""
-        return runCatching {
-            json.encodeToString(ListSerializer(StreamBadgeRule.serializer()), clean)
-        }.getOrDefault("")
+        return buildJsonArray {
+            clean.forEach { rule ->
+                addJsonObject {
+                    put("id", rule.id)
+                    put("label", rule.label)
+                    put("regex", rule.regex)
+                    put("colorHex", rule.colorHex)
+                    put("isRegex", rule.isRegex)
+                    put("enabled", rule.enabled)
+                    if (rule.imageUrl.isNotBlank()) put("imageUrl", rule.imageUrl)
+                    if (rule.borderColorHex.isNotBlank()) put("borderColorHex", rule.borderColorHex)
+                    if (rule.textColorHex.isNotBlank()) put("textColorHex", rule.textColorHex)
+                    if (rule.groupId.isNotBlank()) put("groupId", rule.groupId)
+                }
+            }
+        }.toString()
     }
 
-    fun decodeUserRules(rawJson: String): List<StreamBadgeRule> {
-        if (rawJson.isBlank()) return emptyList()
-        return runCatching {
-            json.decodeFromString(ListSerializer(StreamBadgeRule.serializer()), rawJson)
-                .filter { it.label.isNotBlank() && it.label.length <= MAX_LABEL_LEN && isValidPattern(it.regex, it.isRegex) }
-                .take(MAX_RULES)
-        }.getOrElse {
-            parseRules(rawJson)
-        }
-    }
+    /**
+     * Zero-reflection JSON decoder supporting inline MYTHOS rules, standard arrays/objects,
+     * and Xperience/Fusion badge packs without relying on generated `$$serializer` classes.
+     */
+    fun decodeUserRules(rawJson: String): List<StreamBadgeRule> = parseRules(rawJson)
 
     fun parseRules(rawJson: String): List<StreamBadgeRule> {
         if (rawJson.isBlank() || rawJson.length > MAX_BYTES) return emptyList()
@@ -190,8 +236,12 @@ object CustomStreamBadgeRules {
         for (rule in rules) {
             if (!rule.enabled) continue
             val matched = if (rule.isRegex) {
-                runCatching { Regex(rule.regex, RegexOption.IGNORE_CASE).containsMatchIn(normalized) }
-                    .getOrDefault(false)
+                val compiled = getCompiledRegex(rule.regex)
+                if (compiled != null) {
+                    runCatching { compiled.containsMatchIn(normalized) }.getOrDefault(false)
+                } else {
+                    false
+                }
             } else {
                 normalized.contains(rule.regex, ignoreCase = true)
             }

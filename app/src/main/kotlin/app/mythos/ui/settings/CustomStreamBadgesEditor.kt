@@ -94,6 +94,7 @@ internal fun CustomStreamBadgesEditor(
     var patternDraft by remember { mutableStateOf("") }
     var isRegexMode by remember { mutableStateOf(false) }
     var selectedColorHex by remember { mutableStateOf(CustomStreamBadgeRules.PRESET_COLORS.first().first) }
+    var editingRuleId by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
 
     var urlDraft by remember(ext.streamBadgeRuleUrl) { mutableStateOf(ext.streamBadgeRuleUrl) }
@@ -105,6 +106,10 @@ internal fun CustomStreamBadgesEditor(
 
     val allActiveRules = remember(inlineRules, remoteRules) {
         CustomStreamBadgeRules.mergeRules(inlineRules, remoteRules)
+    }
+
+    val looksLikeRegexInKeywordMode = remember(patternDraft, isRegexMode) {
+        !isRegexMode && CustomStreamBadgeRules.looksLikeRegex(patternDraft)
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -119,9 +124,14 @@ internal fun CustomStreamBadgesEditor(
 
     val horiz = if (isTablet) 20.dp else 16.dp
 
-    fun persistInline(next: List<StreamBadgeRule>) {
-        val encoded = CustomStreamBadgeRules.encodeUserRules(next)
-        onUpdate { it.copy(customBadgeRulesJson = encoded) }
+    /** Computes the mutation atomically against the latest stored JSON so rapid taps never overwrite each other. */
+    fun mutateInline(transform: (List<StreamBadgeRule>) -> List<StreamBadgeRule>) {
+        onUpdate { current ->
+            val latest = CustomStreamBadgeRules.decodeUserRules(current.customBadgeRulesJson)
+            val next = transform(latest)
+            val encoded = CustomStreamBadgeRules.encodeUserRules(next)
+            current.copy(customBadgeRulesJson = encoded)
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -181,6 +191,31 @@ internal fun CustomStreamBadgesEditor(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (looksLikeRegexInKeywordMode) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.12f))
+                            .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.40f), RoundedCornerShape(8.dp))
+                            .clickable { isRegexMode = true; formError = null }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "Regex syntax detected. Tap to switch to Regex mode.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFCD34D),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "Use Regex",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
+                }
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -228,191 +263,273 @@ internal fun CustomStreamBadgesEditor(
                     Text(formError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF6B6B))
                 }
 
-                Button(
-                    onClick = {
-                        val cleanLabel = labelDraft.trim()
-                        val cleanPattern = patternDraft.trim()
-                        when {
-                            cleanLabel.isEmpty() -> formError = "Enter a badge label."
-                            cleanPattern.isEmpty() -> formError = "Enter a keyword or regex pattern."
-                            !CustomStreamBadgeRules.isValidPattern(cleanPattern, isRegexMode) ->
-                                formError = "Invalid regex syntax. Switch to Keyword or fix pattern."
-                            inlineRules.any { it.label.equals(cleanLabel, ignoreCase = true) } ->
-                                formError = "A rule named \"$cleanLabel\" already exists."
-                            else -> {
-                                val next = inlineRules + StreamBadgeRule(
-                                    id = UUID.randomUUID().toString().take(8),
-                                    label = cleanLabel,
-                                    regex = cleanPattern,
-                                    colorHex = selectedColorHex,
-                                    isRegex = isRegexMode,
-                                    enabled = true,
-                                )
-                                persistInline(next)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            val cleanLabel = labelDraft.trim()
+                            val cleanPattern = patternDraft.trim()
+                            val editId = editingRuleId
+                            when {
+                                cleanLabel.isEmpty() -> formError = "Enter a badge label."
+                                cleanPattern.isEmpty() -> formError = "Enter a keyword or regex pattern."
+                                !CustomStreamBadgeRules.isValidPattern(cleanPattern, isRegexMode) ->
+                                    formError = "Invalid regex syntax. Switch to Keyword or fix pattern."
+                                inlineRules.any { it.id != editId && it.label.equals(cleanLabel, ignoreCase = true) } ->
+                                    formError = "A rule named \"$cleanLabel\" already exists."
+                                else -> {
+                                    val rule = StreamBadgeRule(
+                                        id = editId ?: UUID.randomUUID().toString().take(8),
+                                        label = cleanLabel,
+                                        regex = cleanPattern,
+                                        colorHex = selectedColorHex,
+                                        isRegex = isRegexMode,
+                                        enabled = if (editId != null) inlineRules.firstOrNull { it.id == editId }?.enabled ?: true else true,
+                                    )
+                                    val encodedCheck = CustomStreamBadgeRules.encodeUserRules(
+                                        if (editId != null) inlineRules.map { if (it.id == editId) rule else it }
+                                        else inlineRules + rule,
+                                    )
+                                    if (encodedCheck.isBlank()) {
+                                        formError = "Could not save badge rule. Check your label and pattern."
+                                    } else {
+                                        mutateInline { latest ->
+                                            val withoutConflict = latest.filterNot {
+                                                it.id == rule.id || it.label.equals(rule.label, ignoreCase = true)
+                                            }
+                                            if (editId != null) {
+                                                val idx = latest.indexOfFirst { it.id == editId }
+                                                if (idx >= 0) {
+                                                    latest.toMutableList().apply { set(idx, rule) }
+                                                        .distinctBy { it.label.lowercase() }
+                                                } else withoutConflict + rule
+                                            } else {
+                                                withoutConflict + rule
+                                            }
+                                        }
+                                        labelDraft = ""
+                                        patternDraft = ""
+                                        editingRuleId = null
+                                        formError = null
+                                        onNotice(if (editId != null) "Updated badge \"$cleanLabel\"." else "Added custom badge \"$cleanLabel\".")
+                                    }
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(if (editingRuleId != null) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (editingRuleId != null) "Save Changes" else "Add Badge Rule", fontWeight = FontWeight.SemiBold)
+                    }
+                    if (editingRuleId != null) {
+                        OutlinedButton(
+                            onClick = {
+                                editingRuleId = null
                                 labelDraft = ""
                                 patternDraft = ""
                                 formError = null
-                                onNotice("Added custom badge \"$cleanLabel\".")
-                            }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Cancel", color = MythosColors.TextSecondary)
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("Add Badge Rule", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
 
-        // 2. Active Rules List + Live Tester
-        if (inlineRules.isNotEmpty() || remoteRules.isNotEmpty()) {
-            NuvioSettingsCard(surfaceColor = surfaceColor) {
-                Column(modifier = Modifier.padding(horizontal = horiz, vertical = 12.dp)) {
+        // 2. Active Rules List + Live Tester (tester stays visible even with 0 saved rules so drafts can be previewed!)
+        NuvioSettingsCard(surfaceColor = surfaceColor) {
+            Column(modifier = Modifier.padding(horizontal = horiz, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (allActiveRules.isEmpty()) "Live Rule Tester" else "Your Rules (${allActiveRules.size} active)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                    if (inlineRules.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                mutateInline { emptyList() }
+                                if (editingRuleId != null) {
+                                    editingRuleId = null
+                                    labelDraft = ""
+                                    patternDraft = ""
+                                }
+                                onNotice("Cleared inline badge rules.")
+                            },
+                        ) { Text("Clear all", color = Color(0xFFFF6B6B), style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+
+                if (inlineRules.isEmpty() && remoteRules.isEmpty()) {
+                    Text(
+                        "No rules saved yet. Add a rule above or paste a stream title below to preview your draft.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MythosColors.TextMuted,
+                    )
+                }
+
+                inlineRules.forEachIndexed { idx, rule ->
+                    val c = parseSettingsBadgeColor(rule.colorHex, accent)
+                    val isEditingThis = editingRuleId == rule.id
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isEditingThis) accent.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable {
+                                editingRuleId = rule.id
+                                labelDraft = rule.label
+                                patternDraft = rule.regex
+                                isRegexMode = rule.isRegex
+                                selectedColorHex = rule.colorHex.ifBlank { CustomStreamBadgeRules.PRESET_COLORS.first().first }
+                                formError = null
+                            }
+                            .padding(vertical = 8.dp, horizontal = if (isEditingThis) 6.dp else 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            "Your Rules (${allActiveRules.size} active)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(c.copy(alpha = if (rule.enabled) 0.24f else 0.08f))
+                                .border(0.75.dp, c.copy(alpha = if (rule.enabled) 0.65f else 0.25f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = rule.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                                color = if (rule.enabled) Color.White else MythosColors.TextMuted,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = rule.regex,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MythosColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = (if (rule.isRegex) "Regex" else "Keyword") + " · tap to edit",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MythosColors.TextMuted,
+                            )
+                        }
+                        Switch(
+                            checked = rule.enabled,
+                            onCheckedChange = { checked ->
+                                mutateInline { latest ->
+                                    latest.map { if (it.id == rule.id) it.copy(enabled = checked) else it }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = accent,
+                            ),
                         )
-                        if (inlineRules.isNotEmpty()) {
-                            TextButton(
-                                onClick = {
-                                    persistInline(emptyList())
-                                    onNotice("Cleared inline badge rules.")
-                                },
-                            ) { Text("Clear all", color = Color(0xFFFF6B6B), style = MaterialTheme.typography.labelSmall) }
+                        IconButton(
+                            onClick = {
+                                mutateInline { latest -> latest.filterNot { it.id == rule.id } }
+                                if (editingRuleId == rule.id) {
+                                    editingRuleId = null
+                                    labelDraft = ""
+                                    patternDraft = ""
+                                }
+                                onNotice("Removed \"${rule.label}\".")
+                            },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
                         }
                     }
+                    if (idx < inlineRules.lastIndex || remoteRules.isNotEmpty()) {
+                        HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                    }
+                }
 
-                    inlineRules.forEachIndexed { idx, rule ->
-                        val c = parseSettingsBadgeColor(rule.colorHex, accent)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                if (remoteRules.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Imported from URL (${remoteRules.size} rules)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MythosColors.TextMuted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        remoteRules.take(24).forEach { r ->
+                            SettingsBadgePreviewChip(rule = r, accent = accent)
+                        }
+                        if (remoteRules.size > 24) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(c.copy(alpha = if (rule.enabled) 0.24f else 0.08f))
-                                    .border(0.75.dp, c.copy(alpha = if (rule.enabled) 0.65f else 0.25f), RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
                                 Text(
-                                    text = rule.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                                    color = if (rule.enabled) Color.White else MythosColors.TextMuted,
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = rule.regex,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MythosColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = if (rule.isRegex) "Regex" else "Keyword",
+                                    "+${remoteRules.size - 24} more",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = MythosColors.TextMuted,
+                                    color = MythosColors.TextSecondary,
                                 )
                             }
-                            Switch(
-                                checked = rule.enabled,
-                                onCheckedChange = { checked ->
-                                    val next = inlineRules.map { if (it.id == rule.id) it.copy(enabled = checked) else it }
-                                    persistInline(next)
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = accent,
-                                ),
-                            )
-                            IconButton(
-                                onClick = {
-                                    persistInline(inlineRules.filterNot { it.id == rule.id })
-                                    onNotice("Removed \"${rule.label}\".")
-                                },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        if (idx < inlineRules.lastIndex || remoteRules.isNotEmpty()) {
-                            HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                         }
                     }
+                }
 
-                    if (remoteRules.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Imported from URL (${remoteRules.size} rules)",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MythosColors.TextMuted,
-                        )
-                        Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = testSample,
+                    onValueChange = { testSample = it },
+                    label = { Text("Test a stream title") },
+                    placeholder = { Text("Paste single or multi-line stream description...") },
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 3,
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (testSample.isNotBlank()) {
+                    val draftRule = remember(labelDraft, patternDraft, isRegexMode, selectedColorHex) {
+                        val pat = patternDraft.trim()
+                        if (pat.isNotEmpty() && CustomStreamBadgeRules.isValidPattern(pat, isRegexMode)) {
+                            StreamBadgeRule(
+                                id = "__draft__",
+                                label = labelDraft.trim().ifBlank { "DRAFT" }.take(24),
+                                regex = pat,
+                                colorHex = selectedColorHex,
+                                isRegex = isRegexMode,
+                                enabled = true,
+                            )
+                        } else null
+                    }
+                    val testPool = remember(allActiveRules, draftRule) {
+                        if (draftRule != null) listOf(draftRule) + allActiveRules else allActiveRules
+                    }
+                    val matches = remember(testSample, testPool) {
+                        CustomStreamBadgeRules.matchRules(testSample, testPool)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (matches.isEmpty()) {
+                        Text("No badge rules matched this title.", style = MaterialTheme.typography.bodySmall, color = MythosColors.TextMuted)
+                    } else {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            remoteRules.take(24).forEach { r ->
-                                SettingsBadgePreviewChip(rule = r, accent = accent)
-                            }
-                            if (remoteRules.size > 24) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        "+${remoteRules.size - 24} more",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = MythosColors.TextSecondary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = testSample,
-                        onValueChange = { testSample = it },
-                        label = { Text("Test a stream title") },
-                        placeholder = { Text("Paste single or multi-line stream description...") },
-                        singleLine = false,
-                        minLines = 1,
-                        maxLines = 3,
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (testSample.isNotBlank()) {
-                        val matches = remember(testSample, allActiveRules) {
-                            CustomStreamBadgeRules.matchRules(testSample, allActiveRules)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        if (matches.isEmpty()) {
-                            Text("No badge rules matched this title.", style = MaterialTheme.typography.bodySmall, color = MythosColors.TextMuted)
-                        } else {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                matches.forEach { m ->
-                                    SettingsBadgePreviewChip(rule = m, accent = accent)
-                                }
+                            matches.forEach { m ->
+                                SettingsBadgePreviewChip(rule = m, accent = accent)
                             }
                         }
                     }

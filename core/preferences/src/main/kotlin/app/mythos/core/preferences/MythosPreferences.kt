@@ -360,7 +360,10 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun updateExtended(transform: (NuvioExtendedSettings) -> NuvioExtendedSettings) {
         context.mythosDataStore.edit { prefs ->
             val current = NuvioExtendedSettingsCodec.decode(prefs[Keys.NUVIO_EXTENDED])
-            prefs[Keys.NUVIO_EXTENDED] = NuvioExtendedSettingsCodec.encode(transform(current))
+            val encoded = NuvioExtendedSettingsCodec.encodeOrNull(transform(current))
+            if (!encoded.isNullOrBlank()) {
+                prefs[Keys.NUVIO_EXTENDED] = encoded
+            }
         }
     }
 
