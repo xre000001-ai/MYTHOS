@@ -841,6 +841,7 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
+                        appendLine("• UPGRADED Artwork Quality across the entire app: full-HD/2K Heroes (TMDB original + 1920×1080 / 2048×1152 decode), native 1:1 Poster & Landscape card decodes (780×1170 / 1280×720 / 800×800), crisp original TMDB clearlogos & Metahub /logo/medium/ safeguard, upgraded Gallery (w1280 / 1280×720), Season Posters (w780 / 480×720), Episode stills (960×540), Streams/Glass/Collection full-HD backdrops, explicit Scale.FILL on all cropped artwork, native-size animated GIF/WebP in Collection heroes, and wsrv.nl q=95 for extensionless Metahub JPEGs")
                         appendLine("• FIXED Home Hero pushed off-screen on startup when Collections are cached locally by reserving the Hero slot (matching shimmer) during initial load & pinning viewport to top until the user scrolls")
                         appendLine("• FIXED PNG-disguised HLS streams (Cinejoy Polaris / tsDa chunks & post-IEND MPEG-TS) via O(1) streaming unwrapper + DefaultHlsExtractorFactory flags, with instant png2webp CDN corruption detection & clearer fallback HUD")
                         appendLine("• FIXED Android 11 (API 30) VerifyError permanently by switching R8 release config to proguard-android.txt (-dontoptimize) so Compose screens never suffer aggressive inlining / String-Object register coalescing")

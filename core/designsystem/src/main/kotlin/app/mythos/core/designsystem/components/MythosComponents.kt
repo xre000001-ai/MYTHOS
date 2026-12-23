@@ -84,6 +84,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Precision
+import coil3.size.Scale
 
 /**
  * Tactile spring scale-down press modifier for Netflix-grade poster & CTA responsiveness.
@@ -479,14 +480,7 @@ fun MythosTitleLogo(
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     var useRawFallback by remember(logoUrl) { mutableStateOf(false) }
     val rawLogo = remember(logoUrl) { logoUrl?.trim()?.takeIf { it.isNotEmpty() } }
-    // Keep Metahub `/logo/medium/` directly: `/logo/large/` frequently 404s or stalls on mobile networks.
-    val isMetahubLogoMedium = remember(rawLogo) {
-        val lower = rawLogo?.lowercase().orEmpty()
-        ("images.metahub.space/logo/medium/" in lower || "live.metahub.space/logo/medium/" in lower)
-    }
-    val upgradedLogo = remember(rawLogo, isMetahubLogoMedium) {
-        if (isMetahubLogoMedium) rawLogo else ImageUrlUpgrader.upgrade(rawLogo)
-    }
+    val upgradedLogo = remember(rawLogo) { ImageUrlUpgrader.upgradeLogo(rawLogo) }
     val effectiveLogo = if (useRawFallback) rawLogo else upgradedLogo
     val showLogo = !effectiveLogo.isNullOrBlank() && !logoFailed
     val logoRequest = remember(effectiveLogo) {
@@ -575,7 +569,7 @@ fun MythosHeroArtwork(
                     val upgraded = ImageUrlUpgrader.upgrade(
                         cleanBg,
                         preferHighResBackdrop = true,
-                        preferOriginalBackdrop = false,
+                        preferOriginalBackdrop = true,
                     )
                     if (!upgraded.isNullOrBlank()) add(upgraded to false)
                     if (upgraded != null && "image.tmdb.org/t/p/original/" in upgraded.lowercase()) {
@@ -605,14 +599,15 @@ fun MythosHeroArtwork(
     var loadedIsPortrait by remember(resolvedUrl, activeCandidate?.second) {
         mutableStateOf(activeCandidate?.second ?: false)
     }
-    val decodeW = if (isWideViewport) 1600 else 1280
-    val decodeH = if (isWideViewport) 900 else 720
+    val decodeW = if (isWideViewport) 2048 else 1920
+    val decodeH = if (isWideViewport) 1152 else 1080
     val needsSoftwareBitmap = extractAmbientColor && onAmbientColor != null
     val request = remember(resolvedUrl, decodeW, decodeH, needsSoftwareBitmap) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
                 .size(decodeW, decodeH)
+                .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .apply {
                     if (needsSoftwareBitmap) allowHardware(false)
@@ -738,6 +733,7 @@ fun PortraitSafeLandscapeArtwork(
             ImageRequest.Builder(context)
                 .data(it)
                 .size(decodeWidthPx, decodeHeightPx)
+                .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -911,16 +907,17 @@ fun MythosPosterCard(
                 .data(it)
                 .size(
                     when {
-                        landscape -> 960
-                        isSquare -> 720
-                        else -> 600
+                        landscape -> 1280
+                        isSquare -> 800
+                        else -> 780
                     },
                     when {
-                        landscape -> 540
-                        isSquare -> 720
-                        else -> 900
+                        landscape -> 720
+                        isSquare -> 800
+                        else -> 1170
                     },
                 )
+                .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -1011,8 +1008,11 @@ fun MythosPosterCard(
                         ),
                     ),
             )
-            val logoReq = remember(cleanLogo) {
-                ImageRequest.Builder(context).data(cleanLogo).size(512, 192).precision(Precision.INEXACT).build()
+            val upgradedCardLogo = remember(cleanLogo) { ImageUrlUpgrader.upgradeLogo(cleanLogo) }
+            val logoReq = remember(upgradedCardLogo) {
+                upgradedCardLogo?.let {
+                    ImageRequest.Builder(context).data(it).size(512, 192).precision(Precision.INEXACT).build()
+                }
             }
             AsyncImage(
                 model = logoReq,

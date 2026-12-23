@@ -105,4 +105,22 @@ object ImageUrlUpgrader {
 
         return trimmed
     }
+
+    /**
+     * Upgrades title logo / clearlogo URLs to crisp full resolution while keeping
+     * Metahub `/logo/medium/` directly (verified byte-identical 800x310 PNG to `/logo/large/`,
+     * avoiding unnecessary cache fragmentation or mobile 404 stalls).
+     */
+    fun upgradeLogo(url: String?): String? {
+        val trimmed = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val lower = trimmed.lowercase()
+        if ("images.metahub.space/logo/medium/" in lower || "live.metahub.space/logo/medium/" in lower) {
+            return trimmed
+        }
+        return upgrade(
+            trimmed,
+            preferHighResBackdrop = true,
+            preferOriginalBackdrop = true,
+        )
+    }
 }

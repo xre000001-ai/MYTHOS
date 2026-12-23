@@ -197,7 +197,7 @@ object TmdbParser {
         }?.distinct()?.take(10).orEmpty()
 
         val artworkUrls = ((obj["images"] as? JsonObject)?.get("backdrops") as? JsonArray)
-            ?.mapNotNull { el -> imageUrl((el as? JsonObject)?.str("file_path"), IMAGE_W780) }
+            ?.mapNotNull { el -> imageUrl((el as? JsonObject)?.str("file_path"), IMAGE_W1280) }
             ?.distinct()
             ?.take(12)
             .orEmpty()
@@ -206,7 +206,7 @@ object TmdbParser {
             val s = el as? JsonObject ?: return@mapNotNull null
             val num = s.int("season_number") ?: return@mapNotNull null
             if (num < 1) return@mapNotNull null
-            val poster = imageUrl(s.str("poster_path"), IMAGE_W342) ?: return@mapNotNull null
+            val poster = imageUrl(s.str("poster_path"), IMAGE_W780) ?: return@mapNotNull null
             num to poster
         }?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
 

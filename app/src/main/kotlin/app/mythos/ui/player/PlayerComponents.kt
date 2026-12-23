@@ -126,6 +126,7 @@ import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import coil3.size.Scale
 import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 import kotlin.math.abs
@@ -228,11 +229,16 @@ internal fun NuvioOpeningOverlay(
         val activeBg = backdropCandidates.getOrNull(backdropIdx)
         val backdropReq = remember(activeBg?.first) {
             activeBg?.first?.let {
-                ImageRequest.Builder(context).data(it).size(1920, 1080).precision(Precision.INEXACT).build()
+                ImageRequest.Builder(context)
+                    .data(it)
+                    .size(1920, 1080)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
+                    .build()
             }
         }
         val logoReq = remember(cleanLogo) {
-            ImageUrlUpgrader.upgrade(cleanLogo)?.let {
+            ImageUrlUpgrader.upgradeLogo(cleanLogo)?.let {
                 ImageRequest.Builder(context).data(it).size(1024, 384).precision(Precision.INEXACT).build()
             }
         }
@@ -391,8 +397,8 @@ internal fun NuvioPauseMetadataOverlay(
         val cleanLogo = logoUrl?.takeIf { it.isNotBlank() }
         val context = LocalContext.current
         val pauseLogoReq = remember(cleanLogo) {
-            cleanLogo?.let {
-                ImageRequest.Builder(context).data(it).size(640, 256).precision(Precision.INEXACT).build()
+            ImageUrlUpgrader.upgradeLogo(cleanLogo)?.let {
+                ImageRequest.Builder(context).data(it).size(1024, 384).precision(Precision.INEXACT).build()
             }
         }
 
@@ -527,7 +533,7 @@ internal fun NuvioTitleLogo(
     var lighten by remember(cleanUrl) { mutableStateOf(false) }
     val context = LocalContext.current
     val titleLogoReq = remember(cleanUrl) {
-        cleanUrl?.let {
+        ImageUrlUpgrader.upgradeLogo(cleanUrl)?.let {
             ImageRequest.Builder(context).data(it).size(512, 192).precision(Precision.INEXACT).build()
         }
     }

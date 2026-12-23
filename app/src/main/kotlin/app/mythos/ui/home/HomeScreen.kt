@@ -82,11 +82,13 @@ import coil3.gif.repeatCount
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Precision
+import coil3.size.Scale
 import coil3.size.Size
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.HomeLoadingSkeleton
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosMonogram
 import app.mythos.core.designsystem.components.MythosPosterCard
@@ -1167,14 +1169,14 @@ private fun HomeCollectionRowSection(
                 }
                 val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                 val decodeW = when (shapeKind) {
-                    CollectionTileShape.WIDE -> 960
-                    CollectionTileShape.SQUARE -> 720
-                    CollectionTileShape.POSTER -> 600
+                    CollectionTileShape.WIDE -> 1280
+                    CollectionTileShape.SQUARE -> 800
+                    CollectionTileShape.POSTER -> 780
                 }
                 val decodeH = when (shapeKind) {
-                    CollectionTileShape.WIDE -> 540
-                    CollectionTileShape.SQUARE -> 720
-                    CollectionTileShape.POSTER -> 900
+                    CollectionTileShape.WIDE -> 720
+                    CollectionTileShape.SQUARE -> 800
+                    CollectionTileShape.POSTER -> 1170
                 }
                 val media = remember(collection.coverImageUrl, collection.coverGifUrl, collection.showGifWhenConfigured, collection.backdropImageUrl, folder) {
                     NuvioCollectionCodec.resolveFolderCardMedia(collection, folder)
@@ -1219,19 +1221,30 @@ private fun HomeCollectionRowSection(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (!activeUrl.isNullOrBlank() && !imgFailed) {
-                            val req = remember(activeUrl, activeIsAnimated, decodeW, decodeH) {
+                            val resolvedCardUrl = remember(activeUrl, activeIsAnimated, shapeKind) {
+                                if (activeUrl.isNullOrBlank() || activeIsAnimated || ArtworkPolicy.isMetahubMediumBackdrop(activeUrl)) {
+                                    activeUrl
+                                } else {
+                                    ImageUrlUpgrader.upgrade(
+                                        activeUrl,
+                                        preferHighResBackdrop = shapeKind == CollectionTileShape.WIDE,
+                                    ) ?: activeUrl
+                                }
+                            }
+                            val req = remember(resolvedCardUrl, activeIsAnimated, decodeW, decodeH) {
                                 ImageRequest.Builder(context)
-                                    .data(activeUrl)
+                                    .data(resolvedCardUrl)
                                     .apply {
                                         if (activeIsAnimated) {
                                             // Keep animated GIF/WebP at native dimensions (avoids upscaling
-                                            // 41+ frames to 960x540 in RAM) and disable hardware allocation
+                                            // 41+ frames to 1280x720 in RAM) and disable hardware allocation
                                             // so Android API 28+ AnimatedImageDrawable always loops smoothly.
                                             size(Size.ORIGINAL)
                                             allowHardware(false)
                                             repeatCount(-1)
                                         } else {
                                             size(decodeW, decodeH)
+                                            scale(Scale.FILL)
                                             precision(Precision.INEXACT)
                                         }
                                     }
@@ -1291,10 +1304,13 @@ private fun HomeCollectionRowSection(
                             }
                         }
                         if (!media.titleLogoUrl.isNullOrBlank() && !logoFailed) {
-                            val logoReq = remember(media.titleLogoUrl) {
+                            val upgradedFolderLogo = remember(media.titleLogoUrl) {
+                                ImageUrlUpgrader.upgradeLogo(media.titleLogoUrl) ?: media.titleLogoUrl
+                            }
+                            val logoReq = remember(upgradedFolderLogo) {
                                 ImageRequest.Builder(context)
-                                    .data(media.titleLogoUrl)
-                                    .size(512, 256)
+                                    .data(upgradedFolderLogo)
+                                    .size(768, 384)
                                     .precision(Precision.INEXACT)
                                     .build()
                             }

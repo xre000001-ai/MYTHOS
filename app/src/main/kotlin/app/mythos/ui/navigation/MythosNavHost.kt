@@ -75,6 +75,7 @@ import app.mythos.ui.streams.StreamsScreen
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import coil3.size.Scale
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -248,7 +249,12 @@ fun MythosNavHost(
                 preferHighResBackdrop = true,
                 preferOriginalBackdrop = false,
             )?.let {
-                ImageRequest.Builder(context).data(it).size(1280, 720).precision(Precision.INEXACT).build()
+                ImageRequest.Builder(context)
+                    .data(it)
+                    .size(1920, 1080)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
+                    .build()
             }
         }
         if (bgRequest != null && route != MythosRoutes.PLAYER) {

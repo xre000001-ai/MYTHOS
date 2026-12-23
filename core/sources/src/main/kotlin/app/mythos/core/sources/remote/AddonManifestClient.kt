@@ -1173,9 +1173,9 @@ class AddonManifestClient(
             // always try real landscape backdrops first and touch `posterUrl` strictly as the last resort.
             val cleanBg = bgCandidates.firstOrNull { ArtworkPolicy.hasRealBackdrop(it, cleanPoster) }
                 ?.takeIf { !(isCatalogPreview && it.isBlank()) }
-            val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
-                ?: obj["logo_path"].asTrimmedString().cleanTmdbPathOrUrl("w500", manifestUrl)
-                ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("w500", manifestUrl)
+            val cleanLogo = obj["logo"].asTrimmedString().cleanImageUrl("original", manifestUrl)
+                ?: obj["logo_path"].asTrimmedString().cleanTmdbPathOrUrl("original", manifestUrl)
+                ?: obj["clearlogo"].asTrimmedString().cleanImageUrl("original", manifestUrl)
             val parsedShape = PosterShape.fromRaw(obj["posterShape"].asTrimmedString())
 
             val links = parseLinksFromArray(obj["links"])

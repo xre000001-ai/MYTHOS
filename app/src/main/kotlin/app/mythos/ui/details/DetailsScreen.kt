@@ -83,6 +83,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.ui.components.HeroTrailerLayer
 import app.mythos.ui.components.HeroTrailerMuteChip
@@ -115,6 +116,7 @@ import java.util.Locale
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import coil3.size.Scale
 
 @kotlin.OptIn(
     ExperimentalFoundationApi::class,
@@ -826,7 +828,12 @@ fun DetailsScreen(
                                         // Crisp 256px max decode (zero upscaling, no w185->w780 bloat) with initials fallback.
                                         val castAvatarReq = remember(rawAvatar) {
                                             rawAvatar?.let {
-                                                ImageRequest.Builder(context).data(it).size(256, 256).precision(Precision.INEXACT).build()
+                                                ImageRequest.Builder(context)
+                                                    .data(it)
+                                                    .size(256, 256)
+                                                    .scale(Scale.FILL)
+                                                    .precision(Precision.INEXACT)
+                                                    .build()
                                             }
                                         }
                                         if (castAvatarReq != null && !avatarFailed) {
@@ -979,8 +986,16 @@ fun DetailsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             itemsIndexed(ui.artworkUrls, key = { idx, url -> "art_${idx}_$url" }) { _, artUrl ->
-                                val artReq = remember(artUrl) {
-                                    ImageRequest.Builder(context).data(artUrl).size(640, 360).precision(Precision.INEXACT).build()
+                                val upgradedArtUrl = remember(artUrl) {
+                                    ImageUrlUpgrader.upgrade(artUrl, preferHighResBackdrop = true) ?: artUrl
+                                }
+                                val artReq = remember(upgradedArtUrl) {
+                                    ImageRequest.Builder(context)
+                                        .data(upgradedArtUrl)
+                                        .size(1280, 720)
+                                        .scale(Scale.FILL)
+                                        .precision(Precision.INEXACT)
+                                        .build()
                                 }
                                 AsyncImage(
                                     model = artReq,
@@ -1118,8 +1133,16 @@ fun DetailsScreen(
                         ) {
                             items(distinctSeasonPosters, key = { "sp_${it.first}" }) { (sNum, posterUrl) ->
                                 val sel = sNum == selectedSeason
-                                val req = remember(posterUrl) {
-                                    ImageRequest.Builder(context).data(posterUrl).size(240, 360).precision(Precision.INEXACT).build()
+                                val upgradedPosterUrl = remember(posterUrl) {
+                                    ImageUrlUpgrader.upgrade(posterUrl, preferHighResBackdrop = false) ?: posterUrl
+                                }
+                                val req = remember(upgradedPosterUrl) {
+                                    ImageRequest.Builder(context)
+                                        .data(upgradedPosterUrl)
+                                        .size(480, 720)
+                                        .scale(Scale.FILL)
+                                        .precision(Precision.INEXACT)
+                                        .build()
                                 }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1539,8 +1562,8 @@ private fun EpisodeCardItem(
                 fallbackBackdropUrl = item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) },
                 fallbackPosterUrl = item.posterUrl,
                 contentDescription = ep.title,
-                decodeWidthPx = 640,
-                decodeHeightPx = 360,
+                decodeWidthPx = 960,
+                decodeHeightPx = 540,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (blurUnwatched) Modifier.blur(12.dp) else Modifier),

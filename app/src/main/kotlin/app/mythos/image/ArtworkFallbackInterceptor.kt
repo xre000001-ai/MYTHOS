@@ -99,8 +99,11 @@ class ArtworkFallbackInterceptor : Interceptor {
 
         private fun toCloudflareProxyUrl(url: String): String {
             val encoded = URLEncoder.encode(url, "UTF-8")
-            val isJpeg = url.lowercase().let { it.endsWith(".jpg") || it.endsWith(".jpeg") }
-            return if (isJpeg) {
+            val lower = url.lowercase()
+            val isLossyOrExtensionlessPhoto = lower.endsWith(".jpg") ||
+                lower.endsWith(".jpeg") ||
+                ("metahub.space/" in lower && ("/background/" in lower || "/poster/" in lower) && !lower.endsWith(".png") && !lower.endsWith(".webp"))
+            return if (isLossyOrExtensionlessPhoto) {
                 "https://wsrv.nl/?url=$encoded&q=95"
             } else {
                 "https://wsrv.nl/?url=$encoded"

@@ -72,10 +72,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.LibraryItemEntity
+import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.CollectionTmdbSourceType
@@ -96,6 +98,8 @@ import coil3.gif.repeatCount
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -480,15 +484,29 @@ fun CollectionFolderScreen(
                     .background(tokens.surfaceColor),
             ) {
                 if (!activeHeroUrl.isNullOrBlank() && !heroImgFailed) {
-                    val heroReq = remember(activeHeroUrl, activeHeroAnimated) {
+                    val resolvedHeroUrl = remember(activeHeroUrl, activeHeroAnimated) {
+                        if (activeHeroAnimated || ArtworkPolicy.isMetahubMediumBackdrop(activeHeroUrl)) {
+                            activeHeroUrl
+                        } else {
+                            ImageUrlUpgrader.upgrade(
+                                activeHeroUrl,
+                                preferHighResBackdrop = true,
+                                preferOriginalBackdrop = true,
+                            ) ?: activeHeroUrl
+                        }
+                    }
+                    val heroReq = remember(resolvedHeroUrl, activeHeroAnimated) {
                         ImageRequest.Builder(context)
-                            .data(activeHeroUrl)
-                            .size(1280, 720)
-                            .precision(Precision.INEXACT)
+                            .data(resolvedHeroUrl)
                             .apply {
                                 if (activeHeroAnimated) {
+                                    size(Size.ORIGINAL)
                                     allowHardware(false)
                                     repeatCount(-1)
+                                } else {
+                                    size(1920, 1080)
+                                    scale(Scale.FILL)
+                                    precision(Precision.INEXACT)
                                 }
                             }
                             .build()
@@ -575,10 +593,13 @@ fun CollectionFolderScreen(
                     }
                     val titleLogo = heroMedia?.titleLogoUrl
                     if (!titleLogo.isNullOrBlank() && !heroLogoFailed) {
-                        val logoReq = remember(titleLogo) {
+                        val upgradedTitleLogo = remember(titleLogo) {
+                            ImageUrlUpgrader.upgradeLogo(titleLogo) ?: titleLogo
+                        }
+                        val logoReq = remember(upgradedTitleLogo) {
                             ImageRequest.Builder(context)
-                                .data(titleLogo)
-                                .size(640, 220)
+                                .data(upgradedTitleLogo)
+                                .size(960, 320)
                                 .precision(Precision.INEXACT)
                                 .build()
                         }

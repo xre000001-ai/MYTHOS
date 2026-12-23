@@ -67,4 +67,19 @@ class ImageUrlUpgraderTest {
         val signed = "https://cdn.example.com/posters/movie.jpg?sig=abc123"
         assertThat(ImageUrlUpgrader.upgrade(signed, preferHighResBackdrop = true)).isEqualTo(signed)
     }
+
+    @Test
+    fun upgradeLogo_keepsMetahubMediumAndUpgradesTmdbToOriginal() {
+        assertThat(ImageUrlUpgrader.upgradeLogo("https://images.metahub.space/logo/medium/tt0903747/img"))
+            .isEqualTo("https://images.metahub.space/logo/medium/tt0903747/img")
+        assertThat(ImageUrlUpgrader.upgradeLogo("https://live.metahub.space/logo/medium/tt0903747/img"))
+            .isEqualTo("https://live.metahub.space/logo/medium/tt0903747/img")
+        assertThat(ImageUrlUpgrader.upgradeLogo("https://image.tmdb.org/t/p/w500/logo.png"))
+            .isEqualTo("https://image.tmdb.org/t/p/original/logo.png")
+        assertThat(ImageUrlUpgrader.upgradeLogo("https://image.tmdb.org/t/p/original/logo.png"))
+            .isEqualTo("https://image.tmdb.org/t/p/original/logo.png")
+        assertThat(ImageUrlUpgrader.upgradeLogo("https://m.media-amazon.com/images/M/MV5Babc._V1_SX300.png"))
+            .isEqualTo("https://m.media-amazon.com/images/M/MV5Babc._V1_SX1280_.png")
+        assertThat(ImageUrlUpgrader.upgradeLogo(null)).isNull()
+    }
 }

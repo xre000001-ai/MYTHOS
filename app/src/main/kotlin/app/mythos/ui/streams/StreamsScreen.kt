@@ -137,6 +137,7 @@ import app.mythos.ui.player.ExternalPlayerLauncher
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import coil3.size.Scale
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
@@ -598,7 +599,8 @@ fun StreamsScreen(
         targetUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .size(1280, 720)
+                .size(1920, 1080)
+                .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -1317,6 +1319,8 @@ private fun EpisodeHeroBlock(
             fallbackBackdropUrl = fallbackBackdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, fallbackPosterUrl) },
             fallbackPosterUrl = fallbackPosterUrl,
             contentDescription = episodeTitle,
+            decodeWidthPx = 1280,
+            decodeHeightPx = 720,
             modifier = Modifier.fillMaxSize(),
         )
         Box(

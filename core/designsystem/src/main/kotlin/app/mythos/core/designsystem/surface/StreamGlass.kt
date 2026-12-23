@@ -50,6 +50,7 @@ import app.mythos.core.model.ArtworkPolicy
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import coil3.size.Scale
 
 /**
  * Soft polished clear glass tokens for Smart Streams sheet, cards, pills, and search field.
@@ -283,7 +284,8 @@ fun StreamGlassSheetContainer(
         effectiveUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(1280, 720)
+                .size(1920, 1080)
+                .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .build()
         }
@@ -295,7 +297,7 @@ fun StreamGlassSheetContainer(
             .clip(StreamGlassTokens.SheetShape)
             .background(StreamGlassTokens.SheetBaseColor),
     ) {
-        // Layer 1: Sharp, unblurred cover picture decoded at fast HD resolution (1280x720) behind the scrolling cards
+        // Layer 1: Sharp, unblurred cover picture decoded at full HD (1920x1080) behind the scrolling cards
         if (backdropRequest != null && !hideArtwork) {
             AsyncImage(
                 model = backdropRequest,
