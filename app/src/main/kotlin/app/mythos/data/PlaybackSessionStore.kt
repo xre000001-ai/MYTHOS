@@ -12,6 +12,7 @@ data class FallbackStreamCandidate(
     val addonDisplayName: String = "",
     val streamLabel: String = "",
     val rawDescription: String = "",
+    val bingeGroup: String = "",
     val subtitles: List<ExternalSubtitleInput> = emptyList(),
 )
 
@@ -27,6 +28,7 @@ data class ActivePlaybackSession(
     val startPositionMs: Long = 0L,
     val providerName: String = "",
     val streamLabel: String = "",
+    val bingeGroup: String = "",
     val logoUrl: String? = null,
     val backdropUrl: String? = null,
     val posterUrl: String? = null,
@@ -53,4 +55,8 @@ data class ActivePlaybackSession(
 class PlaybackSessionStore @Inject constructor() {
     @Volatile
     var current: ActivePlaybackSession? = null
+
+    /** Tracks consecutive auto-played episodes for the "Still watching?" prompt. */
+    @Volatile
+    var consecutiveAutoPlayCount: Int = 0
 }

@@ -845,16 +845,10 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• FIXED Dynamic Artwork Background: extracts real dominant colors from the active Hero backdrop and blends a clear ambient glow across Home & Details (pure OLED black when Off)")
-                        appendLine("• FIXED Hero Auto-Advance & added live progress bar: stopped programmatic animateScrollToPage from cancelling itself, pauses only while dragging/scrolled down, and fills the active dot smoothly")
-                        appendLine("• FASTER Discover Search: cut typing debounce from 600ms → 220ms, added 8s fast search timeout for slow addons, boosted concurrency (8 → 12), and cut progressive emit interval (180ms → 60ms)")
-                        appendLine("• FIXED Addon Catalog Shapes: added \"Auto (Addon)\" default mode so addon-declared portrait/square/landscape shapes are honored instead of overwritten; explicit Poster 2:3, Square 1:1 & Landscape 16:9 override everywhere")
-                        appendLine("• FIXED Landscape Poster Title Overlay: removed the dark scrim + text title stamped over clean landscape poster artwork (only optional clearlogo overlay renders when enabled)")
-                        appendLine("• FIXED Oversized Search / Discover / Library / Collection Grids: tuned responsive card min widths (82dp portrait/square, 140dp landscape on phones; tighter 8dp/10dp spacing) so 3–4 posters or 2 landscape cards fit cleanly per row on phones and 5–7 on tablets")
-                        appendLine("• FIXED Subtitle Outline Color bug (added Black option, fixed false \"White\" selection, excluded Black from Text Color, and wired Bold/Outline/Color into live preview) & wired Remember Brightness in Player")
-                        appendLine("• REMOVED unsafe !! in HomeScreen dynamic ambient color lookup")
-                        appendLine("• WIRED Show Stream Search Bar (live filter across title, addon, resolution, codec, HDR & audio with dedicated empty state), Show Addon Logo on StreamsScreen, Hero: Widescreen Backdrops Only, Skip Intro Timing Offset, and fixed Movie Recommendations split toggle")
-                        appendLine("• Includes v1.8.46 fixes: Collection GIF vs static Top Hero, folder shape inheritance, zero numbers on card graphics, keepHomeFocused & streamBackgroundMode")
+                        appendLine("• WIRED Media3/NuvioTV Player Engine: Strip SDH filter (SdhFilteringTextOutput), per-device Audio Delay (video-PTS AudioDelayMediaSource for BT/USB/HDMI/wired/speaker), Tunneled Playback, Audio Offload/Passthrough, Dolby Vision 7→HEVC fallback, Stereo/5.1 ChannelMixing downmix, VOD SimpleCache disk caching, and Auto-Switch Engine on error")
+                        appendLine("• WIRED Player Controls & Subtitles: Still Watching prompt, Auto-Show Subtitles on Mute/Rewind, Subtitle Background Color picker, Secondary Subtitle Language, Forced & Preferred-Only subtitles, Stream Badges in Player, Chapter titles, Speed Rail toggle, Fallback Max Sources & Startup Timeout, External Player subtitle + skip-segment forwarding")
+                        appendLine("• WIRED Streams & Integrations: External player preference, Reuse Last Link & Binge Group priority, Stream Selection Timeout, AnimeSkip GraphQL + IntroDB API key, TMDB Preferred/Original Language, MDBList & OMDb ratings strip on Details, Meta Poster Transition & Tabbed Layout, Remember Last Profile, CW Episode Thumbnails toggle & Launch Resume Banner")
+                        appendLine("• Includes v1.8.47 fixes: dynamic artwork background, hero auto-advance bar, fast Discover search, Auto addon shapes, tighter grids, Subtitle Outline Color & Remember Brightness")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

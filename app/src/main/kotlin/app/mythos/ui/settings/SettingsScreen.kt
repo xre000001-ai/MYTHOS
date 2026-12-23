@@ -2172,6 +2172,13 @@ fun SettingsScreen(
                                         labelOf = { it.label },
                                         colorOf = { Color(it.argb) },
                                     ) { c -> viewModel.updateExtended { it.copy(subtitleOutlineColorArgb = c.argb) } }
+                                    SegmentedColorSettingBlock(
+                                        title = "Background Color",
+                                        options = SubtitleTextColor.entries,
+                                        selected = SubtitleTextColor.entries.firstOrNull { it.argb == ext.subtitleBackgroundColorArgb } ?: SubtitleTextColor.BLACK,
+                                        labelOf = { it.label },
+                                        colorOf = { Color(it.argb) },
+                                    ) { c -> viewModel.updateExtended { it.copy(subtitleBackgroundColorArgb = c.argb) } }
                                     ByoKeyField("Secondary Subtitle Language (ISO)", secSubLangDraft, ext.subtitleSecondaryLanguage, "e.g. bn, hi, es (blank = off)", { secSubLangDraft = it }) { cleaned ->
                                         viewModel.updateExtended { it.copy(subtitleSecondaryLanguage = cleaned.lowercase()) }
                                         cacheNotice = "Secondary subtitle language saved."

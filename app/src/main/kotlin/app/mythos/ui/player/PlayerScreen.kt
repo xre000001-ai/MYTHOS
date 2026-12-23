@@ -134,16 +134,20 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
+import app.mythos.core.model.DecoderPriorityMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerToolbarButton
 import app.mythos.core.model.PlayerToolbarLayout
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.SkipIntervalRules
+import app.mythos.core.model.SkipSegmentType
 import app.mythos.core.model.SubtitleEdgeStyle
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.SubtitleFontFamily
 import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
+import app.mythos.core.player.AudioOutputRouteKey
+import app.mythos.core.player.MythosPlayerController
 import app.mythos.core.player.StreamPlaybackPolicy
 import app.mythos.core.preferences.MythosAppPreferences
 import kotlinx.coroutines.delay
@@ -372,12 +376,52 @@ fun PlayerScreen(
     var seekRippleAccumSec by remember { mutableIntStateOf(0) }
     var seekRippleTick by remember { mutableIntStateOf(0) }
 
+    var showStillWatchingPrompt by remember(streamUrl) { mutableStateOf(false) }
+    var rewindSubtitleUntilMs by remember(streamUrl) { mutableLongStateOf(0L) }
+    val audioDelayPrefs = remember(context) {
+        context.getSharedPreferences("mythos_audio_delay", android.content.Context.MODE_PRIVATE)
+    }
+    val audioRouteKey = remember(context, streamUrl) { AudioOutputRouteKey.resolve(context) }
+    var audioDelayMsState by remember(audioRouteKey, prefs.extended.rememberAudioDelayPerDevice) {
+        mutableLongStateOf(
+            if (prefs.extended.rememberAudioDelayPerDevice) {
+                audioDelayPrefs.getLong("delay_$audioRouteKey", 0L).coerceIn(-2_000L, 2_000L)
+            } else 0L,
+        )
+    }
+
     fun triggerSeekFeedback(deltaMs: Long) {
         val side = if (deltaMs < 0L) SeekRippleSide.LEFT else SeekRippleSide.RIGHT
         val stepSec = (kotlin.math.abs(deltaMs) / 1000L).toInt().coerceAtLeast(1)
         seekRippleAccumSec = if (seekRippleSide == side) seekRippleAccumSec + stepSec else stepSec
         seekRippleSide = side
         seekRippleTick++
+        if (deltaMs < 0L && latestPrefs.extended.subtitleAutoShowOnRewind) {
+            rewindSubtitleUntilMs = System.currentTimeMillis() + 10_000L
+            viewModel.setTemporarySubtitlesVisible(true)
+        }
+    }
+
+    LaunchedEffect(rewindSubtitleUntilMs, prefs.extended.subtitleAutoShowOnRewind, volumePercent, prefs.extended.subtitleAutoShowOnMute) {
+        val mutedActive = prefs.extended.subtitleAutoShowOnMute && volumePercent <= 0f
+        if (mutedActive) {
+            viewModel.setTemporarySubtitlesVisible(true)
+            return@LaunchedEffect
+        }
+        val remaining = (rewindSubtitleUntilMs - System.currentTimeMillis())
+        if (prefs.extended.subtitleAutoShowOnRewind && remaining > 0L) {
+            viewModel.setTemporarySubtitlesVisible(true)
+            delay(remaining)
+            if (!(latestPrefs.extended.subtitleAutoShowOnMute && volumePercent <= 0f)) {
+                viewModel.setTemporarySubtitlesVisible(false)
+            }
+        } else {
+            viewModel.setTemporarySubtitlesVisible(false)
+        }
+    }
+
+    LaunchedEffect(prefs.extended.subtitleStripSdh) {
+        viewModel.setStripSdhEnabled(prefs.extended.subtitleStripSdh)
     }
 
     LaunchedEffect(seekRippleTick) {
@@ -552,16 +596,43 @@ fun PlayerScreen(
         isSeekable = false
         if (streamUrl.isNotBlank() && streamUrl != lastStartedStreamUrl) {
             lastStartedStreamUrl = streamUrl
+            val effectiveDecoderMode = when (prefs.extended.decoderPriority) {
+                DecoderPriorityMode.AUTO -> prefs.player.decoderMode
+                DecoderPriorityMode.PREFER_DEVICE -> DecoderMode.AUTO
+                DecoderPriorityMode.DEVICE_ONLY -> DecoderMode.HARDWARE
+                DecoderPriorityMode.PREFER_APP -> DecoderMode.SOFTWARE
+            }
+            val savedDelay = if (prefs.extended.rememberAudioDelayPerDevice) {
+                audioDelayPrefs.getLong("delay_$audioRouteKey", 0L).coerceIn(-2_000L, 2_000L)
+            } else 0L
+            audioDelayMsState = savedDelay
             viewModel.startActiveSession(
                 initialSpeed = prefs.defaultPlaybackSpeed,
                 preferredAudioLanguage = prefs.preferredAudioLanguage,
                 secondaryAudioLanguage = prefs.secondaryAudioLanguage,
                 preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
-                decoderMode = prefs.player.decoderMode,
+                decoderMode = effectiveDecoderMode,
                 seekPrecision = prefs.player.seekPrecision,
                 bufferProfile = prefs.player.bufferProfile,
                 transportMode = prefs.player.transportMode,
                 skipSilence = prefs.player.skipSilence,
+                engineOptions = MythosPlayerController.EngineOptions(
+                    tunneledPlayback = prefs.extended.tunneledPlayback,
+                    audioPassthrough = prefs.extended.audioPassthrough,
+                    dv7ToHevcFallback = prefs.extended.dv7ToHevcFallback,
+                    autoSwitchEngineOnError = prefs.extended.autoSwitchEngineOnError,
+                    audioDownmixEnabled = prefs.extended.audioDownmixEnabled,
+                    audioDownmixChannels = prefs.extended.audioDownmixChannels,
+                    audioDownmixMaintainVolume = prefs.extended.audioDownmixMaintainVolume,
+                    subtitleStripSdh = prefs.extended.subtitleStripSdh,
+                    subtitleSecondaryLanguage = prefs.extended.subtitleSecondaryLanguage,
+                    subtitleUseForced = prefs.extended.subtitleUseForced,
+                    subtitlePreferredOnly = prefs.extended.subtitlePreferredOnly,
+                    vodDiskCacheEnabled = prefs.extended.vodDiskCacheEnabled,
+                    vodDiskCacheAutoSize = prefs.extended.vodDiskCacheAutoSize,
+                    vodDiskCacheSizeMb = prefs.extended.vodDiskCacheSizeMb,
+                    audioDelayMs = savedDelay,
+                ),
             )
             viewModel.setNightMode(nightMode)
             if (prefs.player.volumeBoostPercent > 100) {
@@ -575,16 +646,30 @@ fun PlayerScreen(
                 enabled = prefs.player.skipIntroEnabled,
                 durationMs = 0L,
                 timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
+                animeSkipEnabled = prefs.extended.animeSkipEnabled,
+                animeSkipClientId = prefs.extended.animeSkipClientId,
+                introDbApiKey = prefs.extended.introDbApiKey,
             )
         }
     }
 
-    LaunchedEffect(durationMs, prefs.player.skipIntroEnabled, prefs.extended.skipIntroTimingOffsetSec, streamUrl) {
+    LaunchedEffect(
+        durationMs,
+        prefs.player.skipIntroEnabled,
+        prefs.extended.skipIntroTimingOffsetSec,
+        prefs.extended.animeSkipEnabled,
+        prefs.extended.animeSkipClientId,
+        prefs.extended.introDbApiKey,
+        streamUrl,
+    ) {
         if (streamUrl.isNotBlank() && prefs.player.skipIntroEnabled && durationMs > 30_000L) {
             viewModel.loadSkipSegments(
                 enabled = true,
                 durationMs = durationMs,
                 timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
+                animeSkipEnabled = prefs.extended.animeSkipEnabled,
+                animeSkipClientId = prefs.extended.animeSkipClientId,
+                introDbApiKey = prefs.extended.introDbApiKey,
             )
         }
     }
@@ -656,12 +741,14 @@ fun PlayerScreen(
         }
     }
 
-    // 7. Auto-fallback to the next ranked source on playback failure (honors prefs.fallbackToNextSource)
-    LaunchedEffect(errorMsg, prefs.fallbackToNextSource, fallbackRevision) {
+    // 7. Auto-fallback to the next ranked source on playback failure or startup timeout
+    val maxFallbackAttempts = prefs.extended.fallbackMaxSources.coerceIn(1, 10)
+    LaunchedEffect(errorMsg, prefs.fallbackToNextSource, prefs.extended.autoPlayNextFallback, maxFallbackAttempts, fallbackRevision) {
         if (
             errorMsg != null &&
             prefs.fallbackToNextSource &&
-            autoFallbackAttempts < 2 &&
+            prefs.extended.autoPlayNextFallback &&
+            autoFallbackAttempts < maxFallbackAttempts &&
             viewModel.hasNextFallbackSource()
         ) {
             autoFallbackAttempts++
@@ -679,35 +766,48 @@ fun PlayerScreen(
             }
         }
     }
-
-    fun openExternalPlayer() {
-        if (streamUrl.isBlank()) return
-        runCatching {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(streamUrl.toUri(), "video/*")
-                putExtra("title", title)
-                val headers = session?.headers.orEmpty()
-                if (headers.isNotEmpty()) {
-                    putExtra("headers", headers.entries.flatMap { listOf(it.key, it.value) }.toTypedArray())
+    LaunchedEffect(streamUrl, firstFrameRendered, errorMsg, fallbackRevision, prefs.extended.fallbackStartupTimeoutSec, prefs.extended.autoPlayNextFallback, prefs.fallbackToNextSource) {
+        if (
+            streamUrl.isNotBlank() &&
+            !firstFrameRendered &&
+            errorMsg == null &&
+            prefs.fallbackToNextSource &&
+            prefs.extended.autoPlayNextFallback &&
+            autoFallbackAttempts < maxFallbackAttempts &&
+            viewModel.hasNextFallbackSource()
+        ) {
+            delay(prefs.extended.fallbackStartupTimeoutSec.coerceIn(5, 60) * 1_000L)
+            if (!firstFrameRendered && errorMsg == null && viewModel.hasNextFallbackSource()) {
+                autoFallbackAttempts++
+                val next = viewModel.switchToNextFallbackSource(
+                    resumePositionMs = 0L,
+                    preferredAudioLanguage = prefs.preferredAudioLanguage,
+                    secondaryAudioLanguage = prefs.secondaryAudioLanguage,
+                    preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
+                )
+                if (next != null) {
+                    lastStartedStreamUrl = next.url
+                    initialLoadCompleted = false
+                    fallbackRevision++
+                    gestureHud = "Source timed out — trying ${next.providerName.ifBlank { "Mirror" }}"
                 }
-                prefs.player.externalPlayerPackage?.takeIf { it.isNotBlank() }?.let { pkg ->
-                    setPackage(pkg)
-                }
-            }
-            if (prefs.player.externalPlayerPackage.isNullOrBlank()) {
-                context.startActivity(Intent.createChooser(intent, "Open in external player"))
-            } else {
-                context.startActivity(intent)
-            }
-        }.onFailure {
-            runCatching {
-                val fallback = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(streamUrl.toUri(), "video/*")
-                    putExtra("title", title)
-                }
-                context.startActivity(Intent.createChooser(fallback, "Open in external player"))
             }
         }
+    }
+
+    fun openExternalPlayer() {
+        ExternalPlayerLauncher.launch(
+            context = context,
+            streamUrl = streamUrl,
+            title = title,
+            headers = session?.headers.orEmpty(),
+            subtitles = session?.subtitles.orEmpty(),
+            positionMs = positionMs,
+            skipIntervals = skipIntervals,
+            externalPackage = prefs.player.externalPlayerPackage,
+            forwardSubtitles = prefs.extended.externalForwardSubtitles,
+            sendSkipSegments = prefs.extended.externalSendSkipSegments,
+        )
     }
 
     val resizeLabel = when (resizeModeIdx) {
@@ -1071,7 +1171,7 @@ fun PlayerScreen(
                     } else {
                         subBottomFrac
                     }
-                    val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|$subTextColorArgb|${prefs.subtitles.backgroundPerLine}|$effectiveBottomFrac|${prefs.extended.subtitleBold}|${prefs.extended.subtitleOutlineEnabled}|${prefs.extended.subtitleOutlineColorArgb}"
+                    val styleKey = "$subFontSp|$subTextOpacity|$subBgAlpha|$subFontFamily|$customPath|$shadowAlpha|$edgeType|$subTextColorArgb|${prefs.subtitles.backgroundPerLine}|$effectiveBottomFrac|${prefs.extended.subtitleBold}|${prefs.extended.subtitleOutlineEnabled}|${prefs.extended.subtitleOutlineColorArgb}|${prefs.extended.subtitleBackgroundColorArgb}"
                     if (tag != styleKey) {
                         tag = styleKey
                         // Preserve embedded ASS/SSA/SRT styling (anime typesetting, signs, colors, italics)
@@ -1082,7 +1182,13 @@ fun PlayerScreen(
                         setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, subFontSp)
                         setBottomPaddingFraction(effectiveBottomFrac)
                         val bgAlpha = (subBgAlpha * 255).roundToInt().coerceIn(0, 255)
-                        val bgColor = AndroidColor.argb(bgAlpha, 0, 0, 0)
+                        val rawBg = prefs.extended.subtitleBackgroundColorArgb.toInt()
+                        val bgColor = AndroidColor.argb(
+                            bgAlpha,
+                            AndroidColor.red(rawBg),
+                            AndroidColor.green(rawBg),
+                            AndroidColor.blue(rawBg),
+                        )
                         val windowColor = if (prefs.subtitles.backgroundPerLine) AndroidColor.TRANSPARENT else bgColor
                         val rawFg = subTextColorArgb.toInt()
                         val fgAlpha = (subTextOpacity * 255).roundToInt().coerceIn(51, 255)
@@ -1568,8 +1674,60 @@ fun PlayerScreen(
                 nextEpisodeCountdownSec--
             }
             if (!nextEpisodeDismissed && !nextEpisodeTriggered) {
-                nextEpisodeTriggered = true
-                latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
+                val threshold = prefs.extended.stillWatchingThreshold.coerceIn(1, 20)
+                if (prefs.extended.stillWatchingEnabled && viewModel.getAutoPlayCount() >= threshold) {
+                    latestPlayer.pause()
+                    showStillWatchingPrompt = true
+                } else {
+                    nextEpisodeTriggered = true
+                    viewModel.recordAutoPlayedEpisode()
+                    latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
+                }
+            }
+        }
+        if (!isInPipMode && showStillWatchingPrompt && nextEp != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MythosColors.Abyss.copy(alpha = 0.96f))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Still watching?", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                    Text(
+                        "Continue to ${nextEp.title.ifBlank { "Next Episode" }}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MythosColors.TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                showStillWatchingPrompt = false
+                                viewModel.resetAutoPlayCount()
+                                nextEpisodeDismissed = true
+                                onBack()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.14f), contentColor = Color.White),
+                        ) { Text("Exit") }
+                        Button(
+                            onClick = {
+                                showStillWatchingPrompt = false
+                                viewModel.resetAutoPlayCount()
+                                nextEpisodeTriggered = true
+                                latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                        ) { Text("Continue Watching") }
+                    }
+                }
             }
         }
         if (!isInPipMode && !isLocked && initialLoadCompleted && prefs.player.showSkipButtons && isSeekable && errorMsg == null && activeSkipPrompt != null && !shouldShowNextEp) {
@@ -1891,11 +2049,50 @@ fun PlayerScreen(
                     }
 
                     // 3. BOTTOM STACK — exact NuvioMobile-Enhanced PlayerTimelineDetails -> EndTimeAnchor -> PlayerTimeline -> PlayerControlActions
+                    val currentChapterTitle = if (prefs.extended.showChapters && prefs.extended.showChapterTitle) {
+                        val activeSeg = skipIntervals.firstOrNull { positionMs in it.startMs..it.endMs }
+                        when (activeSeg?.type) {
+                            SkipSegmentType.RECAP -> "Chapter: Recap"
+                            SkipSegmentType.INTRO -> "Chapter: Opening"
+                            SkipSegmentType.OUTRO, SkipSegmentType.MOVIE_CREDITS -> "Chapter: Credits"
+                            SkipSegmentType.POST_CREDITS -> "Chapter: Post-Credits"
+                            SkipSegmentType.PREVIEW -> "Chapter: Preview"
+                            null -> if (skipIntervals.isNotEmpty() && durationMs > 0L) "Chapter: Feature" else ""
+                        }
+                    } else ""
+                    val streamBadgeSummary = if (prefs.extended.streamBadgesInPlayer) {
+                        val lbl = session?.streamLabel.orEmpty()
+                        buildList {
+                            when {
+                                lbl.contains("2160", true) || lbl.contains("4K", true) -> add("4K")
+                                lbl.contains("1080", true) -> add("1080p")
+                                lbl.contains("720", true) -> add("720p")
+                            }
+                            when {
+                                lbl.contains("DV", true) || lbl.contains("Dolby Vision", true) -> add("DV")
+                                lbl.contains("HDR10+", true) -> add("HDR10+")
+                                lbl.contains("HDR", true) -> add("HDR")
+                            }
+                            when {
+                                lbl.contains("HEVC", true) || lbl.contains("265", true) -> add("HEVC")
+                                lbl.contains("AV1", true) -> add("AV1")
+                            }
+                            when {
+                                lbl.contains("Atmos", true) -> add("Atmos")
+                                lbl.contains("TrueHD", true) -> add("TrueHD")
+                                lbl.contains("5.1", true) -> add("5.1")
+                            }
+                            if (info.widthPx > 0 && isEmpty()) add("${info.heightPx}p")
+                        }.joinToString(" · ")
+                    } else ""
                     val statusTags = buildList {
                         if (prefs.player.privateViewing) add("Private")
+                        if (currentChapterTitle.isNotBlank()) add(currentChapterTitle)
+                        if (streamBadgeSummary.isNotBlank()) add(streamBadgeSummary)
                         if (sleepRemainingMs > 0L) add("Sleep ${StreamPlaybackPolicy.formatRemainingTimer(sleepRemainingMs)}")
                         else if (sleepAtEndOfVideo) add("Sleep at End")
                         if (abStartMs != null) add(StreamPlaybackPolicy.formatAbLoopLabel(abStartMs, abEndMs))
+                        if (audioDelayMsState != 0L) add("Audio ${if (audioDelayMsState > 0) "+" else ""}${audioDelayMsState}ms")
                         if (nightMode != NightModeLevel.OFF) add("Night ${nightMode.name}")
                     }.joinToString(" · ")
 
@@ -1931,9 +2128,11 @@ fun PlayerScreen(
                             interactionTick++
                             activeSheet = PlayerSheet.SPEED_DSP
                         }
-                        this[PlayerToolbarButton.SPEED] = Triple("Speed $speedLabel", Icons.Rounded.Speed) {
-                            speedPopupVisible = !speedPopupVisible
-                            interactionTick++
+                        if (prefs.player.showSpeedRail) {
+                            this[PlayerToolbarButton.SPEED] = Triple("Speed $speedLabel", Icons.Rounded.Speed) {
+                                speedPopupVisible = !speedPopupVisible
+                                interactionTick++
+                            }
                         }
                         this[PlayerToolbarButton.RESIZE] = Triple(resizeLabel, Icons.Rounded.AspectRatio) {
                             val nextIdx = (resizeModeIdx + 1) % 3
@@ -2415,6 +2614,42 @@ fun PlayerScreen(
                                     onClick = {
                                         nightMode = lvl
                                         viewModel.setNightMode(lvl, persist = true)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val routeLabel = audioRouteKey.replaceFirstChar { it.uppercase() }.replace("_", " ")
+                        val delayLabel = "${if (audioDelayMsState > 0) "+" else ""}${audioDelayMsState}ms"
+                        Text(
+                            "Audio Delay · $delayLabel" + if (prefs.extended.rememberAudioDelayPerDevice) " ($routeLabel)" else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(-100L to "-100", 0L to "Reset", 100L to "+100").forEach { (delta, lbl) ->
+                                NuvioPanelButton(
+                                    label = lbl,
+                                    highlighted = delta == 0L && audioDelayMsState == 0L,
+                                    accent = tokens.accent,
+                                    onClick = {
+                                        val next = if (delta == 0L) 0L else (audioDelayMsState + delta).coerceIn(-2_000L, 2_000L)
+                                        audioDelayMsState = next
+                                        viewModel.setAudioDelayMs(next)
+                                        if (prefs.extended.rememberAudioDelayPerDevice) {
+                                            audioDelayPrefs.edit().putLong("delay_$audioRouteKey", next).apply()
+                                        }
+                                        gestureHud = "Audio delay ${if (next > 0) "+" else ""}${next}ms"
                                     },
                                     modifier = Modifier.weight(1f),
                                 )

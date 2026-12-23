@@ -111,6 +111,7 @@ data class DetailsUiState(
     val episodeProgressMap: Map<String, Float> = emptyMap(),
     val episodePositionMsMap: Map<String, Long> = emptyMap(),
     val episodeLastStreamUrlMap: Map<String, String> = emptyMap(),
+    val externalRatings: List<app.mythos.core.sources.remote.ExternalRatingBadge> = emptyList(),
     val skippedP2pCount: Int = 0,
     val streamsError: String? = null,
     val downloadNotice: String? = null,
@@ -122,6 +123,7 @@ class DetailsViewModel @Inject constructor(
     @param:ApplicationContext @field:ApplicationContext private val context: Context,
     private val addonRepo: InstalledAddonRepository,
     private val tmdbClient: TmdbClient,
+    private val externalRatingsClient: app.mythos.core.sources.remote.ExternalRatingsClient,
     private val ranker: SmartStreamRanker,
     private val capabilityProbe: DeviceCapabilityProbe,
     private val libraryDao: LibraryDao,
@@ -340,6 +342,8 @@ class DetailsViewModel @Inject constructor(
                     title = "",
                     year = 0,
                     apiKey = tmdbKey,
+                    preferredLanguage = prefs.extended.tmdbPreferredLanguage,
+                    originalTitleLanguage = prefs.extended.tmdbOriginalTitleLanguage,
                 )
                 preloadedTmdb?.meta?.let { tmdbEnrichmentItem = it }
                 preloadedTmdb?.imdbId?.takeIf { it.isNotBlank() }?.let { lookupId = it }
@@ -402,6 +406,8 @@ class DetailsViewModel @Inject constructor(
                     title = "",
                     year = 0,
                     apiKey = tmdbKey,
+                    preferredLanguage = prefs.extended.tmdbPreferredLanguage,
+                    originalTitleLanguage = prefs.extended.tmdbOriginalTitleLanguage,
                 )
                 if (fallbackTmdb != null) {
                     preloadedTmdb = fallbackTmdb
@@ -497,6 +503,22 @@ class DetailsViewModel @Inject constructor(
                 )
             }
 
+            // Non-blocking external ratings (MDBList / OMDb BYO keys)
+            val mdbKey = if (prefs.extended.mdbListEnabled) prefs.extended.mdbListApiKey.trim() else ""
+            val omdbKey = prefs.extended.omdbApiKey.trim()
+            val imdbForRatings = resolvedMeta.imdbId?.takeIf { it.startsWith("tt", true) }
+                ?: mediaId.substringBefore(':').takeIf { it.startsWith("tt", true) }
+            if (imdbForRatings != null && (mdbKey.isNotBlank() || omdbKey.isNotBlank())) {
+                launch {
+                    val mdb = if (mdbKey.isNotBlank()) externalRatingsClient.fetchMdbListRatings(imdbForRatings, mdbKey) else emptyList()
+                    val omdb = if (omdbKey.isNotBlank()) externalRatingsClient.fetchOmdbRatings(imdbForRatings, omdbKey) else emptyList()
+                    val combined = (mdb + omdb).distinctBy { it.source }
+                    if (combined.isNotEmpty() && loadedMediaKey == mediaKey) {
+                        _state.update { it.copy(externalRatings = combined) }
+                    }
+                }
+            }
+
             // Non-blocking TMDB enrichment when user saved a key in Settings (for non-tmdb: IDs or delayed swap).
             if (preloadedTmdb == null && tmdbKey.isNotBlank()) {
                 launch {
@@ -506,6 +528,8 @@ class DetailsViewModel @Inject constructor(
                         title = resolvedMeta.title,
                         year = resolvedMeta.year,
                         apiKey = tmdbKey,
+                        preferredLanguage = prefs.extended.tmdbPreferredLanguage,
+                        originalTitleLanguage = prefs.extended.tmdbOriginalTitleLanguage,
                     ) ?: return@launch
                     if (loadedMediaKey != mediaKey) return@launch
                     tmdbEnrichmentItem = enriched.meta

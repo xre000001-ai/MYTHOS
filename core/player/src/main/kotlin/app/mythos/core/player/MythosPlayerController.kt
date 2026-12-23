@@ -20,28 +20,47 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.exoplayer.metadata.MetadataOutput
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DecoderMode
+import app.mythos.core.model.DownmixChannels
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.model.SeekPrecision
@@ -263,6 +282,24 @@ class MythosPlayerController @Inject constructor(
     private var lastPreferredAudio: String = "en"
     private var lastSecondaryAudio: String = ""
     private var lastPreferredSub: String = ""
+    private var lastSecondarySub: String = ""
+    private var lastSubUseForced: Boolean = true
+    private var lastSubPreferredOnly: Boolean = false
+    @Volatile private var stripSdhEnabled: Boolean = false
+    @Volatile private var audioDelayUs: Long = 0L
+    private var tunneledPlaybackEnabled: Boolean = false
+    private var audioPassthroughEnabled: Boolean = false
+    private var dv7ToHevcFallbackEnabled: Boolean = true
+    private var autoSwitchEngineOnErrorEnabled: Boolean = true
+    private var audioDownmixEnabled: Boolean = false
+    private var audioDownmixChannels: DownmixChannels = DownmixChannels.STEREO
+    private var audioDownmixMaintainVolume: Boolean = true
+    private var vodDiskCacheEnabled: Boolean = false
+    private var vodDiskCacheAutoSize: Boolean = true
+    private var vodDiskCacheSizeMb: Int = 512
+    private var builtEngineConfigKey: String = ""
+    private var tempSubtitlesActive: Boolean = false
+    private var savedSubDisabledBeforeTemp: Boolean = false
     private var lastNightMode: NightModeLevel = NightModeLevel.OFF
     private var lastVolumeBoost: Int = 100
     private var lastRxBytes: Long = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
@@ -339,19 +376,215 @@ class MythosPlayerController @Inject constructor(
     private fun activeTransportLabel(): String =
         if (builtWithFallbackHttp) "Android HTTP" else "OkHttp H1"
 
+    data class EngineOptions(
+        val tunneledPlayback: Boolean = false,
+        val audioPassthrough: Boolean = false,
+        val dv7ToHevcFallback: Boolean = true,
+        val autoSwitchEngineOnError: Boolean = true,
+        val audioDownmixEnabled: Boolean = false,
+        val audioDownmixChannels: DownmixChannels = DownmixChannels.STEREO,
+        val audioDownmixMaintainVolume: Boolean = true,
+        val subtitleStripSdh: Boolean = false,
+        val subtitleSecondaryLanguage: String = "",
+        val subtitleUseForced: Boolean = true,
+        val subtitlePreferredOnly: Boolean = false,
+        val vodDiskCacheEnabled: Boolean = false,
+        val vodDiskCacheAutoSize: Boolean = true,
+        val vodDiskCacheSizeMb: Int = 512,
+        val audioDelayMs: Long = 0L,
+    )
+
+    private var vodCache: SimpleCache? = null
+    private var vodCacheMaxBytes: Long = 0L
+    private var vodCacheDbProvider: StandaloneDatabaseProvider? = null
+    private val vodCacheLock = Any()
+
+    private fun engineConfigKey(): String =
+        "$tunneledPlaybackEnabled|$audioPassthroughEnabled|$dv7ToHevcFallbackEnabled|$audioDownmixEnabled|$audioDownmixChannels|$audioDownmixMaintainVolume|$vodDiskCacheEnabled|$vodDiskCacheAutoSize|$vodDiskCacheSizeMb"
+
+    fun setAudioDelayMs(delayMs: Long) {
+        audioDelayUs = delayMs.coerceIn(-5_000L, 5_000L) * 1_000L
+    }
+
+    fun getAudioDelayMs(): Long = audioDelayUs / 1_000L
+
+    fun setStripSdhEnabled(enabled: Boolean) {
+        stripSdhEnabled = enabled
+    }
+
+    fun setTemporarySubtitlesVisible(visible: Boolean) {
+        val player = exoPlayer ?: return
+        val params = trackSelector.buildUponParameters()
+        if (visible && !tempSubtitlesActive) {
+            val anySelected = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            if (!anySelected && player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.length > 0 }) {
+                savedSubDisabledBeforeTemp = true
+                tempSubtitlesActive = true
+                params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                trackSelector.setParameters(params)
+            }
+        } else if (!visible && tempSubtitlesActive) {
+            tempSubtitlesActive = false
+            if (savedSubDisabledBeforeTemp) {
+                savedSubDisabledBeforeTemp = false
+                params.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                trackSelector.setParameters(params)
+            }
+        }
+    }
+
+    private fun resolveVodCacheMaxBytes(): Long {
+        if (!vodDiskCacheAutoSize) {
+            return vodDiskCacheSizeMb.coerceIn(128, 8192).toLong() * 1024L * 1024L
+        }
+        val freeBytes = runCatching { context.cacheDir.usableSpace }.getOrDefault(512L * 1024L * 1024L)
+        return (freeBytes / 10L).coerceIn(256L * 1024L * 1024L, 1024L * 1024L * 1024L)
+    }
+
+    private fun obtainVodCache(): SimpleCache? = synchronized(vodCacheLock) {
+        if (!vodDiskCacheEnabled) return@synchronized null
+        val targetBytes = resolveVodCacheMaxBytes()
+        val existing = vodCache
+        if (existing != null && vodCacheMaxBytes == targetBytes) return@synchronized existing
+        runCatching {
+            existing?.release()
+            val dir = File(context.cacheDir, "mythos_vod_cache").apply { mkdirs() }
+            if (SimpleCache.isCacheFolderLocked(dir)) return@synchronized null
+            val db = vodCacheDbProvider ?: StandaloneDatabaseProvider(context).also { vodCacheDbProvider = it }
+            val created = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(targetBytes), db)
+            vodCache = created
+            vodCacheMaxBytes = targetBytes
+            created
+        }.getOrNull()
+    }
+
+    private fun releaseVodCache() = synchronized(vodCacheLock) {
+        runCatching { vodCache?.release() }
+        vodCache = null
+        vodCacheMaxBytes = 0L
+    }
+
+    private fun isCacheableVodUrl(url: String): Boolean {
+        val clean = url.trim().lowercase(Locale.ROOT)
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false
+        val path = clean.substringBefore('#').substringBefore('?')
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".isml")) return false
+        val mime = mimeOverride ?: StreamPlaybackPolicy.guessContainerMimeType(url)
+        return mime != "application/x-mpegURL" && mime != "application/dash+xml" && mime != "application/vnd.ms-sstr+xml"
+    }
+
+    private fun buildDownmixProcessor(): ChannelMixingAudioProcessor? {
+        if (!audioDownmixEnabled) return null
+        return runCatching {
+            val proc = ChannelMixingAudioProcessor()
+            val outCh = if (audioDownmixChannels == DownmixChannels.SURROUND_5_1) 6 else 2
+            val inTargets = if (outCh == 2) listOf(1, 4, 6, 8) else listOf(8)
+            for (inCh in inTargets) {
+                val matrix = runCatching {
+                    if (audioDownmixMaintainVolume) {
+                        ChannelMixingMatrix.createForConstantPower(inCh, outCh)
+                    } else {
+                        ChannelMixingMatrix.createForConstantGain(inCh, outCh)
+                    }
+                }.getOrNull()
+                if (matrix != null) proc.putChannelMixingMatrix(matrix)
+            }
+            proc
+        }.getOrNull()
+    }
+
+    private fun buildDvSafeCodecSelector(): MediaCodecSelector {
+        if (!dv7ToHevcFallbackEnabled) return MediaCodecSelector.DEFAULT
+        return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val primary = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+            if (primary.isNotEmpty() || !mimeType.equals("video/dolby-vision", ignoreCase = true)) {
+                primary
+            } else {
+                // Fall back to hardware/software HEVC HDR10 base-layer decoder when DV7 isn't advertised.
+                MediaCodecUtil.getDecoderInfos("video/hevc", requiresSecureDecoder, requiresTunnelingDecoder)
+            }
+        }
+    }
+
     private fun buildRenderersFactory(mode: DecoderMode): DefaultRenderersFactory {
         val extMode = when (mode) {
             DecoderMode.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
         }
+        val codecSelector = buildDvSafeCodecSelector()
+        val sdhCheck: () -> Boolean = { stripSdhEnabled }
         val factory: DefaultRenderersFactory = if (ffmpegAvailable && mode != DecoderMode.HARDWARE) {
-            runCatching { NextRenderersFactory(context) }.getOrElse { DefaultRenderersFactory(context) }
+            object : NextRenderersFactory(context) {
+                override fun createRenderers(
+                    eventHandler: Handler,
+                    videoRendererEventListener: VideoRendererEventListener,
+                    audioRendererEventListener: AudioRendererEventListener,
+                    textRendererOutput: TextOutput,
+                    metadataRendererOutput: MetadataOutput,
+                ): Array<Renderer> = super.createRenderers(
+                    eventHandler,
+                    videoRendererEventListener,
+                    audioRendererEventListener,
+                    SdhFilteringTextOutput(textRendererOutput, sdhCheck),
+                    metadataRendererOutput,
+                )
+
+                override fun buildAudioSink(
+                    ctx: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink {
+                    val builder = DefaultAudioSink.Builder(ctx)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    if (audioPassthroughEnabled) {
+                        runCatching { builder.setAudioCapabilities(AudioCapabilities.getCapabilities(ctx)) }
+                    }
+                    buildDownmixProcessor()?.let { proc ->
+                        builder.setAudioProcessors(arrayOf(proc))
+                    }
+                    return builder.build()
+                }
+            }
         } else {
-            DefaultRenderersFactory(context)
+            object : DefaultRenderersFactory(context) {
+                override fun createRenderers(
+                    eventHandler: Handler,
+                    videoRendererEventListener: VideoRendererEventListener,
+                    audioRendererEventListener: AudioRendererEventListener,
+                    textRendererOutput: TextOutput,
+                    metadataRendererOutput: MetadataOutput,
+                ): Array<Renderer> = super.createRenderers(
+                    eventHandler,
+                    videoRendererEventListener,
+                    audioRendererEventListener,
+                    SdhFilteringTextOutput(textRendererOutput, sdhCheck),
+                    metadataRendererOutput,
+                )
+
+                override fun buildAudioSink(
+                    ctx: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink {
+                    val builder = DefaultAudioSink.Builder(ctx)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    if (audioPassthroughEnabled) {
+                        runCatching { builder.setAudioCapabilities(AudioCapabilities.getCapabilities(ctx)) }
+                    }
+                    buildDownmixProcessor()?.let { proc ->
+                        builder.setAudioProcessors(arrayOf(proc))
+                    }
+                    return builder.build()
+                }
+            }
         }
         return factory
             .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(codecSelector)
             .setExtensionRendererMode(extMode)
     }
 
@@ -373,7 +606,17 @@ class MythosPlayerController @Inject constructor(
                 .setUserAgent(effectiveUa)
                 .setDefaultRequestProperties(sanitized.headers)
         }
-        return DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory), extractorsFactory)
+        val baseFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpFactory)
+        val cache = if (vodDiskCacheEnabled && isCacheableVodUrl(lastUrl)) obtainVodCache() else null
+        val finalFactory: DataSource.Factory = if (cache != null) {
+            CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(baseFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else {
+            baseFactory
+        }
+        return DefaultMediaSourceFactory(finalFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
     }
 
@@ -411,12 +654,31 @@ class MythosPlayerController @Inject constructor(
     }
 
     private fun applyLanguagePreferences(selector: DefaultTrackSelector) {
+        val preferredSubList = listOf(lastPreferredSub, lastSecondarySub)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val hasPreferredSub = preferredSubList.isNotEmpty()
         val paramsBuilder = selector.buildUponParameters()
             .clearOverrides()
             .clearVideoSizeConstraints()
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, lastPreferredSub.isBlank())
+            .setTunnelingEnabled(tunneledPlaybackEnabled)
+            .setSelectUndeterminedTextLanguage(!lastSubPreferredOnly && hasPreferredSub)
+            .setIgnoredTextSelectionFlags(if (lastSubUseForced) 0 else C.SELECTION_FLAG_FORCED)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !hasPreferredSub && !lastSubUseForced)
+        if (audioPassthroughEnabled) {
+            paramsBuilder.setAudioOffloadPreferences(
+                TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
+                    .setIsGaplessSupportRequired(false)
+                    .setIsSpeedChangeSupportRequired(false)
+                    .build(),
+            )
+        } else {
+            paramsBuilder.setAudioOffloadPreferences(TrackSelectionParameters.AudioOffloadPreferences.DEFAULT)
+        }
         val preferredAudioList = listOf(lastPreferredAudio, lastSecondaryAudio)
             .map { it.trim() }
             .filter { it.isNotBlank() }
@@ -424,8 +686,8 @@ class MythosPlayerController @Inject constructor(
         if (preferredAudioList.isNotEmpty()) {
             paramsBuilder.setPreferredAudioLanguages(*preferredAudioList.toTypedArray())
         }
-        if (lastPreferredSub.isNotBlank()) {
-            paramsBuilder.setPreferredTextLanguage(lastPreferredSub)
+        if (preferredSubList.isNotEmpty()) {
+            paramsBuilder.setPreferredTextLanguages(*preferredSubList.toTypedArray())
         }
         selector.setParameters(paramsBuilder)
     }
@@ -489,7 +751,8 @@ class MythosPlayerController @Inject constructor(
     ) {
         if (lastUrl.isBlank()) return
         val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
-        val source = buildMediaSourceFactory(builtWithFallbackHttp, lastHeaders).createMediaSource(mediaItem)
+        val rawSource = buildMediaSourceFactory(builtWithFallbackHttp, lastHeaders).createMediaSource(mediaItem)
+        val source = AudioDelayMediaSource(rawSource) { audioDelayUs }
         if (positionMs == C.TIME_UNSET) {
             player.setMediaSource(source)
         } else {
@@ -525,6 +788,7 @@ class MythosPlayerController @Inject constructor(
         builtForMode = mode
         builtForBufferProfile = buf
         builtWithFallbackHttp = fallbackHttpNow
+        builtEngineConfigKey = engineConfigKey()
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
 
@@ -666,7 +930,7 @@ class MythosPlayerController @Inject constructor(
                 }
 
                 val httpStatus = findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
-                val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO
+                val canAutoSwitchTransport = _transportMode.value == TransportMode.AUTO && autoSwitchEngineOnErrorEnabled
                 val maxIoAttempts = if (canAutoSwitchTransport) 2 else 1
 
                 // Automatic seek/stream IO recovery:
@@ -792,6 +1056,7 @@ class MythosPlayerController @Inject constructor(
 
                 // Automatic runtime HW -> FFmpeg SW+ fallback on codec failures (never triggers on IO/parsing!)
                 if (
+                    autoSwitchEngineOnErrorEnabled &&
                     ffmpegAvailable &&
                     builtForMode == DecoderMode.AUTO &&
                     !triedSoftwareFallbackForStream &&
@@ -1029,6 +1294,7 @@ class MythosPlayerController @Inject constructor(
         bufferProfile: BufferProfile = _bufferProfile.value,
         transportMode: TransportMode = _transportMode.value,
         skipSilence: Boolean = _skipSilence.value,
+        engineOptions: EngineOptions = EngineOptions(),
     ) {
         val urlChanged = url != lastUrl
         val gen = ++streamGeneration
@@ -1039,6 +1305,23 @@ class MythosPlayerController @Inject constructor(
         lastPreferredAudio = preferredAudioLanguage
         lastSecondaryAudio = secondaryAudioLanguage
         lastPreferredSub = preferredSubtitleLanguage
+        lastSecondarySub = engineOptions.subtitleSecondaryLanguage
+        lastSubUseForced = engineOptions.subtitleUseForced
+        lastSubPreferredOnly = engineOptions.subtitlePreferredOnly
+        stripSdhEnabled = engineOptions.subtitleStripSdh
+        tunneledPlaybackEnabled = engineOptions.tunneledPlayback
+        audioPassthroughEnabled = engineOptions.audioPassthrough
+        dv7ToHevcFallbackEnabled = engineOptions.dv7ToHevcFallback
+        autoSwitchEngineOnErrorEnabled = engineOptions.autoSwitchEngineOnError
+        audioDownmixEnabled = engineOptions.audioDownmixEnabled
+        audioDownmixChannels = engineOptions.audioDownmixChannels
+        audioDownmixMaintainVolume = engineOptions.audioDownmixMaintainVolume
+        vodDiskCacheEnabled = engineOptions.vodDiskCacheEnabled
+        vodDiskCacheAutoSize = engineOptions.vodDiskCacheAutoSize
+        vodDiskCacheSizeMb = engineOptions.vodDiskCacheSizeMb
+        audioDelayUs = engineOptions.audioDelayMs.coerceIn(-5_000L, 5_000L) * 1_000L
+        tempSubtitlesActive = false
+        savedSubDisabledBeforeTemp = false
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
         triedSoftwareFallbackForStream = false
@@ -1083,7 +1366,8 @@ class MythosPlayerController @Inject constructor(
         val needsRebuild = exoPlayer == null ||
             builtForMode != decoderMode ||
             builtForBufferProfile != bufferProfile ||
-            builtWithFallbackHttp != useFallbackHttp
+            builtWithFallbackHttp != useFallbackHttp ||
+            builtEngineConfigKey != engineConfigKey()
 
         val existingPlayer = exoPlayer
         val player = if (needsRebuild || existingPlayer == null) createPlayerInternal(decoderMode) else existingPlayer
@@ -1234,6 +1518,23 @@ class MythosPlayerController @Inject constructor(
             bufferProfile = _bufferProfile.value,
             transportMode = _transportMode.value,
             skipSilence = _skipSilence.value,
+            engineOptions = EngineOptions(
+                tunneledPlayback = tunneledPlaybackEnabled,
+                audioPassthrough = audioPassthroughEnabled,
+                dv7ToHevcFallback = dv7ToHevcFallbackEnabled,
+                autoSwitchEngineOnError = autoSwitchEngineOnErrorEnabled,
+                audioDownmixEnabled = audioDownmixEnabled,
+                audioDownmixChannels = audioDownmixChannels,
+                audioDownmixMaintainVolume = audioDownmixMaintainVolume,
+                subtitleStripSdh = stripSdhEnabled,
+                subtitleSecondaryLanguage = lastSecondarySub,
+                subtitleUseForced = lastSubUseForced,
+                subtitlePreferredOnly = lastSubPreferredOnly,
+                vodDiskCacheEnabled = vodDiskCacheEnabled,
+                vodDiskCacheAutoSize = vodDiskCacheAutoSize,
+                vodDiskCacheSizeMb = vodDiskCacheSizeMb,
+                audioDelayMs = audioDelayUs / 1_000L,
+            ),
         )
     }
 
@@ -1475,11 +1776,18 @@ class MythosPlayerController @Inject constructor(
             for (tIdx in 0 until group.length) {
                 val f = group.getTrackFormat(tIdx)
                 val lang = f.language?.uppercase().orEmpty()
+                val isForced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0
+                val isSdh = (f.roleFlags and C.ROLE_FLAG_SUBTITLE) != 0 &&
+                    (f.label?.contains("SDH", ignoreCase = true) == true || f.label?.contains("CC", ignoreCase = true) == true)
                 sList += TrackOption(
                     id = "s_${gIdx}_${tIdx}",
                     label = f.label ?: lang.ifBlank { "Subtitle ${sList.size}" },
-                    subLabel = listOf(lang, f.sampleMimeType?.substringAfter("/")?.uppercase().orEmpty())
-                        .filter { it.isNotBlank() }.joinToString(" · "),
+                    subLabel = listOfNotNull(
+                        lang.ifBlank { null },
+                        if (isForced) "FORCED" else null,
+                        if (isSdh) "SDH" else null,
+                        f.sampleMimeType?.substringAfter("/")?.uppercase()?.ifBlank { null },
+                    ).joinToString(" · "),
                     groupIndex = gIdx,
                     trackIndex = tIdx,
                     isSelected = group.isTrackSelected(tIdx),
@@ -1528,5 +1836,6 @@ class MythosPlayerController @Inject constructor(
         exoPlayer?.release()
         exoPlayer = null
         _playerFlow.value = null
+        releaseVodCache()
     }
 }

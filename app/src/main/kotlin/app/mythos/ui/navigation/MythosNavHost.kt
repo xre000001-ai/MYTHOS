@@ -25,7 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -267,6 +269,14 @@ fun MythosNavHost(
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 )
+            }
+
+            var promptedProfileOnLaunch by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                if (!promptedProfileOnLaunch && !prefs.extended.rememberLastProfile && prefs.profiles.size > 1) {
+                    promptedProfileOnLaunch = true
+                    navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true }
+                }
             }
 
             NavHost(

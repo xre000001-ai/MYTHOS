@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,6 +149,7 @@ fun HomeScreen(
     val heroScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val ext = prefs.extended
+    var resumeBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
     val pinnedCollections = remember(ext.collections) {
         ext.collections.filter { it.pinAboveCatalogs }
@@ -701,6 +703,38 @@ fun HomeScreen(
                 item(key = "continue_watching") {
                     Spacer(Modifier.height(if (!ext.showHeroSection) 56.dp else 22.dp))
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (ext.cwResumePromptOnLaunch && !resumeBannerDismissed) {
+                            val topRec = sortedCwItems.first()
+                            val topMeta = viewModel.resolveCachedItem(topRec.mediaId, libraryMap)
+                            val topTitle = topMeta?.title ?: topRec.episodeKey.takeIf { it.isNotBlank() && it != "main" } ?: topRec.mediaId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = layout.edgePadding)
+                                    .padding(bottom = 12.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tokens.surfaceColor.copy(alpha = 0.92f))
+                                    .border(0.75.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onOpenDetails(topRec.genreTag.ifBlank { "movie" }, topRec.mediaId, true, "")
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Resume watching", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                                    Text(topTitle, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MythosColors.TextMuted,
+                                    modifier = Modifier.size(18.dp).clickable { resumeBannerDismissed = true },
+                                )
+                            }
+                        }
                         Text(
                             text = "Continue Watching",
                             style = MaterialTheme.typography.headlineSmall,
@@ -748,7 +782,7 @@ fun HomeScreen(
                                         ),
                                 ) {
                                     cachedMeta?.let { m ->
-                                        val isCwPoster = ext.cwCardStyle == CwCardStyle.POSTER
+                                        val isCwPoster = ext.cwCardStyle == CwCardStyle.POSTER || !ext.cwUseEpisodeThumbnails
                                         val customCwPoster = if (ext.customPosterOnCw && ext.customPosterSourceUrl.isNotBlank()) {
                                             NuvioCollectionCodec.resolveCustomPosterUrl(
                                                 template = ext.customPosterSourceUrl,

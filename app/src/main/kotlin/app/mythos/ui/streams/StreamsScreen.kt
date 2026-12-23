@@ -120,6 +120,7 @@ import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MetaBackgroundMode
+import app.mythos.core.model.PlayerPreferenceMode
 import app.mythos.core.model.RankedStream
 import app.mythos.core.model.StreamAutoSelectMode
 import app.mythos.core.model.StreamBadgePosition
@@ -130,6 +131,7 @@ import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.ui.details.DetailsUiState
 import app.mythos.ui.details.DetailsViewModel
+import app.mythos.ui.player.ExternalPlayerLauncher
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -257,34 +259,118 @@ fun StreamsScreen(
         }
     }
 
+    val streamMemoryPrefs = remember(context) {
+        context.getSharedPreferences("mythos_stream_memory", android.content.Context.MODE_PRIVATE)
+    }
+
+    fun rememberChosenStream(safeMediaId: String, candidate: StreamCandidate) {
+        val now = System.currentTimeMillis()
+        streamMemoryPrefs.edit().apply {
+            if (prefs.extended.reuseLastLink) {
+                putString("last_url_${safeMediaId}_$resolvedEpisodeKey", candidate.url)
+                putLong("last_ts_${safeMediaId}_$resolvedEpisodeKey", now)
+            }
+            if (prefs.extended.preferBingeGroup || prefs.extended.reuseBingeGroup) {
+                putString("binge_provider_$safeMediaId", candidate.providerId)
+            }
+        }.apply()
+    }
+
+    fun pickBestAutoCandidate(list: List<RankedStream>, safeMediaId: String): RankedStream {
+        if (prefs.extended.reuseLastLink) {
+            val savedUrl = streamMemoryPrefs.getString("last_url_${safeMediaId}_$resolvedEpisodeKey", null)
+            val savedTs = streamMemoryPrefs.getLong("last_ts_${safeMediaId}_$resolvedEpisodeKey", 0L)
+            val maxAgeMs = prefs.extended.lastLinkCacheHours.coerceIn(1, 168) * 3_600_000L
+            if (!savedUrl.isNullOrBlank() && (System.currentTimeMillis() - savedTs) in 0L..maxAgeMs) {
+                list.firstOrNull { it.candidate.url == savedUrl }?.let { return it }
+            }
+        }
+        val autoMode = prefs.extended.autoStreamSelectionMode
+        if (autoMode == StreamAutoSelectMode.REGEX && prefs.extended.streamRegexPattern.isNotBlank()) {
+            val regex = runCatching { Regex(prefs.extended.streamRegexPattern, RegexOption.IGNORE_CASE) }.getOrNull()
+            if (regex != null) {
+                list.firstOrNull { r ->
+                    regex.containsMatchIn("${r.candidate.title} ${r.candidate.rawDescription} ${r.candidate.providerName}")
+                }?.let { return it }
+            }
+        }
+        if (prefs.extended.preferBingeGroup || prefs.extended.reuseBingeGroup) {
+            val savedProv = streamMemoryPrefs.getString("binge_provider_$safeMediaId", null)
+            if (!savedProv.isNullOrBlank()) {
+                list.firstOrNull { it.candidate.providerId == savedProv }?.let { return it }
+            }
+        }
+        return list.first()
+    }
+
+    val openExternally: (StreamCandidate) -> Unit = { candidate ->
+        val safeTitle = label.ifBlank { item?.title ?: "Stream" }
+        val ok = ExternalPlayerLauncher.launch(
+            context = context,
+            streamUrl = candidate.url,
+            title = safeTitle,
+            headers = candidate.headers,
+            subtitles = emptyList(),
+            positionMs = 0L,
+            externalPackage = prefs.player.externalPlayerPackage,
+            forwardSubtitles = prefs.extended.externalForwardSubtitles,
+            sendSkipSegments = prefs.extended.externalSendSkipSegments,
+        )
+        if (!ok) {
+            Toast.makeText(context, "No external video player found", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // Smart auto-play guard when launched with autoPlay=true (e.g. Next Episode / Continue Watching).
     LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, prefs.smartAutoPlay, prefs.extended.autoStreamSelectionMode, prefs.extended.streamRegexPattern, ui.streamsLoading, ui.rankedStreams, ui.smartAutoPlayTriggered, item) {
         val autoMode = prefs.extended.autoStreamSelectionMode
         val shouldAuto = (autoPlay && prefs.smartAutoPlay) || (autoPlay && autoMode != StreamAutoSelectMode.MANUAL)
         if (shouldAuto && !autoPlayCancelled && !returnedFromPlayer && !ui.streamsLoading && ui.rankedStreams.isNotEmpty() && !ui.smartAutoPlayTriggered && item != null) {
-            val best = if (autoMode == StreamAutoSelectMode.REGEX && prefs.extended.streamRegexPattern.isNotBlank()) {
-                val regex = runCatching { Regex(prefs.extended.streamRegexPattern, RegexOption.IGNORE_CASE) }.getOrNull()
-                if (regex != null) {
-                    ui.rankedStreams.firstOrNull { r ->
-                        regex.containsMatchIn("${r.candidate.title} ${r.candidate.rawDescription} ${r.candidate.providerName}")
-                    } ?: ui.rankedStreams.first()
-                } else {
-                    ui.rankedStreams.first()
-                }
-            } else {
-                ui.rankedStreams.first()
-            }
+            val best = pickBestAutoCandidate(ui.rankedStreams, item.id)
             viewModel.markSmartAutoPlayDone()
             returnedFromPlayer = true
-            viewModel.preparePlaybackSession(
-                title = label.ifBlank { item.title },
-                stream = best.candidate,
-                mediaId = item.id,
-                mediaType = mediaType,
-                episodeKey = resolvedEpisodeKey,
-                forceStartFromBeginning = startFromBeginning || startFreshOverride,
-            )
-            onOpenPlayer()
+            rememberChosenStream(item.id, best.candidate)
+            if (prefs.extended.playerPreference == PlayerPreferenceMode.EXTERNAL) {
+                openExternally(best.candidate)
+            } else {
+                viewModel.preparePlaybackSession(
+                    title = label.ifBlank { item.title },
+                    stream = best.candidate,
+                    mediaId = item.id,
+                    mediaType = mediaType,
+                    episodeKey = resolvedEpisodeKey,
+                    forceStartFromBeginning = startFromBeginning || startFreshOverride,
+                )
+                onOpenPlayer()
+            }
+        }
+    }
+
+    // Stream selection timeout guard: if addons are still loading past streamSelectionTimeoutSec and we already have streams, auto-pick best match.
+    LaunchedEffect(autoPlay, autoPlayCancelled, returnedFromPlayer, ui.streamsLoading, prefs.extended.streamSelectionTimeoutSec, item) {
+        val autoMode = prefs.extended.autoStreamSelectionMode
+        val shouldAuto = (autoPlay && prefs.smartAutoPlay) || (autoPlay && autoMode != StreamAutoSelectMode.MANUAL)
+        if (shouldAuto && !autoPlayCancelled && !returnedFromPlayer && ui.streamsLoading && !ui.smartAutoPlayTriggered && item != null) {
+            delay(prefs.extended.streamSelectionTimeoutSec.coerceIn(5, 60) * 1_000L)
+            if (!autoPlayCancelled && !returnedFromPlayer && !ui.smartAutoPlayTriggered && ui.rankedStreams.isNotEmpty()) {
+                val best = pickBestAutoCandidate(ui.rankedStreams, item.id)
+                viewModel.markSmartAutoPlayDone()
+                returnedFromPlayer = true
+                rememberChosenStream(item.id, best.candidate)
+                if (prefs.extended.playerPreference == PlayerPreferenceMode.EXTERNAL) {
+                    openExternally(best.candidate)
+                } else {
+                    viewModel.preparePlaybackSession(
+                        title = label.ifBlank { item.title },
+                        stream = best.candidate,
+                        mediaId = item.id,
+                        mediaType = mediaType,
+                        episodeKey = resolvedEpisodeKey,
+                        forceStartFromBeginning = startFromBeginning || startFreshOverride,
+                    )
+                    onOpenPlayer()
+                }
+            }
         }
     }
 
@@ -436,26 +522,19 @@ fun StreamsScreen(
         val safeTitle = label.ifBlank { item?.title ?: "Stream" }
         val safeMediaId = item?.id ?: mediaId
         returnedFromPlayer = true
-        viewModel.preparePlaybackSession(
-            title = safeTitle,
-            stream = candidate,
-            mediaId = safeMediaId,
-            mediaType = mediaType,
-            episodeKey = resolvedEpisodeKey,
-            forceStartFromBeginning = effectiveRestart,
-        )
-        onOpenPlayer()
-    }
-
-    val openExternally: (StreamCandidate) -> Unit = { candidate ->
-        runCatching {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(candidate.url.toUri(), "video/*")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }.onFailure {
-            Toast.makeText(context, "No external video player found", Toast.LENGTH_SHORT).show()
+        rememberChosenStream(safeMediaId, candidate)
+        if (prefs.extended.playerPreference == PlayerPreferenceMode.EXTERNAL) {
+            openExternally(candidate)
+        } else {
+            viewModel.preparePlaybackSession(
+                title = safeTitle,
+                stream = candidate,
+                mediaId = safeMediaId,
+                mediaType = mediaType,
+                episodeKey = resolvedEpisodeKey,
+                forceStartFromBeginning = effectiveRestart,
+            )
+            onOpenPlayer()
         }
     }
 

@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -384,6 +385,22 @@ fun DetailsScreen(
         }
     }
     val episodeRows = remember(currentEpisodes) { currentEpisodes.chunked(2) }
+    var metaSelectedTab by remember(item.id) { mutableIntStateOf(0) }
+    val showOverviewTab = !prefs.extended.metaTabLayout || metaSelectedTab == 0
+    val showEpisodesTab = !prefs.extended.metaTabLayout || metaSelectedTab == 1
+    val showCastTab = !prefs.extended.metaTabLayout || metaSelectedTab == 2
+    val showSimilarTab = !prefs.extended.metaTabLayout || metaSelectedTab == 3
+    var heroRevealed by remember(item.id, prefs.extended.metaPosterTransition) {
+        mutableStateOf(!prefs.extended.metaPosterTransition)
+    }
+    LaunchedEffect(item.id, prefs.extended.metaPosterTransition) {
+        if (prefs.extended.metaPosterTransition) heroRevealed = true
+    }
+    val heroRevealAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (heroRevealed) 1f else 0.35f,
+        animationSpec = tween(durationMillis = if (prefs.extended.metaPosterTransition) 520 else 0),
+        label = "metaPosterTransition",
+    )
 
     Box(modifier = Modifier.fillMaxSize().background(tokens.canvasColor)) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 52.dp)) {
@@ -427,7 +444,7 @@ fun DetailsScreen(
                             val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
                             backdropLoadError = if (swapped) null else err
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = heroRevealAlpha },
                     )
                     HeroAtmosphericScrim(
                         ambientTint = animatedDetailsAmbient,
@@ -526,6 +543,25 @@ fun DetailsScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         DetailsMetaBadges(item = item, showOverallRatings = prefs.extended.showOverallRatings)
+                        if (prefs.extended.showRatingMap && ui.externalRatings.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(ui.externalRatings, key = { it.source }) { badge ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(badge.label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                                        Text(badge.scoreText, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                                    }
+                                }
+                            }
+                        }
                         if (item.tagline.isNotBlank() && prefs.extended.tmdbModuleDetails) {
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -658,7 +694,7 @@ fun DetailsScreen(
                         }
                     }
 
-                    if (item.overview.isNotBlank() && (!isWide || layout.isShortLandscape)) {
+                    if (item.overview.isNotBlank() && showOverviewTab && (!isWide || layout.isShortLandscape)) {
                         Spacer(Modifier.height(14.dp))
                         Text(
                             item.overview,
@@ -670,7 +706,34 @@ fun DetailsScreen(
                 }
             }
 
-            if (item.cast.isNotEmpty() && prefs.extended.tmdbModuleCredits) {
+            if (prefs.extended.metaTabLayout) {
+                item(key = "details_meta_tabs") {
+                    val tabs = listOf("Overview", "Episodes", "Cast", "Similar")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(tabs) { idx, label ->
+                            val selected = metaSelectedTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) tokens.accent else Color.White.copy(alpha = 0.08f))
+                                    .clickable { metaSelectedTab = idx }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showCastTab && item.cast.isNotEmpty() && prefs.extended.tmdbModuleCredits) {
                 item(key = "details_cast", contentType = "cast") {
                     Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
                         Spacer(Modifier.height(18.dp))
@@ -787,7 +850,7 @@ fun DetailsScreen(
                 }
             }
 
-            if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty() && prefs.extended.tmdbModuleEpisodes) {
+            if (showEpisodesTab && item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty() && prefs.extended.tmdbModuleEpisodes) {
                 item(key = "details_episodes_header", contentType = "ep_header") {
                     Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
                         Spacer(Modifier.height(26.dp))
@@ -928,7 +991,7 @@ fun DetailsScreen(
             }
 
             // Franchise Collection rail (TMDB optional, clean matte obsidian styling)
-            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleCollections && ui.collectionItems.isNotEmpty()) {
+            if (showSimilarTab && prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleCollections && ui.collectionItems.isNotEmpty()) {
                 item(key = "tmdb_collection_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = ui.collectionTitle.ifBlank { "Collection" },
@@ -955,7 +1018,7 @@ fun DetailsScreen(
             }
 
             // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
-            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && (item.kind != MediaKind.MOVIE || (prefs.player.movieRecommendations && prefs.extended.movieRecommendationsEnabled)) && ui.recommendations.isNotEmpty()) {
+            if (showSimilarTab && prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && (item.kind != MediaKind.MOVIE || (prefs.player.movieRecommendations && prefs.extended.movieRecommendationsEnabled)) && ui.recommendations.isNotEmpty()) {
                 item(key = "tmdb_recommendations_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = "More Like This",

@@ -5,7 +5,12 @@ import app.mythos.core.model.SkipIntervalRules
 import app.mythos.core.model.SkipSegmentType
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -39,6 +44,9 @@ class SkipSegmentsClient @Inject constructor(
         seasonNumber: Int?,
         episodeNumber: Int?,
         durationMs: Long = 0L,
+        animeSkipEnabled: Boolean = false,
+        animeSkipClientId: String = "",
+        introDbApiKey: String = "",
     ): List<SkipInterval> = coroutineScope {
         val cleanId = mediaId.trim()
         if (cleanId.isBlank() || mediaType.equals("live", ignoreCase = true)) {
@@ -69,10 +77,11 @@ class SkipSegmentsClient @Inject constructor(
         }
 
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
+        val keySuffix = "${if (animeSkipEnabled && animeSkipClientId.isNotBlank()) ":as1" else ""}${if (introDbApiKey.isNotBlank()) ":idb1" else ""}"
         val cacheKey = if (isMovie) {
-            "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:$durBucket"
+            "movie:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:$durBucket$keySuffix"
         } else {
-            "tv:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:S${seasonNumber ?: 0}E${episodeNumber ?: 0}:$durBucket"
+            "tv:${imdbId ?: tmdbId ?: kitsuId ?: directMalId}:S${seasonNumber ?: 0}E${episodeNumber ?: 0}:$durBucket$keySuffix"
         }
         cache[cacheKey]?.let { return@coroutineScope it }
 
@@ -83,7 +92,7 @@ class SkipSegmentsClient @Inject constructor(
         }
         val introDbJob = async {
             if (imdbId != null && (isMovie || (seasonNumber != null && episodeNumber != null))) {
-                fetchFromIntroDb(imdbId = imdbId, isMovie = isMovie, season = seasonNumber, episode = episodeNumber)
+                fetchFromIntroDb(imdbId = imdbId, isMovie = isMovie, season = seasonNumber, episode = episodeNumber, apiKey = introDbApiKey)
             } else emptyList()
         }
         val aniSkipJob = async {
@@ -92,7 +101,12 @@ class SkipSegmentsClient @Inject constructor(
             val malId = directMalId
                 ?: kitsuId?.let { resolveKitsuToMal(it) }
                 ?: imdbId?.let { if ((seasonNumber ?: 1) == 1) resolveImdbToMal(it) else null }
-            if (malId != null) fetchFromAniSkip(malId, ep) else emptyList()
+            val fromAniSkip = if (malId != null) fetchFromAniSkip(malId, ep) else emptyList()
+            if (fromAniSkip.isNotEmpty() || !animeSkipEnabled || animeSkipClientId.isBlank() || malId == null) {
+                fromAniSkip
+            } else {
+                fetchFromAnimeSkip(malId, ep, animeSkipClientId)
+            }
         }
 
         val theIntroDb = theIntroDbJob.await()
@@ -145,13 +159,14 @@ class SkipSegmentsClient @Inject constructor(
         isMovie: Boolean,
         season: Int?,
         episode: Int?,
+        apiKey: String = "",
     ): List<SkipInterval> = withTimeoutOrNull(4_500L) {
         val url = if (isMovie) {
             "https://api.introdb.app/segments?imdb_id=$imdbId&is_movie=true"
         } else {
             "https://api.introdb.app/segments?imdb_id=$imdbId&season=$season&episode=$episode"
         }
-        fetchJsonText(url)?.let { parseIntroDbResponse(it, json, isMovie) }
+        fetchJsonText(url, bearerOrKey = apiKey.takeIf { it.isNotBlank() })?.let { parseIntroDbResponse(it, json, isMovie) }
     }.orEmpty()
 
     private suspend fun fetchFromAniSkip(
@@ -190,8 +205,56 @@ class SkipSegmentsClient @Inject constructor(
         return resolved
     }
 
-    private suspend fun fetchJsonText(url: String): String? = try {
-        val resp = httpClient.get(url)
+    private suspend fun fetchFromAnimeSkip(
+        malId: String,
+        episode: Int,
+        clientId: String,
+    ): List<SkipInterval> = withTimeoutOrNull(3_500L) {
+        val query = """{"query":"query{findShowsByExternalId(service:MYANIMELIST,serviceId:\"$malId\"){episodes{number timestamps{at type{name}}}}}"}"""
+        runCatching {
+            val resp = httpClient.post("https://api.anime-skip.com/graphql") {
+                header("X-Client-ID", clientId.trim())
+                contentType(ContentType.Application.Json)
+                setBody(query)
+            }
+            if (!resp.status.isSuccess()) return@runCatching emptyList()
+            parseAnimeSkipGraphQl(resp.bodyAsText(), episode, json)
+        }.getOrDefault(emptyList())
+    }.orEmpty()
+
+    suspend fun submitIntroDbSegment(
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        segmentType: String,
+        startSec: Double,
+        endSec: Double,
+        apiKey: String,
+    ): Boolean = withTimeoutOrNull(6_000L) {
+        if (imdbId.isBlank() || apiKey.isBlank() || endSec <= startSec) return@withTimeoutOrNull false
+        runCatching {
+            val payload = buildString {
+                append("""{"imdb_id":"$imdbId","type":"$segmentType","start_sec":$startSec,"end_sec":$endSec""")
+                if (season != null && episode != null) {
+                    append(""","season":$season,"episode":$episode""")
+                }
+                append("}")
+            }
+            val resp = httpClient.post("https://api.introdb.app/submit") {
+                header("Authorization", "Bearer ${apiKey.trim()}")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }
+            resp.status.isSuccess()
+        }.getOrDefault(false)
+    } ?: false
+
+    private suspend fun fetchJsonText(url: String, bearerOrKey: String? = null): String? = try {
+        val resp = httpClient.get(url) {
+            if (!bearerOrKey.isNullOrBlank()) {
+                header("Authorization", "Bearer ${bearerOrKey.trim()}")
+            }
+        }
         if (!resp.status.isSuccess()) null else resp.bodyAsText()
     } catch (ce: CancellationException) {
         throw ce
@@ -203,6 +266,37 @@ class SkipSegmentsClient @Inject constructor(
         private const val MAX_CACHE_ENTRIES = 200
         private const val NONE_MARKER = "__none__"
         private val IMDB_REGEX = Regex("""tt\d{7,9}""")
+
+        internal fun parseAnimeSkipGraphQl(
+            raw: String,
+            episodeNumber: Int,
+            json: Json,
+        ): List<SkipInterval> = runCatching {
+            val dto = json.decodeFromString<AnimeSkipGraphQlResponse>(raw)
+            val ep = dto.data?.findShowsByExternalId
+                ?.flatMap { it.episodes }
+                ?.firstOrNull { it.number?.toDoubleOrNull()?.toInt() == episodeNumber }
+                ?: return@runCatching emptyList()
+            val sorted = ep.timestamps.sortedBy { it.at }
+            buildList {
+                sorted.forEachIndexed { idx, ts ->
+                    val name = ts.type?.name.orEmpty().lowercase()
+                    val segType = when {
+                        name.contains("intro") || name == "opening" -> SkipSegmentType.INTRO
+                        name.contains("recap") -> SkipSegmentType.RECAP
+                        name.contains("credits") || name.contains("outro") || name == "ending" -> SkipSegmentType.OUTRO
+                        name.contains("preview") -> SkipSegmentType.PREVIEW
+                        else -> null
+                    } ?: return@forEachIndexed
+                    val nextAt = sorted.getOrNull(idx + 1)?.at ?: return@forEachIndexed
+                    val startMs = (ts.at * 1000.0).toLong().coerceAtLeast(0L)
+                    val endMs = (nextAt * 1000.0).toLong()
+                    if (endMs > startMs + 5_000L) {
+                        add(SkipInterval(startMs, endMs, segType, "animeskip"))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
 
         internal fun parseTheIntroDbResponse(
             raw: String,
@@ -342,4 +436,36 @@ private data class AniSkipInterval(
 @Serializable
 private data class ArmIdEntry(
     val myanimelist: Int? = null,
+)
+
+@Serializable
+private data class AnimeSkipGraphQlResponse(
+    val data: AnimeSkipData? = null,
+)
+
+@Serializable
+private data class AnimeSkipData(
+    val findShowsByExternalId: List<AnimeSkipShow> = emptyList(),
+)
+
+@Serializable
+private data class AnimeSkipShow(
+    val episodes: List<AnimeSkipEpisode> = emptyList(),
+)
+
+@Serializable
+private data class AnimeSkipEpisode(
+    val number: String? = null,
+    val timestamps: List<AnimeSkipTimestamp> = emptyList(),
+)
+
+@Serializable
+private data class AnimeSkipTimestamp(
+    val at: Double = 0.0,
+    val type: AnimeSkipType? = null,
+)
+
+@Serializable
+private data class AnimeSkipType(
+    val name: String = "",
 )

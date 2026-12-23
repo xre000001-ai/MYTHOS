@@ -71,6 +71,8 @@ class PlayerViewModel @Inject constructor(
     val endedNaturally: StateFlow<Boolean> = controller.endedNaturally
     val selectedSpeed: StateFlow<Float> = controller.selectedSpeed
 
+    private var lastEngineOptions: MythosPlayerController.EngineOptions = MythosPlayerController.EngineOptions()
+
     fun startActiveSession(
         initialSpeed: Float,
         preferredAudioLanguage: String,
@@ -81,8 +83,10 @@ class PlayerViewModel @Inject constructor(
         bufferProfile: BufferProfile,
         transportMode: TransportMode,
         skipSilence: Boolean,
+        engineOptions: MythosPlayerController.EngineOptions = MythosPlayerController.EngineOptions(),
     ) {
         val s = sessionStore.current ?: return
+        lastEngineOptions = engineOptions
         controller.loadStream(
             url = s.streamUrl,
             startPositionMs = s.startPositionMs,
@@ -97,8 +101,33 @@ class PlayerViewModel @Inject constructor(
             bufferProfile = bufferProfile,
             transportMode = transportMode,
             skipSilence = skipSilence,
+            engineOptions = engineOptions,
         )
     }
+
+    fun setAudioDelayMs(delayMs: Long) {
+        lastEngineOptions = lastEngineOptions.copy(audioDelayMs = delayMs)
+        controller.setAudioDelayMs(delayMs)
+    }
+
+    fun getAudioDelayMs(): Long = controller.getAudioDelayMs()
+
+    fun setStripSdhEnabled(enabled: Boolean) {
+        lastEngineOptions = lastEngineOptions.copy(subtitleStripSdh = enabled)
+        controller.setStripSdhEnabled(enabled)
+    }
+
+    fun setTemporarySubtitlesVisible(visible: Boolean) = controller.setTemporarySubtitlesVisible(visible)
+
+    fun recordAutoPlayedEpisode() {
+        sessionStore.consecutiveAutoPlayCount++
+    }
+
+    fun resetAutoPlayCount() {
+        sessionStore.consecutiveAutoPlayCount = 0
+    }
+
+    fun getAutoPlayCount(): Int = sessionStore.consecutiveAutoPlayCount
 
     fun switchDecoderMode(mode: DecoderMode, persist: Boolean = true) {
         controller.switchDecoderMode(mode)
@@ -147,7 +176,14 @@ class PlayerViewModel @Inject constructor(
     }
     fun setSeekIncrementSec(sec: Int) = controller.setSeekIncrementSec(sec)
 
-    fun loadSkipSegments(enabled: Boolean, durationMs: Long = 0L, timingOffsetSec: Int = 0) {
+    fun loadSkipSegments(
+        enabled: Boolean,
+        durationMs: Long = 0L,
+        timingOffsetSec: Int = 0,
+        animeSkipEnabled: Boolean = false,
+        animeSkipClientId: String = "",
+        introDbApiKey: String = "",
+    ) {
         val s = sessionStore.current ?: return
         if (!enabled || s.mediaId.isBlank() || s.mediaType.equals("live", ignoreCase = true)) {
             _skipIntervals.value = emptyList()
@@ -178,7 +214,7 @@ class PlayerViewModel @Inject constructor(
             }
         }
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
-        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket:$timingOffsetSec"
+        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket:$timingOffsetSec:$animeSkipEnabled:${animeSkipClientId.take(6)}:${introDbApiKey.take(6)}"
         if (key == lastSkipFetchKey) return
         lastSkipFetchKey = key
         if (embedded.isNotEmpty() && _skipIntervals.value.isEmpty()) {
@@ -191,6 +227,9 @@ class PlayerViewModel @Inject constructor(
                 seasonNumber = s.seasonNumber,
                 episodeNumber = s.episodeNumber,
                 durationMs = durationMs,
+                animeSkipEnabled = animeSkipEnabled,
+                animeSkipClientId = animeSkipClientId,
+                introDbApiKey = introDbApiKey,
             )
             val merged = SkipIntervalRules.mergeByPriority(
                 theIntroDb = remote,
@@ -249,6 +288,7 @@ class PlayerViewModel @Inject constructor(
             bufferProfile = controller.bufferProfile.value,
             transportMode = controller.transportMode.value,
             skipSilence = controller.skipSilence.value,
+            engineOptions = lastEngineOptions,
         )
     }
     fun switchToNextFallbackSource(
@@ -296,6 +336,7 @@ class PlayerViewModel @Inject constructor(
             bufferProfile = controller.bufferProfile.value,
             transportMode = controller.transportMode.value,
             skipSilence = controller.skipSilence.value,
+            engineOptions = lastEngineOptions,
         )
         return next
     }

@@ -418,8 +418,8 @@ class TmdbClient @Inject constructor(
     private val enrichmentCache = object : LinkedHashMap<String, TmdbEnrichment>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TmdbEnrichment>?): Boolean = size > 60
     }
-    private val collectionCache = object : LinkedHashMap<Long, Pair<String, List<MediaItem>>>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<String, List<MediaItem>>>?): Boolean = size > 32
+    private val collectionCache = object : LinkedHashMap<String, Pair<String, List<MediaItem>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, List<MediaItem>>>?): Boolean = size > 32
     }
     private data class CachedIdEntry(val tmdbId: Long, val expiresAtNs: Long)
 
@@ -598,13 +598,17 @@ class TmdbClient @Inject constructor(
         title: String,
         year: Int,
         apiKey: String,
+        preferredLanguage: String = "en-US",
+        originalTitleLanguage: Boolean = false,
     ): TmdbEnrichment? {
         val key = apiKey.trim()
         if (key.isBlank()) return null
 
+        val lang = preferredLanguage.trim().ifBlank { "en-US" }
+        val langShort = lang.substringBefore('-').lowercase().ifBlank { "en" }
         val isSeries = mediaType.equals("series", true) || mediaType.equals("tv", true) || mediaType.equals("anime", true)
         val kindPath = if (isSeries) "tv" else "movie"
-        val cacheKey = "$kindPath::${rawId.trim().lowercase()}"
+        val cacheKey = "$kindPath::${rawId.trim().lowercase()}::$lang::$originalTitleLanguage"
 
         synchronized(lock) { enrichmentCache[cacheKey]?.let { return it } }
 
@@ -625,16 +629,25 @@ class TmdbClient @Inject constructor(
             path = "/$kindPath/$tmdbId",
             apiKey = key,
             params = mapOf(
+                "language" to lang,
                 "append_to_response" to "credits,videos,recommendations,images,external_ids",
-                "include_image_language" to "en,null",
+                "include_image_language" to "$langShort,en,null",
             ),
         ) ?: return null
 
         val todayIso = LocalDate.now().toString()
-        val parsed = TmdbParser.parseDetails(detailJson, mediaType, rawId, todayIso) ?: return null
+        val rawParsed = TmdbParser.parseDetails(detailJson, mediaType, rawId, todayIso) ?: return null
+        val parsed = if (originalTitleLanguage) {
+            val origField = if (isSeries) "original_name" else "original_title"
+            val orig = (detailJson[origField] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: rawParsed.meta.originalTitle?.takeIf { it.isNotBlank() }
+            if (orig != null) rawParsed.copy(meta = rawParsed.meta.copy(title = orig)) else rawParsed
+        } else {
+            rawParsed
+        }
 
         val (colTitle, colItems) = if (!isSeries && parsed.collectionId != null) {
-            fetchCollection(parsed.collectionId, key, todayIso)
+            fetchCollection(parsed.collectionId, key, todayIso, lang)
         } else {
             "" to emptyList()
         }
@@ -651,12 +664,14 @@ class TmdbClient @Inject constructor(
         collectionId: Long,
         apiKey: String,
         todayIso: String,
+        language: String = "en-US",
     ): Pair<String, List<MediaItem>> {
-        synchronized(lock) { collectionCache[collectionId]?.let { return it } }
-        val obj = getJsonObject("/collection/$collectionId", apiKey) ?: return "" to emptyList()
+        val cKey = "$collectionId::$language"
+        synchronized(lock) { collectionCache[cKey]?.let { return it } }
+        val obj = getJsonObject("/collection/$collectionId", apiKey, mapOf("language" to language)) ?: return "" to emptyList()
         val parsed = TmdbParser.parseCollection(obj, todayIso)
         if (parsed.second.isNotEmpty()) {
-            synchronized(lock) { collectionCache[collectionId] = parsed }
+            synchronized(lock) { collectionCache[cKey] = parsed }
         }
         return parsed
     }
