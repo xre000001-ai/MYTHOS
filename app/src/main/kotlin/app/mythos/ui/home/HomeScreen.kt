@@ -49,8 +49,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -66,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import coil3.gif.repeatCount
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.size.Precision
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
@@ -80,6 +84,7 @@ import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.SmartHeroFraming
 import app.mythos.core.designsystem.components.TopTenRankNumeral
+import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
@@ -95,6 +100,7 @@ import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MythosCollectionFolder
 import app.mythos.core.model.MythosCollectionSpec
+import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.RailStyle
@@ -643,7 +649,7 @@ fun HomeScreen(
                                     cachedMeta != null -> cachedMeta.title
                                     else -> rec.mediaId
                                 }
-                                val cwShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(4, 24).dp)
+                                val cwShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                                 val directStream = ext.cwClickAction == CwClickAction.OPEN_STREAM
                                 val blurThumb = ext.cwBlurUnwatched && pct < 0.05f
                                 Box(
@@ -653,13 +659,30 @@ fun HomeScreen(
                                         .netflixPress { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId, directStream, "") }
                                         .clip(cwShape)
                                         .background(MythosColors.Abyss)
-                                        .border(0.75.dp, MythosColors.HairlineSubtle, cwShape),
+                                        .mythosCardDepth(
+                                            shape = cwShape,
+                                            enabled = ext.cardDepthEnabled,
+                                            edge = ext.cardDepthEdge,
+                                            sheen = ext.cardDepthSheen,
+                                            coverage = ext.cardDepthCoverage,
+                                        ),
                                 ) {
                                     cachedMeta?.let { m ->
+                                        val isCwPoster = ext.cwCardStyle == CwCardStyle.POSTER
+                                        val customCwPoster = if (ext.customPosterOnCw && ext.customPosterSourceUrl.isNotBlank()) {
+                                            NuvioCollectionCodec.resolveCustomPosterUrl(
+                                                template = ext.customPosterSourceUrl,
+                                                mediaId = m.id,
+                                                imdbId = m.imdbId,
+                                                kind = m.kind,
+                                                isLandscape = !isCwPoster,
+                                                isSquare = false,
+                                            )
+                                        } else null
                                         PortraitSafeLandscapeArtwork(
-                                            landscapeUrl = if (ext.cwCardStyle == CwCardStyle.POSTER) null else m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
+                                            landscapeUrl = if (isCwPoster) null else (customCwPoster ?: m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) }),
                                             fallbackBackdropUrl = null,
-                                            fallbackPosterUrl = m.posterUrl,
+                                            fallbackPosterUrl = if (isCwPoster) (customCwPoster ?: m.posterUrl) else m.posterUrl,
                                             contentDescription = m.title,
                                             modifier = Modifier
                                                 .fillMaxSize()
@@ -746,10 +769,12 @@ fun HomeScreen(
 
             items(visibleRails, key = { it.id }) { rail ->
                 Spacer(Modifier.height(26.dp))
+                val effectiveShape = ext.effectivePosterShape(prefs.landscapeGrid)
                 AddonCatalogRail(
                     rail = rail,
                     showAccentUnderline = prefs.catalogAccentUnderline,
-                    landscape = prefs.landscapeGrid || ext.posterLandscapeEnabled,
+                    landscape = effectiveShape == CollectionTileShape.WIDE,
+                    forceSquare = effectiveShape == CollectionTileShape.SQUARE,
                     showCatalogType = ext.showCatalogType,
                     ext = ext,
                     libraryIds = libraryMap.keys,
@@ -856,15 +881,31 @@ private fun HomeCollectionRowSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(collection.folders, key = { "col_${collection.id}_f_${it.id}" }) { folder ->
-                val shapeKind = if (ext.posterLandscapeEnabled) CollectionTileShape.WIDE else folder.tileShape
-                val baseW = ext.posterWidthDp.coerceIn(96, 176)
+                val globalShape = ext.effectivePosterShape(legacyLandscapeGrid = false)
+                val folderRawShape = if (folder.tileShape != CollectionTileShape.POSTER) folder.tileShape else collection.tileShape
+                val shapeKind = when (globalShape) {
+                    CollectionTileShape.WIDE -> CollectionTileShape.WIDE
+                    CollectionTileShape.SQUARE -> CollectionTileShape.SQUARE
+                    CollectionTileShape.POSTER -> folderRawShape
+                }
+                val baseW = ext.posterWidthDp.coerceIn(96, 180)
                 val (cardW, aspect) = when (shapeKind) {
                     CollectionTileShape.WIDE -> (baseW * 1.55f).dp to (16f / 9f)
                     CollectionTileShape.SQUARE -> baseW.dp to 1f
                     CollectionTileShape.POSTER -> baseW.dp to (2f / 3f)
                 }
-                val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(4, 26).dp)
+                val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                 val sourceCount = folder.resolvedAddonSources().size + folder.tmdbSources.size
+                val media = remember(collection.coverImageUrl, collection.coverGifUrl, collection.showGifWhenConfigured, collection.backdropImageUrl, folder) {
+                    NuvioCollectionCodec.resolveFolderCardMedia(collection, folder)
+                }
+                var useFallback by remember(media.imageUrl, media.fallbackUrl) { mutableStateOf(false) }
+                var imgFailed by remember(media.imageUrl, media.fallbackUrl) { mutableStateOf(false) }
+                var logoFailed by remember(media.titleLogoUrl) { mutableStateOf(false) }
+                val activeUrl = if (useFallback) media.fallbackUrl else media.imageUrl
+                val activeIsAnimated = !useFallback && media.isAnimated
+                val brandGradient = remember(folder.name) { collectionBrandGradient(folder.name, tokens.accent) }
+
                 Column(
                     modifier = Modifier.width(cardW),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -875,43 +916,114 @@ private fun HomeCollectionRowSection(
                             .aspectRatio(aspect)
                             .netflixPress { onFolderClick(folder) }
                             .clip(corner)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF21212E), Color(0xFF101017)),
-                                ),
-                            )
-                            .border(
-                                if (ext.cardDepthEnabled) 0.85.dp else 0.dp,
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)),
-                                ),
-                                corner,
+                            .background(Brush.linearGradient(brandGradient))
+                            .mythosCardDepth(
+                                shape = corner,
+                                enabled = ext.cardDepthEnabled,
+                                edge = ext.cardDepthEdge,
+                                sheen = ext.cardDepthSheen,
+                                coverage = ext.cardDepthCoverage,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (folder.coverImageUrl.isNotBlank()) {
-                            val req = remember(folder.coverImageUrl) {
+                        if (!activeUrl.isNullOrBlank() && !imgFailed) {
+                            val req = remember(activeUrl, activeIsAnimated) {
                                 ImageRequest.Builder(context)
-                                    .data(folder.coverImageUrl)
-                                    .size(480, 480)
+                                    .data(activeUrl)
+                                    .size(720, 720)
                                     .precision(Precision.INEXACT)
+                                    .apply {
+                                        if (activeIsAnimated) {
+                                            // Disable hardware bitmap allocation for animated GIF/WebP so
+                                            // Android API 28+ AnimatedImageDrawable never freezes frame 0
+                                            // inside hardware-clipped LazyRow layers.
+                                            allowHardware(false)
+                                            repeatCount(-1)
+                                        }
+                                    }
                                     .build()
                             }
                             AsyncImage(
                                 model = req,
                                 contentDescription = folder.name,
                                 contentScale = ContentScale.Crop,
+                                onError = {
+                                    if (!useFallback && !media.fallbackUrl.isNullOrBlank()) {
+                                        useFallback = true
+                                    } else {
+                                        imgFailed = true
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            if (!media.titleLogoUrl.isNullOrBlank() && !logoFailed) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0f to Color.Transparent,
+                                                0.45f to Color.Black.copy(alpha = 0.25f),
+                                                1f to Color.Black.copy(alpha = 0.65f),
+                                            ),
+                                        ),
+                                )
+                            }
                         } else if (folder.coverEmoji.isNotBlank()) {
                             Text(folder.coverEmoji, fontSize = 36.sp)
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = tokens.accent.copy(alpha = 0.9f), modifier = Modifier.size(30.dp))
+                        } else if (media.titleLogoUrl.isNullOrBlank() || logoFailed) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Text(
-                                    folder.name.take(2).uppercase(Locale.ROOT),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    text = folder.name.ifBlank { "Folder" },
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = (-0.3).sp,
+                                    ),
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (!media.titleLogoUrl.isNullOrBlank() && !logoFailed) {
+                            val logoReq = remember(media.titleLogoUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(media.titleLogoUrl)
+                                    .size(512, 256)
+                                    .precision(Precision.INEXACT)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = logoReq,
+                                contentDescription = folder.name,
+                                contentScale = ContentScale.Fit,
+                                onError = { logoFailed = true },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.76f)
+                                    .padding(10.dp),
+                            )
+                        }
+                        if (media.videoUrl != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    contentDescription = "Motion artwork",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp),
                                 )
                             }
                         }
@@ -942,6 +1054,25 @@ private fun HomeCollectionRowSection(
                 }
             }
         }
+    }
+}
+
+private fun collectionBrandGradient(name: String, fallbackAccent: Color): List<Color> {
+    val n = name.trim().lowercase(Locale.ROOT)
+    return when {
+        "netflix" in n -> listOf(Color(0xFF4A0A0E), Color(0xFF140708))
+        "hbo" in n || "max" == n -> listOf(Color(0xFF28194E), Color(0xFF0E0B18))
+        "disney" in n -> listOf(Color(0xFF0F2D59), Color(0xFF071122))
+        "pixar" in n -> listOf(Color(0xFF173D5C), Color(0xFF091620))
+        "marvel" in n -> listOf(Color(0xFF5A1111), Color(0xFF160809))
+        "star wars" in n || "lucasfilm" in n -> listOf(Color(0xFF2E2A17), Color(0xFF0F0E0A))
+        "prime" in n -> listOf(Color(0xFF0B3F5E), Color(0xFF071521))
+        "hulu" in n -> listOf(Color(0xFF0D442C), Color(0xFF071811))
+        "apple" in n -> listOf(Color(0xFF2C2C32), Color(0xFF111115))
+        "warner" in n || "wb" == n -> listOf(Color(0xFF1B2E4E), Color(0xFF0A111E))
+        "a24" in n -> listOf(Color(0xFF2D2D2D), Color(0xFF101012))
+        "anime" in n || "crunchyroll" in n -> listOf(Color(0xFF4F280B), Color(0xFF180D06))
+        else -> listOf(fallbackAccent.copy(alpha = 0.28f), Color(0xFF101017))
     }
 }
 
@@ -1007,6 +1138,7 @@ private fun AddonCatalogRail(
     rail: CatalogRail,
     showAccentUnderline: Boolean,
     landscape: Boolean,
+    forceSquare: Boolean = false,
     showCatalogType: Boolean = false,
     ext: NuvioExtendedSettings = NuvioExtendedSettings(),
     libraryIds: Set<String> = emptySet(),
@@ -1034,7 +1166,7 @@ private fun AddonCatalogRail(
     val isNativeLandscape = rail.posterShape == PosterShape.LANDSCAPE
     val isNativeSquare = rail.posterShape == PosterShape.SQUARE
     val effectiveLandscape = !isTopRanked && (isNativeLandscape || (landscape && !isNativeSquare))
-    val effectiveSquare = !isTopRanked && isNativeSquare && !effectiveLandscape
+    val effectiveSquare = !isTopRanked && !effectiveLandscape && (forceSquare || isNativeSquare)
     val userPosterWidth = ext.posterWidthDp.coerceIn(96, 180).dp
     val cardWidth = when {
         effectiveLandscape -> (userPosterWidth * 1.65f)
@@ -1097,7 +1229,17 @@ private fun AddonCatalogRail(
                 val itemIsLandscape = effectiveLandscape ||
                     (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))))
                 val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
-                val img = if (itemIsLandscape) {
+                val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
+                    NuvioCollectionCodec.resolveCustomPosterUrl(
+                        template = ext.customPosterSourceUrl,
+                        mediaId = item.id,
+                        imdbId = item.imdbId,
+                        kind = item.kind,
+                        isLandscape = itemIsLandscape,
+                        isSquare = itemIsSquare,
+                    )
+                } else null
+                val img = customImg ?: if (itemIsLandscape) {
                     item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
                         ?: item.posterUrl
                 } else {
@@ -1160,6 +1302,8 @@ private fun AddonCatalogRail(
                         cardDepthCoverage = ext.cardDepthCoverage,
                         inLibraryBadge = inLib,
                         hideLabel = ext.posterHideLabels,
+                        logoUrl = item.logoUrl,
+                        showLogoOverlay = ext.landscapeBackdropWithLogo,
                         onClick = { onItemClick(item) },
                         modifier = Modifier.width(if (itemIsLandscape) (userPosterWidth * 1.65f) else cardWidth),
                     )

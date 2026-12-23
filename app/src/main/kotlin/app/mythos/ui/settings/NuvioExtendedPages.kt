@@ -14,12 +14,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -56,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -71,13 +78,16 @@ import androidx.core.net.toUri
 import app.mythos.BuildConfig
 import app.mythos.MythosCrashLog
 import app.mythos.core.designsystem.components.MythosInputField
+import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.CardDepthCoverage
 import app.mythos.core.model.CardDepthEdge
 import app.mythos.core.model.CardDepthSheen
+import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.DecoderPriorityMode
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.UpdateChannelOption
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,52 +130,228 @@ internal fun NuvioPosterCustomizationContent(
     accent: Color,
     surfaceColor: Color,
     isTablet: Boolean,
+    legacyLandscapeGrid: Boolean = false,
+    onLandscapeFlagChanged: ((Boolean) -> Unit)? = null,
     onUpdate: ((NuvioExtendedSettings) -> NuvioExtendedSettings) -> Unit,
     onNotice: (String) -> Unit,
 ) {
     var posterUrlDraft by remember(ext.customPosterSourceUrl) { mutableStateOf(ext.customPosterSourceUrl) }
     var radiusDraft by remember(ext.posterCornerRadiusDp) { mutableFloatStateOf(ext.posterCornerRadiusDp.toFloat()) }
     var widthDraft by remember(ext.posterWidthDp) { mutableFloatStateOf(ext.posterWidthDp.toFloat()) }
+    val activeShape = ext.effectivePosterShape(legacyLandscapeGrid = legacyLandscapeGrid)
+    val previewAspect = when (activeShape) {
+        CollectionTileShape.WIDE -> 16f / 9f
+        CollectionTileShape.SQUARE -> 1f
+        CollectionTileShape.POSTER -> 2f / 3f
+    }
+    val previewWidthDp = when (activeShape) {
+        CollectionTileShape.WIDE -> (widthDraft * 1.45f).coerceIn(160f, 250f).dp
+        CollectionTileShape.SQUARE -> (widthDraft * 1.05f).coerceIn(110f, 175f).dp
+        CollectionTileShape.POSTER -> widthDraft.coerceIn(96f, 168f).dp
+    }
+    val previewShape = RoundedCornerShape(radiusDraft.roundToInt().coerceIn(0, 28).dp)
 
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 22.dp else 18.dp)) {
+        NuvioSettingsSection(title = "Live Preview", isTablet = isTablet) {
+            NuvioSettingsCard(surfaceColor = surfaceColor) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier.width(previewWidthDp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(previewAspect)
+                                .clip(previewShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            accent.copy(alpha = 0.65f),
+                                            Color(0xFF1C1D2A),
+                                            Color(0xFF0A0B12),
+                                        ),
+                                    ),
+                                )
+                                .mythosCardDepth(
+                                    shape = previewShape,
+                                    enabled = ext.cardDepthEnabled,
+                                    edge = ext.cardDepthEdge,
+                                    sheen = ext.cardDepthSheen,
+                                    coverage = ext.cardDepthCoverage,
+                                ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                                        ),
+                                    ),
+                            )
+                            Text(
+                                text = activeShape.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(8.dp),
+                            )
+                        }
+                        if (!ext.posterHideLabels) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "MYTHOS Preview",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                        Text("${radiusDraft.roundToInt()} dp radius", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Text("Shape: ${activeShape.label}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        Text("Width: ${widthDraft.roundToInt()} dp", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        Text(
+                            if (ext.cardDepthEnabled) "Depth: ${ext.cardDepthEdge.label} · ${ext.cardDepthSheen.label} · ${ext.cardDepthCoverage.label}"
+                            else "Depth: Off",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                        )
+                    }
+                }
+            }
+        }
+
         NuvioSettingsSection(title = "Poster Card Style", isTablet = isTablet) {
             NuvioSettingsCard(surfaceColor = surfaceColor) {
                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 10.dp)) {
+                    NuvioChipGroup(
+                        title = "Poster Shape",
+                        options = CollectionTileShape.entries,
+                        selected = activeShape,
+                        labelOf = {
+                            when (it) {
+                                CollectionTileShape.POSTER -> "Poster 2:3"
+                                CollectionTileShape.WIDE -> "Landscape 16:9"
+                                CollectionTileShape.SQUARE -> "Square 1:1"
+                            }
+                        },
+                        accent = accent,
+                        showDivider = true,
+                    ) { mode ->
+                        onLandscapeFlagChanged?.invoke(mode == CollectionTileShape.WIDE)
+                        onUpdate {
+                            it.copy(
+                                posterShapeMode = mode,
+                                posterLandscapeEnabled = mode == CollectionTileShape.WIDE,
+                            )
+                        }
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Corner Radius", style = MaterialTheme.typography.titleMedium)
-                        Text("${radiusDraft.toInt()} dp", style = MaterialTheme.typography.labelMedium, color = accent)
+                        Text("${radiusDraft.roundToInt()} dp", style = MaterialTheme.typography.labelMedium, color = accent)
                     }
                     Slider(
                         value = radiusDraft,
-                        onValueChange = { radiusDraft = it },
-                        onValueChangeFinished = {
-                            onUpdate { it.copy(posterCornerRadiusDp = radiusDraft.toInt()) }
+                        onValueChange = { v ->
+                            radiusDraft = v
+                            val rounded = v.roundToInt().coerceIn(0, 28)
+                            if (rounded != ext.posterCornerRadiusDp) {
+                                onUpdate { it.copy(posterCornerRadiusDp = rounded) }
+                            }
                         },
-                        valueRange = 4f..22f,
+                        onValueChangeFinished = {
+                            val rounded = radiusDraft.roundToInt().coerceIn(0, 28)
+                            onUpdate { it.copy(posterCornerRadiusDp = rounded) }
+                        },
+                        valueRange = 0f..28f,
                         colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
                     )
+                    NuvioChipGroup(
+                        title = "Radius Presets",
+                        options = listOf(0, 6, 10, 12, 16, 22, 28),
+                        selected = radiusDraft.roundToInt(),
+                        labelOf = { "${it}dp" },
+                        accent = accent,
+                        showDivider = true,
+                    ) { r ->
+                        radiusDraft = r.toFloat()
+                        onUpdate { it.copy(posterCornerRadiusDp = r) }
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Poster Width", style = MaterialTheme.typography.titleMedium)
-                        Text("${widthDraft.toInt()} dp", style = MaterialTheme.typography.labelMedium, color = accent)
+                        Text("${widthDraft.roundToInt()} dp", style = MaterialTheme.typography.labelMedium, color = accent)
                     }
                     Slider(
                         value = widthDraft,
-                        onValueChange = { widthDraft = it },
+                        onValueChange = { v ->
+                            widthDraft = v
+                            val rounded = v.roundToInt().coerceIn(96, 180)
+                            if (rounded != ext.posterWidthDp) {
+                                onUpdate { it.copy(posterWidthDp = rounded) }
+                            }
+                        },
                         onValueChangeFinished = {
-                            onUpdate { it.copy(posterWidthDp = widthDraft.toInt()) }
+                            val rounded = widthDraft.roundToInt().coerceIn(96, 180)
+                            onUpdate { it.copy(posterWidthDp = rounded) }
                         },
                         valueRange = 96f..180f,
                         colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
                     )
+                    NuvioChipGroup(
+                        title = "Width Presets",
+                        options = listOf(108, 126, 148, 168),
+                        selected = widthDraft.roundToInt(),
+                        labelOf = { "${it}dp" },
+                        accent = accent,
+                        showDivider = false,
+                    ) { w ->
+                        widthDraft = w.toFloat()
+                        onUpdate { it.copy(posterWidthDp = w) }
+                    }
                 }
                 NuvioPlainDivider(isTablet = isTablet)
                 NuvioSwitchRow("Hide labels", "Show artwork only without title text below cards.", ext.posterHideLabels, accent, isTablet) { v -> onUpdate { it.copy(posterHideLabels = v) } }
                 NuvioPlainDivider(isTablet = isTablet)
-                NuvioSwitchRow("Landscape Posters", "Use 16:9 landscape artwork cards across Home rails.", ext.posterLandscapeEnabled, accent, isTablet) { v -> onUpdate { it.copy(posterLandscapeEnabled = v) } }
-                NuvioPlainDivider(isTablet = isTablet)
                 NuvioSwitchRow("Always backdrop with logo for landscape", "Overlay title clearlogos on landscape posters.", ext.landscapeBackdropWithLogo, accent, isTablet) { v -> onUpdate { it.copy(landscapeBackdropWithLogo = v) } }
                 NuvioPlainDivider(isTablet = isTablet)
                 NuvioSwitchRow("Show \"In library\" badge", "Indicate saved titles directly on poster cards.", ext.posterShowInLibraryBadge, accent, isTablet) { v -> onUpdate { it.copy(posterShowInLibraryBadge = v) } }
+                NuvioPlainDivider(isTablet = isTablet)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = {
+                            radiusDraft = 12f
+                            widthDraft = 126f
+                            onLandscapeFlagChanged?.invoke(false)
+                            onUpdate {
+                                it.copy(
+                                    posterCornerRadiusDp = 12,
+                                    posterWidthDp = 126,
+                                    posterShapeMode = CollectionTileShape.POSTER,
+                                    posterLandscapeEnabled = false,
+                                    posterHideLabels = false,
+                                    cardDepthEnabled = true,
+                                    cardDepthEdge = CardDepthEdge.SUBTLE,
+                                    cardDepthSheen = CardDepthSheen.OFF,
+                                    cardDepthCoverage = CardDepthCoverage.TOP,
+                                )
+                            }
+                            onNotice("Poster & Depth settings reset to defaults.")
+                        },
+                    ) {
+                        Text("Reset Poster & Depth Defaults", color = MythosColors.TextSecondary)
+                    }
+                }
             }
         }
 
@@ -647,12 +833,12 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• Collections rebuilt to match NuvioMobile-Enhanced 1:1 (exact JSON schema, pinToTop, TABBED_GRID / ROWS / FOLLOW_LAYOUT, 18 TMDB Discover filters, manifestId matching, addon genre support, pagination & 1-tap 11-preset Starter Pack)")
-                        appendLine("• Fixed TMDB collection request paths, raw-JSON popularity/vote_count sorting, backdrop fallback, and original_title/original_name fallback")
-                        appendLine("• Wired 59 / 160 extended settings live across Home, Collections, Discover, Details (TMDB credits/details), Streams, and Player")
-                        appendLine("• Wired Home settings live: Hero visibility, Continue Watching style/blur/sort/click action, Catalog Type badges, Hide Unreleased, Follow Addons Order")
-                        appendLine("• Wired Poster & Navigation Bar settings live: Poster width, corner radius, hide labels, landscape mode, In-Library badge, Card Depth, Floating/Glass Nav Bar styling")
-                        appendLine("• Wired Details, Streams & Player settings live: Meta background mode, Shuffle toggle, Blur unwatched episodes, TMDB module toggles, Stream size badges & position, Regex auto-select, Hold speed multiplier, Subtitle bold/outline/lift, Pause/Opening overlays & Custom buffers")
+                        appendLine("• Animated GIF/WebP & looping hero video support in Collections (.gifv normalization, Coil software bitmap + infinite repeat, ProGuard coil3.gif rules, Media3 muted looping hero video)")
+                        appendLine("• Rebuilt Card Depth Sheen/Edge/Coverage overlay (drawn on top of artwork via clipPath + angled gloss streak + double-width inner rim)")
+                        appendLine("• Live Poster Customization preview, 0–28dp radius slider with presets & live commit, Poster Shape selector (Poster 2:3 / Landscape 16:9 / Square 1:1), Width presets & Reset button")
+                        appendLine("• Applied radius, shape, depth & custom RPDB/template poster URLs consistently across Home, Continue Watching, Collections, Discover, Library, Progress Grid, Details rails & Episode cards")
+                        appendLine("• Added title logo overlays on landscape cards, Floating Nav Bar blur/frost/shadow polish, TMDB episode ratings toggle & Collection/Folder GIF/Video editor fields")
+                        appendLine("• Full NuvioMobile-Enhanced Collection JSON export round-trip with heroVideoUrl & collection-level artwork metadata")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

@@ -527,7 +527,7 @@ fun SettingsScreen(
         SettingsCategory.LAYOUT -> "Home, streams, detail page, and navigation bar."
         SettingsCategory.LAYOUT_HOME -> "${prefs.heroStyle.label}${if (prefs.catalogConfig.heroBackdropsOnly) " · Backdrops" else ""}${if (prefs.catalogConfig.maxItemsPerRail > 0) " · ${prefs.catalogConfig.maxItemsPerRail}/rail" else ""}"
         SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
-        SettingsCategory.LAYOUT_POSTER -> "${ext.posterCornerRadiusDp}dp radius · Depth ${if (ext.cardDepthEnabled) "on" else "off"}"
+        SettingsCategory.LAYOUT_POSTER -> "${ext.effectivePosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
         SettingsCategory.LAYOUT_DETAILS -> "Icon row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
         SettingsCategory.LAYOUT_NAV -> "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CONTENT_DISCOVERY -> "Manage search, addons, Live TV and home catalogs."
@@ -1038,7 +1038,15 @@ fun SettingsScreen(
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     ToggleRow("Catalog Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) }
-                                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid) { viewModel.toggleLandscapeGrid(it) }
+                                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid || ext.posterLandscapeEnabled) { on ->
+                                        viewModel.toggleLandscapeGrid(on)
+                                        viewModel.updateExtended {
+                                            it.copy(
+                                                posterShapeMode = if (on) app.mythos.core.model.CollectionTileShape.WIDE else app.mythos.core.model.CollectionTileShape.POSTER,
+                                                posterLandscapeEnabled = on,
+                                            )
+                                        }
+                                    }
                                     ToggleRow("Show Catalog Type", ext.showCatalogType) { v -> viewModel.updateExtended { it.copy(showCatalogType = v) } }
                                     ToggleRow("Hide Unreleased Content", ext.hideUnreleasedContent) { v -> viewModel.updateExtended { it.copy(hideUnreleasedContent = v) } }
                                     ToggleRow("Keep Home Focused", ext.keepHomeFocused) { v -> viewModel.updateExtended { it.copy(keepHomeFocused = v) } }
@@ -1101,6 +1109,8 @@ fun SettingsScreen(
                             accent = tokens.accent,
                             surfaceColor = tokens.surfaceColor,
                             isTablet = isTablet,
+                            legacyLandscapeGrid = prefs.landscapeGrid,
+                            onLandscapeFlagChanged = viewModel::toggleLandscapeGrid,
                             onUpdate = viewModel::updateExtended,
                             onNotice = { cacheNotice = it },
                         )

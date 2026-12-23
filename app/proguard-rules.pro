@@ -47,3 +47,7 @@
 # Keep AndroidSVG decoder classes (Coil coil-svg) under R8 full mode
 -keep class com.caverock.androidsvg.** { *; }
 -dontwarn com.caverock.androidsvg.**
+
+# Keep Coil GIF / AnimatedImageDecoder classes & ServiceLoader target under R8 full mode
+-keep class coil3.gif.** { *; }
+-dontwarn coil3.gif.**

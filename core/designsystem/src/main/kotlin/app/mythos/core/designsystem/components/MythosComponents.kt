@@ -50,13 +50,19 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -759,10 +765,112 @@ fun PortraitSafeLandscapeArtwork(
     }
 }
 
+private fun Outline.toMythosPath(): Path = when (this) {
+    is Outline.Rectangle -> Path().apply { addRect(rect) }
+    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
+    is Outline.Generic -> path
+}
+
 /**
- * Netflix-clean borderless poster / landscape tile with crisp 0.75dp specular rim,
+ * Draws NuvioMobile-Enhanced card depth (top-to-edge rim highlight + glossy specular sheen/shine)
+ * strictly ON TOP of poster artwork and clipped to `shape` so opaque images never bury the effect.
+ */
+fun Modifier.mythosCardDepth(
+    shape: Shape,
+    enabled: Boolean = true,
+    edge: CardDepthEdge = CardDepthEdge.SUBTLE,
+    sheen: CardDepthSheen = CardDepthSheen.OFF,
+    coverage: CardDepthCoverage = CardDepthCoverage.TOP,
+): Modifier {
+    if (!enabled) return this
+    val edgeTopAlpha = when (edge) {
+        CardDepthEdge.SUBTLE -> 0.26f
+        CardDepthEdge.BALANCED -> 0.48f
+        CardDepthEdge.BOLD -> 0.78f
+    }
+    val edgeStrokeDp = when (edge) {
+        CardDepthEdge.SUBTLE -> 1.0f
+        CardDepthEdge.BALANCED -> 1.35f
+        CardDepthEdge.BOLD -> 1.8f
+    }
+    val covFactor = when (coverage) {
+        CardDepthCoverage.TOP -> 0f
+        CardDepthCoverage.HALF -> 0.40f
+        CardDepthCoverage.FULL -> 0.94f
+    }
+    val sheenTopAlpha = when (sheen) {
+        CardDepthSheen.OFF -> 0f
+        CardDepthSheen.SOFT -> 0.18f
+        CardDepthSheen.BRIGHT -> 0.34f
+    }
+    val sheenStreakAlpha = when (sheen) {
+        CardDepthSheen.OFF -> 0f
+        CardDepthSheen.SOFT -> 0.08f
+        CardDepthSheen.BRIGHT -> 0.19f
+    }
+    return this.drawWithCache {
+        if (size.width <= 0f || size.height <= 0f) {
+            return@drawWithCache onDrawWithContent { drawContent() }
+        }
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val shapePath = outline.toMythosPath()
+        val edgeBrush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = edgeTopAlpha),
+                Color.White.copy(alpha = edgeTopAlpha * (0.36f + 0.64f * covFactor)),
+                Color.White.copy(alpha = edgeTopAlpha * covFactor),
+            ),
+            startY = 0f,
+            endY = size.height,
+        )
+        // Double width inside clipPath yields an exact inner rim highlight hugging rounded corners.
+        val strokePx = edgeStrokeDp.dp.toPx() * 2f
+        val sheenHeight = size.height * if (sheen == CardDepthSheen.BRIGHT) 0.38f else 0.30f
+        val sheenBrush = if (sheenTopAlpha > 0f) {
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = sheenTopAlpha),
+                0.45f to Color.White.copy(alpha = sheenTopAlpha * 0.25f),
+                1f to Color.Transparent,
+                startY = 0f,
+                endY = sheenHeight,
+            )
+        } else null
+        val streakBrush = if (sheenStreakAlpha > 0f) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = sheenStreakAlpha),
+                    Color.Transparent,
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(size.width * 0.85f, size.height * 0.62f),
+            )
+        } else null
+        onDrawWithContent {
+            drawContent()
+            clipPath(shapePath) {
+                if (sheenBrush != null) {
+                    drawRect(brush = sheenBrush, size = Size(size.width, sheenHeight))
+                }
+                if (streakBrush != null) {
+                    drawRect(brush = streakBrush, size = size)
+                }
+                if (edgeTopAlpha > 0f) {
+                    drawOutline(
+                        outline = outline,
+                        brush = edgeBrush,
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Netflix-clean borderless poster / landscape tile with crisp specular rim/sheen depth overlay,
  * tactile press scale animation, optional rating pill, CDN HD URL upgrade,
- * smart portrait-in-landscape framing, and elegant fallback typography.
+ * smart portrait-in-landscape framing, optional clearlogo overlay, and fallback typography.
  */
 @Composable
 fun MythosPosterCard(
@@ -781,6 +889,8 @@ fun MythosPosterCard(
     cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
     inLibraryBadge: Boolean = false,
     hideLabel: Boolean = false,
+    logoUrl: String? = null,
+    showLogoOverlay: Boolean = false,
 ) {
     val context = LocalContext.current
     val tokens = LocalMythosTokens.current
@@ -822,23 +932,9 @@ fun MythosPosterCard(
                 .build()
         }
     }
-    val edgeTopAlpha = when {
-        !cardDepthEnabled -> 0f
-        cardDepthEdge == CardDepthEdge.SUBTLE -> 0.16f
-        cardDepthEdge == CardDepthEdge.BALANCED -> 0.28f
-        else -> 0.42f
-    }
-    val edgeBottomAlpha = when {
-        !cardDepthEnabled -> 0f
-        cardDepthCoverage == CardDepthCoverage.FULL -> edgeTopAlpha * 0.78f
-        cardDepthCoverage == CardDepthCoverage.HALF -> edgeTopAlpha * 0.35f
-        else -> 0.03f
-    }
-    val sheenTopAlpha = when {
-        !cardDepthEnabled || cardDepthSheen == CardDepthSheen.OFF -> 0f
-        cardDepthSheen == CardDepthSheen.SOFT -> 0.09f
-        else -> 0.18f
-    }
+    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+    val cleanLogo = remember(logoUrl) { logoUrl?.trim()?.takeIf { it.isNotEmpty() } }
+    val useLogoOverlay = landscape && showLogoOverlay && !cleanLogo.isNullOrBlank() && !logoFailed
 
     Box(
         modifier = modifier
@@ -850,21 +946,12 @@ fun MythosPosterCard(
                     listOf(Color(0xFF1D1D27), Color(0xFF0C0C11)),
                 ),
             )
-            .then(
-                if (cardDepthEnabled && edgeTopAlpha > 0f) {
-                    Modifier.border(
-                        width = if (cardDepthEdge == CardDepthEdge.BOLD) 1.dp else 0.75.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = edgeTopAlpha),
-                                Color.White.copy(alpha = edgeBottomAlpha),
-                            ),
-                        ),
-                        shape = shape,
-                    )
-                } else {
-                    Modifier
-                },
+            .mythosCardDepth(
+                shape = shape,
+                enabled = cardDepthEnabled,
+                edge = cardDepthEdge,
+                sheen = cardDepthSheen,
+                coverage = cardDepthCoverage,
             ),
     ) {
         if (showImage && imageRequest != null) {
@@ -915,47 +1002,49 @@ fun MythosPosterCard(
             }
         }
 
-        // Subtle card-depth top specular sheen when enabled
-        if (sheenTopAlpha > 0f) {
+        // Landscape mode subtly shows clearlogo (when enabled) or title over a smooth dark scrim
+        if (landscape && showImage && (useLogoOverlay || !hideLabel)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = sheenTopAlpha),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-        }
-
-        // Landscape mode subtly shows title at bottom over a smooth dark scrim (Netflix Wide Rail style)
-        if (landscape && showImage && !hideLabel) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
+                    .height(if (useLogoOverlay) 64.dp else 50.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.55f to Color.Black.copy(alpha = 0.34f),
-                            1f to Color.Black.copy(alpha = 0.76f),
+                            0.55f to Color.Black.copy(alpha = 0.36f),
+                            1f to Color.Black.copy(alpha = 0.78f),
                         ),
                     ),
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            )
+            if (useLogoOverlay) {
+                val logoReq = remember(cleanLogo) {
+                    ImageRequest.Builder(context).data(cleanLogo).size(512, 192).precision(Precision.INEXACT).build()
+                }
+                AsyncImage(
+                    model = logoReq,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomStart,
+                    onError = { logoFailed = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.68f)
+                        .height(34.dp)
+                        .padding(start = 10.dp, bottom = 8.dp),
+                )
+            } else {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
         }
 
         if (inLibraryBadge) {

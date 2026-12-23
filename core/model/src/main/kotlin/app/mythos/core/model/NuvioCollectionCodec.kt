@@ -29,6 +29,14 @@ data class NuvioTmdbPreset(
     val source: MythosCollectionTmdbSource,
 )
 
+data class CollectionFolderMedia(
+    val imageUrl: String? = null,
+    val fallbackUrl: String? = null,
+    val isAnimated: Boolean = false,
+    val videoUrl: String? = null,
+    val titleLogoUrl: String? = null,
+)
+
 /**
  * Pure-Kotlin 1:1 NuvioMobile-Enhanced collection codec, URL/ID parser,
  * catalog matcher, TMDB Discover query builder, and preset catalog.
@@ -36,6 +44,212 @@ data class NuvioTmdbPreset(
  * Fully unit-testable on JVM without Android dependencies.
  */
 object NuvioCollectionCodec {
+
+    private val VIDEO_EXTENSIONS = setOf(".mp4", ".webm", ".mov", ".m3u8", ".mkv")
+    private val RPDB_HOSTS = setOf("ratingposterdb.com", "aioratings.com", "top-posters.com", "btttr.cc")
+
+    /**
+     * Exact NuvioMobile-Enhanced `.gifv` -> `.gif` normalization preserving query/fragment.
+     */
+    fun normalizePlayableGifUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val path = trimmed.substringBefore('?').substringBefore('#')
+        return if (path.endsWith(".gifv", ignoreCase = true)) {
+            path.dropLast(1) + trimmed.removePrefix(path)
+        } else {
+            trimmed
+        }
+    }
+
+    fun isVideoArtworkUrl(raw: String?): Boolean {
+        val path = raw?.trim()?.substringBefore('?')?.substringBefore('#')?.lowercase().orEmpty()
+        if (path.isEmpty()) return false
+        return VIDEO_EXTENSIONS.any { path.endsWith(it) }
+    }
+
+    fun isAnimatedArtworkUrl(raw: String?): Boolean {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty() || isVideoArtworkUrl(clean)) return false
+        val path = clean.substringBefore('?').substringBefore('#')
+        if (path.endsWith(".gif") || path.endsWith(".gifv") || path.endsWith(".apng")) return true
+        if (path.endsWith(".webp") && ("giphy" in clean || "tenor" in clean || "animated" in clean)) return true
+        return "media.giphy.com" in clean || "media.tenor.com" in clean || "c.tenor.com" in clean
+    }
+
+    /**
+     * Resolves the card artwork for a collection folder on Home:
+     * 1. `folder.focusGifUrl` (when `focusGifEnabled`, normalized `.gifv` -> `.gif`)
+     * 2. `collection.coverGifUrl` (when `showGifWhenConfigured`, normalized `.gifv` -> `.gif`)
+     * 3. `folder.coverImageUrl`
+     * 4. `collection.coverImageUrl`
+     * Video URLs (`.mp4`/`.webm`/`.m3u8`) are returned via `videoUrl` so Home cards never spawn
+     * dozens of ExoPlayers inside a LazyRow while still exposing fallback cover artwork cleanly.
+     */
+    fun resolveFolderCardMedia(
+        collection: MythosCollectionSpec,
+        folder: MythosCollectionFolder,
+    ): CollectionFolderMedia {
+        val staticFallback = listOf(
+            folder.coverImageUrl,
+            folder.heroBackdropUrl,
+            collection.coverImageUrl,
+            collection.backdropImageUrl,
+        ).firstOrNull { it.isNotBlank() && !isVideoArtworkUrl(it) }?.trim()
+
+        val rawMotion = when {
+            folder.focusGifEnabled && folder.focusGifUrl.isNotBlank() -> folder.focusGifUrl.trim()
+            collection.showGifWhenConfigured && collection.coverGifUrl.isNotBlank() -> collection.coverGifUrl.trim()
+            else -> ""
+        }
+        val explicitVideo = folder.heroVideoUrl.trim().takeIf { it.isNotBlank() && isVideoArtworkUrl(it) }
+        val motionVideo = rawMotion.takeIf { it.isNotBlank() && isVideoArtworkUrl(it) }
+        val motionNormalized = if (rawMotion.isNotBlank() && motionVideo == null) {
+            normalizePlayableGifUrl(rawMotion)
+        } else {
+            ""
+        }
+        val chosenImage = motionNormalized.takeIf { it.isNotBlank() } ?: staticFallback
+        val isAnim = motionNormalized.isNotBlank() || isAnimatedArtworkUrl(chosenImage)
+        return CollectionFolderMedia(
+            imageUrl = chosenImage,
+            fallbackUrl = staticFallback?.takeIf { it != chosenImage },
+            isAnimated = isAnim,
+            videoUrl = explicitVideo ?: motionVideo,
+            titleLogoUrl = folder.titleLogoUrl.trim().takeIf { it.isNotBlank() },
+        )
+    }
+
+    /**
+     * Resolves hero header artwork for `CollectionFolderScreen`:
+     * supports looping muted `heroVideoUrl` (or video `focusGifUrl`/`coverGifUrl`), animated GIF/WebP,
+     * static `heroBackdropUrl` / `coverImageUrl` / `collection.backdropImageUrl`, and `titleLogoUrl`.
+     */
+    fun resolveFolderHeroMedia(
+        collection: MythosCollectionSpec,
+        folder: MythosCollectionFolder,
+    ): CollectionFolderMedia {
+        val staticBackdrop = listOf(
+            folder.heroBackdropUrl,
+            folder.coverImageUrl,
+            collection.backdropImageUrl,
+            collection.coverImageUrl,
+        ).firstOrNull { it.isNotBlank() && !isVideoArtworkUrl(it) }?.trim()
+
+        val cardMedia = resolveFolderCardMedia(collection, folder)
+        val heroVideo = cardMedia.videoUrl
+            ?: folder.heroBackdropUrl.trim().takeIf { isVideoArtworkUrl(it) }
+            ?: collection.backdropImageUrl.trim().takeIf { isVideoArtworkUrl(it) }
+        val animImage = when {
+            folder.heroBackdropUrl.isNotBlank() && isAnimatedArtworkUrl(folder.heroBackdropUrl) ->
+                normalizePlayableGifUrl(folder.heroBackdropUrl)
+            cardMedia.isAnimated && !cardMedia.imageUrl.isNullOrBlank() ->
+                cardMedia.imageUrl
+            else -> null
+        }
+        val chosenImage = animImage ?: staticBackdrop
+        return CollectionFolderMedia(
+            imageUrl = chosenImage,
+            fallbackUrl = staticBackdrop?.takeIf { it != chosenImage },
+            isAnimated = animImage != null,
+            videoUrl = heroVideo,
+            titleLogoUrl = folder.titleLogoUrl.trim().takeIf { it.isNotBlank() },
+        )
+    }
+
+    /**
+     * Resolves custom poster templates (e.g. RPDB) with placeholder substitution matching
+     * NuvioMobile-Enhanced `CustomPosterUrlResolver`.
+     */
+    fun resolveCustomPosterUrl(
+        template: String,
+        mediaId: String,
+        imdbId: String? = null,
+        kind: MediaKind = MediaKind.MOVIE,
+        isLandscape: Boolean = false,
+        isSquare: Boolean = false,
+    ): String? {
+        val raw = template.trim()
+        if (raw.isEmpty() || (!raw.startsWith("https://", true) && !raw.startsWith("http://", true))) {
+            return null
+        }
+        val cleanId = mediaId.trim()
+        val cleanImdb = imdbId?.trim()?.takeIf { it.startsWith("tt", true) }
+            ?: cleanId.takeIf { it.startsWith("tt", true) }
+        val tmdbNum = when {
+            cleanId.startsWith("tmdb:", true) -> cleanId.substringAfter(":").substringBefore(":").takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
+            cleanId.all(Char::isDigit) && cleanId.isNotEmpty() -> cleanId
+            else -> null
+        }
+        val tvdbNum = cleanId.takeIf { it.startsWith("tvdb:", true) }?.substringAfter(":")?.substringBefore(":")
+        val kitsuNum = cleanId.takeIf { it.startsWith("kitsu:", true) }?.substringAfter(":")?.substringBefore(":")
+        val anilistNum = cleanId.takeIf { it.startsWith("anilist:", true) }?.substringAfter(":")?.substringBefore(":")
+        val malNum = cleanId.takeIf { it.startsWith("mal:", true) }?.substringAfter(":")?.substringBefore(":")
+        val typeStr = if (kind == MediaKind.SERIES || kind == MediaKind.ANIME) "series" else "movie"
+        val shapeStr = when {
+            isLandscape -> "landscape"
+            isSquare -> "square"
+            else -> "poster"
+        }
+        val idType = when {
+            cleanImdb != null -> "imdb"
+            tmdbNum != null -> "tmdb"
+            tvdbNum != null -> "tvdb"
+            kitsuNum != null -> "kitsu"
+            anilistNum != null -> "anilist"
+            malNum != null -> "mal"
+            else -> "imdb"
+        }
+        val typedId = when {
+            cleanImdb != null -> cleanImdb
+            tmdbNum != null -> "$typeStr-$tmdbNum"
+            tvdbNum != null -> "$typeStr-$tvdbNum"
+            else -> cleanId
+        }
+        val lowerTemplate = raw.lowercase()
+        val isRpdbFamily = RPDB_HOSTS.any { it in lowerTemplate }
+        val primaryId = when {
+            "{imdb_id}" in lowerTemplate && cleanImdb != null -> cleanImdb
+            isRpdbFamily -> cleanImdb ?: tmdbNum?.let { "$typeStr-$it" } ?: tvdbNum?.let { "$typeStr-$it" }
+            else -> cleanImdb ?: tmdbNum ?: cleanId.takeIf { it.isNotEmpty() }
+        }
+        val map = mapOf(
+            "id" to (if (isRpdbFamily) (cleanImdb ?: typedId) else cleanId.ifBlank { cleanImdb }),
+            "imdb_id" to cleanImdb,
+            "tmdb_id" to tmdbNum,
+            "tvdb_id" to tvdbNum,
+            "kitsu_id" to kitsuNum,
+            "anilist_id" to anilistNum,
+            "mal_id" to malNum,
+            "id_type" to idType,
+            "typed_id" to typedId,
+            "type" to typeStr,
+            "shape" to shapeStr,
+        )
+        var unresolved = false
+        val placeholderRegex = Regex("""\{([a-z0-9_|]+)(\?)?\}""", RegexOption.IGNORE_CASE)
+        val result = placeholderRegex.replace(raw) { match ->
+            val names = match.groupValues[1].lowercase().split('|')
+            val optional = match.groupValues[2] == "?"
+            val found = names.firstNotNullOfOrNull { key ->
+                map[key]?.takeIf { it.isNotBlank() }
+            }
+            if (found != null) {
+                found
+            } else if (optional) {
+                ""
+            } else {
+                unresolved = true
+                ""
+            }
+        }
+        if (unresolved) return null
+        if (!result.contains('{') && result != raw) {
+            // Avoid returning malformed URLs like "/imdb/poster-default/.jpg"
+            return result.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
+        }
+        return if (primaryId.isNullOrBlank()) null else raw.takeIf { it != raw }
+    }
 
     private val prettyJson = Json {
         ignoreUnknownKeys = true
@@ -209,6 +423,7 @@ object NuvioCollectionCodec {
                     focusGifUrl = fObj.str("focusGifUrl", "gifUrl").orEmpty().trim(),
                     focusGifEnabled = fObj.bool("focusGifEnabled") ?: true,
                     heroBackdropUrl = fObj.str("heroBackdropUrl").orEmpty().trim(),
+                    heroVideoUrl = fObj.str("heroVideoUrl", "videoUrl", "hero_video_url").orEmpty().trim(),
                     titleLogoUrl = fObj.str("titleLogoUrl").orEmpty().trim(),
                     catalogKeys = dedupAddon.map {
                         if (it.addonId.isNotBlank() && it.type.isNotBlank()) {
@@ -274,6 +489,13 @@ object NuvioCollectionCodec {
                         if (col.backdropImageUrl.isNotBlank()) {
                             put("backdropImageUrl", col.backdropImageUrl)
                         }
+                        if (col.coverImageUrl.isNotBlank()) put("coverImageUrl", col.coverImageUrl)
+                        if (col.coverGifUrl.isNotBlank()) put("coverGifUrl", col.coverGifUrl)
+                        if (col.showGifWhenConfigured) put("showGifWhenConfigured", true)
+                        if (col.coverEmoji.isNotBlank()) put("coverEmoji", col.coverEmoji)
+                        if (col.hideTitle) put("hideTitle", true)
+                        if (col.tileShape != CollectionTileShape.POSTER) put("tileShape", col.tileShape.toNuvioShape())
+                        if (col.genreFilter.isNotBlank()) put("genreFilter", col.genreFilter)
                         put("pinToTop", col.pinAboveCatalogs)
                         put("viewMode", col.viewMode.toNuvioViewMode())
                         put("showAllTab", col.showAllTab)
@@ -293,6 +515,7 @@ object NuvioCollectionCodec {
                                             put("tileShape", folder.tileShape.toNuvioShape())
                                             put("hideTitle", folder.hideTitle)
                                             if (folder.heroBackdropUrl.isNotBlank()) put("heroBackdropUrl", folder.heroBackdropUrl)
+                                            if (folder.heroVideoUrl.isNotBlank()) put("heroVideoUrl", folder.heroVideoUrl)
                                             if (folder.titleLogoUrl.isNotBlank()) put("titleLogoUrl", folder.titleLogoUrl)
                                             put(
                                                 "sources",
@@ -481,13 +704,7 @@ object NuvioCollectionCodec {
                     id = "folder_${p.source.id}",
                     name = p.label,
                     tileShape = CollectionTileShape.WIDE,
-                    coverEmoji = when (p.label) {
-                        "Netflix" -> "N"
-                        "HBO" -> "HBO"
-                        "Disney+" -> "D+"
-                        "Apple TV+" -> "TV+"
-                        else -> ""
-                    },
+                    coverEmoji = "",
                     tmdbSources = listOf(p.source.copy(id = UUID.randomUUID().toString())),
                 )
             },

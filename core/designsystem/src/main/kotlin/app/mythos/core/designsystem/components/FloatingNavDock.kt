@@ -34,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -63,6 +65,7 @@ fun FloatingNavDock(
     modifier: Modifier = Modifier,
     floating: Boolean = true,
     cornerRadiusDp: Int = 36,
+    blurRadiusDp: Int = 24,
     tintOpacity: Float = 0.90f,
     edgeHighlight: Boolean = true,
     glowEnabled: Boolean = false,
@@ -70,12 +73,43 @@ fun FloatingNavDock(
 ) {
     val accent = LocalMythosTokens.current.accent
     val compact = destinations.size > 5
-    val dockShape = if (floating) RoundedCornerShape(cornerRadiusDp.coerceIn(10, 40).dp) else RoundedCornerShape(0.dp)
-    val baseTint = Color(0xFF0E0E13).copy(alpha = if (liquidGlass) tintOpacity.coerceIn(0.45f, 0.98f) else 0.96f)
-    val borderColor = when {
-        glowEnabled -> accent.copy(alpha = 0.42f)
-        edgeHighlight -> Color.White.copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.04f)
+    val clampedBlur = blurRadiusDp.coerceIn(0, 36)
+    val frostFactor = clampedBlur / 36f
+    val dockShape = if (floating) RoundedCornerShape(cornerRadiusDp.coerceIn(0, 40).dp) else RoundedCornerShape(0.dp)
+    val effectiveAlpha = if (liquidGlass) {
+        (tintOpacity.coerceIn(0.30f, 0.96f) * (1f - 0.14f * frostFactor)).coerceIn(0.30f, 0.96f)
+    } else {
+        0.96f
+    }
+    val dockBrush = if (liquidGlass) {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF20202C).copy(alpha = (effectiveAlpha + 0.08f * frostFactor).coerceAtMost(0.98f)),
+                Color(0xFF0E0E14).copy(alpha = effectiveAlpha),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color(0xFF0E0E13).copy(alpha = effectiveAlpha), Color(0xFF0E0E13).copy(alpha = effectiveAlpha)),
+        )
+    }
+    val borderBrush = when {
+        glowEnabled -> Brush.verticalGradient(
+            listOf(
+                accent.copy(alpha = 0.72f),
+                Color.White.copy(alpha = if (edgeHighlight) 0.28f else 0.10f),
+                accent.copy(alpha = 0.45f),
+            ),
+        )
+        edgeHighlight -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.26f + 0.14f * frostFactor),
+                Color.White.copy(alpha = 0.08f),
+            ),
+        )
+        else -> Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.02f)),
+        )
     }
 
     Box(
@@ -92,9 +126,21 @@ fun FloatingNavDock(
     ) {
         Box(
             modifier = (if (floating) Modifier.widthIn(max = 500.dp) else Modifier.fillMaxWidth())
+                .then(
+                    if (floating && (glowEnabled || clampedBlur > 0)) {
+                        Modifier.shadow(
+                            elevation = if (glowEnabled) 18.dp else (4 + (frostFactor * 10)).dp,
+                            shape = dockShape,
+                            ambientColor = if (glowEnabled) accent else Color.Black,
+                            spotColor = if (glowEnabled) accent else Color.Black,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(dockShape)
-                .background(baseTint)
-                .border(if (glowEnabled) 1.dp else 0.75.dp, borderColor, dockShape),
+                .background(dockBrush)
+                .border(if (glowEnabled) 1.25.dp else if (edgeHighlight) 0.9.dp else 0.5.dp, borderBrush, dockShape),
         ) {
             Row(
                 modifier = (if (floating) Modifier else Modifier.fillMaxWidth())

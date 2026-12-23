@@ -66,10 +66,17 @@ import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.MythosPosterCard
+import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.CardDepthCoverage
+import app.mythos.core.model.CardDepthEdge
+import app.mythos.core.model.CardDepthSheen
 import app.mythos.core.model.CatalogOrganizer
+import app.mythos.core.model.CollectionTileShape
+import app.mythos.core.model.MediaKind
+import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.model.StreamCandidate
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.preferences.MythosPreferencesRepository
@@ -310,17 +317,30 @@ fun LibraryScreen(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(
-                            minSize = if (prefs.landscapeGrid) layout.landscapeGridMinSize else layout.posterGridMinSize,
+                            minSize = if (prefs.extended.effectivePosterShape(prefs.landscapeGrid) == CollectionTileShape.WIDE) layout.landscapeGridMinSize else layout.posterGridMinSize,
                         ),
                         contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         items(items, key = { it.mediaId }) { entry ->
+                            val extShape = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
+                            val isLand = extShape == CollectionTileShape.WIDE
+                            val isSq = extShape == CollectionTileShape.SQUARE
+                            val customImg = if (prefs.extended.customPosterOnLibrary && prefs.extended.customPosterSourceUrl.isNotBlank()) {
+                                NuvioCollectionCodec.resolveCustomPosterUrl(
+                                    template = prefs.extended.customPosterSourceUrl,
+                                    mediaId = entry.mediaId,
+                                    kind = if (entry.kind.equals("series", true)) MediaKind.SERIES else MediaKind.MOVIE,
+                                    isLandscape = isLand,
+                                    isSquare = isSq,
+                                )
+                            } else null
                             MythosPosterCard(
                                 title = entry.title,
-                                imageUrl = entry.posterUrl,
-                                landscape = prefs.landscapeGrid || prefs.extended.posterLandscapeEnabled,
+                                imageUrl = customImg ?: entry.posterUrl,
+                                landscape = isLand,
+                                aspectRatioOverride = if (isSq) 1f else null,
                                 rating = entry.userRating?.toFloat() ?: entry.rating,
                                 cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
                                 cardDepthEnabled = prefs.extended.cardDepthEnabled,
@@ -353,6 +373,11 @@ fun LibraryScreen(
                     records = cw,
                     twoCol = layout.isMediumOrWider,
                     bottomPad = layout.bottomContentPadding,
+                    cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                    cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                    cardDepthEdge = prefs.extended.cardDepthEdge,
+                    cardDepthSheen = prefs.extended.cardDepthSheen,
+                    cardDepthCoverage = prefs.extended.cardDepthCoverage,
                     resolveTitle = { mediaId -> viewModel.resolveCachedTitle(mediaId, items) },
                     onOpenDetails = onOpenDetails,
                     onRemove = viewModel::removeProgress,
@@ -364,6 +389,11 @@ fun LibraryScreen(
                     records = history,
                     twoCol = layout.isMediumOrWider,
                     bottomPad = layout.bottomContentPadding,
+                    cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                    cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                    cardDepthEdge = prefs.extended.cardDepthEdge,
+                    cardDepthSheen = prefs.extended.cardDepthSheen,
+                    cardDepthCoverage = prefs.extended.cardDepthCoverage,
                     resolveTitle = { mediaId -> viewModel.resolveCachedTitle(mediaId, items) },
                     onOpenDetails = onOpenDetails,
                     onRemove = viewModel::removeProgress,
@@ -474,10 +504,16 @@ private fun ProgressGrid(
     records: List<WatchProgressEntity>,
     twoCol: Boolean,
     bottomPad: androidx.compose.ui.unit.Dp,
+    cornerRadiusDp: Int = 12,
+    cardDepthEnabled: Boolean = true,
+    cardDepthEdge: CardDepthEdge = CardDepthEdge.SUBTLE,
+    cardDepthSheen: CardDepthSheen = CardDepthSheen.OFF,
+    cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
     resolveTitle: (String) -> String,
     onOpenDetails: (String, String) -> Unit,
     onRemove: (WatchProgressEntity) -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(cornerRadiusDp.coerceIn(0, 28).dp)
     LazyVerticalGrid(
         columns = GridCells.Fixed(if (twoCol) 2 else 1),
         contentPadding = PaddingValues(bottom = bottomPad),
@@ -497,9 +533,15 @@ private fun ProgressGrid(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(cardShape)
                     .background(MythosColors.Abyss)
-                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
+                    .mythosCardDepth(
+                        shape = cardShape,
+                        enabled = cardDepthEnabled,
+                        edge = cardDepthEdge,
+                        sheen = cardDepthSheen,
+                        coverage = cardDepthCoverage,
+                    )
                     .clickable { onOpenDetails(rec.genreTag.ifBlank { "movie" }, rec.mediaId) }
                     .padding(14.dp),
             ) {

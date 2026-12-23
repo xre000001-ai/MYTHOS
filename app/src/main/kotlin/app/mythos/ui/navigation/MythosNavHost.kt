@@ -477,6 +477,7 @@ fun MythosNavHost(
                 modifier = dockMod,
                 floating = prefs.extended.navFloatingBar,
                 cornerRadiusDp = prefs.extended.navCornerRadiusDp,
+                blurRadiusDp = prefs.extended.navBlurRadiusDp,
                 tintOpacity = prefs.extended.navTintOpacity,
                 edgeHighlight = prefs.extended.navEdgeHighlight,
                 glowEnabled = prefs.extended.navBarGlow,

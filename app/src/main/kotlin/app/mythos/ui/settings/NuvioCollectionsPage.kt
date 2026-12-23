@@ -466,8 +466,14 @@ internal fun NuvioCollectionsContent(
                                             Icon(Icons.Rounded.Folder, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 val fp = if (folder.coverEmoji.isNotBlank()) "${folder.coverEmoji} " else ""
+                                                val mediaBadge = when {
+                                                    folder.heroVideoUrl.isNotBlank() || NuvioCollectionCodec.isVideoArtworkUrl(folder.focusGifUrl) -> " · VID"
+                                                    folder.focusGifEnabled && folder.focusGifUrl.isNotBlank() -> " · GIF"
+                                                    folder.coverImageUrl.isNotBlank() -> " · IMG"
+                                                    else -> ""
+                                                }
                                                 Text("$fp${folder.name}", style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("$sourceCount source(s) · ${folder.tileShape.label}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                                                Text("$sourceCount source(s) · ${folder.tileShape.label}$mediaBadge", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                                             }
                                             IconButton(
                                                 onClick = { onOpenFolder(col.id, folder.id) },
@@ -556,6 +562,9 @@ private fun CollectionEditorDialog(
     var pinToTop by remember(initial) { mutableStateOf(initial.pinAboveCatalogs) }
     var hideTitle by remember(initial) { mutableStateOf(initial.hideTitle) }
     var coverEmoji by remember(initial) { mutableStateOf(initial.coverEmoji) }
+    var coverImageUrl by remember(initial) { mutableStateOf(initial.coverImageUrl) }
+    var coverGifUrl by remember(initial) { mutableStateOf(initial.coverGifUrl) }
+    var showGifWhenConfigured by remember(initial) { mutableStateOf(initial.showGifWhenConfigured) }
     var backdropUrl by remember(initial) { mutableStateOf(initial.backdropImageUrl) }
 
     AlertDialog(
@@ -573,7 +582,10 @@ private fun CollectionEditorDialog(
                 DialogSwitch("Pin to Top (above Home catalogs)", pinToTop, accent) { pinToTop = it }
                 DialogSwitch("Show \"All\" Tab in Folder View", showAllTab, accent) { showAllTab = it }
                 DialogSwitch("Hide Title on Row", hideTitle, accent) { hideTitle = it }
+                DialogSwitch("Play Collection GIF When Configured", showGifWhenConfigured, accent) { showGifWhenConfigured = it }
                 MythosInputField(coverEmoji, { coverEmoji = it }, "Emoji (optional)")
+                MythosInputField(coverImageUrl, { coverImageUrl = it }, "Fallback cover image URL (optional)")
+                MythosInputField(coverGifUrl, { coverGifUrl = it }, "Collection GIF / WebP URL (optional)")
                 MythosInputField(backdropUrl, { backdropUrl = it }, "Backdrop image URL (optional)")
             }
         },
@@ -590,6 +602,9 @@ private fun CollectionEditorDialog(
                             pinAboveCatalogs = pinToTop,
                             hideTitle = hideTitle,
                             coverEmoji = coverEmoji.trim(),
+                            coverImageUrl = coverImageUrl.trim(),
+                            coverGifUrl = coverGifUrl.trim(),
+                            showGifWhenConfigured = showGifWhenConfigured,
                             backdropImageUrl = backdropUrl.trim(),
                         ),
                     )
@@ -616,7 +631,11 @@ private fun FolderEditorDialog(
     var hideTitle by remember(initial) { mutableStateOf(initial?.hideTitle ?: false) }
     var coverEmoji by remember(initial) { mutableStateOf(initial?.coverEmoji.orEmpty()) }
     var coverImageUrl by remember(initial) { mutableStateOf(initial?.coverImageUrl.orEmpty()) }
+    var focusGifUrl by remember(initial) { mutableStateOf(initial?.focusGifUrl.orEmpty()) }
+    var focusGifEnabled by remember(initial) { mutableStateOf(initial?.focusGifEnabled ?: true) }
     var heroBackdropUrl by remember(initial) { mutableStateOf(initial?.heroBackdropUrl.orEmpty()) }
+    var heroVideoUrl by remember(initial) { mutableStateOf(initial?.heroVideoUrl.orEmpty()) }
+    var titleLogoUrl by remember(initial) { mutableStateOf(initial?.titleLogoUrl.orEmpty()) }
 
     var addonSources by remember(initial) { mutableStateOf(initial?.resolvedAddonSources().orEmpty()) }
     var tmdbSources by remember(initial) { mutableStateOf(initial?.tmdbSources.orEmpty()) }
@@ -640,9 +659,13 @@ private fun FolderEditorDialog(
                 MythosInputField(name, { name = it }, "Folder title")
                 NuvioChipGroup("Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) { tileShape = it }
                 DialogSwitch("Hide Title", hideTitle, accent) { hideTitle = it }
+                DialogSwitch("Play Animated GIF / WebP on Card", focusGifEnabled, accent) { focusGifEnabled = it }
                 MythosInputField(coverEmoji, { coverEmoji = it }, "Cover emoji (optional)")
                 MythosInputField(coverImageUrl, { coverImageUrl = it }, "Cover image URL (optional)")
+                MythosInputField(focusGifUrl, { focusGifUrl = it }, "Animated GIF / WebP / .gifv URL (optional)")
+                MythosInputField(titleLogoUrl, { titleLogoUrl = it }, "Title logo URL (optional)")
                 MythosInputField(heroBackdropUrl, { heroBackdropUrl = it }, "Hero backdrop URL (optional)")
+                MythosInputField(heroVideoUrl, { heroVideoUrl = it }, "Hero looping video MP4/WebM URL (optional)")
                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
 
                 Text("Addon Catalog Sources (${addonSources.size})", style = MaterialTheme.typography.titleSmall, color = Color.White)
@@ -843,7 +866,11 @@ private fun FolderEditorDialog(
                             hideTitle = hideTitle,
                             coverEmoji = coverEmoji.trim(),
                             coverImageUrl = coverImageUrl.trim(),
+                            focusGifUrl = focusGifUrl.trim(),
+                            focusGifEnabled = focusGifEnabled,
                             heroBackdropUrl = heroBackdropUrl.trim(),
+                            heroVideoUrl = heroVideoUrl.trim(),
+                            titleLogoUrl = titleLogoUrl.trim(),
                             catalogKeys = addonSources.map { it.key }.distinct(),
                             addonSources = addonSources,
                             tmdbSources = tmdbSources,

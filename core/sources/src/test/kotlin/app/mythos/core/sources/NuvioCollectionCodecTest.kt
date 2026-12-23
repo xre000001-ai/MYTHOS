@@ -4,11 +4,16 @@ import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.CollectionTmdbSourceType
 import app.mythos.core.model.CollectionViewMode
+import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MythosCollectionAddonSource
+import app.mythos.core.model.MythosCollectionFolder
+import app.mythos.core.model.MythosCollectionSpec
 import app.mythos.core.model.MythosCollectionTmdbSource
 import app.mythos.core.model.NuvioCollectionCodec
+import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.TmdbCollectionFilters
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -263,5 +268,132 @@ class NuvioCollectionCodecTest {
         assertTrue(NuvioCollectionCodec.parse("").isFailure)
         assertTrue(NuvioCollectionCodec.parse("{not valid").isFailure)
         assertTrue(NuvioCollectionCodec.parse("[]").isFailure)
+    }
+
+    @Test
+    fun normalizesGifvAndDetectsAnimatedAndVideoArtwork() {
+        assertEquals(
+            "https://i.imgur.com/abc123.gif?v=1#top",
+            NuvioCollectionCodec.normalizePlayableGifUrl("https://i.imgur.com/abc123.gifv?v=1#top"),
+        )
+        assertEquals(
+            "https://media.giphy.com/media/xyz/giphy.gif",
+            NuvioCollectionCodec.normalizePlayableGifUrl("https://media.giphy.com/media/xyz/giphy.gif"),
+        )
+        assertTrue(NuvioCollectionCodec.isVideoArtworkUrl("https://cdn.example.com/loop.mp4?token=1"))
+        assertTrue(NuvioCollectionCodec.isVideoArtworkUrl("https://cdn.example.com/loop.webm"))
+        assertTrue(NuvioCollectionCodec.isVideoArtworkUrl("https://cdn.example.com/stream.m3u8"))
+        assertFalse(NuvioCollectionCodec.isVideoArtworkUrl("https://cdn.example.com/poster.gif"))
+
+        assertTrue(NuvioCollectionCodec.isAnimatedArtworkUrl("https://i.imgur.com/x.gifv"))
+        assertTrue(NuvioCollectionCodec.isAnimatedArtworkUrl("https://media.giphy.com/media/1/source.webp"))
+        assertTrue(NuvioCollectionCodec.isAnimatedArtworkUrl("https://media.tenor.com/1/clip.webp"))
+        assertTrue(NuvioCollectionCodec.isAnimatedArtworkUrl("https://example.com/anim.apng"))
+        assertFalse(NuvioCollectionCodec.isAnimatedArtworkUrl("https://image.tmdb.org/t/p/w780/static.jpg"))
+    }
+
+    @Test
+    fun resolvesFolderCardAndHeroMediaWithFallbacksAndLogos() {
+        val col = MythosCollectionSpec(
+            id = "col1",
+            name = "Motion Hub",
+            coverImageUrl = "https://example.com/col-static.jpg",
+            coverGifUrl = "https://i.imgur.com/col.gifv",
+            showGifWhenConfigured = true,
+            backdropImageUrl = "https://example.com/col-bg.jpg",
+        )
+        val gifFolder = MythosCollectionFolder(
+            id = "f-gif",
+            name = "Animated",
+            coverImageUrl = "https://example.com/f-static.jpg",
+            focusGifUrl = "https://i.imgur.com/folder.gifv",
+            focusGifEnabled = true,
+            titleLogoUrl = "https://example.com/logo.png",
+        )
+        val cardMedia = NuvioCollectionCodec.resolveFolderCardMedia(col, gifFolder)
+        assertEquals("https://i.imgur.com/folder.gif", cardMedia.imageUrl)
+        assertEquals("https://example.com/f-static.jpg", cardMedia.fallbackUrl)
+        assertTrue(cardMedia.isAnimated)
+        assertNull(cardMedia.videoUrl)
+        assertEquals("https://example.com/logo.png", cardMedia.titleLogoUrl)
+
+        val videoFolder = gifFolder.copy(
+            id = "f-vid",
+            focusGifEnabled = false,
+            heroVideoUrl = "https://cdn.example.com/marvel.mp4",
+        )
+        val colNoGif = col.copy(showGifWhenConfigured = false)
+        val heroMedia = NuvioCollectionCodec.resolveFolderHeroMedia(colNoGif, videoFolder)
+        assertEquals("https://cdn.example.com/marvel.mp4", heroMedia.videoUrl)
+        assertEquals("https://example.com/f-static.jpg", heroMedia.imageUrl)
+        assertFalse(heroMedia.isAnimated)
+    }
+
+    @Test
+    fun resolvesCustomPosterTemplatesForRpdbAndGenericPlaceholders() {
+        val rpdbTemplate = "https://api.ratingposterdb.com/KEY/imdb/poster-default/{id}.jpg"
+        assertEquals(
+            "https://api.ratingposterdb.com/KEY/imdb/poster-default/tt0133093.jpg",
+            NuvioCollectionCodec.resolveCustomPosterUrl(rpdbTemplate, "tt0133093", kind = MediaKind.MOVIE),
+        )
+        assertEquals(
+            "https://api.ratingposterdb.com/KEY/imdb/poster-default/movie-603.jpg",
+            NuvioCollectionCodec.resolveCustomPosterUrl(rpdbTemplate, "tmdb:603", kind = MediaKind.MOVIE),
+        )
+        val generic = "https://posters.example.com/{type}/{shape}/{imdb_id}.jpg"
+        assertEquals(
+            "https://posters.example.com/series/landscape/tt0944947.jpg",
+            NuvioCollectionCodec.resolveCustomPosterUrl(generic, "tt0944947", kind = MediaKind.SERIES, isLandscape = true),
+        )
+        assertNull(
+            NuvioCollectionCodec.resolveCustomPosterUrl(generic, "tmdb:1399", kind = MediaKind.SERIES, isLandscape = true),
+        )
+        assertEquals(
+            "https://posters.example.com/movie/square/tt0133093.jpg",
+            NuvioCollectionCodec.resolveCustomPosterUrl("https://posters.example.com/{type}/{shape}/{id}.jpg", "tt0133093", isSquare = true),
+        )
+    }
+
+    @Test
+    fun exportsAndReparsesHeroVideoAndCollectionArtworkFields() {
+        val col = MythosCollectionSpec(
+            id = "c-art",
+            name = "Art Pack",
+            coverImageUrl = "https://example.com/cover.jpg",
+            coverGifUrl = "https://i.imgur.com/cover.gif",
+            showGifWhenConfigured = true,
+            backdropImageUrl = "https://example.com/bg.jpg",
+            folders = listOf(
+                MythosCollectionFolder(
+                    id = "f-art",
+                    name = "Sci-Fi",
+                    coverImageUrl = "https://example.com/f.jpg",
+                    focusGifUrl = "https://i.imgur.com/f.gif",
+                    focusGifEnabled = true,
+                    heroBackdropUrl = "https://example.com/hb.jpg",
+                    heroVideoUrl = "https://cdn.example.com/hero.mp4",
+                    titleLogoUrl = "https://example.com/logo.png",
+                ),
+            ),
+        )
+        val json = NuvioCollectionCodec.exportToNuvioJson(listOf(col), pretty = false)
+        assertTrue(json.contains("\"coverGifUrl\":\"https://i.imgur.com/cover.gif\""))
+        assertTrue(json.contains("\"showGifWhenConfigured\":true"))
+        assertTrue(json.contains("\"heroVideoUrl\":\"https://cdn.example.com/hero.mp4\""))
+        val reparsed = NuvioCollectionCodec.parse(json).getOrThrow().single()
+        assertEquals("https://example.com/cover.jpg", reparsed.coverImageUrl)
+        assertEquals("https://i.imgur.com/cover.gif", reparsed.coverGifUrl)
+        assertTrue(reparsed.showGifWhenConfigured)
+        assertEquals("https://cdn.example.com/hero.mp4", reparsed.folders.single().heroVideoUrl)
+        assertEquals("https://example.com/logo.png", reparsed.folders.single().titleLogoUrl)
+    }
+
+    @Test
+    fun effectivePosterShapeRespectsModeAndLegacyFlags() {
+        assertEquals(CollectionTileShape.POSTER, NuvioExtendedSettings().effectivePosterShape(false))
+        assertEquals(CollectionTileShape.WIDE, NuvioExtendedSettings().effectivePosterShape(true))
+        assertEquals(CollectionTileShape.WIDE, NuvioExtendedSettings(posterLandscapeEnabled = true).effectivePosterShape(false))
+        assertEquals(CollectionTileShape.SQUARE, NuvioExtendedSettings(posterShapeMode = CollectionTileShape.SQUARE, posterLandscapeEnabled = true).effectivePosterShape(true))
+        assertEquals(CollectionTileShape.WIDE, NuvioExtendedSettings(posterShapeMode = CollectionTileShape.WIDE).effectivePosterShape(false))
     }
 }

@@ -84,16 +84,22 @@ import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
+import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
+import app.mythos.core.model.CardDepthCoverage
+import app.mythos.core.model.CardDepthEdge
+import app.mythos.core.model.CardDepthSheen
+import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MetaBackgroundMode
+import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.preferences.MythosAppPreferences
 import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
@@ -844,9 +850,15 @@ fun DetailsScreen(
                                     ep = ep,
                                     isWatched = epKey in ui.watchedEpisodeKeys,
                                     blurUnwatched = prefs.extended.metaBlurUnwatchedEpisodes && epKey !in ui.watchedEpisodeKeys,
+                                    showRating = prefs.extended.tmdbModuleEpisodeRatings,
                                     progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                                     accent = tokens.accent,
                                     compactWide = true,
+                                    cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                                    cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                                    cardDepthEdge = prefs.extended.cardDepthEdge,
+                                    cardDepthSheen = prefs.extended.cardDepthSheen,
+                                    cardDepthCoverage = prefs.extended.cardDepthCoverage,
                                     onClick = {
                                         val epStreamId = ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
                                         openSourcesFor(epStreamId, epKey, ep.seasonNumber, ep.episodeNumber)
@@ -870,9 +882,15 @@ fun DetailsScreen(
                             ep = ep,
                             isWatched = epKey in ui.watchedEpisodeKeys,
                             blurUnwatched = prefs.extended.metaBlurUnwatchedEpisodes && epKey !in ui.watchedEpisodeKeys,
+                            showRating = prefs.extended.tmdbModuleEpisodeRatings,
                             progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                             accent = tokens.accent,
                             compactWide = false,
+                            cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
+                            cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                            cardDepthEdge = prefs.extended.cardDepthEdge,
+                            cardDepthSheen = prefs.extended.cardDepthSheen,
+                            cardDepthCoverage = prefs.extended.cardDepthCoverage,
                             onClick = {
                                 val epStreamId = ep.id.takeIf { it.isNotBlank() } ?: "${item.id}:${ep.seasonNumber}:${ep.episodeNumber}"
                                 openSourcesFor(epStreamId, epKey, ep.seasonNumber, ep.episodeNumber)
@@ -892,6 +910,13 @@ fun DetailsScreen(
                         items = ui.collectionItems,
                         cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
                         cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                        cardDepthEdge = prefs.extended.cardDepthEdge,
+                        cardDepthSheen = prefs.extended.cardDepthSheen,
+                        cardDepthCoverage = prefs.extended.cardDepthCoverage,
+                        hideLabel = prefs.extended.posterHideLabels,
+                        shapeMode = prefs.extended.effectivePosterShape(prefs.landscapeGrid),
+                        showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
+                        customPosterTemplate = if (prefs.extended.customPosterOnHome) prefs.extended.customPosterSourceUrl else "",
                         onItemClick = { rec ->
                             val nextType = when (rec.kind) {
                                 MediaKind.ANIME -> "anime"
@@ -912,6 +937,13 @@ fun DetailsScreen(
                         items = ui.recommendations,
                         cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
                         cardDepthEnabled = prefs.extended.cardDepthEnabled,
+                        cardDepthEdge = prefs.extended.cardDepthEdge,
+                        cardDepthSheen = prefs.extended.cardDepthSheen,
+                        cardDepthCoverage = prefs.extended.cardDepthCoverage,
+                        hideLabel = prefs.extended.posterHideLabels,
+                        shapeMode = prefs.extended.effectivePosterShape(prefs.landscapeGrid),
+                        showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
+                        customPosterTemplate = if (prefs.extended.customPosterOnHome) prefs.extended.customPosterSourceUrl else "",
                         onItemClick = { rec ->
                             val nextType = when (rec.kind) {
                                 MediaKind.ANIME -> "anime"
@@ -934,9 +966,23 @@ private fun DetailsPosterRail(
     items: List<MediaItem>,
     cornerRadiusDp: Int? = null,
     cardDepthEnabled: Boolean = true,
+    cardDepthEdge: CardDepthEdge = CardDepthEdge.SUBTLE,
+    cardDepthSheen: CardDepthSheen = CardDepthSheen.OFF,
+    cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
+    hideLabel: Boolean = false,
+    shapeMode: CollectionTileShape = CollectionTileShape.POSTER,
+    showLogoOverlay: Boolean = false,
+    customPosterTemplate: String = "",
     onItemClick: (MediaItem) -> Unit,
 ) {
     val layout = LocalMythosLayout.current
+    val isLand = shapeMode == CollectionTileShape.WIDE
+    val isSq = shapeMode == CollectionTileShape.SQUARE
+    val cardW = when {
+        isLand -> if (layout.isWideBillboard) 232.dp else 196.dp
+        isSq -> if (layout.isWideBillboard) 156.dp else 132.dp
+        else -> if (layout.isWideBillboard) 142.dp else 116.dp
+    }
     Column(modifier = Modifier.fillMaxWidth().padding(top = 26.dp)) {
         Text(
             text = title,
@@ -950,15 +996,32 @@ private fun DetailsPosterRail(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(items, key = { "${title}_${it.id}" }) { rec ->
+                val customImg = if (customPosterTemplate.isNotBlank()) {
+                    NuvioCollectionCodec.resolveCustomPosterUrl(
+                        template = customPosterTemplate,
+                        mediaId = rec.id,
+                        imdbId = rec.imdbId,
+                        kind = rec.kind,
+                        isLandscape = isLand,
+                        isSquare = isSq,
+                    )
+                } else null
                 MythosPosterCard(
                     title = rec.title,
-                    imageUrl = rec.posterUrl ?: rec.backdropUrl,
-                    landscape = false,
+                    imageUrl = customImg ?: if (isLand) (rec.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, rec.posterUrl) } ?: rec.posterUrl) else (rec.posterUrl ?: rec.backdropUrl),
+                    landscape = isLand,
+                    aspectRatioOverride = if (isSq) 1f else null,
                     rating = rec.rating,
                     cornerRadiusDp = cornerRadiusDp,
                     cardDepthEnabled = cardDepthEnabled,
+                    cardDepthEdge = cardDepthEdge,
+                    cardDepthSheen = cardDepthSheen,
+                    cardDepthCoverage = cardDepthCoverage,
+                    hideLabel = hideLabel,
+                    logoUrl = rec.logoUrl,
+                    showLogoOverlay = showLogoOverlay,
                     onClick = { onItemClick(rec) },
-                    modifier = Modifier.width(if (layout.isWideBillboard) 142.dp else 116.dp),
+                    modifier = Modifier.width(cardW),
                 )
             }
         }
@@ -1020,21 +1083,38 @@ private fun EpisodeCardItem(
     ep: Episode,
     isWatched: Boolean,
     blurUnwatched: Boolean = false,
+    showRating: Boolean = true,
     progress: Float,
     accent: Color,
     compactWide: Boolean,
+    cornerRadiusDp: Int = 10,
+    cardDepthEnabled: Boolean = true,
+    cardDepthEdge: CardDepthEdge = CardDepthEdge.SUBTLE,
+    cardDepthSheen: CardDepthSheen = CardDepthSheen.OFF,
+    cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalMythosTokens.current
-    val shape = RoundedCornerShape(10.dp)
+    val outerRadius = cornerRadiusDp.coerceIn(0, 28).dp
+    val thumbRadius = (cornerRadiusDp.coerceIn(0, 24) * 0.75f).dp
+    val shape = RoundedCornerShape(outerRadius)
+    val thumbShape = RoundedCornerShape(thumbRadius)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(if (compactWide) tokens.surfaceColor else Color.Transparent)
-            .then(if (compactWide) Modifier.border(0.75.dp, MythosColors.HairlineSubtle, shape) else Modifier)
+            .then(
+                if (compactWide) Modifier.mythosCardDepth(
+                    shape = shape,
+                    enabled = cardDepthEnabled,
+                    edge = cardDepthEdge,
+                    sheen = cardDepthSheen,
+                    coverage = cardDepthCoverage,
+                ) else Modifier,
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .then(if (compactWide) Modifier.padding(10.dp) else Modifier.padding(vertical = 4.dp)),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1044,9 +1124,15 @@ private fun EpisodeCardItem(
             modifier = Modifier
                 .width(if (compactWide) 148.dp else 138.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(thumbShape)
                 .background(tokens.mistColor)
-                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(8.dp)),
+                .mythosCardDepth(
+                    shape = thumbShape,
+                    enabled = cardDepthEnabled,
+                    edge = cardDepthEdge,
+                    sheen = cardDepthSheen,
+                    coverage = cardDepthCoverage,
+                ),
         ) {
             PortraitSafeLandscapeArtwork(
                 landscapeUrl = ep.stillUrl?.takeIf { it.isNotBlank() },
@@ -1103,9 +1189,13 @@ private fun EpisodeCardItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (ep.airDate.isNotBlank() || isWatched) {
+            if (ep.airDate.isNotBlank() || isWatched || (showRating && ep.rating > 0f)) {
                 Text(
-                    listOfNotNull(ep.airDate.takeIf { it.isNotBlank() }, if (isWatched) "Watched" else null).joinToString(" · "),
+                    listOfNotNull(
+                        if (showRating && ep.rating > 0f) "★ ${String.format(Locale.US, "%.1f", ep.rating)}" else null,
+                        ep.airDate.takeIf { it.isNotBlank() },
+                        if (isWatched) "Watched" else null,
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isWatched) accent else MythosColors.TextMuted,
                 )

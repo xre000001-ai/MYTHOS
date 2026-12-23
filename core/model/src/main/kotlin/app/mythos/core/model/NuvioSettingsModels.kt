@@ -223,6 +223,7 @@ data class MythosCollectionFolder(
     val focusGifUrl: String = "",
     val focusGifEnabled: Boolean = true,
     val heroBackdropUrl: String = "",
+    val heroVideoUrl: String = "",
     val titleLogoUrl: String = "",
     val catalogKeys: List<String> = emptyList(),
     val addonSources: List<MythosCollectionAddonSource> = emptyList(),
@@ -305,6 +306,7 @@ data class NuvioExtendedSettings(
     val posterWidthDp: Int = 124,
     val posterHideLabels: Boolean = false,
     val posterLandscapeEnabled: Boolean = false,
+    val posterShapeMode: CollectionTileShape = CollectionTileShape.POSTER,
     val landscapeBackdropWithLogo: Boolean = false,
     val posterShowInLibraryBadge: Boolean = true,
     val cardDepthEnabled: Boolean = true,
@@ -481,7 +483,18 @@ data class NuvioExtendedSettings(
 
     // === About ===
     val updateChannel: UpdateChannelOption = UpdateChannelOption.STABLE,
-)
+) {
+    /**
+     * Unified card shape synced with both the new `posterShapeMode` selector and legacy
+     * `posterLandscapeEnabled` toggle so old backups and current controls always agree.
+     */
+    fun effectivePosterShape(legacyLandscapeGrid: Boolean = false): CollectionTileShape = when {
+        posterShapeMode == CollectionTileShape.SQUARE -> CollectionTileShape.SQUARE
+        posterShapeMode == CollectionTileShape.WIDE -> CollectionTileShape.WIDE
+        posterLandscapeEnabled || legacyLandscapeGrid -> CollectionTileShape.WIDE
+        else -> CollectionTileShape.POSTER
+    }
+}
 
 /**
  * Full portable JSON backup payload mirroring NuvioMobile-Enhanced SettingsConfigTransfer.

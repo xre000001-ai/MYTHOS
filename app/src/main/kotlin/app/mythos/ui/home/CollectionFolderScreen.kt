@@ -40,9 +40,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,20 +53,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.designsystem.components.MythosPosterCard
+import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.CatalogRef
+import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.CollectionTmdbSourceType
 import app.mythos.core.model.CollectionViewMode
 import app.mythos.core.model.MediaItem
@@ -79,6 +91,10 @@ import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.sources.remote.TmdbClient
 import app.mythos.data.InstalledAddonRepository
 import coil3.compose.AsyncImage
+import coil3.gif.repeatCount
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.size.Precision
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -403,6 +419,7 @@ fun CollectionFolderScreen(
     val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
     val layout = LocalMythosLayout.current
+    val context = LocalContext.current
     val ext = prefs.extended
     val accent = tokens.accent
 
@@ -418,15 +435,36 @@ fun CollectionFolderScreen(
     val viewMode = col?.viewMode ?: CollectionViewMode.TABS
     val showAllTab = (col?.showAllTab ?: true) && ui.sections.size > 1
     var selectedTab by remember(collectionId, folderId) { mutableIntStateOf(0) }
-    val useLandscape = when (viewMode) {
-        CollectionViewMode.FOLLOW_LAYOUT -> prefs.landscapeGrid || ext.posterLandscapeEnabled
-        else -> ext.posterLandscapeEnabled
+    val globalShape = ext.effectivePosterShape(legacyLandscapeGrid = viewMode == CollectionViewMode.FOLLOW_LAYOUT && prefs.landscapeGrid)
+    val folderBaseShape = when {
+        folder != null && folder.tileShape != CollectionTileShape.POSTER -> folder.tileShape
+        col != null -> col.tileShape
+        else -> CollectionTileShape.POSTER
     }
+    val effectiveShape = when (globalShape) {
+        CollectionTileShape.WIDE -> CollectionTileShape.WIDE
+        CollectionTileShape.SQUARE -> CollectionTileShape.SQUARE
+        CollectionTileShape.POSTER -> folderBaseShape
+    }
+    val useLandscape = effectiveShape == CollectionTileShape.WIDE
+    val useSquare = effectiveShape == CollectionTileShape.SQUARE
 
-    val heroUrl = folder?.heroBackdropUrl?.takeIf { it.isNotBlank() }
-        ?: folder?.coverImageUrl?.takeIf { it.isNotBlank() }
-        ?: col?.backdropImageUrl?.takeIf { it.isNotBlank() }
-        ?: ui.sections.firstNotNullOfOrNull { s -> s.items.firstOrNull()?.backdropUrl?.takeIf { it.isNotBlank() } }
+    val heroMedia = remember(col, folder) {
+        if (col != null && folder != null) {
+            NuvioCollectionCodec.resolveFolderHeroMedia(col, folder)
+        } else {
+            null
+        }
+    }
+    val fallbackSectionBackdrop = ui.sections.firstNotNullOfOrNull { s -> s.items.firstOrNull()?.backdropUrl?.takeIf { it.isNotBlank() } }
+    val heroImageCandidate = heroMedia?.imageUrl ?: fallbackSectionBackdrop
+    val heroFallbackCandidate = heroMedia?.fallbackUrl ?: fallbackSectionBackdrop
+    var useHeroFallback by remember(heroImageCandidate, heroFallbackCandidate) { mutableStateOf(false) }
+    var heroImgFailed by remember(heroImageCandidate, heroFallbackCandidate) { mutableStateOf(false) }
+    var heroLogoFailed by remember(heroMedia?.titleLogoUrl) { mutableStateOf(false) }
+    val activeHeroUrl = if (useHeroFallback) heroFallbackCandidate else heroImageCandidate
+    val activeHeroAnimated = !useHeroFallback && (heroMedia?.isAnimated == true)
+    val hasHeroVisual = !heroMedia?.videoUrl.isNullOrBlank() || (!activeHeroUrl.isNullOrBlank() && !heroImgFailed)
 
     Box(
         modifier = Modifier
@@ -437,16 +475,45 @@ fun CollectionFolderScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (!heroUrl.isNullOrBlank()) 176.dp else 104.dp)
+                    .height(if (hasHeroVisual) 196.dp else 104.dp)
                     .background(tokens.surfaceColor),
             ) {
-                if (!heroUrl.isNullOrBlank()) {
+                if (!activeHeroUrl.isNullOrBlank() && !heroImgFailed) {
+                    val heroReq = remember(activeHeroUrl, activeHeroAnimated) {
+                        ImageRequest.Builder(context)
+                            .data(activeHeroUrl)
+                            .size(1280, 720)
+                            .precision(Precision.INEXACT)
+                            .apply {
+                                if (activeHeroAnimated) {
+                                    allowHardware(false)
+                                    repeatCount(-1)
+                                }
+                            }
+                            .build()
+                    }
                     AsyncImage(
-                        model = heroUrl,
+                        model = heroReq,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (!useHeroFallback && !heroFallbackCandidate.isNullOrBlank() && heroFallbackCandidate != activeHeroUrl) {
+                                useHeroFallback = true
+                            } else {
+                                heroImgFailed = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+                val heroVideo = heroMedia?.videoUrl
+                if (!heroVideo.isNullOrBlank()) {
+                    LoopingHeroVideo(
+                        videoUrl = heroVideo,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (hasHeroVisual) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -454,7 +521,7 @@ fun CollectionFolderScreen(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Black.copy(alpha = 0.45f),
-                                        Color.Black.copy(alpha = 0.35f),
+                                        Color.Black.copy(alpha = 0.30f),
                                         tokens.canvasColor,
                                     ),
                                 ),
@@ -505,14 +572,36 @@ fun CollectionFolderScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val emojiPrefix = folder?.coverEmoji?.takeIf { it.isNotBlank() }?.let { "$it " }.orEmpty()
-                    Text(
-                        text = "$emojiPrefix${folder?.name.orEmpty().ifBlank { "Folder" }}",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val titleLogo = heroMedia?.titleLogoUrl
+                    if (!titleLogo.isNullOrBlank() && !heroLogoFailed) {
+                        val logoReq = remember(titleLogo) {
+                            ImageRequest.Builder(context)
+                                .data(titleLogo)
+                                .size(640, 220)
+                                .precision(Precision.INEXACT)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = logoReq,
+                            contentDescription = folder?.name.orEmpty(),
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            onError = { heroLogoFailed = true },
+                            modifier = Modifier
+                                .height(46.dp)
+                                .width(220.dp)
+                                .padding(top = 4.dp),
+                        )
+                    } else {
+                        val emojiPrefix = folder?.coverEmoji?.takeIf { it.isNotBlank() }?.let { "$it " }.orEmpty()
+                        Text(
+                            text = "$emojiPrefix${folder?.name.orEmpty().ifBlank { "Folder" }}",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -577,11 +666,22 @@ fun CollectionFolderScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         items(section.items, key = { "${section.key}_${it.kind.name}_${it.id}" }) { item ->
-                                            val cardImg = if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                                            val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
+                                                NuvioCollectionCodec.resolveCustomPosterUrl(
+                                                    template = ext.customPosterSourceUrl,
+                                                    mediaId = item.id,
+                                                    imdbId = item.imdbId,
+                                                    kind = item.kind,
+                                                    isLandscape = useLandscape,
+                                                    isSquare = useSquare,
+                                                )
+                                            } else null
+                                            val cardImg = customImg ?: if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
                                             MythosPosterCard(
                                                 title = item.title,
                                                 imageUrl = cardImg,
                                                 landscape = useLandscape,
+                                                aspectRatioOverride = if (useSquare) 1f else null,
                                                 rating = item.rating,
                                                 onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
                                                 modifier = Modifier.width(if (useLandscape) (ext.posterWidthDp * 1.45f).dp else ext.posterWidthDp.dp),
@@ -592,16 +692,26 @@ fun CollectionFolderScreen(
                                                 cardDepthCoverage = ext.cardDepthCoverage,
                                                 inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryMap,
                                                 hideLabel = ext.posterHideLabels,
+                                                logoUrl = item.logoUrl,
+                                                showLogoOverlay = ext.landscapeBackdropWithLogo,
                                             )
                                         }
                                         if (section.canLoadMore) {
                                             item(key = "${section.key}_more") {
+                                                val moreShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                                                 Box(
                                                     modifier = Modifier
                                                         .width(108.dp)
-                                                        .aspectRatio(if (useLandscape) 16f / 9f else 2f / 3f)
-                                                        .clip(RoundedCornerShape(ext.posterCornerRadiusDp.dp))
+                                                        .aspectRatio(if (useLandscape) 16f / 9f else if (useSquare) 1f else 2f / 3f)
+                                                        .clip(moreShape)
                                                         .background(tokens.surfaceColor)
+                                                        .mythosCardDepth(
+                                                            shape = moreShape,
+                                                            enabled = ext.cardDepthEnabled,
+                                                            edge = ext.cardDepthEdge,
+                                                            sheen = ext.cardDepthSheen,
+                                                            coverage = ext.cardDepthCoverage,
+                                                        )
                                                         .clickable(enabled = !section.isLoadingMore) { viewModel.loadMore(section.key, prefs) },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -698,11 +808,22 @@ fun CollectionFolderScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             items(displayItems, key = { "${activeKey}_${it.kind.name}_${it.id}" }) { item ->
-                                val cardImg = if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                                val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
+                                    NuvioCollectionCodec.resolveCustomPosterUrl(
+                                        template = ext.customPosterSourceUrl,
+                                        mediaId = item.id,
+                                        imdbId = item.imdbId,
+                                        kind = item.kind,
+                                        isLandscape = useLandscape,
+                                        isSquare = useSquare,
+                                    )
+                                } else null
+                                val cardImg = customImg ?: if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
                                 MythosPosterCard(
                                     title = item.title,
                                     imageUrl = cardImg,
                                     landscape = useLandscape,
+                                    aspectRatioOverride = if (useSquare) 1f else null,
                                     rating = item.rating,
                                     onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
                                     cornerRadiusDp = ext.posterCornerRadiusDp,
@@ -712,6 +833,8 @@ fun CollectionFolderScreen(
                                     cardDepthCoverage = ext.cardDepthCoverage,
                                     inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryMap,
                                     hideLabel = ext.posterHideLabels,
+                                    logoUrl = item.logoUrl,
+                                    showLogoOverlay = ext.landscapeBackdropWithLogo,
                                 )
                             }
                             if (loadMoreSection != null) {
@@ -741,5 +864,49 @@ fun CollectionFolderScreen(
                 }
             }
         }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun LoopingHeroVideo(
+    videoUrl: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val player = remember(videoUrl) {
+        runCatching {
+            ExoPlayer.Builder(context).build().apply {
+                repeatMode = Player.REPEAT_MODE_ALL
+                volume = 0f
+                setMediaItem(ExoMediaItem.fromUri(videoUrl))
+                prepare()
+                playWhenReady = true
+            }
+        }.getOrNull()
+    }
+    DisposableEffect(player) {
+        onDispose {
+            runCatching { player?.release() }
+        }
+    }
+    if (player != null) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                }
+            },
+            update = { view ->
+                if (view.player !== player) {
+                    view.player = player
+                }
+            },
+            modifier = modifier,
+        )
     }
 }
