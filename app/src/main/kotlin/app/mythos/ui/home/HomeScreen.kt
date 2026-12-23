@@ -96,6 +96,7 @@ import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.SmartHeroFraming
 import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.components.netflixPress
+import app.mythos.core.designsystem.components.rememberMythosShimmerBrush
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -301,6 +302,23 @@ fun HomeScreen(
         if (viewModel.consumeReselectTick(homeReselectTick) && !ext.keepHomeFocused && listState.layoutInfo.totalItemsCount > 0) {
             listState.animateScrollToItem(0)
         }
+    }
+
+    // Keep the viewport pinned at index 0 when Hero (or Continue Watching) loads above locally cached Collections.
+    val hasHeroSlot = ext.showHeroSection && (heroItems.isNotEmpty() || (ui.loading && !ui.allCatalogsHidden))
+    var hadHeroBefore by remember(ui.filter) { mutableStateOf(ext.showHeroSection && heroItems.isNotEmpty()) }
+    var userScrolledDown by remember(ui.filter) { mutableStateOf(false) }
+    LaunchedEffect(listState.isScrollInProgress, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+        if (listState.isScrollInProgress && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
+            userScrolledDown = true
+        }
+    }
+    LaunchedEffect(ext.showHeroSection, heroItems.isNotEmpty()) {
+        val hasHeroNow = ext.showHeroSection && heroItems.isNotEmpty()
+        if (hasHeroNow && !hadHeroBefore && !userScrolledDown) {
+            listState.scrollToItem(0)
+        }
+        hadHeroBefore = hasHeroNow
     }
 
     Box(
@@ -744,6 +762,31 @@ fun HomeScreen(
                         }
                     }
                 }
+            } else if (hasHeroSlot) {
+                item(key = "hero") {
+                    val isWide = layout.isWideBillboard
+                    val roundedHero = !isWide && prefs.heroStyle == HeroStyle.ROUNDED_CARD
+                    val heroHeight = if (roundedHero) layout.heroHeight * 0.90f else layout.heroHeight
+                    val brush = rememberMythosShimmerBrush()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (roundedHero) {
+                                    Modifier
+                                        .statusBarsPadding()
+                                        .padding(horizontal = layout.edgePadding)
+                                        .padding(top = 10.dp, bottom = 6.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(18.dp))
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .height(heroHeight)
+                            .background(brush),
+                    )
+                }
             } else if (ui.installedAddonCount > 0 && visibleRails.isEmpty() && ext.collections.isEmpty()) {
                 item {
                     Column(
@@ -803,7 +846,7 @@ fun HomeScreen(
 
             if (ext.showContinueWatching && sortedCwItems.isNotEmpty()) {
                 item(key = "continue_watching") {
-                    Spacer(Modifier.height(if (!ext.showHeroSection) 56.dp else 22.dp))
+                    Spacer(Modifier.height(if (!hasHeroSlot) 56.dp else 22.dp))
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (ext.cwResumePromptOnLaunch && !resumeBannerDismissed) {
                             val topRec = sortedCwItems.first()
@@ -990,7 +1033,7 @@ fun HomeScreen(
 
             // Pinned collections (pinAboveCatalogs == true) right above addon catalog rails
             items(pinnedCollections, key = { "col_pin_${it.id}" }) { collection ->
-                Spacer(Modifier.height(if (!ext.showHeroSection && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 56.dp else 24.dp))
+                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 56.dp else 24.dp))
                 HomeCollectionRowSection(
                     collection = collection,
                     ext = ext,
@@ -1034,7 +1077,7 @@ fun HomeScreen(
 
             // Standard collections below addon catalog rails (exact NuvioMobile-Enhanced placement)
             items(standardCollections, key = { "col_std_${it.id}" }) { collection ->
-                Spacer(Modifier.height(if (!ext.showHeroSection && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 56.dp else 26.dp))
+                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 56.dp else 26.dp))
                 HomeCollectionRowSection(
                     collection = collection,
                     ext = ext,

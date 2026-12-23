@@ -841,6 +841,8 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
+                        appendLine("• FIXED Home Hero pushed off-screen on startup when Collections are cached locally by reserving the Hero slot (matching shimmer) during initial load & pinning viewport to top until the user scrolls")
+                        appendLine("• FIXED PNG-disguised HLS streams (Cinejoy Polaris / tsDa chunks & post-IEND MPEG-TS) via O(1) streaming unwrapper + DefaultHlsExtractorFactory flags, with instant png2webp CDN corruption detection & clearer fallback HUD")
                         appendLine("• FIXED Android 11 (API 30) VerifyError permanently by switching R8 release config to proguard-android.txt (-dontoptimize) so Compose screens never suffer aggressive inlining / String-Object register coalescing")
                         appendLine("• FIXED Android 11 (API 30) VerifyError crash on stream click by splitting PlayerScreen session & skip-segment effects into clean standalone composables")
                         appendLine("• UPGRADED Nuvio-Parity Stream Badges: up to 3 HTTPS packs (auto GitHub blob → raw), groups & priority exclusivity, tagStyle (filled / bordered / fill + border / minimal), exact #AARRGGBB alpha, imageURL deduplication, multi-field matching, ReDoS guards, collapsible group browser & per-badge mute toggles")

@@ -15,6 +15,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -47,7 +48,12 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.metadata.MetadataOutput
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -226,6 +232,12 @@ class MythosPlayerController @Inject constructor(
             DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
         )
+
+    private val hlsExtractorFactory = DefaultHlsExtractorFactory(
+        DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+        /* exposeCea608WhenMissingDeclarations = */ true,
+    )
 
     private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -635,7 +647,11 @@ class MythosPlayerController @Inject constructor(
             .setExtensionRendererMode(extMode)
     }
 
-    private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
+    private fun buildDataSourceFactory(
+        useFallback: Boolean,
+        headers: Map<String, String>,
+        allowCache: Boolean = true,
+    ): DataSource.Factory {
         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headers)
         val effectiveUa = userAgentForHost(lastUrl, sanitized)
         val httpFactory: HttpDataSource.Factory = if (useFallback) {
@@ -654,8 +670,8 @@ class MythosPlayerController @Inject constructor(
                 .setDefaultRequestProperties(sanitized.headers)
         }
         val baseFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpFactory)
-        val cache = if (vodDiskCacheEnabled && isCacheableVodUrl(lastUrl)) obtainVodCache() else null
-        val finalFactory: DataSource.Factory = if (cache != null) {
+        val cache = if (allowCache && vodDiskCacheEnabled && isCacheableVodUrl(lastUrl)) obtainVodCache() else null
+        return if (cache != null) {
             CacheDataSource.Factory()
                 .setCache(cache)
                 .setUpstreamDataSourceFactory(baseFactory)
@@ -663,8 +679,42 @@ class MythosPlayerController @Inject constructor(
         } else {
             baseFactory
         }
+    }
+
+    private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
+        val finalFactory = buildDataSourceFactory(useFallback, headers)
         return DefaultMediaSourceFactory(finalFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+    }
+
+    private fun buildMediaSource(
+        mediaItem: MediaItem,
+        useFallback: Boolean,
+        headers: Map<String, String>,
+    ): MediaSource {
+        val local = mediaItem.localConfiguration
+        val isHls = local?.mimeType.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true)
+        if (!isHls || local == null) {
+            return buildMediaSourceFactory(useFallback, headers).createMediaSource(mediaItem)
+        }
+        val rawDataSourceFactory = buildDataSourceFactory(useFallback, headers, allowCache = false)
+        val hlsDataSourceFactory = PngTsUnwrapDataSource.Factory(rawDataSourceFactory)
+        val hlsMediaItem = if (local.subtitleConfigurations.isEmpty()) {
+            mediaItem
+        } else {
+            mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
+        }
+        val hlsSource = HlsMediaSource.Factory(hlsDataSourceFactory)
+            .setExtractorFactory(hlsExtractorFactory)
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            .createMediaSource(hlsMediaItem)
+        if (local.subtitleConfigurations.isEmpty()) return hlsSource
+        val subSources = Array<MediaSource>(local.subtitleConfigurations.size) { idx ->
+            SingleSampleMediaSource.Factory(rawDataSourceFactory)
+                .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                .createMediaSource(local.subtitleConfigurations[idx], C.TIME_UNSET)
+        }
+        return MergingMediaSource(hlsSource, *subSources)
     }
 
     private inline fun <reified T : Throwable> findCause(throwable: Throwable?): T? {
@@ -798,7 +848,7 @@ class MythosPlayerController @Inject constructor(
     ) {
         if (lastUrl.isBlank()) return
         val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
-        val rawSource = buildMediaSourceFactory(builtWithFallbackHttp, lastHeaders).createMediaSource(mediaItem)
+        val rawSource = buildMediaSource(mediaItem, builtWithFallbackHttp, lastHeaders)
         val source = AudioDelayMediaSource(rawSource) { audioDelayUs }
         if (positionMs == C.TIME_UNSET) {
             player.setMediaSource(source)
@@ -1094,6 +1144,7 @@ class MythosPlayerController @Inject constructor(
                 if (
                     lastUrl.isNotBlank() &&
                     !triedManifestSniffForStream &&
+                    !PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg) &&
                     StreamPlaybackPolicy.isManifestParsingError(error.errorCode, deepCauseMsg)
                 ) {
                     triedManifestSniffForStream = true
