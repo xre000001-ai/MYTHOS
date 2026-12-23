@@ -1868,9 +1868,20 @@ fun SettingsScreen(
                                 val inlineCount = remember(ext.customBadgeRulesJson) {
                                     app.mythos.core.sources.remote.CustomStreamBadgeRules.decodeUserRules(ext.customBadgeRulesJson).count { it.enabled }
                                 }
+                                val packCount = remember(ext.streamBadgeRuleUrl, ext.streamBadgeRuleUrls) {
+                                    app.mythos.core.sources.remote.CustomStreamBadgeRules.effectivePackUrls(
+                                        ext.streamBadgeRuleUrl,
+                                        ext.streamBadgeRuleUrls,
+                                    ).size
+                                }
                                 flowSubs.forEachIndexed { idx, sub ->
                                     val badge = when (sub) {
-                                        SettingsCategory.STREAMS -> if (inlineCount > 0) "$inlineCount rules" else if (ext.streamBadgeRuleUrl.isNotBlank()) "URL" else null
+                                        SettingsCategory.STREAMS -> when {
+                                            packCount > 0 && inlineCount > 0 -> "$packCount pack · $inlineCount rule"
+                                            packCount > 0 -> if (packCount == 1) "1 pack" else "$packCount packs"
+                                            inlineCount > 0 -> if (inlineCount == 1) "1 rule" else "$inlineCount rules"
+                                            else -> null
+                                        }
                                         else -> null
                                     }
                                     NuvioNavigationRow(
@@ -3006,7 +3017,7 @@ fun SettingsScreen(
                                         value = searchQuery,
                                         onValueChange = { searchQuery = it },
                                         placeholder = strings.searchPlaceholder,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = CircleShape,
                                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
                                         trailingIcon = if (searchQuery.isNotEmpty()) {
                                             {
@@ -3124,7 +3135,7 @@ fun SettingsScreen(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 placeholder = strings.searchPlaceholder,
-                                shape = RoundedCornerShape(16.dp),
+                                shape = CircleShape,
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = if (searchQuery.isNotEmpty()) {
                                     {
@@ -3333,25 +3344,17 @@ private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = ru
 private fun SliderHeader(label: String, value: String) {
     val accent = LocalMythosTokens.current.accent
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
+            color = Color.White,
             modifier = Modifier.weight(1f).padding(end = 10.dp),
         )
-        Text(
-            value,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = accent,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(accent.copy(alpha = 0.14f))
-                .border(0.5.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 9.dp, vertical = 3.dp),
-        )
+        NuvioValuePill(text = value, accent = accent)
     }
 }
 
@@ -3367,34 +3370,56 @@ private fun <T> SegmentedSettingBlock(
 ) {
     val accent = LocalMythosTokens.current.accent
     val lum = accent.red * 0.299f + accent.green * 0.587f + accent.blue * 0.114f
-    val onAccent = if (lum > 0.58f) Color.Black else Color.White
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+    val onAccent = if (lum > 0.62f) Color(0xFF0A0B0E) else Color.White
+    val fitsSingleTrack = options.size in 2..4 && options.all { labelOf(it).length <= 12 }
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 13.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
+            color = Color.White,
+        )
         Spacer(Modifier.height(10.dp))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            options.forEach { opt ->
-                val isSel = opt == selected
-                Text(
-                    text = labelOf(opt),
-                    maxLines = 1,
-                    softWrap = false,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
-                    color = if (isSel) onAccent else MythosColors.TextSecondary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSel) accent else Color.White.copy(alpha = 0.06f))
-                        .border(0.75.dp, if (isSel) accent else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
-                        .clickable { onSelect(opt) }
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
-                )
+        if (fitsSingleTrack) {
+            NuvioSegmentedTrack(
+                options = options,
+                selected = selected,
+                labelOf = labelOf,
+                accent = accent,
+                onSelect = onSelect,
+            )
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                options.forEach { opt ->
+                    val isSel = opt == selected
+                    Text(
+                        text = labelOf(opt),
+                        maxLines = 1,
+                        softWrap = false,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (isSel) onAccent else MythosColors.TextSecondary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isSel) accent else Color.White.copy(alpha = 0.055f))
+                            .border(
+                                0.6.dp,
+                                if (isSel) accent else Color.White.copy(alpha = 0.09f),
+                                CircleShape,
+                            )
+                            .clickable { onSelect(opt) }
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
+        Spacer(Modifier.height(13.dp))
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
     }
 }
 
@@ -3530,25 +3555,25 @@ private fun <T> SegmentedColorSettingBlock(
         Spacer(Modifier.height(10.dp))
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             options.forEach { opt ->
                 val isSel = opt == selected
                 val swatch = colorOf(opt)
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSel) accent else Color.White.copy(alpha = 0.06f))
-                        .border(0.75.dp, if (isSel) accent else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
+                        .background(if (isSel) accent else Color.White.copy(alpha = 0.055f))
+                        .border(0.6.dp, if (isSel) accent else Color.White.copy(alpha = 0.09f), CircleShape)
                         .clickable { onSelect(opt) }
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(12.dp)
+                            .size(11.dp)
                             .clip(CircleShape)
                             .background(swatch)
                             .border(0.75.dp, if (isSel) Color.Black.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.35f), CircleShape),
@@ -3557,14 +3582,17 @@ private fun <T> SegmentedColorSettingBlock(
                         text = labelOf(opt),
                         maxLines = 1,
                         softWrap = false,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
                         color = if (isSel) onAccent else MythosColors.TextSecondary,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
+        Spacer(Modifier.height(13.dp))
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
     }
 }
 
@@ -3585,29 +3613,41 @@ private fun ByoKeyField(
     val isDirty = value.trim() != storedValue.trim()
     val isSaved = storedValue.isNotBlank() && !isDirty
     val accentLum = tokens.accent.red * 0.299f + tokens.accent.green * 0.587f + tokens.accent.blue * 0.114f
-    val onAccent = if (accentLum > 0.6f) Color.Black else Color.White
-    Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val onAccent = if (accentLum > 0.62f) Color(0xFF0A0B0E) else Color.White
+    Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
+                color = Color.White,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+            )
             when {
-                isDirty -> Text(
-                    "Unsaved",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFF5C518),
+                isDirty -> Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(Color(0xFFF5C518).copy(alpha = 0.14f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                        .border(0.6.dp, Color(0xFFF5C518).copy(alpha = 0.35f), CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFF5C518)))
+                    Text(
+                        "Unsaved",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFFFDE68A),
+                    )
+                }
                 isSaved -> StatusTag(configured = true, accent = tokens.accent)
             }
         }
         if (!helperText.isNullOrBlank()) {
-            Text(helperText, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+            Text(helperText, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = MythosColors.TextMuted)
         }
         MythosInputField(value = value, onValueChange = onValueChange, placeholder = placeholder)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3617,9 +3657,9 @@ private fun ByoKeyField(
                     onSave(value.trim())
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = onAccent),
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
             ) {
-                Text(if (storedValue.isBlank()) strings.save else strings.update)
+                Text(if (storedValue.isBlank()) strings.save else strings.update, fontWeight = FontWeight.SemiBold)
             }
             if (value.isNotBlank() || storedValue.isNotBlank()) {
                 TextButton(
@@ -3633,7 +3673,7 @@ private fun ByoKeyField(
                 }
             }
         }
-        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
     }
 }
 
@@ -3642,9 +3682,9 @@ private fun ByoKeyField(
 private fun SettingSectionLabel(title: String) {
     Text(
         text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp),
         color = MythosColors.TextMuted,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 6.dp),
+        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
     )
 }
 
@@ -3652,11 +3692,22 @@ private fun SettingSectionLabel(title: String) {
 private fun SettingRow(title: String, value: String, showDivider: Boolean = true, onClick: (() -> Unit)? = null) {
     Column(modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(top = 13.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 10.dp))
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = MythosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
+                color = Color.White,
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                color = MythosColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Spacer(Modifier.height(13.dp))
-        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
     }
 }
 
@@ -3668,25 +3719,30 @@ private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = tr
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onToggle(!checked) }
-            .padding(top = 6.dp),
+            .padding(top = 7.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f).padding(end = 10.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
+                color = Color.White,
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+            )
             Switch(
                 checked = checked,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = if (accentLum > 0.72f) Color(0xFF141414) else Color.White,
+                    checkedThumbColor = if (accentLum > 0.68f) Color(0xFF0A0B0E) else Color.White,
                     checkedTrackColor = tokens.accent,
                     checkedBorderColor = tokens.accent,
                     uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                    uncheckedTrackColor = MythosColors.Mist,
-                    uncheckedBorderColor = MythosColors.HairlineSubtle,
+                    uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                    uncheckedBorderColor = Color.White.copy(alpha = 0.14f),
                 ),
             )
         }
-        Spacer(Modifier.height(4.dp))
-        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
+        Spacer(Modifier.height(5.dp))
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
     }
 }
 

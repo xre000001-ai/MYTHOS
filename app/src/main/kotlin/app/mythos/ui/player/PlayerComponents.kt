@@ -748,7 +748,7 @@ internal fun NuvioSidePanel(
                 ),
         ) {
             val resolvedWidth = minOf(maxWidth * 0.88f, width)
-            val shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+            val shape = RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp)
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -762,13 +762,22 @@ internal fun NuvioSidePanel(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xEE0C0E13),
-                                Color(0xF507080B),
+                                Color(0xF00D1017),
+                                Color(0xF707090E),
                             ),
                         ),
                         shape,
                     )
-                    .border(0.5.dp, Color.White.copy(alpha = 0.09f), shape)
+                    .border(
+                        0.6.dp,
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.05f),
+                            ),
+                        ),
+                        shape,
+                    )
                     .clickable(
                         interactionSource = panelInteraction,
                         indication = null,
@@ -777,12 +786,57 @@ internal fun NuvioSidePanel(
                     .statusBarsPadding()
                     .then(if (avoidNotch) Modifier.displayCutoutPadding() else Modifier)
                     .navigationBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
             ) {
                 content()
             }
         }
     }
+}
+
+/**
+ * Subtle grouped container inside Player tools side panels (Apple TV+ / Infuse style).
+ */
+@Composable
+internal fun PanelGroupCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.042f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.075f), shape)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+@Composable
+internal fun PanelSpecChip(
+    text: String,
+    accent: Color = Color.White,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
+        ),
+        color = accent,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(accent.copy(alpha = 0.11f))
+            .border(0.5.dp, accent.copy(alpha = 0.25f), CircleShape)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -808,15 +862,28 @@ internal fun PanelSectionLabel(
             maxLines = 1,
         )
         if (!trailing.isNullOrBlank()) {
-            Text(
-                text = trailing,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = trailingColor,
-                maxLines = 1,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (trailingColor != Color.White.copy(alpha = 0.62f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(trailingColor),
+                    )
+                }
+                Text(
+                    text = trailing,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = trailingColor,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -908,21 +975,27 @@ internal fun NuvioPanelButton(
     modifier: Modifier = Modifier,
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (highlighted) Color.White else Color.White.copy(alpha = 0.08f),
+        targetValue = if (highlighted) Color.White else Color.White.copy(alpha = 0.065f),
         animationSpec = tween(140),
         label = "pillBg",
     )
     val fgColor by animateColorAsState(
-        targetValue = if (highlighted) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.84f),
+        targetValue = if (highlighted) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.86f),
         animationSpec = tween(140),
         label = "pillFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (highlighted) Color.White else Color.White.copy(alpha = 0.09f),
+        animationSpec = tween(140),
+        label = "pillBorder",
     )
     Box(
         modifier = modifier
             .clip(CircleShape)
             .background(bgColor)
+            .border(0.5.dp, borderColor, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 13.dp, vertical = 8.5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1161,7 +1234,8 @@ internal fun NuvioToolbarEditorPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.07f))
+                .background(Color.White.copy(alpha = 0.055f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.08f), CircleShape)
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -1406,9 +1480,10 @@ internal fun NuvioPanelTabBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 18.dp)
+            .padding(bottom = 16.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.07f))
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.08f), CircleShape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {

@@ -106,6 +106,9 @@ import app.mythos.core.model.CwCardStyle
 import app.mythos.core.model.CwClickAction
 import app.mythos.core.model.CwSortMode
 import app.mythos.core.model.GlobalPosterShapeMode
+import app.mythos.core.model.NuvioBehaviorPolicies
+import app.mythos.ui.components.HeroTrailerLayer
+import app.mythos.ui.components.HeroTrailerMuteChip
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
@@ -157,20 +160,87 @@ fun HomeScreen(
     val standardCollections = remember(ext.collections) {
         ext.collections.filterNot { it.pinAboveCatalogs }.distinctBy { it.id }
     }
-    val sortedCwItems = remember(cwItems, ext.cwSortMode, ext.trackingCwWindowDays) {
+    val homeContext = LocalContext.current
+    val sortedCwItems = remember(
+        cwItems,
+        libraryMap,
+        ext.cwSortMode,
+        ext.trackingCwWindowDays,
+        ext.cwNextUpFromFurthest,
+        ext.cwShowUnairedNextUp,
+        ext.cwShowPremieres,
+    ) {
+        val nowMs = System.currentTimeMillis()
         val windowDays = ext.trackingCwWindowDays.coerceAtLeast(0)
         val windowed = if (windowDays > 0) {
-            val cutoffMs = System.currentTimeMillis() - (windowDays.toLong() * 86_400_000L)
+            val cutoffMs = nowMs - (windowDays.toLong() * 86_400_000L)
             cwItems.filter { it.updatedAtEpochMs >= cutoffMs }
         } else {
             cwItems
         }
+        // Group per series when cwNextUpFromFurthest is enabled (pick furthest S/E instead of latest timestamp)
+        val deduped = if (ext.cwNextUpFromFurthest) {
+            windowed.groupBy { it.mediaId }.values.map { entries ->
+                entries.maxWithOrNull(
+                    compareBy<app.mythos.core.database.WatchProgressEntity> {
+                        val se = NuvioBehaviorPolicies.parseSeasonEpisode(it.episodeKey)
+                        (se?.first ?: 0) * 10_000 + (se?.second ?: 0)
+                    }.thenBy { it.updatedAtEpochMs },
+                ) ?: entries.first()
+            }
+        } else {
+            windowed
+        }
+        // Filter out unaired episodes when cwShowUnairedNextUp is false (exact NuvioTV PR #5391 check)
+        val airedFiltered = if (!ext.cwShowUnairedNextUp) {
+            deduped.filter { rec ->
+                if (rec.episodeKey.isBlank() || rec.episodeKey == "main") return@filter true
+                val ep = viewModel.resolveEpisodeMeta(rec.mediaId, rec.episodeKey) ?: return@filter true
+                NuvioBehaviorPolicies.isEpisodeAired(ep.airDate, nowMs)
+            }
+        } else {
+            deduped
+        }
+        // Optional never-watched S01E01 premieres within 7-day window (NuvioTV PR #5062)
+        val withPremieres = if (ext.cwShowPremieres) {
+            val existingIds = airedFiltered.map { it.mediaId }.toSet()
+            val premiereRows = libraryMap.values
+                .asSequence()
+                .filter { it.mediaId !in existingIds && (it.kind.equals("series", true) || it.kind.equals("anime", true)) }
+                .mapNotNull { lib ->
+                    val cached = viewModel.resolveCachedItem(lib.mediaId, libraryMap) ?: return@mapNotNull null
+                    val s1e1 = cached.seasons.firstOrNull { it.number == 1 }?.episodes?.firstOrNull { it.episodeNumber == 1 } ?: return@mapNotNull null
+                    if (!NuvioBehaviorPolicies.isWithinPremiereWindow(s1e1.airDate, nowMs)) return@mapNotNull null
+                    if (!ext.cwShowUnairedNextUp && !NuvioBehaviorPolicies.isEpisodeAired(s1e1.airDate, nowMs)) return@mapNotNull null
+                    app.mythos.core.database.WatchProgressEntity(
+                        profileId = lib.profileId,
+                        mediaId = lib.mediaId,
+                        episodeKey = "S01E01",
+                        positionMs = 0L,
+                        durationMs = 0L,
+                        updatedAtEpochMs = lib.addedAtEpochMs,
+                        isWatched = false,
+                        lastStreamUrl = "",
+                        genreTag = lib.kind.ifBlank { "series" },
+                    )
+                }
+                .take(4)
+                .toList()
+            airedFiltered + premiereRows
+        } else {
+            airedFiltered
+        }
         when (ext.cwSortMode) {
-            CwSortMode.DEFAULT -> windowed
-            CwSortMode.STREAMING -> windowed.sortedByDescending {
+            CwSortMode.DEFAULT -> withPremieres
+            CwSortMode.STREAMING -> withPremieres.sortedByDescending {
                 if (it.durationMs > 0L) it.positionMs.toFloat() / it.durationMs.toFloat() else 0f
             }
-            CwSortMode.SPLIT_UPCOMING -> windowed.sortedByDescending { it.episodeKey.isNotBlank() && it.episodeKey != "main" }
+            CwSortMode.SPLIT_UPCOMING -> withPremieres.sortedByDescending { it.episodeKey.isNotBlank() && it.episodeKey != "main" }
+        }
+    }
+    LaunchedEffect(ext.episodeReleaseAlertsEnabled, sortedCwItems.size) {
+        if (ext.episodeReleaseAlertsEnabled) {
+            viewModel.checkEpisodeReleaseAlerts(homeContext, true, sortedCwItems)
         }
     }
     val visibleRails = remember(ui.rails, ext.hideUnreleasedContent, ext.followAddonsOrder, prefs.addonOrder, currentYear) {
@@ -344,16 +414,19 @@ fun HomeScreen(
                     }
                     val isUserDraggingHero by pagerState.interactionSource.collectIsDraggedAsState()
                     val heroProgress = remember { Animatable(0f) }
+                    var heroTrailerActive by remember(active.id) { mutableStateOf(false) }
+                    var heroTrailerMuted by remember(active.id, ext.heroTrailerStartUnmuted) { mutableStateOf(!ext.heroTrailerStartUnmuted) }
 
                     LaunchedEffect(
                         prefs.heroAutoAdvance,
                         heroItems.size,
                         heroVisible,
                         isUserDraggingHero,
+                        heroTrailerActive,
                         pagerState.settledPage,
                     ) {
                         heroProgress.snapTo(0f)
-                        if (!prefs.heroAutoAdvance || heroItems.size <= 1 || !heroVisible || isUserDraggingHero) {
+                        if (!prefs.heroAutoAdvance || heroItems.size <= 1 || !heroVisible || isUserDraggingHero || heroTrailerActive) {
                             return@LaunchedEffect
                         }
                         heroProgress.animateTo(
@@ -403,10 +476,32 @@ fun HomeScreen(
                             )
                         }
 
+                        HeroTrailerLayer(
+                            trailerUrl = active.trailerUrl,
+                            enabled = ext.heroTrailerPlayback,
+                            isVisible = heroVisible && !isUserDraggingHero && !pagerState.isScrollInProgress,
+                            startUnmuted = ext.heroTrailerStartUnmuted,
+                            startDelaySec = ext.heroTrailerStartDelaySec,
+                            mutedOverride = heroTrailerMuted,
+                            modifier = Modifier.fillMaxSize(),
+                            onActiveChanged = { heroTrailerActive = it },
+                        )
+
                         HeroAtmosphericScrim(
                             ambientTint = if (prefs.dynamicBackground) animatedAmbientColor else Color.Transparent,
                             isWideBillboard = isWide,
                         )
+
+                        if (heroTrailerActive) {
+                            HeroTrailerMuteChip(
+                                muted = heroTrailerMuted,
+                                onToggle = { heroTrailerMuted = !heroTrailerMuted },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .padding(top = 62.dp, end = layout.edgePadding),
+                            )
+                        }
 
                         // Billboard Content — Left-aligned on rotated tablet/landscape, centered on portrait phone
                         if (isWide) {
@@ -772,7 +867,14 @@ fun HomeScreen(
                                 }
                                 val cwShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                                 val directStream = ext.cwClickAction == CwClickAction.OPEN_STREAM
-                                val blurThumb = ext.cwBlurUnwatched && pct < 0.05f
+                                val isEpisodeCard = rec.episodeKey.isNotBlank() && rec.episodeKey != "main"
+                                val epMeta = if (isEpisodeCard) viewModel.resolveEpisodeMeta(rec.mediaId, rec.episodeKey) else null
+                                val blurThumb = NuvioBehaviorPolicies.shouldBlurCwThumbnail(
+                                    blurUnwatched = ext.cwBlurUnwatched,
+                                    blurCalendar = ext.cwBlurCalendar,
+                                    progressFraction = pct,
+                                    isEpisodeCard = isEpisodeCard,
+                                )
                                 Box(
                                     modifier = Modifier
                                         .width(cwWidth)
@@ -789,7 +891,7 @@ fun HomeScreen(
                                         ),
                                 ) {
                                     cachedMeta?.let { m ->
-                                        val isCwPoster = ext.cwCardStyle == CwCardStyle.POSTER || !ext.cwUseEpisodeThumbnails
+                                        val isCwPoster = ext.cwCardStyle == CwCardStyle.POSTER || (!ext.cwUseEpisodeThumbnails && !ext.cwUseEpisodeThumbnailsCalendar)
                                         val customCwPoster = if (ext.customPosterOnCw && ext.customPosterSourceUrl.isNotBlank()) {
                                             NuvioCollectionCodec.resolveCustomPosterUrl(
                                                 template = ext.customPosterSourceUrl,
@@ -800,8 +902,18 @@ fun HomeScreen(
                                                 isSquare = false,
                                             )
                                         } else null
+                                        val resolvedLandscape = if (isCwPoster) {
+                                            null
+                                        } else {
+                                            customCwPoster ?: NuvioBehaviorPolicies.resolveCwImageUrl(
+                                                useEpisodeThumbnail = ext.cwUseEpisodeThumbnails || (isEpisodeCard && ext.cwUseEpisodeThumbnailsCalendar),
+                                                episodeStillUrl = epMeta?.stillUrl,
+                                                backdropUrl = m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) },
+                                                posterUrl = m.posterUrl,
+                                            )
+                                        }
                                         PortraitSafeLandscapeArtwork(
-                                            landscapeUrl = if (isCwPoster) null else (customCwPoster ?: m.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, m.posterUrl) }),
+                                            landscapeUrl = resolvedLandscape,
                                             fallbackBackdropUrl = null,
                                             fallbackPosterUrl = if (isCwPoster) (customCwPoster ?: m.posterUrl) else m.posterUrl,
                                             contentDescription = m.title,

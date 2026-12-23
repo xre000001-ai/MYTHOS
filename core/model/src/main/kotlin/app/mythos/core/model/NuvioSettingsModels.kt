@@ -344,6 +344,10 @@ data class NuvioExtendedSettings(
     val streamBackgroundMode: MetaBackgroundMode = MetaBackgroundMode.CINEMATIC,
     val streamShowAddonLogo: Boolean = true,
     val streamBadgeRuleUrl: String = "",
+    val streamBadgeRuleUrls: List<String> = emptyList(),
+    val streamBadgeExclusiveGroups: Boolean = true,
+    val streamBadgeDisabledRemoteIds: List<String> = emptyList(),
+    val streamBadgeMaxPerStream: Int = 12,
     val customBadgeRulesJson: String = "",
 
     // === Layout: Detail Page ===

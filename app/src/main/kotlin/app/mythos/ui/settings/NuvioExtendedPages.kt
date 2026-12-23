@@ -841,10 +841,10 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• FIXED Xperience / Fusion Badge Packs: now parses `filters`, `isEnabled`, `imageURL` (real .webp/.png badge artwork via Coil!), `tagColor`/`borderColor`/`textColor` (ignoring transparent `#00000000`), and flattens multi-line stream descriptions so `^(?=...)` lookaheads match reliably")
-                        appendLine("• FIXED Real-Time Anime GPU Shaders: ExoPlayer.setVideoEffects() now runs strictly BEFORE prepare() via seamless timestamp-preserving rebuild, with stronger Anime4K-inspired 9-tap Restore/CAS deblur + 3x3 Sobel dark-line contour sharpener & graceful auto-fallback on unsupported streams")
-                        appendLine("• REDESIGNED Player Inner Sheets UI: flagship Apple TV+ / Infuse ultra-minimal frosted-glass drawers — zero glass-on-glass boxes, borderless capsule tabs & buttons, clean flat track rows, crisp white sliders & uppercase micro-labels (main player controls untouched!)")
-                        appendLine("• Includes v1.8.51 zero auto stream badges, inline custom badge editor, and reorganized Settings")
+                        appendLine("• UPGRADED Nuvio-Parity Stream Badges: up to 3 HTTPS packs (auto GitHub blob → raw), groups & priority exclusivity, tagStyle (filled / bordered / fill + border / minimal), exact #AARRGGBB alpha, imageURL deduplication, multi-field matching, ReDoS guards, collapsible group browser & per-badge mute toggles")
+                        appendLine("• MODERNIZED Settings & Player Tools UI: refined dark-glass cards, animated pill segmented tracks, sleek sliders, live stream specs pills & status indicator dots (main player overlay controls untouched)")
+                        appendLine("• WIRED all Nuvio Android/TV settings: Hero & Details background trailers (direct video & cookie-less YouTube), Continue Watching airtime filter / 7-day premieres / furthest-episode / spoiler blur / release alerts, optional scrubbing preview thumbnails, Smart Downloads (auto-next, auto-delete, preferred resolution & background mode), rewatch tracking & TMDB community reviews")
+                        appendLine("• FIXED subtitle sync HUD sign formatting, stale hardcoded user-agent/changelog strings & expanded custom badge pack limits (300 rules / 1 MB)")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

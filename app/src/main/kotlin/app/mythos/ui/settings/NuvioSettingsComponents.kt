@@ -1,9 +1,11 @@
 package app.mythos.ui.settings
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,8 +92,8 @@ import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.designsystem.theme.MythosStrings
 import app.mythos.core.model.AccentTheme
 
-internal val NuvioCardShape = RoundedCornerShape(20.dp)
-internal val NuvioCompactShape = RoundedCornerShape(12.dp)
+internal val NuvioCardShape = RoundedCornerShape(22.dp)
+internal val NuvioCompactShape = RoundedCornerShape(14.dp)
 
 /**
  * Exact NuvioMobile-Enhanced root groups (You, Look, Watch, Services, System).
@@ -439,21 +441,115 @@ internal fun NuvioSettingsCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Cohesive 2026 Linear/Nuvio dark-glass elevation: deep translucent fill + razor-thin specular rim.
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = surfaceColor,
+        color = Color(0xFF0E1016).copy(alpha = 0.88f).let { base ->
+            // Gently blend caller surfaceColor while preserving deep contrast on OLED dark themes.
+            Color(
+                red = (base.red * 0.55f + surfaceColor.red * 0.45f).coerceIn(0f, 1f),
+                green = (base.green * 0.55f + surfaceColor.green * 0.45f).coerceIn(0f, 1f),
+                blue = (base.blue * 0.55f + surfaceColor.blue * 0.45f).coerceIn(0f, 1f),
+                alpha = 0.94f,
+            )
+        },
         shape = NuvioCardShape,
         border = BorderStroke(
-            0.5.dp,
+            0.6.dp,
             Brush.verticalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.11f),
-                    Color.White.copy(alpha = 0.04f),
+                    Color.White.copy(alpha = 0.13f),
+                    Color.White.copy(alpha = 0.045f),
+                    Color.White.copy(alpha = 0.025f),
                 ),
             ),
         ),
     ) {
         Column(content = content)
+    }
+}
+
+@Composable
+internal fun NuvioValuePill(
+    text: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.5.sp,
+            letterSpacing = 0.2.sp,
+        ),
+        color = accent,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(accent.copy(alpha = 0.12f))
+            .border(0.6.dp, accent.copy(alpha = 0.30f), CircleShape)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * Modern recessed capsule segmented control used throughout Settings & Badge Studio.
+ */
+@Composable
+internal fun <T> NuvioSegmentedTrack(
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    accent: Color,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lum = accent.red * 0.299f + accent.green * 0.587f + accent.blue * 0.114f
+    val onAccent = if (lum > 0.62f) Color(0xFF0A0B0E) else Color.White
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        options.forEach { opt ->
+            val isSel = opt == selected
+            val segBg by animateColorAsState(
+                targetValue = if (isSel) accent else Color.Transparent,
+                animationSpec = tween(150),
+                label = "settingsSegBg",
+            )
+            val segFg by animateColorAsState(
+                targetValue = if (isSel) onAccent else MythosColors.TextSecondary,
+                animationSpec = tween(150),
+                label = "settingsSegFg",
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(segBg)
+                    .clickable { onSelect(opt) }
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = labelOf(opt),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = segFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -700,30 +796,30 @@ internal fun NuvioNavigationRow(
     badge: String? = null,
     onClick: () -> Unit,
 ) {
-    val iconSize = if (isTablet) 42.dp else 38.dp
+    val iconSize = if (isTablet) 40.dp else 36.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
             .padding(
                 horizontal = if (isTablet) 20.dp else 16.dp,
-                vertical = if (isTablet) 15.dp else 13.dp,
+                vertical = if (isTablet) 14.dp else 12.5.dp,
             )
             .alpha(if (enabled) 1f else 0.48f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
             modifier = Modifier.size(iconSize),
-            color = accent.copy(alpha = 0.13f),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.22f)),
+            color = accent.copy(alpha = 0.11f),
+            shape = RoundedCornerShape(11.dp),
+            border = BorderStroke(0.6.dp, accent.copy(alpha = 0.20f)),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(if (isTablet) 21.dp else 19.dp),
+                    modifier = Modifier.size(if (isTablet) 20.dp else 18.dp),
                 )
             }
         }

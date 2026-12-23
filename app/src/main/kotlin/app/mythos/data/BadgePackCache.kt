@@ -1,0 +1,101 @@
+package app.mythos.data
+
+import android.content.Context
+import app.mythos.core.model.NuvioExtendedSettings
+import app.mythos.core.sources.remote.CustomStreamBadgeRules
+import app.mythos.core.sources.remote.ParsedBadgePack
+import app.mythos.core.sources.remote.StreamBadgeGroup
+import app.mythos.core.sources.remote.StreamBadgeRule
+
+data class CachedBadgePackEntry(
+    val url: String,
+    val json: String,
+    val timestampMs: Long,
+    val pack: ParsedBadgePack,
+)
+
+/**
+ * Shared multi-pack cache (`mythos_badge_rules`) supporting up to 3 independent Nuvio HTTPS badge packs
+ * with backward compatibility for the legacy single-URL keys (`url`, `json`, `ts`).
+ */
+object BadgePackCache {
+    private const val PREFS_NAME = "mythos_badge_rules"
+    private const val STALE_MS = 6L * 3_600_000L
+
+    fun loadCachedPack(context: Context, rawUrl: String): CachedBadgePackEntry? {
+        val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
+        if (!CustomStreamBadgeRules.isSafeRuleUrl(url)) return null
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = CustomStreamBadgeRules.packCacheKey(url)
+        val storedJson = prefs.getString("json_$key", null)
+            ?: if (prefs.getString("url", null)?.let { CustomStreamBadgeRules.normalizePackUrl(it) } == url) {
+                prefs.getString("json", null)
+            } else null
+        if (storedJson.isNullOrBlank()) return null
+        val storedTs = if (prefs.contains("ts_$key")) {
+            prefs.getLong("ts_$key", 0L)
+        } else {
+            prefs.getLong("ts", 0L)
+        }
+        return CachedBadgePackEntry(
+            url = url,
+            json = storedJson,
+            timestampMs = storedTs,
+            pack = CustomStreamBadgeRules.parsePack(storedJson),
+        )
+    }
+
+    fun isStale(entry: CachedBadgePackEntry?, nowMs: Long = System.currentTimeMillis()): Boolean =
+        entry == null || (nowMs - entry.timestampMs) > STALE_MS
+
+    fun savePack(context: Context, rawUrl: String, rawJson: String, nowMs: Long = System.currentTimeMillis()) {
+        val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
+        if (!CustomStreamBadgeRules.isSafeRuleUrl(url) || rawJson.isBlank()) return
+        val key = CustomStreamBadgeRules.packCacheKey(url)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("url_$key", url)
+            .putString("json_$key", rawJson)
+            .putLong("ts_$key", nowMs)
+            // Keep legacy single-pack mirror updated for downgrade safety.
+            .putString("url", url)
+            .putString("json", rawJson)
+            .putLong("ts", nowMs)
+            .apply()
+    }
+
+    fun removePack(context: Context, rawUrl: String) {
+        val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
+        val key = CustomStreamBadgeRules.packCacheKey(url)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .remove("url_$key")
+            .remove("json_$key")
+            .remove("ts_$key")
+        if (prefs.getString("url", null)?.let { CustomStreamBadgeRules.normalizePackUrl(it) } == url) {
+            editor.remove("url").remove("json").remove("ts")
+        }
+        editor.apply()
+    }
+
+    fun loadAllCached(
+        context: Context,
+        ext: NuvioExtendedSettings,
+    ): List<CachedBadgePackEntry> {
+        val urls = CustomStreamBadgeRules.effectivePackUrls(ext.streamBadgeRuleUrl, ext.streamBadgeRuleUrls)
+        return urls.mapNotNull { loadCachedPack(context, it) }
+    }
+
+    fun mergedRules(
+        context: Context,
+        ext: NuvioExtendedSettings,
+    ): Pair<List<StreamBadgeGroup>, List<StreamBadgeRule>> {
+        val inline = CustomStreamBadgeRules.decodeUserRules(ext.customBadgeRulesJson)
+        val packs = loadAllCached(context, ext)
+        val groups = CustomStreamBadgeRules.mergeGroups(*packs.map { it.pack.groups }.toTypedArray())
+        val remoteRules = packs.flatMap { it.pack.rules }
+        val disabledSet = ext.streamBadgeDisabledRemoteIds.toSet()
+        val merged = CustomStreamBadgeRules.mergeRules(inline, remoteRules, disabledSet)
+        return groups to merged
+    }
+}

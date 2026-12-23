@@ -467,6 +467,7 @@ class HomeViewModel @Inject constructor(
                                 language = addonMeta.language.ifBlank { existing.language },
                                 backdropUrl = validBackdrop ?: existing.backdropUrl,
                                 logoUrl = addonMeta.logoUrl?.takeIf { it.isNotBlank() } ?: existing.logoUrl,
+                                trailerUrl = addonMeta.trailerUrl?.takeIf { it.isNotBlank() } ?: existing.trailerUrl,
                                 overview = addonMeta.overview.ifBlank { existing.overview },
                                 year = if (addonMeta.year > 0) addonMeta.year else existing.year,
                                 posterUrl = existing.posterUrl ?: addonMeta.posterUrl,
@@ -482,8 +483,65 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun resolveEpisodeMeta(mediaId: String, episodeKey: String): app.mythos.core.model.Episode? {
+        val item = addonRepo.getCachedItem(mediaId) ?: return null
+        val parsed = app.mythos.core.model.NuvioBehaviorPolicies.parseSeasonEpisode(episodeKey) ?: return null
+        return item.seasons
+            .firstOrNull { it.number == parsed.first }
+            ?.episodes
+            ?.firstOrNull { it.episodeNumber == parsed.second }
+    }
+
+    fun checkEpisodeReleaseAlerts(
+        context: android.content.Context,
+        enabled: Boolean,
+        cwItems: List<WatchProgressEntity>,
+    ) {
+        if (!enabled || cwItems.isEmpty()) return
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val prefs = context.getSharedPreferences("mythos_alerted_episodes", android.content.Context.MODE_PRIVATE)
+        val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val ch = android.app.NotificationChannel(
+                EPISODE_ALERT_CHANNEL_ID,
+                "Episode Release Alerts",
+                android.app.NotificationManager.IMPORTANCE_DEFAULT,
+            )
+            nm.createNotificationChannel(ch)
+        }
+        val nowMs = System.currentTimeMillis()
+        cwItems.forEach { rec ->
+            val key = "${rec.mediaId}::${rec.episodeKey}"
+            if (rec.episodeKey.isBlank() || rec.episodeKey == "main" || prefs.getBoolean(key, false)) return@forEach
+            val ep = resolveEpisodeMeta(rec.mediaId, rec.episodeKey) ?: return@forEach
+            if (ep.airDate.isBlank()) return@forEach
+            if (app.mythos.core.model.NuvioBehaviorPolicies.isEpisodeAired(ep.airDate, nowMs) &&
+                app.mythos.core.model.NuvioBehaviorPolicies.isWithinPremiereWindow(ep.airDate, nowMs)
+            ) {
+                val showTitle = addonRepo.getCachedItem(rec.mediaId)?.title ?: rec.mediaId
+                val notification = androidx.core.app.NotificationCompat.Builder(context, EPISODE_ALERT_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_notify_more)
+                    .setContentTitle("New Episode: $showTitle")
+                    .setContentText("S${ep.seasonNumber}E${ep.episodeNumber} · ${ep.title.ifBlank { "Now available" }}")
+                    .setAutoCancel(true)
+                    .build()
+                runCatching {
+                    nm.notify(key.hashCode(), notification)
+                    prefs.edit().putBoolean(key, true).apply()
+                }
+            }
+        }
+    }
+
     companion object {
         private const val HERO_META_DEBOUNCE_MS = 400L
         private const val HERO_META_MAX_ITEMS = 4
+        private const val EPISODE_ALERT_CHANNEL_ID = "mythos_episodes"
     }
 }

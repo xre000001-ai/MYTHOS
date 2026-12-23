@@ -157,7 +157,12 @@ private const val CT_FOOTER_LOADING = "streams_footer_loading"
 private const val CT_EXTERNAL = "streams_external"
 private const val CT_NOTE = "streams_note"
 
+private data class BadgeMatchConfig(
+    val exclusiveGroups: Boolean = true,
+    val maxBadges: Int = 12,
+)
 private val LocalCustomBadgeRules = compositionLocalOf<List<app.mythos.core.sources.remote.StreamBadgeRule>> { emptyList() }
+private val LocalBadgeMatchConfig = compositionLocalOf { BadgeMatchConfig() }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -255,6 +260,26 @@ fun StreamsScreen(
         }
     }
 
+    // Consume pending Smart Downloads auto-next episode intent once streams resolve
+    LaunchedEffect(
+        ui.rankedStreams.size,
+        ui.streamsLoading,
+        prefs.smartDownloads,
+        prefs.extended.smartDownloadsAutoNext,
+    ) {
+        if (!ui.streamsLoading && ui.rankedStreams.isNotEmpty() && prefs.smartDownloads && prefs.extended.smartDownloadsAutoNext) {
+            viewModel.consumePendingSmartDownloadIfAny(
+                mediaId = mediaId,
+                episodeStreamId = streamId,
+                episodeLabel = label.ifBlank { item?.title ?: "episode" },
+                wifiOnly = prefs.wifiOnlyDownloads,
+                subfolder = prefs.downloadSubfolder,
+                preferredResolution = prefs.extended.downloadPreferredResolution,
+                backgroundMode = prefs.extended.downloadsBackgroundMode,
+            )
+        }
+    }
+
     // Exact Nuvio ON_RESUME behavior: refresh local Room progress & LAST highlight + auto-scroll!
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (returnedFromPlayer) {
@@ -269,36 +294,57 @@ fun StreamsScreen(
     val inlineCustomRules = remember(prefs.extended.customBadgeRulesJson) {
         app.mythos.core.sources.remote.CustomStreamBadgeRules.decodeUserRules(prefs.extended.customBadgeRulesJson)
     }
+    val badgePackUrls = remember(prefs.extended.streamBadgeRuleUrl, prefs.extended.streamBadgeRuleUrls) {
+        app.mythos.core.sources.remote.CustomStreamBadgeRules.effectivePackUrls(
+            prefs.extended.streamBadgeRuleUrl,
+            prefs.extended.streamBadgeRuleUrls,
+        )
+    }
     var remoteCustomRules by remember { mutableStateOf<List<app.mythos.core.sources.remote.StreamBadgeRule>>(emptyList()) }
-    LaunchedEffect(prefs.extended.streamBadgeRuleUrl) {
-        val url = prefs.extended.streamBadgeRuleUrl.trim()
-        if (url.isBlank() || !app.mythos.core.sources.remote.CustomStreamBadgeRules.isSafeRuleUrl(url)) {
+    LaunchedEffect(badgePackUrls) {
+        if (badgePackUrls.isEmpty()) {
             remoteCustomRules = emptyList()
             return@LaunchedEffect
         }
-        val cachePrefs = context.getSharedPreferences("mythos_badge_rules", android.content.Context.MODE_PRIVATE)
-        val cachedUrl = cachePrefs.getString("url", null)
-        val cachedJson = cachePrefs.getString("json", null)
-        val cachedTs = cachePrefs.getLong("ts", 0L)
-        if (cachedUrl == url && !cachedJson.isNullOrBlank()) {
-            remoteCustomRules = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(cachedJson)
+        val collected = mutableListOf<app.mythos.core.sources.remote.StreamBadgeRule>()
+        val cachedEntries = badgePackUrls.map { url ->
+            url to app.mythos.data.BadgePackCache.loadCachedPack(context, url)
         }
-        val stale = cachedUrl != url || (System.currentTimeMillis() - cachedTs) > 6L * 3_600_000L
-        if (stale) {
-            val fetched = app.mythos.core.sources.remote.CustomStreamBadgeRules.fetchRulesWithDiagnostics(url)
-            val freshJson = fetched.rawJson
-            if (fetched.errorMessage == null && !freshJson.isNullOrBlank()) {
-                remoteCustomRules = fetched.rules
-                cachePrefs.edit()
-                    .putString("url", url)
-                    .putString("json", freshJson)
-                    .putLong("ts", System.currentTimeMillis())
-                    .apply()
+        cachedEntries.forEach { (_, entry) -> if (entry != null) collected.addAll(entry.pack.rules) }
+        // Show cached badges immediately (Nuvio PR #2992 style), then refresh stale packs in background.
+        remoteCustomRules = collected.toList()
+        var refreshedAny = false
+        val updatedCollected = mutableListOf<app.mythos.core.sources.remote.StreamBadgeRule>()
+        for ((url, entry) in cachedEntries) {
+            if (app.mythos.data.BadgePackCache.isStale(entry)) {
+                val fetched = app.mythos.core.sources.remote.CustomStreamBadgeRules.fetchRulesWithDiagnostics(url)
+                val freshJson = fetched.rawJson
+                if (fetched.errorMessage == null && !freshJson.isNullOrBlank()) {
+                    app.mythos.data.BadgePackCache.savePack(context, fetched.resolvedUrl ?: url, freshJson)
+                    updatedCollected.addAll(fetched.rules)
+                    refreshedAny = true
+                    continue
+                }
             }
+            if (entry != null) updatedCollected.addAll(entry.pack.rules)
         }
+        if (refreshedAny) remoteCustomRules = updatedCollected
     }
-    val customBadgeRules = remember(inlineCustomRules, remoteCustomRules) {
-        app.mythos.core.sources.remote.CustomStreamBadgeRules.mergeRules(inlineCustomRules, remoteCustomRules)
+    val disabledRemoteBadgeIds = remember(prefs.extended.streamBadgeDisabledRemoteIds) {
+        prefs.extended.streamBadgeDisabledRemoteIds.toSet()
+    }
+    val customBadgeRules = remember(inlineCustomRules, remoteCustomRules, disabledRemoteBadgeIds) {
+        app.mythos.core.sources.remote.CustomStreamBadgeRules.mergeRules(
+            inlineCustomRules,
+            remoteCustomRules,
+            disabledRemoteBadgeIds,
+        )
+    }
+    val badgeMatchConfig = remember(prefs.extended.streamBadgeExclusiveGroups, prefs.extended.streamBadgeMaxPerStream) {
+        BadgeMatchConfig(
+            exclusiveGroups = prefs.extended.streamBadgeExclusiveGroups,
+            maxBadges = prefs.extended.streamBadgeMaxPerStream.coerceIn(1, 24),
+        )
     }
 
     fun rememberChosenStream(safeMediaId: String, candidate: StreamCandidate) {
@@ -616,11 +662,19 @@ fun StreamsScreen(
                 Toast.makeText(context, "Stream link copied", Toast.LENGTH_SHORT).show()
             },
             onDownload = {
+                val chosen = if (prefs.extended.downloadPreferredResolution != app.mythos.core.model.DownloadResolutionOption.AUTO) {
+                    viewModel.pickBestDownloadStream(ui.rankedStreams, prefs.extended.downloadPreferredResolution) ?: target.candidate
+                } else {
+                    target.candidate
+                }
                 viewModel.enqueueDownload(
                     title = label.ifBlank { item?.title ?: "video" },
-                    stream = target.candidate,
+                    stream = chosen,
                     wifiOnly = prefs.wifiOnlyDownloads,
                     subfolder = prefs.downloadSubfolder,
+                    mediaId = item?.id.orEmpty(),
+                    episodeKey = ui.lastEpisodeKey ?: "main",
+                    backgroundMode = prefs.extended.downloadsBackgroundMode,
                 )
             },
             onTogglePin = {
@@ -696,7 +750,10 @@ fun StreamsScreen(
             ).show()
         }
 
-        CompositionLocalProvider(LocalCustomBadgeRules provides customBadgeRules) {
+        CompositionLocalProvider(
+            LocalCustomBadgeRules provides customBadgeRules,
+            LocalBadgeMatchConfig provides badgeMatchConfig,
+        ) {
         if (isTabletLayout) {
             TabletStreamsLayout(
                 isEpisode = isEpisode,
@@ -1787,12 +1844,23 @@ private fun NuvioStreamCard(
     val isCurrent = s.isLastUsed
     val cardShape = RoundedCornerShape(12.dp)
     val customRules = LocalCustomBadgeRules.current
+    val badgeConfig = LocalBadgeMatchConfig.current
     // MYTHOS never emits automatic stream badges — only user-configured custom badge rules match here.
-    val matchedBadges = remember(s.title, s.rawDescription, s.filename, s.providerName, s.addonDisplayName, customRules) {
+    val matchedBadges = remember(
+        s.title,
+        s.rawDescription,
+        s.filename,
+        s.providerName,
+        s.addonDisplayName,
+        customRules,
+        badgeConfig,
+    ) {
         if (customRules.isEmpty()) emptyList() else {
-            app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRules(
-                "${s.title} ${s.rawDescription} ${s.filename} ${s.providerName} ${s.addonDisplayName}",
-                customRules,
+            app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRulesFields(
+                fields = listOf(s.title, s.rawDescription, s.filename, s.providerName, s.addonDisplayName),
+                rules = customRules,
+                maxMatches = badgeConfig.maxBadges,
+                exclusiveGroups = badgeConfig.exclusiveGroups,
             )
         }
     }
@@ -1956,14 +2024,33 @@ private fun CustomStreamBadgeChip(
             return
         }
     }
-    val pillColor = parseBadgeColor(rule.colorHex, fallbackAccent)
-    val borderColor = parseBadgeColor(rule.borderColorHex, pillColor.copy(alpha = 0.55f))
-    val textColor = parseBadgeColor(rule.textColorHex, Color.White)
+    val style = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle).ifEmpty { "bordered" }
+    val fillParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
+    val baseFill = fillParsed?.let { Color(it.first) } ?: fallbackAccent
+    val hasExplicitAlpha = fillParsed?.second == true
+    val borderParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
+    val textParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
+
+    val bg = when (style) {
+        "filled" -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.22f else 0.96f)
+        "filled and bordered" -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.18f else 0.28f)
+        "none" -> Color.Transparent
+        else -> if (hasExplicitAlpha) baseFill else baseFill.copy(alpha = if (fillParsed == null) 0.12f else 0.16f)
+    }
+    val border = when (style) {
+        "filled" -> borderParsed?.let { Color(it.first) } ?: Color.Transparent
+        "none" -> Color.Transparent
+        else -> borderParsed?.let { Color(it.first) } ?: baseFill.copy(alpha = 0.60f)
+    }
+    val lum = bg.red * 0.299f + bg.green * 0.587f + bg.blue * 0.114f
+    val fg = textParsed?.let { Color(it.first) }
+        ?: if (style == "filled" && fillParsed != null && !hasExplicitAlpha && lum > 0.62f) Color(0xFF0A0B0E) else Color.White
     StreamTagPill(
         label = rule.label,
-        bg = pillColor.copy(alpha = if (rule.colorHex.isBlank()) 0.16f else 0.26f),
-        border = borderColor,
-        textColor = textColor,
+        bg = bg,
+        border = border,
+        textColor = fg,
+        minimal = style == "none",
     )
 }
 
@@ -1973,22 +2060,24 @@ private fun StreamTagPill(
     bg: Color,
     border: Color,
     textColor: Color,
+    minimal: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(5.dp)
+    val shape = RoundedCornerShape(6.dp)
     Text(
         text = label,
         style = MaterialTheme.typography.labelSmall.copy(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             lineHeight = 12.sp,
+            letterSpacing = 0.1.sp,
         ),
         color = textColor,
         maxLines = 1,
         modifier = Modifier
             .clip(shape)
             .background(bg)
-            .then(if (border != Color.Transparent) Modifier.border(0.6.dp, border, shape) else Modifier)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .then(if (border != Color.Transparent) Modifier.border(0.75.dp, border, shape) else Modifier)
+            .padding(horizontal = if (minimal) 2.dp else 7.dp, vertical = 2.5.dp),
     )
 }
 

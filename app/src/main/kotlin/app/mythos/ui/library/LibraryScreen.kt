@@ -274,7 +274,16 @@ fun LibraryScreen(
     ) {
         Spacer(Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Library", style = MaterialTheme.typography.displaySmall)
+            Column {
+                Text("Library", style = MaterialTheme.typography.displaySmall)
+                if (prefs.extended.trackingLibrarySource != app.mythos.core.model.TrackingSourceOption.LOCAL) {
+                    Text(
+                        text = "${prefs.extended.trackingLibrarySource.label} selected · showing local cache",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MythosColors.TextMuted,
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (activeTab == LibraryTab.HISTORY && history.isNotEmpty()) {
                     Text("Clear", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF6B6B), modifier = Modifier.clickable { confirmClearHistory = true })
@@ -392,6 +401,14 @@ fun LibraryScreen(
                 )
             }
             LibraryTab.HISTORY -> {
+                if (prefs.extended.trackingProgressSource != app.mythos.core.model.TrackingSourceOption.LOCAL) {
+                    Text(
+                        text = "Progress source: ${prefs.extended.trackingProgressSource.label} · syncing local history",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MythosColors.TextMuted,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
                 if (history.isEmpty()) EmptyBlock("No watch history", "Private Viewing mode keeps playback out of history.")
                 else ProgressGrid(
                     records = history,

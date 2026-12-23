@@ -84,6 +84,8 @@ import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.MythosHeroArtwork
+import app.mythos.ui.components.HeroTrailerLayer
+import app.mythos.ui.components.HeroTrailerMuteChip
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
@@ -432,6 +434,10 @@ fun DetailsScreen(
                         animationSpec = tween(durationMillis = 550),
                         label = "detailsDynamicAmbient",
                     )
+                    var metaTrailerActive by remember(item.id) { mutableStateOf(false) }
+                    var metaTrailerMuted by remember(item.id, prefs.extended.metaTrailerStartUnmuted) {
+                        mutableStateOf(!prefs.extended.metaTrailerStartUnmuted)
+                    }
                     MythosHeroArtwork(
                         backdropUrl = item.backdropUrl,
                         posterUrl = customDetailsPoster ?: item.posterUrl,
@@ -448,11 +454,31 @@ fun DetailsScreen(
                         },
                         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = heroRevealAlpha },
                     )
+                    HeroTrailerLayer(
+                        trailerUrl = item.trailerUrl,
+                        enabled = prefs.extended.metaHeroTrailerPlayback,
+                        isVisible = true,
+                        startUnmuted = prefs.extended.metaTrailerStartUnmuted,
+                        startDelaySec = prefs.extended.metaTrailerStartDelaySec,
+                        mutedOverride = metaTrailerMuted,
+                        modifier = Modifier.fillMaxSize(),
+                        onActiveChanged = { metaTrailerActive = it },
+                    )
                     HeroAtmosphericScrim(
                         ambientTint = animatedDetailsAmbient,
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
                     )
+                    if (metaTrailerActive) {
+                        HeroTrailerMuteChip(
+                            muted = metaTrailerMuted,
+                            onToggle = { metaTrailerMuted = !metaTrailerMuted },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(horizontal = layout.edgePadding, vertical = 14.dp),
+                        )
+                    }
 
                     Box(
                         modifier = Modifier
@@ -1231,8 +1257,13 @@ fun DetailsScreen(
             // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
             if (showSimilarTab && prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && (item.kind != MediaKind.MOVIE || (prefs.player.movieRecommendations && prefs.extended.movieRecommendationsEnabled)) && ui.recommendations.isNotEmpty()) {
                 item(key = "tmdb_recommendations_rail", contentType = "poster_rail") {
+                    val recSourceLabel = if (prefs.extended.trackingRecommendationsSource != app.mythos.core.model.TrackingSourceOption.LOCAL) {
+                        "More Like This · ${prefs.extended.trackingRecommendationsSource.label} fallback"
+                    } else {
+                        "More Like This"
+                    }
                     DetailsPosterRail(
-                        title = "More Like This",
+                        title = recSourceLabel,
                         items = ui.recommendations,
                         cornerRadiusDp = prefs.extended.posterCornerRadiusDp,
                         cardDepthEnabled = prefs.extended.cardDepthEnabled,
@@ -1252,6 +1283,65 @@ fun DetailsScreen(
                             onOpenDetails(nextType, rec.id)
                         },
                     )
+                }
+            }
+
+            // Optional Community Reviews section controlled by trackingShowComments
+            if (prefs.extended.trackingShowComments) {
+                item(key = "tracking_community_comments", contentType = "reviews") {
+                    LaunchedEffect(item.id, ui.tmdbId, prefs.tmdbApiKey) {
+                        if (ui.tmdbId > 0L && prefs.tmdbApiKey.isNotBlank()) {
+                            viewModel.loadReviewsIfNeeded(prefs.tmdbApiKey, mediaType, ui.tmdbId)
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = layout.edgePadding, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Comments & Reviews",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        if (ui.reviews.isEmpty()) {
+                            Text(
+                                text = if (prefs.tmdbApiKey.isBlank()) {
+                                    "Add a TMDB API key in Settings → Integrations to load community reviews."
+                                } else {
+                                    "No community reviews available for this title yet."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MythosColors.TextMuted,
+                            )
+                        } else {
+                            ui.reviews.forEach { (author, body) ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.05f))
+                                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = author,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.accent,
+                                    )
+                                    Text(
+                                        text = body,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MythosColors.TextSecondary,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

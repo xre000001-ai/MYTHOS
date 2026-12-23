@@ -116,6 +116,8 @@ data class DetailsUiState(
     val networks: List<String> = emptyList(),
     val artworkUrls: List<String> = emptyList(),
     val seasonPosters: List<Pair<Int, String>> = emptyList(),
+    val tmdbId: Long = 0L,
+    val reviews: List<Pair<String, String>> = emptyList(),
     val skippedP2pCount: Int = 0,
     val streamsError: String? = null,
     val downloadNotice: String? = null,
@@ -493,6 +495,7 @@ class DetailsViewModel @Inject constructor(
                     networks = preloadedTmdb?.networks.orEmpty(),
                     artworkUrls = preloadedTmdb?.artworkUrls.orEmpty(),
                     seasonPosters = preloadedTmdb?.seasonPosters.orEmpty(),
+                    tmdbId = preloadedTmdb?.tmdbId ?: 0L,
                     isSaved = savedRow != null,
                     userRating = savedRow?.userRating ?: 0,
                     subtitles = mergeAddonSubtitles(
@@ -572,6 +575,7 @@ class DetailsViewModel @Inject constructor(
                             item = updatedItem,
                             metaAddonErrors = if (bgNowMissing || epsNowMissing) cur.metaAddonErrors else emptyList(),
                             recommendations = enriched.recommendations,
+                            tmdbId = if (enriched.tmdbId > 0L) enriched.tmdbId else cur.tmdbId,
                             collectionTitle = enriched.collectionTitle,
                             collectionItems = enriched.collectionItems,
                             studios = enriched.studios,
@@ -1115,7 +1119,73 @@ class DetailsViewModel @Inject constructor(
         _state.value = _state.value.copy(smartAutoPlayTriggered = true)
     }
 
-    fun enqueueDownload(title: String, stream: StreamCandidate, wifiOnly: Boolean, subfolder: String) {
+    fun loadReviewsIfNeeded(apiKey: String, mediaType: String, tmdbId: Long) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty() || tmdbId <= 0L || _state.value.reviews.isNotEmpty()) return
+        viewModelScope.launch {
+            val found = runCatching { tmdbClient.fetchReviews(cleanKey, mediaType, tmdbId) }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) {
+                _state.update { it.copy(reviews = found) }
+            }
+        }
+    }
+
+    fun pickBestDownloadStream(
+        streams: List<RankedStream>,
+        preferred: app.mythos.core.model.DownloadResolutionOption,
+    ): StreamCandidate? {
+        val direct = streams.map { it.candidate }.filter { c ->
+            val clean = c.url.trim()
+            val path = clean.substringBefore('?').substringBefore('#').lowercase()
+            CatalogOrganizer.isHttpUrl(clean) && !path.endsWith(".m3u8") && !path.endsWith(".mpd")
+        }
+        if (direct.isEmpty()) return null
+        val idx = app.mythos.core.model.NuvioBehaviorPolicies.pickBestDownloadIndex(
+            heights = direct.map { it.resolution.heightPx },
+            preferred = preferred,
+        )
+        return direct.getOrNull(idx)
+    }
+
+    fun consumePendingSmartDownloadIfAny(
+        mediaId: String,
+        episodeStreamId: String,
+        episodeLabel: String,
+        wifiOnly: Boolean,
+        subfolder: String,
+        preferredResolution: app.mythos.core.model.DownloadResolutionOption,
+        backgroundMode: Boolean,
+    ) {
+        if (mediaId.isBlank() || episodeStreamId.isBlank()) return
+        val prefs = context.getSharedPreferences("mythos_smart_dl_pending", Context.MODE_PRIVATE)
+        val pendingKey = "next_${mediaId}_$episodeStreamId"
+        if (!prefs.contains(pendingKey)) return
+        if (wifiOnly) {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            if (runCatching { cm?.isActiveNetworkMetered == true }.getOrDefault(false)) return
+        }
+        val best = pickBestDownloadStream(_state.value.rankedStreams, preferredResolution) ?: return
+        prefs.edit().remove(pendingKey).apply()
+        enqueueDownload(
+            title = episodeLabel.ifBlank { _state.value.item?.title ?: "episode" },
+            stream = best,
+            wifiOnly = wifiOnly,
+            subfolder = subfolder,
+            mediaId = mediaId,
+            episodeKey = _state.value.lastEpisodeKey ?: episodeStreamId,
+            backgroundMode = backgroundMode,
+        )
+    }
+
+    fun enqueueDownload(
+        title: String,
+        stream: StreamCandidate,
+        wifiOnly: Boolean,
+        subfolder: String,
+        mediaId: String = "",
+        episodeKey: String = "main",
+        backgroundMode: Boolean = true,
+    ) {
         val cleanUrl = stream.url.trim()
         if (!CatalogOrganizer.isHttpUrl(cleanUrl)) {
             _state.value = _state.value.copy(downloadNotice = "Download requires a direct http(s) URL.")
@@ -1140,7 +1210,13 @@ class DetailsViewModel @Inject constructor(
             val req = DownloadManager.Request(cleanUrl.toUri())
                 .setTitle(title)
                 .setDescription("${stream.providerName} · ${stream.resolution.label}")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setNotificationVisibility(
+                    if (backgroundMode) {
+                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                    } else {
+                        DownloadManager.Request.VISIBILITY_VISIBLE
+                    },
+                )
                 .setAllowedOverMetered(!wifiOnly)
                 .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "$safeFolder/$safeName.$ext")
             stream.headers.forEach { (k, v) ->
@@ -1148,9 +1224,23 @@ class DetailsViewModel @Inject constructor(
                     runCatching { req.addRequestHeader(k, v) }
                 }
             }
-            dm.enqueue(req)
+            val enqueuedId = dm.enqueue(req)
+            if (mediaId.isNotBlank() && enqueuedId > 0L) {
+                app.mythos.core.downloads.MythosDownloadManager.recordSystemDownload(
+                    context = context,
+                    mediaId = mediaId,
+                    episodeKey = episodeKey,
+                    systemDownloadId = enqueuedId,
+                )
+            }
+            enqueuedId
         }.fold(
-            onSuccess = { _state.value = _state.value.copy(downloadNotice = "Queued: $title.$ext (${if (wifiOnly) "Wi-Fi only" else "Any network"})") },
+            onSuccess = {
+                val bgLabel = if (backgroundMode) "Background" else "Foreground"
+                _state.value = _state.value.copy(
+                    downloadNotice = "Queued: $title.$ext (${stream.resolution.label} · ${if (wifiOnly) "Wi-Fi only" else "Any network"} · $bgLabel)",
+                )
+            },
             onFailure = { err -> _state.value = _state.value.copy(downloadNotice = "Download failed: ${err.message}") },
         )
     }

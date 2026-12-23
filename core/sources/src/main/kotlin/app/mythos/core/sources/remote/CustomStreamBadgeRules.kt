@@ -16,6 +16,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 @Serializable
+data class StreamBadgeGroup(
+    val id: String,
+    val name: String,
+    val colorHex: String = "",
+    val borderColorHex: String = "",
+    val isExpanded: Boolean = true,
+)
+
+@Serializable
 data class StreamBadgeRule(
     val id: String = "",
     val label: String,
@@ -27,34 +36,57 @@ data class StreamBadgeRule(
     val borderColorHex: String = "",
     val textColorHex: String = "",
     val groupId: String = "",
+    val tagStyle: String = "",
+    val caseSensitive: Boolean = false,
+)
+
+data class ParsedBadgePack(
+    val groups: List<StreamBadgeGroup> = emptyList(),
+    val rules: List<StreamBadgeRule> = emptyList(),
 )
 
 data class FetchBadgeRulesResult(
     val rules: List<StreamBadgeRule>,
     val rawJson: String?,
     val errorMessage: String? = null,
+    val groups: List<StreamBadgeGroup> = emptyList(),
+    val resolvedUrl: String? = null,
 )
 
 /**
- * Safe loader, codec, and matcher for user-defined custom stream badge rules.
+ * Full Nuvio-parity loader, codec, and matcher for user-defined custom stream badge packs.
  *
  * Supports:
- * - Inline rules created in Settings (`label`, `keyword`/`regex`, `colorHex`)
+ * - Inline MYTHOS rules created in Settings (`label`, `keyword`/`regex`, `colorHex`, `tagStyle`, `groupId`, `imageUrl`)
+ * - Up to 3 remote HTTPS JSON packs (with GitHub `blob/` -> `raw.githubusercontent.com` normalization)
+ * - Official Nuvio / Xperience / Fusion badge packs:
+ *   `{"groups":[{"id","name","color","borderColor","isExpanded"}], "filters":[{"type":"filter","id","groupId","name","pattern","imageURL","isEnabled","tagColor","tagStyle","borderColor","textColor"}]}`
  * - Standard JSON arrays or `{"rules":[...]}` / `{"badges":[...]}` / `{"items":[...]}`
- * - Xperience / Fusion badge packs: `{"groups":[...], "filters":[{"name","pattern","imageURL","tagColor","borderColor","textColor","isEnabled","groupId"}]}`
+ * - Per-group exclusivity (first match wins per `groupId`), `imageURL` deduplication, exact `#AARRGGBB` alpha parsing,
+ *   multi-field matching (individual field OR joined whitespace-collapsed string), and ReDoS / StackOverflow guards.
  *
  * MYTHOS adds ZERO automatic/built-in stream badges — only user rules match and render.
  */
 object CustomStreamBadgeRules {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
-    private const val MAX_BYTES = 512 * 1024
-    private const val MAX_RULES = 128
-    private const val MAX_REGEX_LEN = 300
-    private const val MAX_LABEL_LEN = 36
+    private const val MAX_BYTES = 1024 * 1024 // 1 MB — full community packs can exceed 512 KB.
+    private const val MAX_RULES = 300
+    private const val MAX_GROUPS = 64
+    private const val MAX_REGEX_LEN = 360
+    private const val MAX_LABEL_LEN = 40
     private const val MAX_REDIRECTS = 3
-    private const val MAX_REGEX_CACHE = 128
+    private const val MAX_REGEX_CACHE = 256
+    private const val MAX_HAYSTACK_MATCH_LEN = 1024
+    const val MAX_PACK_URLS = 3
 
+    private val whitespaceCollapse = Regex("""\s+""")
     private val regexMetaHint = Regex("""[|\\^\[\]{}]|\\[bBdDsSwW]|\(\?[imsxU=!-]|\.[*+]|\$\b|\w\$$""")
+    private val leadingInlineFlagRegex = Regex("""^\(\?([imsxU]+)(?:-([imsxU]+))?\)""")
+    private val leadingDisableFlagRegex = Regex("""^\(\?-([imsxU]+)\)""")
+    // Rejects catastrophic nested quantifiers like (.+)+, (.*)*, (a+)+, (a|aa)+ while preserving valid lookaheads.
+    private val catastrophicBacktrackRegex = Regex("""\((?!\?[=!<:])[^()]*[+*][^()]*\)\s*(?:[+*]|\{\d+,)""")
+    private val githubBlobRegex = Regex("""^https://github\.com/([^/\s]+)/([^/\s]+)/blob/([^/\s]+)/(.+)$""", RegexOption.IGNORE_CASE)
+
     private val compiledRegexCache = object : LinkedHashMap<String, Regex>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>?): Boolean =
             size > MAX_REGEX_CACHE
@@ -67,7 +99,43 @@ object CustomStreamBadgeRules {
         "#F59E0B" to "Amber",
         "#A855F7" to "Purple",
         "#06B6D4" to "Cyan",
+        "#EC4899" to "Pink",
+        "#10B981" to "Emerald",
+        "#EAB308" to "Gold",
+        "#64748B" to "Slate",
     )
+
+    val TAG_STYLES = listOf(
+        "bordered" to "Bordered",
+        "filled" to "Filled",
+        "filled and bordered" to "Fill + Border",
+        "none" to "Minimal",
+    )
+
+    /**
+     * Converts GitHub web blob URLs into raw JSON URLs automatically (common Nuvio wiki pitfall).
+     */
+    fun normalizePackUrl(rawUrl: String): String {
+        val clean = rawUrl.trim()
+        val match = githubBlobRegex.matchEntire(clean) ?: return clean
+        val (owner, repo, ref, path) = match.destructured
+        return "https://raw.githubusercontent.com/$owner/$repo/$ref/$path"
+    }
+
+    /**
+     * Returns up to [MAX_PACK_URLS] deduplicated safe HTTPS pack URLs combining the legacy single-URL slot
+     * and the multi-pack list.
+     */
+    fun effectivePackUrls(legacyPrimary: String, packUrls: List<String>): List<String> {
+        val combined = buildList {
+            if (legacyPrimary.isNotBlank()) add(normalizePackUrl(legacyPrimary))
+            packUrls.forEach { if (it.isNotBlank()) add(normalizePackUrl(it)) }
+        }
+        return combined
+            .filter { isSafeRuleUrl(it) }
+            .distinctBy { it.lowercase() }
+            .take(MAX_PACK_URLS)
+    }
 
     fun isSafeRuleUrl(rawUrl: String): Boolean {
         val clean = rawUrl.trim()
@@ -85,11 +153,11 @@ object CustomStreamBadgeRules {
             !clean.contains('\r')
     }
 
-    fun isValidPattern(pattern: String, isRegex: Boolean): Boolean {
+    fun isValidPattern(pattern: String, isRegex: Boolean, caseSensitive: Boolean = false): Boolean {
         val clean = pattern.trim()
         if (clean.isEmpty() || clean.length > MAX_REGEX_LEN) return false
         return if (isRegex) {
-            getCompiledRegex(clean) != null
+            getCompiledRegex(clean, caseSensitive) != null
         } else {
             true
         }
@@ -99,17 +167,53 @@ object CustomStreamBadgeRules {
     fun looksLikeRegex(pattern: String): Boolean {
         val clean = pattern.trim()
         if (clean.isEmpty()) return false
-        if (regexMetaHint.containsMatchIn(clean)) return true
-        return false
+        return regexMetaHint.containsMatchIn(clean)
     }
 
-    private fun getCompiledRegex(pattern: String): Regex? {
-        synchronized(compiledRegexCache) {
-            compiledRegexCache[pattern]?.let { return it }
+    /**
+     * Normalizes Nuvio `tagStyle` strings into one of: `"filled"`, `"bordered"`, `"filled and bordered"`, `"none"`.
+     */
+    fun normalizeTagStyle(raw: String?): String {
+        val clean = raw?.trim()?.lowercase()?.replace(whitespaceCollapse, " ").orEmpty()
+        return when {
+            clean.isEmpty() -> ""
+            clean.contains("fill") && clean.contains("border") -> "filled and bordered"
+            clean.contains("fill") && clean.contains("outline") -> "filled and bordered"
+            clean == "filled" || clean == "solid" -> "filled"
+            clean == "bordered" || clean == "outlined" || clean == "outline" -> "bordered"
+            clean == "none" || clean == "minimal" || clean == "text" -> "none"
+            else -> ""
         }
-        val compiled = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull() ?: return null
+    }
+
+    /**
+     * True if [pattern] appears to contain catastrophic nested quantifiers likely to cause ReDoS.
+     */
+    fun hasNestedQuantifierRisk(pattern: String): Boolean =
+        catastrophicBacktrackRegex.containsMatchIn(pattern)
+
+    private fun getCompiledRegex(pattern: String, caseSensitive: Boolean): Regex? {
+        if (pattern.length > MAX_REGEX_LEN || hasNestedQuantifierRisk(pattern)) return null
+        val cacheKey = "${if (caseSensitive) "CS" else "CI"}:$pattern"
         synchronized(compiledRegexCache) {
-            compiledRegexCache[pattern] = compiled
+            compiledRegexCache[cacheKey]?.let { return it }
+        }
+        val explicitDisableIgnoreCase = leadingDisableFlagRegex.find(pattern)?.groupValues?.get(1)?.contains('i') == true ||
+            leadingInlineFlagRegex.find(pattern)?.groupValues?.get(2)?.contains('i') == true
+        val explicitEnableIgnoreCase = leadingInlineFlagRegex.find(pattern)?.groupValues?.get(1)?.contains('i') == true
+        val useIgnoreCase = when {
+            explicitDisableIgnoreCase -> false
+            explicitEnableIgnoreCase -> true
+            else -> !caseSensitive
+        }
+        val options = if (useIgnoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+        val compiled = try {
+            Regex(pattern, options)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        synchronized(compiledRegexCache) {
+            compiledRegexCache[cacheKey] = compiled
         }
         return compiled
     }
@@ -117,6 +221,7 @@ object CustomStreamBadgeRules {
     /**
      * Returns "" if color is blank, invalid hex, or fully transparent in Android ARGB format
      * (e.g. Xperience "#00000000", "#00FFFFFF", or "#0000").
+     * Preserves exact `#AARRGGBB` alpha digits and expands `#RGB` / `#ARGB`.
      */
     fun cleanVisibleColor(raw: String?): String {
         val clean = raw?.trim().orEmpty()
@@ -126,7 +231,36 @@ object CustomStreamBadgeRules {
         return when (hex.length) {
             8 -> if (hex.startsWith("00")) "" else "#${hex.uppercase()}"
             6 -> "#${hex.uppercase()}"
+            4 -> {
+                if (hex[0] == '0') ""
+                else {
+                    val expanded = buildString(8) {
+                        for (c in hex) { append(c); append(c) }
+                    }
+                    "#${expanded.uppercase()}"
+                }
+            }
+            3 -> {
+                val expanded = buildString(6) {
+                    for (c in hex) { append(c); append(c) }
+                }
+                "#${expanded.uppercase()}"
+            }
             else -> ""
+        }
+    }
+
+    /**
+     * Pure Kotlin ARGB parser returning `(argbLong, hasExplicitAlpha)` or null if invalid/transparent.
+     */
+    fun parseArgb(raw: String?): Pair<Long, Boolean>? {
+        val clean = cleanVisibleColor(raw)
+        if (clean.isEmpty()) return null
+        val hex = clean.removePrefix("#")
+        return when (hex.length) {
+            8 -> hex.toLongOrNull(16)?.let { it to true }
+            6 -> hex.toLongOrNull(16)?.let { (0xFF000000L or it) to false }
+            else -> null
         }
     }
 
@@ -139,10 +273,19 @@ object CustomStreamBadgeRules {
             .mapNotNull { r ->
                 val label = r.label.trim().take(MAX_LABEL_LEN)
                 val pattern = r.regex.trim()
-                if (label.isEmpty() || !isValidPattern(pattern, r.isRegex)) null
-                else r.copy(label = label, regex = pattern)
+                if (label.isEmpty() || !isValidPattern(pattern, r.isRegex, r.caseSensitive)) null
+                else r.copy(
+                    label = label,
+                    regex = pattern,
+                    tagStyle = normalizeTagStyle(r.tagStyle),
+                    colorHex = cleanVisibleColor(r.colorHex),
+                    borderColorHex = cleanVisibleColor(r.borderColorHex),
+                    textColorHex = cleanVisibleColor(r.textColorHex),
+                    imageUrl = r.imageUrl.trim().takeIf { isSafeImageUrl(it) }.orEmpty(),
+                    groupId = r.groupId.trim(),
+                )
             }
-            .distinctBy { it.label.lowercase() }
+            .distinctBy { ruleDedupKey(it) }
             .take(MAX_RULES)
         if (clean.isEmpty()) return ""
         return buildJsonArray {
@@ -158,6 +301,8 @@ object CustomStreamBadgeRules {
                     if (rule.borderColorHex.isNotBlank()) put("borderColorHex", rule.borderColorHex)
                     if (rule.textColorHex.isNotBlank()) put("textColorHex", rule.textColorHex)
                     if (rule.groupId.isNotBlank()) put("groupId", rule.groupId)
+                    if (rule.tagStyle.isNotBlank()) put("tagStyle", rule.tagStyle)
+                    if (rule.caseSensitive) put("caseSensitive", true)
                 }
             }
         }.toString()
@@ -165,23 +310,46 @@ object CustomStreamBadgeRules {
 
     /**
      * Zero-reflection JSON decoder supporting inline MYTHOS rules, standard arrays/objects,
-     * and Xperience/Fusion badge packs without relying on generated `$$serializer` classes.
+     * and Nuvio/Xperience/Fusion badge packs without relying on generated `$$serializer` classes.
      */
     fun decodeUserRules(rawJson: String): List<StreamBadgeRule> = parseRules(rawJson)
 
-    fun parseRules(rawJson: String): List<StreamBadgeRule> {
-        if (rawJson.isBlank() || rawJson.length > MAX_BYTES) return emptyList()
-        val element = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
+    fun parseRules(rawJson: String): List<StreamBadgeRule> = parsePack(rawJson).rules
+
+    fun parsePack(rawJson: String): ParsedBadgePack {
+        if (rawJson.isBlank() || rawJson.length > MAX_BYTES) return ParsedBadgePack()
+        val element = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return ParsedBadgePack()
+
+        val groups = if (element is JsonObject) {
+            (element["groups"] as? JsonArray)?.mapIndexedNotNull { idx, entry ->
+                val obj = entry as? JsonObject ?: return@mapIndexedNotNull null
+                val id = firstNonBlank(obj, "id", "groupId") ?: return@mapIndexedNotNull null
+                val name = firstNonBlank(obj, "name", "title", "label") ?: id
+                val color = cleanVisibleColor(firstNonBlank(obj, "color", "colorHex", "tagColor"))
+                val border = cleanVisibleColor(firstNonBlank(obj, "borderColor", "borderColorHex"))
+                val expanded = (obj["isExpanded"] as? JsonPrimitive)?.booleanOrNull ?: true
+                StreamBadgeGroup(
+                    id = id.take(64),
+                    name = name.take(64),
+                    colorHex = color,
+                    borderColorHex = border,
+                    isExpanded = expanded,
+                )
+            }?.distinctBy { it.id.lowercase() }?.take(MAX_GROUPS).orEmpty()
+        } else {
+            emptyList()
+        }
+
         val array: JsonArray = when (element) {
             is JsonArray -> element
             is JsonObject -> (element["filters"] as? JsonArray)
                 ?: (element["rules"] as? JsonArray)
                 ?: (element["badges"] as? JsonArray)
                 ?: (element["items"] as? JsonArray)
-                ?: return emptyList()
-            else -> return emptyList()
+                ?: return ParsedBadgePack(groups = groups, rules = emptyList())
+            else -> return ParsedBadgePack()
         }
-        return array.mapIndexedNotNull { idx, entry ->
+        val rules = array.mapIndexedNotNull { idx, entry ->
             val obj = entry as? JsonObject ?: return@mapIndexedNotNull null
             val type = firstNonBlank(obj, "type")
             if (type != null && !type.equals("filter", ignoreCase = true) && !type.equals("badge", ignoreCase = true)) {
@@ -193,14 +361,16 @@ object CustomStreamBadgeRules {
             val regexPattern = firstNonBlank(obj, "regex", "pattern", "match")
             val pattern = regexPattern ?: keywordPattern ?: return@mapIndexedNotNull null
             val isRegex = isRegexField ?: (regexPattern != null)
-            if (label.length > MAX_LABEL_LEN || !isValidPattern(pattern, isRegex)) return@mapIndexedNotNull null
+            val caseSensitive = (obj["caseSensitive"] as? JsonPrimitive)?.booleanOrNull ?: false
+            if (label.length > MAX_LABEL_LEN || !isValidPattern(pattern, isRegex, caseSensitive)) return@mapIndexedNotNull null
             val tagColor = cleanVisibleColor(firstNonBlank(obj, "colorHex", "tagColor", "color", "hex", "bgColor"))
             val borderColor = cleanVisibleColor(firstNonBlank(obj, "borderColorHex", "borderColor"))
             val textColor = cleanVisibleColor(firstNonBlank(obj, "textColorHex", "textColor"))
+            val tagStyle = normalizeTagStyle(firstNonBlank(obj, "tagStyle", "style"))
             val imageUrlRaw = firstNonBlank(obj, "imageURL", "imageUrl", "image", "iconURL", "iconUrl", "icon").orEmpty()
             val imageUrl = if (isSafeImageUrl(imageUrlRaw)) imageUrlRaw else ""
             val groupId = firstNonBlank(obj, "groupId", "group").orEmpty()
-            val id = firstNonBlank(obj, "id") ?: "r_${idx}_${label.lowercase().hashCode()}"
+            val id = firstNonBlank(obj, "id") ?: "r_${idx}_${groupId.lowercase().hashCode()}_${label.lowercase().hashCode()}"
             val enabled = (obj["isEnabled"] as? JsonPrimitive)?.booleanOrNull
                 ?: (obj["enabled"] as? JsonPrimitive)?.booleanOrNull
                 ?: true
@@ -215,51 +385,158 @@ object CustomStreamBadgeRules {
                 borderColorHex = borderColor,
                 textColorHex = textColor,
                 groupId = groupId,
+                tagStyle = tagStyle,
+                caseSensitive = caseSensitive,
             )
-        }.distinctBy { it.label.lowercase() }.take(MAX_RULES)
+        }.distinctBy { ruleDedupKey(it) }.take(MAX_RULES)
+        return ParsedBadgePack(groups = groups, rules = rules)
     }
 
-    fun mergeRules(inlineRules: List<StreamBadgeRule>, remoteRules: List<StreamBadgeRule>): List<StreamBadgeRule> {
-        if (inlineRules.isEmpty()) return remoteRules.filter { it.enabled }.take(MAX_RULES)
-        if (remoteRules.isEmpty()) return inlineRules.filter { it.enabled }.take(MAX_RULES)
-        return (inlineRules + remoteRules)
-            .filter { it.enabled }
-            .distinctBy { it.label.lowercase() }
+    private fun ruleDedupKey(rule: StreamBadgeRule): String {
+        val groupKey = rule.groupId.trim().lowercase()
+        val labelKey = rule.label.trim().lowercase()
+        return if (groupKey.isEmpty()) labelKey else "$groupKey|$labelKey"
+    }
+
+    /**
+     * Merges inline user rules (highest priority) ahead of remote pack rules while respecting
+     * disabled remote rule IDs.
+     */
+    fun mergeRules(
+        inlineRules: List<StreamBadgeRule>,
+        remoteRules: List<StreamBadgeRule>,
+        disabledRemoteIds: Set<String> = emptySet(),
+    ): List<StreamBadgeRule> {
+        val activeInline = inlineRules.filter { it.enabled }
+        val activeRemote = remoteRules.filter { it.enabled && it.id !in disabledRemoteIds }
+        if (activeInline.isEmpty()) return activeRemote.take(MAX_RULES)
+        if (activeRemote.isEmpty()) return activeInline.take(MAX_RULES)
+        return (activeInline + activeRemote)
+            .distinctBy { ruleDedupKey(it) }
             .take(MAX_RULES)
     }
 
-    fun matchRules(haystack: String, rules: List<StreamBadgeRule>, maxMatches: Int = 12): List<StreamBadgeRule> {
-        if (haystack.isBlank() || rules.isEmpty()) return emptyList()
-        // Flatten newlines so lookahead patterns like `^(?=.*2160p)(?!.*1080p)` work on multi-line Stremio stream descriptions.
-        val normalized = haystack.replace('\r', ' ').replace('\n', ' ')
-        val out = ArrayList<StreamBadgeRule>(maxMatches.coerceAtLeast(1))
-        for (rule in rules) {
-            if (!rule.enabled) continue
-            val matched = if (rule.isRegex) {
-                val compiled = getCompiledRegex(rule.regex)
-                if (compiled != null) {
-                    runCatching { compiled.containsMatchIn(normalized) }.getOrDefault(false)
-                } else {
-                    false
-                }
-            } else {
-                normalized.contains(rule.regex, ignoreCase = true)
+    /**
+     * Merges groups from multiple badge packs preserving priority order.
+     */
+    fun mergeGroups(vararg groupLists: List<StreamBadgeGroup>): List<StreamBadgeGroup> {
+        val out = LinkedHashMap<String, StreamBadgeGroup>()
+        for (list in groupLists) {
+            for (g in list) {
+                val key = g.id.lowercase()
+                if (key !in out) out[key] = g
             }
+        }
+        return out.values.take(MAX_GROUPS)
+    }
+
+    /**
+     * Convenience matcher for a single combined string.
+     */
+    fun matchRules(
+        haystack: String,
+        rules: List<StreamBadgeRule>,
+        maxMatches: Int = 12,
+        exclusiveGroups: Boolean = false,
+        disabledIds: Set<String> = emptySet(),
+    ): List<StreamBadgeRule> {
+        if (haystack.isBlank() || rules.isEmpty()) return emptyList()
+        return matchRulesFields(
+            fields = listOf(haystack),
+            rules = rules,
+            maxMatches = maxMatches,
+            exclusiveGroups = exclusiveGroups,
+            disabledIds = disabledIds,
+        )
+    }
+
+    /**
+     * Full Nuvio-parity multi-field matcher:
+     * - Collapses newlines and excessive whitespace in every field
+     * - Tests each rule against every individual non-blank field AND the joined string
+     * - Caps every candidate string to [MAX_HAYSTACK_MATCH_LEN] chars and guards against StackOverflowError
+     * - Optional per-group exclusivity (`groupId`: first matching rule wins!)
+     * - Always deduplicates identical `imageUrl` values so the same badge image never appears twice
+     */
+    fun matchRulesFields(
+        fields: List<String>,
+        rules: List<StreamBadgeRule>,
+        maxMatches: Int = 12,
+        exclusiveGroups: Boolean = true,
+        disabledIds: Set<String> = emptySet(),
+    ): List<StreamBadgeRule> {
+        if (fields.isEmpty() || rules.isEmpty()) return emptyList()
+        val limit = maxMatches.coerceIn(1, 32)
+        val cleanFields = fields.mapNotNull { raw ->
+            val collapsed = raw.replace('\r', ' ').replace('\n', ' ').replace(whitespaceCollapse, " ").trim()
+            if (collapsed.isEmpty()) null else collapsed.take(MAX_HAYSTACK_MATCH_LEN)
+        }
+        if (cleanFields.isEmpty()) return emptyList()
+        val joined = if (cleanFields.size == 1) cleanFields[0]
+        else cleanFields.joinToString(" ").take(MAX_HAYSTACK_MATCH_LEN)
+        val candidates = if (cleanFields.size == 1) listOf(joined) else cleanFields + joined
+
+        val out = ArrayList<StreamBadgeRule>(limit)
+        val usedGroups = if (exclusiveGroups) HashSet<String>() else null
+        val usedImages = HashSet<String>()
+        val usedLabels = HashSet<String>()
+
+        for (rule in rules) {
+            if (!rule.enabled || rule.id in disabledIds) continue
+            val groupKey = rule.groupId.trim().lowercase()
+            if (usedGroups != null && groupKey.isNotEmpty() && groupKey in usedGroups) continue
+            val imageKey = rule.imageUrl.trim().lowercase()
+            if (imageKey.isNotEmpty() && imageKey in usedImages) continue
+            val labelKey = rule.label.trim().lowercase()
+            if (labelKey in usedLabels) continue
+
+            val matched = matchesAnyCandidate(rule, candidates)
             if (matched) {
                 out.add(rule)
-                if (out.size >= maxMatches) break
+                if (usedGroups != null && groupKey.isNotEmpty()) usedGroups.add(groupKey)
+                if (imageKey.isNotEmpty()) usedImages.add(imageKey)
+                usedLabels.add(labelKey)
+                if (out.size >= limit) break
             }
         }
         return out
     }
 
-    fun matchLabels(haystack: String, rules: List<StreamBadgeRule>, maxMatches: Int = 12): List<String> =
-        matchRules(haystack, rules, maxMatches).map { it.label }
+    private fun matchesAnyCandidate(rule: StreamBadgeRule, candidates: List<String>): Boolean {
+        if (rule.isRegex) {
+            val compiled = getCompiledRegex(rule.regex, rule.caseSensitive) ?: return false
+            for (text in candidates) {
+                val hit = try {
+                    compiled.containsMatchIn(text)
+                } catch (_: StackOverflowError) {
+                    false
+                } catch (_: Exception) {
+                    false
+                }
+                if (hit) return true
+            }
+            return false
+        } else {
+            val ignoreCase = !rule.caseSensitive
+            for (text in candidates) {
+                if (text.contains(rule.regex, ignoreCase = ignoreCase)) return true
+            }
+            return false
+        }
+    }
+
+    fun matchLabels(
+        haystack: String,
+        rules: List<StreamBadgeRule>,
+        maxMatches: Int = 12,
+        exclusiveGroups: Boolean = true,
+        disabledIds: Set<String> = emptySet(),
+    ): List<String> = matchRules(haystack, rules, maxMatches, exclusiveGroups, disabledIds).map { it.label }
 
     suspend fun fetchRawJson(url: String): String? = fetchRulesWithDiagnostics(url).rawJson
 
     suspend fun fetchRulesWithDiagnostics(url: String): FetchBadgeRulesResult = withContext(Dispatchers.IO) {
-        var currentUrl = url.trim()
+        var currentUrl = normalizePackUrl(url)
         if (!isSafeRuleUrl(currentUrl)) {
             return@withContext FetchBadgeRulesResult(
                 rules = emptyList(),
@@ -276,17 +553,18 @@ object CustomStreamBadgeRules {
                     readTimeout = 8_000
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json, text/plain;q=0.8")
-                    setRequestProperty("User-Agent", "MYTHOS/1.8.52")
+                    setRequestProperty("User-Agent", "MYTHOS/1.8.53")
                 }
                 try {
                     val code = conn.responseCode
                     if (code in listOf(301, 302, 303, 307, 308)) {
                         val next = conn.getHeaderField("Location")?.trim().orEmpty()
                         val resolved = if (next.startsWith("http", ignoreCase = true)) next else URL(URL(currentUrl), next).toString()
-                        if (!isSafeRuleUrl(resolved)) {
+                        val normalized = normalizePackUrl(resolved)
+                        if (!isSafeRuleUrl(normalized)) {
                             return@runCatching Triple(null, null, "Blocked non-HTTPS redirect")
                         }
-                        return@runCatching Triple(null, resolved, null)
+                        return@runCatching Triple(null, normalized, null)
                     }
                     if (code !in 200..299) {
                         return@runCatching Triple(null, null, "Server returned HTTP $code")
@@ -298,7 +576,7 @@ object CustomStreamBadgeRules {
                         while (reader.read(chunk).also { read = it } != -1) {
                             buf.append(chunk, 0, read)
                             if (buf.length > MAX_BYTES) {
-                                return@runCatching Triple(null, null, "Rules file exceeds 512 KB limit")
+                                return@runCatching Triple(null, null, "Rules file exceeds 1 MB limit")
                             }
                         }
                         buf.toString()
@@ -324,18 +602,30 @@ object CustomStreamBadgeRules {
                 return@withContext FetchBadgeRulesResult(emptyList(), null, lastError)
             }
             val raw = body.orEmpty()
-            val parsed = parseRules(raw)
-            if (parsed.isEmpty()) {
+            val pack = parsePack(raw)
+            if (pack.rules.isEmpty()) {
                 return@withContext FetchBadgeRulesResult(
                     rules = emptyList(),
                     rawJson = raw,
                     errorMessage = "JSON loaded, but no valid badge rules were found.",
                 )
             }
-            return@withContext FetchBadgeRulesResult(rules = parsed, rawJson = raw, errorMessage = null)
+            return@withContext FetchBadgeRulesResult(
+                rules = pack.rules,
+                rawJson = raw,
+                errorMessage = null,
+                groups = pack.groups,
+                resolvedUrl = currentUrl,
+            )
         }
         FetchBadgeRulesResult(emptyList(), null, lastError ?: "Too many redirects")
     }
+
+    /**
+     * Generates a stable cache key for storing each remote badge pack independently in SharedPreferences.
+     */
+    fun packCacheKey(normalizedUrl: String): String =
+        Integer.toHexString(normalizedUrl.trim().lowercase().hashCode())
 
     private fun firstNonBlank(obj: JsonObject, vararg keys: String): String? {
         for (key in keys) {

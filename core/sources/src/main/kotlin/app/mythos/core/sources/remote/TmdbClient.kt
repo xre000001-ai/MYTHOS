@@ -786,6 +786,31 @@ class TmdbClient @Inject constructor(
     /**
      * Exact NuvioMobile-Enhanced `TmdbCollectionSourceResolver.importMetadata`.
      */
+    suspend fun fetchReviews(
+        apiKey: String,
+        mediaType: String,
+        tmdbId: Long,
+        maxItems: Int = 6,
+    ): List<Pair<String, String>> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty() || tmdbId <= 0L) return@withContext emptyList()
+        val endpoint = if (mediaType.equals("series", true) || mediaType.equals("tv", true) || mediaType.equals("anime", true)) {
+            "/tv/$tmdbId/reviews"
+        } else {
+            "/movie/$tmdbId/reviews"
+        }
+        val root = getJsonObject(cleanKey, endpoint) ?: return@withContext emptyList()
+        val results = root["results"] as? kotlinx.serialization.json.JsonArray ?: return@withContext emptyList()
+        return@withContext results.take(maxItems.coerceIn(1, 15)).mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val author = (obj["author"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().ifBlank { "Reviewer" }
+            val content = (obj["content"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                .replace(Regex("""\s+"""), " ")
+                .take(420)
+            if (content.isBlank()) null else (author to content)
+        }
+    }
+
     suspend fun fetchTmdbSourceMetadata(
         type: CollectionTmdbSourceType,
         rawValue: String,

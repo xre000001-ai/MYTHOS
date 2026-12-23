@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -439,17 +440,42 @@ class PlayerViewModel @Inject constructor(
         thresholdPercent: Int,
         ended: Boolean,
         privateViewing: Boolean,
+        rewatchMode: app.mythos.core.model.RewatchTrackMode = app.mythos.core.model.RewatchTrackMode.OFF,
+        smartDownloadsAutoDelete: Boolean = false,
+        smartDownloadsAutoNext: Boolean = false,
+        appContext: android.content.Context? = null,
     ) {
         if (privateViewing) return
         val s = sessionStore.current ?: return
         if (s.mediaId.isBlank() || s.mediaType == "live") return
         val watched = controller.shouldMarkWatched(positionMs, durationMs, thresholdPercent, ended, privateViewing)
+        val pid = profileId.ifBlank { "default" }
         // Use persistScope so the final resume point survives ViewModel.onCleared() cancelling viewModelScope.
         persistScope.launch {
             try {
+                val existing = runCatching {
+                    watchProgressDao.observeHistory(pid).first().firstOrNull {
+                        it.mediaId == s.mediaId && it.episodeKey == s.episodeKey
+                    }
+                }.getOrNull()
+                val alreadyCompleted = existing?.isWatched == true
+                if (!app.mythos.core.model.NuvioBehaviorPolicies.shouldRecordRewatch(
+                        mode = rewatchMode,
+                        alreadyCompleted = alreadyCompleted,
+                        ended = ended,
+                        reachedWatchedThreshold = watched,
+                    )
+                ) {
+                    return@launch
+                }
+                if (alreadyCompleted && (ended || watched) && appContext != null) {
+                    val rwPrefs = appContext.getSharedPreferences("mythos_rewatches", android.content.Context.MODE_PRIVATE)
+                    val rwKey = "${pid}_${s.mediaId}_${s.episodeKey}"
+                    rwPrefs.edit().putInt(rwKey, rwPrefs.getInt(rwKey, 0) + 1).apply()
+                }
                 watchProgressDao.upsert(
                     WatchProgressEntity(
-                        profileId = profileId.ifBlank { "default" },
+                        profileId = pid,
                         mediaId = s.mediaId,
                         episodeKey = s.episodeKey,
                         positionMs = positionMs.coerceAtLeast(0L),
@@ -460,6 +486,23 @@ class PlayerViewModel @Inject constructor(
                         genreTag = s.mediaType,
                     ),
                 )
+                if (watched && appContext != null) {
+                    if (smartDownloadsAutoDelete) {
+                        app.mythos.core.downloads.MythosDownloadManager.removeWatchedDownload(
+                            context = appContext,
+                            mediaId = s.mediaId,
+                            episodeKey = s.episodeKey,
+                        )
+                    }
+                    val nextEp = s.nextEpisode
+                    if (smartDownloadsAutoNext && nextEp != null) {
+                        val pendingKey = "next_${s.mediaId}_${nextEp.videoId}"
+                        appContext.getSharedPreferences("mythos_smart_dl_pending", android.content.Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(pendingKey, "${nextEp.seasonNumber}:${nextEp.episodeNumber}:${nextEp.title}")
+                            .apply()
+                    }
+                }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (_: Throwable) {
