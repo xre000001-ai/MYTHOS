@@ -159,9 +159,20 @@ internal fun NuvioCollectionsContent(
 
     if (showPasteJsonDialog) {
         var jsonDraft by remember { mutableStateOf("") }
-        var appendMode by remember { mutableStateOf(true) }
+        var appendMode by remember { mutableStateOf(false) }
         val preview = remember(jsonDraft) {
             if (jsonDraft.isBlank()) null else NuvioCollectionCodec.parseWithStats(jsonDraft)
+        }
+        val matchedSummary = remember(preview, orderedCatalogs) {
+            preview?.getOrNull()?.let { stats ->
+                val allAddonSources = stats.collections.flatMap { c -> c.folders.flatMap { it.resolvedAddonSources() } }
+                val matched = allAddonSources.count { NuvioCollectionCodec.matchCatalogRef(it, orderedCatalogs) != null }
+                val missingAddons = allAddonSources
+                    .filter { NuvioCollectionCodec.matchCatalogRef(it, orderedCatalogs) == null && it.addonId.isNotBlank() }
+                    .map { it.addonId }
+                    .distinct()
+                Triple(matched, allAddonSources.size, missingAddons)
+            }
         }
         AlertDialog(
             onDismissRequest = { showPasteJsonDialog = false },
@@ -177,8 +188,9 @@ internal fun NuvioCollectionsContent(
                     OutlinedTextField(
                         value = jsonDraft,
                         onValueChange = { jsonDraft = it },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp),
-                        placeholder = { Text("[{\"title\":\"Streaming\",\"pinToTop\":true,\"viewMode\":\"TABBED_GRID\",\"folders\":[...]}]") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 240.dp),
+                        maxLines = 12,
+                        placeholder = { Text("[{\"title\":\"Streaming\",\"pinToTop\":true,\"viewMode\":\"ROWS\",\"folders\":[...]}]") },
                         textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = accent,
@@ -195,6 +207,19 @@ internal fun NuvioCollectionsContent(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF4ADE80),
                             )
+                            matchedSummary?.let { (matched, total, missingAddons) ->
+                                if (total > 0) {
+                                    Text(
+                                        if (matched == total) {
+                                            "Linked $matched/$total addon source(s) to installed addons."
+                                        } else {
+                                            "Matched $matched/$total addon source(s). Missing addon(s): ${missingAddons.take(2).joinToString(", ").ifBlank { "check installed addons" }}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (matched == total) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                                    )
+                                }
+                            }
                         },
                         onFailure = { err ->
                             Text(
@@ -209,16 +234,23 @@ internal fun NuvioCollectionsContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = {
-                            val clip = clipboard.getText()?.text.orEmpty()
-                            if (clip.isNotBlank()) jsonDraft = clip
-                        }) {
-                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("From Clipboard", color = accent)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = {
+                                val clip = clipboard.getText()?.text.orEmpty()
+                                if (clip.isNotBlank()) jsonDraft = clip
+                            }) {
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("Paste", color = accent)
+                            }
+                            if (jsonDraft.isNotEmpty()) {
+                                TextButton(onClick = { jsonDraft = "" }) {
+                                    Text("Clear", color = MythosColors.TextMuted)
+                                }
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Append", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
+                            Text(if (appendMode) "Append" else "Replace", style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary)
                             Spacer(Modifier.size(6.dp))
                             Switch(
                                 checked = appendMode,
@@ -452,7 +484,15 @@ internal fun NuvioCollectionsContent(
                                     Text("No folders yet. Add one to attach addon catalogs or TMDB sources.", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
                                 } else {
                                     col.folders.forEach { folder ->
-                                        val sourceCount = folder.resolvedAddonSources().size + folder.tmdbSources.size
+                                        val addonSrcs = folder.resolvedAddonSources()
+                                        val matchedCount = addonSrcs.count { NuvioCollectionCodec.matchCatalogRef(it, orderedCatalogs) != null }
+                                        val sourceCount = addonSrcs.size + folder.tmdbSources.size
+                                        val linkHint = when {
+                                            sourceCount == 0 -> "Empty"
+                                            addonSrcs.isEmpty() -> "$sourceCount TMDB"
+                                            matchedCount == addonSrcs.size -> "$sourceCount source(s) · Linked"
+                                            else -> "$matchedCount/${addonSrcs.size} addon linked"
+                                        }
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -473,7 +513,11 @@ internal fun NuvioCollectionsContent(
                                                     else -> ""
                                                 }
                                                 Text("$fp${folder.name}", style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("$sourceCount source(s) · ${folder.tileShape.label}$mediaBadge", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextMuted)
+                                                Text(
+                                                    "$linkHint · ${folder.tileShape.label}$mediaBadge",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (addonSrcs.isNotEmpty() && matchedCount < addonSrcs.size) Color(0xFFFBBF24) else MythosColors.TextMuted,
+                                                )
                                             }
                                             IconButton(
                                                 onClick = { onOpenFolder(col.id, folder.id) },
@@ -561,6 +605,7 @@ private fun CollectionEditorDialog(
     var showAllTab by remember(initial) { mutableStateOf(initial.showAllTab) }
     var pinToTop by remember(initial) { mutableStateOf(initial.pinAboveCatalogs) }
     var hideTitle by remember(initial) { mutableStateOf(initial.hideTitle) }
+    var focusGlowEnabled by remember(initial) { mutableStateOf(initial.focusGlowEnabled) }
     var coverEmoji by remember(initial) { mutableStateOf(initial.coverEmoji) }
     var coverImageUrl by remember(initial) { mutableStateOf(initial.coverImageUrl) }
     var coverGifUrl by remember(initial) { mutableStateOf(initial.coverGifUrl) }
@@ -582,6 +627,7 @@ private fun CollectionEditorDialog(
                 DialogSwitch("Pin to Top (above Home catalogs)", pinToTop, accent) { pinToTop = it }
                 DialogSwitch("Show \"All\" Tab in Folder View", showAllTab, accent) { showAllTab = it }
                 DialogSwitch("Hide Title on Row", hideTitle, accent) { hideTitle = it }
+                DialogSwitch("Focus Glow Halo", focusGlowEnabled, accent) { focusGlowEnabled = it }
                 DialogSwitch("Play Collection GIF When Configured", showGifWhenConfigured, accent) { showGifWhenConfigured = it }
                 MythosInputField(coverEmoji, { coverEmoji = it }, "Emoji (optional)")
                 MythosInputField(coverImageUrl, { coverImageUrl = it }, "Fallback cover image URL (optional)")
@@ -601,6 +647,7 @@ private fun CollectionEditorDialog(
                             showAllTab = showAllTab,
                             pinAboveCatalogs = pinToTop,
                             hideTitle = hideTitle,
+                            focusGlowEnabled = focusGlowEnabled,
                             coverEmoji = coverEmoji.trim(),
                             coverImageUrl = coverImageUrl.trim(),
                             coverGifUrl = coverGifUrl.trim(),

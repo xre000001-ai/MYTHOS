@@ -24,7 +24,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,8 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,10 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +73,6 @@ import androidx.media3.ui.PlayerView
 import app.mythos.core.database.LibraryDao
 import app.mythos.core.database.LibraryItemEntity
 import app.mythos.core.designsystem.components.MythosPosterCard
-import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -276,14 +277,16 @@ class CollectionFolderViewModel @Inject constructor(
                     } catch (t: Throwable) {
                         Result.failure(t)
                     }
-                    val newItems = res.getOrDefault(emptyList()).filter { item ->
+                    val rawItems = res.getOrDefault(emptyList())
+                    val newItems = rawItems.filter { item ->
                         !hideUnreleased || item.year <= 0 || item.year <= currentYear
                     }
                     val merged = (target.items + newItems).distinctBy { "${it.kind.name}:${it.id}" }
+                    val hasMore = res.isSuccess && rawItems.size >= 10 && merged.size > target.items.size
                     target.copy(
                         items = merged,
                         isLoadingMore = false,
-                        nextSkip = if (newItems.size >= 15) skip + newItems.size else null,
+                        nextSkip = if (hasMore) skip + rawItems.size else null,
                         errorMessage = res.exceptionOrNull()?.message,
                     )
                 }
@@ -303,10 +306,11 @@ class CollectionFolderViewModel @Inject constructor(
                         TmdbClient.TmdbCollectionSourcePage(errorMessage = t.message ?: "TMDB error")
                     }
                     val merged = (target.items + res.items).distinctBy { "${it.kind.name}:${it.id}" }
+                    val hasMore = res.nextPage != null && merged.size > target.items.size
                     target.copy(
                         items = merged,
                         isLoadingMore = false,
-                        nextPage = res.nextPage,
+                        nextPage = if (hasMore) res.nextPage else null,
                         errorMessage = res.errorMessage,
                     )
                 }
@@ -352,7 +356,8 @@ class CollectionFolderViewModel @Inject constructor(
         } catch (t: Throwable) {
             Result.failure(t)
         }
-        val items = res.getOrDefault(emptyList()).filter { item ->
+        val rawItems = res.getOrDefault(emptyList())
+        val items = rawItems.filter { item ->
             !hideUnreleased || item.year <= 0 || item.year <= currentYear
         }
         return FolderSourceSection(
@@ -360,7 +365,7 @@ class CollectionFolderViewModel @Inject constructor(
             title = title,
             items = items,
             errorMessage = res.exceptionOrNull()?.message ?: if (items.isEmpty()) "No items returned by ${ref.addonName}." else null,
-            nextSkip = if (items.size >= 15) items.size else null,
+            nextSkip = if (res.isSuccess && rawItems.size >= 10) rawItems.size else null,
             descriptor = FolderSourceDescriptor.Addon(key, title, ref, effectiveGenre),
         )
     }
@@ -661,7 +666,21 @@ fun CollectionFolderScreen(
                                         modifier = Modifier.padding(horizontal = layout.edgePadding),
                                     )
                                 } else {
+                                    val rowState = rememberLazyListState()
+                                    LaunchedEffect(rowState, section.key, section.canLoadMore, section.isLoadingMore, section.items.size) {
+                                        if (!section.canLoadMore || section.isLoadingMore) return@LaunchedEffect
+                                        snapshotFlow {
+                                            val info = rowState.layoutInfo
+                                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                            lastVisible to info.totalItemsCount
+                                        }.collect { (lastVisible, total) ->
+                                            if (total > 0 && lastVisible >= total - 5) {
+                                                viewModel.loadMore(section.key, prefs)
+                                            }
+                                        }
+                                    }
                                     LazyRow(
+                                        state = rowState,
                                         contentPadding = PaddingValues(horizontal = layout.edgePadding),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
@@ -696,30 +715,15 @@ fun CollectionFolderScreen(
                                                 showLogoOverlay = ext.landscapeBackdropWithLogo,
                                             )
                                         }
-                                        if (section.canLoadMore) {
-                                            item(key = "${section.key}_more") {
-                                                val moreShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
+                                        if (section.isLoadingMore) {
+                                            item(key = "${section.key}_loading_more") {
                                                 Box(
                                                     modifier = Modifier
-                                                        .width(108.dp)
-                                                        .aspectRatio(if (useLandscape) 16f / 9f else if (useSquare) 1f else 2f / 3f)
-                                                        .clip(moreShape)
-                                                        .background(tokens.surfaceColor)
-                                                        .mythosCardDepth(
-                                                            shape = moreShape,
-                                                            enabled = ext.cardDepthEnabled,
-                                                            edge = ext.cardDepthEdge,
-                                                            sheen = ext.cardDepthSheen,
-                                                            coverage = ext.cardDepthCoverage,
-                                                        )
-                                                        .clickable(enabled = !section.isLoadingMore) { viewModel.loadMore(section.key, prefs) },
+                                                        .width(64.dp)
+                                                        .aspectRatio(if (useLandscape) 16f / 9f else if (useSquare) 1f else 2f / 3f),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    if (section.isLoadingMore) {
-                                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
-                                                    } else {
-                                                        Text("Load More", style = MaterialTheme.typography.labelMedium, color = accent)
-                                                    }
+                                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
                                                 }
                                             }
                                         }
@@ -800,61 +804,69 @@ fun CollectionFolderScreen(
                         }
                     } else {
                         val columns = if (useLandscape) 2 else if (layout.isExpanded) 5 else if (layout.isMediumOrWider) 4 else 3
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(columns),
-                            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                            contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            items(displayItems, key = { "${activeKey}_${it.kind.name}_${it.id}" }) { item ->
-                                val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
-                                    NuvioCollectionCodec.resolveCustomPosterUrl(
-                                        template = ext.customPosterSourceUrl,
-                                        mediaId = item.id,
-                                        imdbId = item.imdbId,
-                                        kind = item.kind,
-                                        isLandscape = useLandscape,
-                                        isSquare = useSquare,
-                                    )
-                                } else null
-                                val cardImg = customImg ?: if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
-                                MythosPosterCard(
-                                    title = item.title,
-                                    imageUrl = cardImg,
-                                    landscape = useLandscape,
-                                    aspectRatioOverride = if (useSquare) 1f else null,
-                                    rating = item.rating,
-                                    onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
-                                    cornerRadiusDp = ext.posterCornerRadiusDp,
-                                    cardDepthEnabled = ext.cardDepthEnabled,
-                                    cardDepthEdge = ext.cardDepthEdge,
-                                    cardDepthSheen = ext.cardDepthSheen,
-                                    cardDepthCoverage = ext.cardDepthCoverage,
-                                    inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryMap,
-                                    hideLabel = ext.posterHideLabels,
-                                    logoUrl = item.logoUrl,
-                                    showLogoOverlay = ext.landscapeBackdropWithLogo,
-                                )
+                        key(activeKey) {
+                            val gridState = rememberLazyGridState()
+                            LaunchedEffect(gridState, loadMoreSection?.key, loadMoreSection?.canLoadMore, loadMoreSection?.isLoadingMore, displayItems.size) {
+                                val sec = loadMoreSection ?: return@LaunchedEffect
+                                if (!sec.canLoadMore || sec.isLoadingMore) return@LaunchedEffect
+                                snapshotFlow {
+                                    val info = gridState.layoutInfo
+                                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                    lastVisible to info.totalItemsCount
+                                }.collect { (lastVisible, total) ->
+                                    if (total > 0 && lastVisible >= total - 6) {
+                                        viewModel.loadMore(sec.key, prefs)
+                                    }
+                                }
                             }
-                            if (loadMoreSection != null) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Button(
-                                            enabled = !loadMoreSection.isLoadingMore,
-                                            onClick = { viewModel.loadMore(loadMoreSection.key, prefs) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.surfaceColor, contentColor = accent),
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Fixed(columns),
+                                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                                contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(displayItems, key = { "${activeKey}_${it.kind.name}_${it.id}" }) { item ->
+                                    val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
+                                        NuvioCollectionCodec.resolveCustomPosterUrl(
+                                            template = ext.customPosterSourceUrl,
+                                            mediaId = item.id,
+                                            imdbId = item.imdbId,
+                                            kind = item.kind,
+                                            isLandscape = useLandscape,
+                                            isSquare = useSquare,
+                                        )
+                                    } else null
+                                    val cardImg = customImg ?: if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                                    MythosPosterCard(
+                                        title = item.title,
+                                        imageUrl = cardImg,
+                                        landscape = useLandscape,
+                                        aspectRatioOverride = if (useSquare) 1f else null,
+                                        rating = item.rating,
+                                        onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
+                                        cornerRadiusDp = ext.posterCornerRadiusDp,
+                                        cardDepthEnabled = ext.cardDepthEnabled,
+                                        cardDepthEdge = ext.cardDepthEdge,
+                                        cardDepthSheen = ext.cardDepthSheen,
+                                        cardDepthCoverage = ext.cardDepthCoverage,
+                                        inLibraryBadge = ext.posterShowInLibraryBadge && item.id in libraryMap,
+                                        hideLabel = ext.posterHideLabels,
+                                        logoUrl = item.logoUrl,
+                                        showLogoOverlay = ext.landscapeBackdropWithLogo,
+                                    )
+                                }
+                                if (loadMoreSection?.isLoadingMore == true) {
+                                    item(key = "${activeKey}_loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            if (loadMoreSection.isLoadingMore) {
-                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Loading...")
-                                            } else {
-                                                Text("Load More (${loadMoreSection.title})")
-                                            }
+                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Loading more titles...", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                                         }
                                     }
                                 }

@@ -396,4 +396,44 @@ class NuvioCollectionCodecTest {
         assertEquals(CollectionTileShape.SQUARE, NuvioExtendedSettings(posterShapeMode = CollectionTileShape.SQUARE, posterLandscapeEnabled = true).effectivePosterShape(true))
         assertEquals(CollectionTileShape.WIDE, NuvioExtendedSettings(posterShapeMode = CollectionTileShape.WIDE).effectivePosterShape(false))
     }
+
+    @Test
+    fun parsesExactUserNuvioStreamingServicesJsonWithNullFieldsAndFocusGlow() {
+        val userJson = """
+            [{"id":"2a1b7571-cc17-4880-9f60-bc25d2ad10c3","title":"Streaming Services","folders":[{"id":"0a977e0e-6e76-4b6d-a880-d505e7014f92","title":"Netflix","sources":[{"type":"series","genre":"","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","provider":"addon","catalogId":"snoak_latest_netflix_series","tmdbSourceType":null,"title":null,"tmdbId":null,"traktListId":null,"mediaType":null,"sortBy":null,"sortHow":null,"filters":null},{"type":"movie","genre":"","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","provider":"addon","catalogId":"snoak_latest_netflix_movies","tmdbSourceType":null,"title":null,"tmdbId":null,"traktListId":null,"mediaType":null,"sortBy":null,"sortHow":null,"filters":null}],"hideTitle":false,"tileShape":"LANDSCAPE","coverEmoji":"","focusGifUrl":"https://ultramax.vip/images/streaming_services.netflix.focus.gif","heroVideoUrl":"","titleLogoUrl":"","coverImageUrl":"https://ultramax.vip/images/netflix.jpg","catalogSources":[{"type":"series","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","catalogId":"snoak_latest_netflix_series","genre":null},{"type":"movie","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","catalogId":"snoak_latest_netflix_movies","genre":null}],"focusGifEnabled":true,"heroBackdropUrl":""},{"id":"cd81bcfe-b283-4bdd-be63-f65924ae07a3","title":"Crunchyroll","sources":[{"type":"series","genre":"Action","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","provider":"addon","catalogId":"streaming_crunchyroll_series","tmdbSourceType":null,"title":null,"tmdbId":null,"traktListId":null,"mediaType":null,"sortBy":null,"sortHow":null,"filters":null},{"type":"movie","genre":"","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","provider":"addon","catalogId":"streaming_crunchyroll_movies","tmdbSourceType":null,"title":null,"tmdbId":null,"traktListId":null,"mediaType":null,"sortBy":null,"sortHow":null,"filters":null}],"hideTitle":false,"tileShape":"LANDSCAPE","coverEmoji":"","focusGifUrl":"https://ultramax.vip/images/streaming_services.crunchyroll.focus.gif","heroVideoUrl":"","titleLogoUrl":"","coverImageUrl":"https://ultramax.vip/images/anime.crunchyroll_top50.webp","catalogSources":[{"type":"series","addonId":"app.xperience.055fca1a-5728-4831-ab3b-2c785a09eebb","catalogId":"streaming_crunchyroll_series","genre":null}],"focusGifEnabled":true,"heroBackdropUrl":""},{"id":"29330c3e-58b0-4795-ba45-681ccc058323","title":"Peacock","sources":[],"hideTitle":false,"tileShape":"LANDSCAPE","coverEmoji":"","focusGifUrl":"https://ultramax.vip/images/streaming_services.peacock.focus.gif","heroVideoUrl":"","titleLogoUrl":"","coverImageUrl":"https://ultramax.vip/images/Peacock.jpg","catalogSources":[],"focusGifEnabled":true,"heroBackdropUrl":""}],"pinToTop":true,"viewMode":"ROWS","showAllTab":true,"backdropImageUrl":"","focusGlowEnabled":true}]
+        """.trimIndent()
+
+        val result = NuvioCollectionCodec.parseWithStats(userJson).getOrThrow()
+        assertEquals(0, result.skippedTraktCount)
+        assertEquals(1, result.collections.size)
+        val col = result.collections.single()
+        assertEquals("Streaming Services", col.name)
+        assertTrue(col.pinAboveCatalogs)
+        assertTrue(col.showAllTab)
+        assertTrue(col.focusGlowEnabled)
+        assertEquals(CollectionViewMode.ROWS, col.viewMode)
+        assertEquals(3, col.folders.size)
+
+        val netflix = col.folders[0]
+        assertEquals(CollectionTileShape.WIDE, netflix.tileShape)
+        assertEquals(2, netflix.resolvedAddonSources().size)
+        val netflixMedia = NuvioCollectionCodec.resolveFolderCardMedia(col, netflix)
+        assertEquals("https://ultramax.vip/images/streaming_services.netflix.focus.gif", netflixMedia.imageUrl)
+        assertEquals("https://ultramax.vip/images/netflix.jpg", netflixMedia.fallbackUrl)
+        assertTrue(netflixMedia.isAnimated)
+
+        // Genre from `sources` must be preserved even when duplicate `catalogSources` entry has genre: null
+        val crunchy = col.folders[1]
+        assertEquals(2, crunchy.resolvedAddonSources().size)
+        assertEquals("Action", crunchy.resolvedAddonSources().first { it.catalogId == "streaming_crunchyroll_series" }.genre)
+
+        // Peacock stays intact with 0 sources
+        assertEquals(0, col.folders[2].resolvedAddonSources().size)
+
+        val exported = NuvioCollectionCodec.exportToNuvioJson(result.collections, pretty = false)
+        assertTrue(exported.contains("\"focusGlowEnabled\":true"))
+        val reparsed = NuvioCollectionCodec.parseWithStats(exported).getOrThrow()
+        assertEquals(0, reparsed.skippedTraktCount)
+        assertEquals(4, reparsed.sourceCount)
+    }
 }

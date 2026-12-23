@@ -374,10 +374,10 @@ object NuvioCollectionCodec {
                     val sObj = sEl as? JsonObject ?: return@forEach
                     val provider = sObj.str("provider").orEmpty().trim().lowercase()
                     when {
-                        provider == "trakt" || sObj["traktListId"] != null -> {
+                        provider == "trakt" || sObj.hasNonNull("traktListId") -> {
                             skippedTrakt++
                         }
-                        provider == "tmdb" || sObj["tmdbSourceType"] != null || sObj["tmdbId"] != null -> {
+                        provider == "tmdb" || sObj.hasNonNull("tmdbSourceType") || sObj.hasNonNull("tmdbId") -> {
                             parseTmdbSourceObject(sObj)?.let { tmdbSources += it }
                         }
                         else -> {
@@ -406,7 +406,17 @@ object NuvioCollectionCodec {
                     parseTmdbSourceObject(tObj)?.let { tmdbSources += it }
                 }
 
-                val dedupAddon = addonSources.distinctBy { "${it.addonId.lowercase()}|${it.type.lowercase()}|${it.catalogId.lowercase()}|${it.genre.orEmpty().lowercase()}" }
+                val mergedAddon = LinkedHashMap<String, MythosCollectionAddonSource>()
+                addonSources.forEach { src ->
+                    val key = "${src.addonId.lowercase()}|${src.type.lowercase()}|${src.catalogId.lowercase()}"
+                    val existing = mergedAddon[key]
+                    if (existing == null) {
+                        mergedAddon[key] = src
+                    } else if (existing.genre.isNullOrBlank() && !src.genre.isNullOrBlank()) {
+                        mergedAddon[key] = existing.copy(genre = src.genre)
+                    }
+                }
+                val dedupAddon = mergedAddon.values.toList()
                 val dedupTmdb = tmdbSources.distinctBy { "${it.type.name}|${it.value}|${it.mediaType}|${it.sortBy}|${it.filters.hashCode()}" }
 
                 var fid = fObj.str("id").orEmpty().trim().ifBlank { UUID.randomUUID().toString() }
@@ -454,6 +464,7 @@ object NuvioCollectionCodec {
                 showAllTab = obj.bool("showAllTab") ?: true,
                 pinAboveCatalogs = pinTop,
                 hideTitle = obj.bool("hideTitle") ?: false,
+                focusGlowEnabled = obj.bool("focusGlowEnabled") ?: true,
                 coverEmoji = obj.str("coverEmoji", "emoji").orEmpty().trim(),
                 coverImageUrl = obj.str("coverImageUrl", "coverImage", "imageUrl").orEmpty().trim(),
                 backdropImageUrl = obj.str("backdropImageUrl", "backdropUrl").orEmpty().trim(),
@@ -499,6 +510,7 @@ object NuvioCollectionCodec {
                         put("pinToTop", col.pinAboveCatalogs)
                         put("viewMode", col.viewMode.toNuvioViewMode())
                         put("showAllTab", col.showAllTab)
+                        put("focusGlowEnabled", col.focusGlowEnabled)
                         put(
                             "folders",
                             buildJsonArray {
@@ -750,7 +762,7 @@ object NuvioCollectionCodec {
 
     private fun parseAddonSourceObject(obj: JsonObject): MythosCollectionAddonSource? {
         val keyStr = obj.str("key", "catalogKey")
-        if (!keyStr.isNullOrBlank() && obj["catalogId"] == null) {
+        if (!keyStr.isNullOrBlank() && !obj.hasNonNull("catalogId")) {
             return parseCatalogKeyString(keyStr)?.copy(genre = obj.str("genre").normalizedGenre())
         }
         val catId = obj.str("catalogId", "id")?.trim().orEmpty()
@@ -825,6 +837,16 @@ object NuvioCollectionCodec {
 
     private fun String?.normalizedGenre(): String? =
         this?.trim()?.takeIf { it.isNotEmpty() && !it.equals("none", ignoreCase = true) }
+
+    private fun JsonObject.hasNonNull(key: String): Boolean {
+        val el = this[key] ?: return false
+        if (el is kotlinx.serialization.json.JsonNull) return false
+        if (el is JsonPrimitive) {
+            val txt = el.contentOrNull
+            if (txt != null && txt.isBlank()) return false
+        }
+        return true
+    }
 
     private fun JsonObject.str(vararg keys: String): String? {
         for (k in keys) {

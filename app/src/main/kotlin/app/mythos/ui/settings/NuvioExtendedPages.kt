@@ -833,12 +833,13 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• Animated GIF/WebP & looping hero video support in Collections (.gifv normalization, Coil software bitmap + infinite repeat, ProGuard coil3.gif rules, Media3 muted looping hero video)")
-                        appendLine("• Rebuilt Card Depth Sheen/Edge/Coverage overlay (drawn on top of artwork via clipPath + angled gloss streak + double-width inner rim)")
-                        appendLine("• Live Poster Customization preview, 0–28dp radius slider with presets & live commit, Poster Shape selector (Poster 2:3 / Landscape 16:9 / Square 1:1), Width presets & Reset button")
-                        appendLine("• Applied radius, shape, depth & custom RPDB/template poster URLs consistently across Home, Continue Watching, Collections, Discover, Library, Progress Grid, Details rails & Episode cards")
-                        appendLine("• Added title logo overlays on landscape cards, Floating Nav Bar blur/frost/shadow polish, TMDB episode ratings toggle & Collection/Folder GIF/Video editor fields")
-                        appendLine("• Full NuvioMobile-Enhanced Collection JSON export round-trip with heroVideoUrl & collection-level artwork metadata")
+                        appendLine("• CRITICAL FIX: Fixed NuvioMobile-Enhanced JSON collection import dropping addon sources when \"traktListId\": null / \"tmdbSourceType\": null / \"tmdbId\": null appeared (JsonNull != null bug)")
+                        appendLine("• Added full focusGlowEnabled support (parse, export, Collection editor toggle & soft ambient accent halo on Home)")
+                        appendLine("• Matched NuvioMobile-Enhanced clean Card Depth (crisp 1dp vertical rim + soft top 22% sheen — removed milky diagonal haze)")
+                        appendLine("• Upgraded poster & collection card decode resolution (600×900 portrait, 720×720 square, 960×540 landscape) for sharper OLED/QHD rendering")
+                        appendLine("• Removed boxy count badges on Home collection cards & added live matched/missing addon status + Replace/Append & Clear in Paste JSON")
+                        appendLine("• Collection folders now auto-load more titles seamlessly as you scroll (removed manual Load More buttons in Rows & Grid views; fixed skip threshold & duplicate stop guard)")
+                        appendLine("• Wired customPosterOnDetails, tmdbModuleBasicInfo, tmdbModuleEpisodes, showEpisodeRatings & movieRecommendationsEnabled live on DetailsScreen")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

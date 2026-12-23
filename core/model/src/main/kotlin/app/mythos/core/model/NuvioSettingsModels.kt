@@ -258,6 +258,7 @@ data class MythosCollectionSpec(
     val showAllTab: Boolean = true,
     val pinAboveCatalogs: Boolean = false,
     val hideTitle: Boolean = false,
+    val focusGlowEnabled: Boolean = true,
     val coverEmoji: String = "",
     val coverImageUrl: String = "",
     val backdropImageUrl: String = "",

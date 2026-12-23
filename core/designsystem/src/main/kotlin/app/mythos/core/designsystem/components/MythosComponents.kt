@@ -772,8 +772,8 @@ private fun Outline.toMythosPath(): Path = when (this) {
 }
 
 /**
- * Draws NuvioMobile-Enhanced card depth (top-to-edge rim highlight + glossy specular sheen/shine)
- * strictly ON TOP of poster artwork and clipped to `shape` so opaque images never bury the effect.
+ * Draws crisp NuvioMobile-Enhanced card depth (clean 1dp vertical rim highlight + soft top 22% sheen)
+ * strictly ON TOP of artwork and clipped to `shape` — no milky diagonal haze over dark posters.
  */
 fun Modifier.mythosCardDepth(
     shape: Shape,
@@ -784,86 +784,65 @@ fun Modifier.mythosCardDepth(
 ): Modifier {
     if (!enabled) return this
     val edgeTopAlpha = when (edge) {
-        CardDepthEdge.SUBTLE -> 0.26f
-        CardDepthEdge.BALANCED -> 0.48f
-        CardDepthEdge.BOLD -> 0.78f
+        CardDepthEdge.SUBTLE -> 0.22f
+        CardDepthEdge.BALANCED -> 0.40f
+        CardDepthEdge.BOLD -> 0.66f
     }
     val edgeStrokeDp = when (edge) {
         CardDepthEdge.SUBTLE -> 1.0f
-        CardDepthEdge.BALANCED -> 1.35f
-        CardDepthEdge.BOLD -> 1.8f
+        CardDepthEdge.BALANCED -> 1.0f
+        CardDepthEdge.BOLD -> 1.25f
     }
     val covFactor = when (coverage) {
         CardDepthCoverage.TOP -> 0f
-        CardDepthCoverage.HALF -> 0.40f
-        CardDepthCoverage.FULL -> 0.94f
+        CardDepthCoverage.HALF -> 0.38f
+        CardDepthCoverage.FULL -> 0.90f
     }
     val sheenTopAlpha = when (sheen) {
         CardDepthSheen.OFF -> 0f
-        CardDepthSheen.SOFT -> 0.18f
-        CardDepthSheen.BRIGHT -> 0.34f
+        CardDepthSheen.SOFT -> 0.10f
+        CardDepthSheen.BRIGHT -> 0.22f
     }
-    val sheenStreakAlpha = when (sheen) {
-        CardDepthSheen.OFF -> 0f
-        CardDepthSheen.SOFT -> 0.08f
-        CardDepthSheen.BRIGHT -> 0.19f
-    }
-    return this.drawWithCache {
-        if (size.width <= 0f || size.height <= 0f) {
-            return@drawWithCache onDrawWithContent { drawContent() }
-        }
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val shapePath = outline.toMythosPath()
-        val edgeBrush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = edgeTopAlpha),
-                Color.White.copy(alpha = edgeTopAlpha * (0.36f + 0.64f * covFactor)),
-                Color.White.copy(alpha = edgeTopAlpha * covFactor),
+    val withEdge = if (edgeTopAlpha > 0f) {
+        this.border(
+            width = edgeStrokeDp.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = edgeTopAlpha),
+                    Color.White.copy(alpha = edgeTopAlpha * (0.33f + 0.67f * covFactor)),
+                    Color.White.copy(alpha = edgeTopAlpha * covFactor),
+                ),
             ),
-            startY = 0f,
-            endY = size.height,
+            shape = shape,
         )
-        // Double width inside clipPath yields an exact inner rim highlight hugging rounded corners.
-        val strokePx = edgeStrokeDp.dp.toPx() * 2f
-        val sheenHeight = size.height * if (sheen == CardDepthSheen.BRIGHT) 0.38f else 0.30f
-        val sheenBrush = if (sheenTopAlpha > 0f) {
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = sheenTopAlpha),
-                0.45f to Color.White.copy(alpha = sheenTopAlpha * 0.25f),
-                1f to Color.Transparent,
+    } else {
+        this
+    }
+    return if (sheenTopAlpha > 0f) {
+        withEdge.drawWithCache {
+            val sheenHeight = size.height * 0.22f
+            if (size.width <= 0f || sheenHeight <= 0f) {
+                return@drawWithCache onDrawWithContent { drawContent() }
+            }
+            val shapePath = shape.createOutline(size, layoutDirection, this).toMythosPath()
+            val sheenBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = sheenTopAlpha),
+                    Color.Transparent,
+                ),
                 startY = 0f,
                 endY = sheenHeight,
             )
-        } else null
-        val streakBrush = if (sheenStreakAlpha > 0f) {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color.White.copy(alpha = sheenStreakAlpha),
-                    Color.Transparent,
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(size.width * 0.85f, size.height * 0.62f),
-            )
-        } else null
-        onDrawWithContent {
-            drawContent()
-            clipPath(shapePath) {
-                if (sheenBrush != null) {
-                    drawRect(brush = sheenBrush, size = Size(size.width, sheenHeight))
-                }
-                if (streakBrush != null) {
-                    drawRect(brush = streakBrush, size = size)
-                }
-                if (edgeTopAlpha > 0f) {
-                    drawOutline(
-                        outline = outline,
-                        brush = edgeBrush,
-                        style = Stroke(width = strokePx),
-                    )
+            val sheenSize = Size(size.width, sheenHeight)
+            onDrawWithContent {
+                drawContent()
+                clipPath(shapePath) {
+                    drawRect(brush = sheenBrush, size = sheenSize)
                 }
             }
         }
+    } else {
+        withEdge
     }
 }
 
@@ -918,14 +897,14 @@ fun MythosPosterCard(
                 .data(it)
                 .size(
                     when {
-                        landscape -> 720
-                        isSquare -> 480
-                        else -> 480
+                        landscape -> 960
+                        isSquare -> 720
+                        else -> 600
                     },
                     when {
-                        landscape -> 405
-                        isSquare -> 480
-                        else -> 720
+                        landscape -> 540
+                        isSquare -> 720
+                        else -> 900
                     },
                 )
                 .precision(Precision.INEXACT)
@@ -1012,8 +991,8 @@ fun MythosPosterCard(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.55f to Color.Black.copy(alpha = 0.36f),
-                            1f to Color.Black.copy(alpha = 0.78f),
+                            0.55f to Color.Black.copy(alpha = 0.28f),
+                            1f to Color.Black.copy(alpha = 0.64f),
                         ),
                     ),
             )

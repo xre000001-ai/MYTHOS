@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -844,11 +845,6 @@ private fun HomeCollectionRowSection(
                         Box(modifier = Modifier.width(34.dp).height(2.dp).background(tokens.accent))
                     }
                 }
-                NetflixBadge(
-                    label = "${collection.folders.size}",
-                    backgroundColor = MythosColors.Mist,
-                    borderColor = MythosColors.HairlineSubtle,
-                )
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -895,7 +891,16 @@ private fun HomeCollectionRowSection(
                     CollectionTileShape.POSTER -> baseW.dp to (2f / 3f)
                 }
                 val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
-                val sourceCount = folder.resolvedAddonSources().size + folder.tmdbSources.size
+                val decodeW = when (shapeKind) {
+                    CollectionTileShape.WIDE -> 960
+                    CollectionTileShape.SQUARE -> 720
+                    CollectionTileShape.POSTER -> 600
+                }
+                val decodeH = when (shapeKind) {
+                    CollectionTileShape.WIDE -> 540
+                    CollectionTileShape.SQUARE -> 720
+                    CollectionTileShape.POSTER -> 900
+                }
                 val media = remember(collection.coverImageUrl, collection.coverGifUrl, collection.showGifWhenConfigured, collection.backdropImageUrl, folder) {
                     NuvioCollectionCodec.resolveFolderCardMedia(collection, folder)
                 }
@@ -914,6 +919,18 @@ private fun HomeCollectionRowSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(aspect)
+                            .then(
+                                if (collection.focusGlowEnabled) {
+                                    Modifier.shadow(
+                                        elevation = 8.dp,
+                                        shape = corner,
+                                        ambientColor = tokens.accent.copy(alpha = 0.28f),
+                                        spotColor = tokens.accent.copy(alpha = 0.42f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .netflixPress { onFolderClick(folder) }
                             .clip(corner)
                             .background(Brush.linearGradient(brandGradient))
@@ -927,10 +944,10 @@ private fun HomeCollectionRowSection(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (!activeUrl.isNullOrBlank() && !imgFailed) {
-                            val req = remember(activeUrl, activeIsAnimated) {
+                            val req = remember(activeUrl, activeIsAnimated, decodeW, decodeH) {
                                 ImageRequest.Builder(context)
                                     .data(activeUrl)
-                                    .size(720, 720)
+                                    .size(decodeW, decodeH)
                                     .precision(Precision.INEXACT)
                                     .apply {
                                         if (activeIsAnimated) {
@@ -1027,25 +1044,11 @@ private fun HomeCollectionRowSection(
                                 )
                             }
                         }
-                        if (sourceCount > 0) {
-                            Text(
-                                text = "$sourceCount",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
                     }
                     if (!folder.hideTitle && !ext.posterHideLabels) {
                         Text(
                             text = folder.name,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MythosColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

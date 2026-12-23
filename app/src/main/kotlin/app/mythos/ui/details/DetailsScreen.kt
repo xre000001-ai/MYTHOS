@@ -361,18 +361,22 @@ fun DetailsScreen(
     val defaultEpisodeNum = defaultEp?.episodeNumber ?: -1
     var backdropLoadError by remember(item.id, item.backdropUrl) { mutableStateOf<String?>(null) }
 
-    val detailRows = remember(item) {
+    val detailRows = remember(item, prefs.extended.tmdbModuleBasicInfo, prefs.extended.tmdbModuleDetails) {
         val totalEps = item.seasons.sumOf { it.episodes.size }
         buildList {
-            if (item.directors.isNotEmpty()) add("Director" to item.directors.joinToString(", "))
-            if (item.writers.isNotEmpty()) add("Writers" to item.writers.joinToString(", "))
-            if (item.status.isNotBlank()) add("Status" to item.status)
-            if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
-            if (item.country.isNotBlank()) add("Country" to item.country)
-            if (item.language.isNotBlank()) add("Language" to item.language.uppercase())
-            if (item.awards.isNotBlank()) add("Awards" to item.awards)
-            if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
-            if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)
+            if (prefs.extended.tmdbModuleDetails) {
+                if (item.directors.isNotEmpty()) add("Director" to item.directors.joinToString(", "))
+                if (item.writers.isNotEmpty()) add("Writers" to item.writers.joinToString(", "))
+                if (item.awards.isNotBlank()) add("Awards" to item.awards)
+            }
+            if (prefs.extended.tmdbModuleBasicInfo) {
+                if (item.status.isNotBlank()) add("Status" to item.status)
+                if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
+                if (item.country.isNotBlank()) add("Country" to item.country)
+                if (item.language.isNotBlank()) add("Language" to item.language.uppercase())
+                if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
+                if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)
+            }
         }
     }
     val episodeRows = remember(currentEpisodes) { currentEpisodes.chunked(2) }
@@ -386,9 +390,19 @@ fun DetailsScreen(
                         .height(layout.detailsHeroHeight)
                         .background(tokens.surfaceColor),
                 ) {
+                    val customDetailsPoster = if (prefs.extended.customPosterOnDetails && prefs.extended.customPosterSourceUrl.isNotBlank()) {
+                        NuvioCollectionCodec.resolveCustomPosterUrl(
+                            template = prefs.extended.customPosterSourceUrl,
+                            mediaId = item.id,
+                            imdbId = item.imdbId,
+                            kind = item.kind,
+                            isLandscape = true,
+                            isSquare = false,
+                        )
+                    } else null
                     MythosHeroArtwork(
                         backdropUrl = item.backdropUrl,
-                        posterUrl = item.posterUrl,
+                        posterUrl = customDetailsPoster ?: item.posterUrl,
                         contentDescription = item.title,
                         isWideViewport = isWide,
                         alignmentBiasX = 0f,
@@ -762,7 +776,7 @@ fun DetailsScreen(
                 }
             }
 
-            if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
+            if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty() && prefs.extended.tmdbModuleEpisodes) {
                 item(key = "details_episodes_header", contentType = "ep_header") {
                     Column(modifier = Modifier.padding(horizontal = layout.edgePadding)) {
                         Spacer(Modifier.height(26.dp))
@@ -850,7 +864,7 @@ fun DetailsScreen(
                                     ep = ep,
                                     isWatched = epKey in ui.watchedEpisodeKeys,
                                     blurUnwatched = prefs.extended.metaBlurUnwatchedEpisodes && epKey !in ui.watchedEpisodeKeys,
-                                    showRating = prefs.extended.tmdbModuleEpisodeRatings,
+                                    showRating = prefs.extended.tmdbModuleEpisodeRatings && prefs.extended.showEpisodeRatings,
                                     progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                                     accent = tokens.accent,
                                     compactWide = true,
@@ -882,7 +896,7 @@ fun DetailsScreen(
                             ep = ep,
                             isWatched = epKey in ui.watchedEpisodeKeys,
                             blurUnwatched = prefs.extended.metaBlurUnwatchedEpisodes && epKey !in ui.watchedEpisodeKeys,
-                            showRating = prefs.extended.tmdbModuleEpisodeRatings,
+                            showRating = prefs.extended.tmdbModuleEpisodeRatings && prefs.extended.showEpisodeRatings,
                             progress = ui.episodeProgressMap[epKey] ?: ep.watchedProgress,
                             accent = tokens.accent,
                             compactWide = false,
@@ -930,7 +944,7 @@ fun DetailsScreen(
             }
 
             // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
-            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && ui.recommendations.isNotEmpty()) {
+            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && (item.kind != MediaKind.MOVIE || prefs.extended.movieRecommendationsEnabled) && ui.recommendations.isNotEmpty()) {
                 item(key = "tmdb_recommendations_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = "More Like This",
