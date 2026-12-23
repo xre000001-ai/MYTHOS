@@ -56,7 +56,7 @@ object ExternalPlayerLauncher {
                                 .put("type", seg.type.name.lowercase())
                                 .put("start_ms", seg.startMs)
                                 .put("end_ms", seg.endMs)
-                                .put("source", seg.source),
+                                .put("source", seg.provider),
                         )
                     }
                     putExtra("skip_segments", arr.toString())

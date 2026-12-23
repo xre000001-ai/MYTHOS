@@ -391,6 +391,8 @@ fun PlayerScreen(
         )
     }
 
+    val latestPrefs by rememberUpdatedState(prefs)
+
     fun triggerSeekFeedback(deltaMs: Long) {
         val side = if (deltaMs < 0L) SeekRippleSide.LEFT else SeekRippleSide.RIGHT
         val stepSec = (kotlin.math.abs(deltaMs) / 1000L).toInt().coerceAtLeast(1)
@@ -448,7 +450,6 @@ fun PlayerScreen(
     val latestSleepTargetMs by rememberUpdatedState(sleepTargetEpochMs)
     val latestSleepAtEnd by rememberUpdatedState(sleepAtEndOfVideo)
     val latestDurationMs by rememberUpdatedState(durationMs)
-    val latestPrefs by rememberUpdatedState(prefs)
     val latestEnded by rememberUpdatedState(endedNaturally)
     val latestError by rememberUpdatedState(errorMsg)
     val latestOnBack by rememberUpdatedState(onBack)

@@ -40,6 +40,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -66,6 +67,7 @@ import app.mythos.ui.library.LibraryScreen
 import app.mythos.ui.livetv.LiveTvScreen
 import app.mythos.ui.player.PlayerScreen
 import app.mythos.ui.profiles.ProfilesScreen
+import app.mythos.ui.profiles.ProfilesViewModel
 import app.mythos.ui.settings.SettingsScreen
 import app.mythos.ui.streams.StreamsScreen
 import coil3.compose.AsyncImage
@@ -271,9 +273,11 @@ fun MythosNavHost(
                 )
             }
 
+            val profilesVm: ProfilesViewModel = hiltViewModel()
+            val allProfiles by profilesVm.profiles.collectAsStateWithLifecycle()
             var promptedProfileOnLaunch by rememberSaveable { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                if (!promptedProfileOnLaunch && !prefs.extended.rememberLastProfile && prefs.profiles.size > 1) {
+            LaunchedEffect(allProfiles.size, prefs.extended.rememberLastProfile) {
+                if (!promptedProfileOnLaunch && !prefs.extended.rememberLastProfile && allProfiles.size > 1 && route != MythosRoutes.PROFILES) {
                     promptedProfileOnLaunch = true
                     navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true }
                 }
