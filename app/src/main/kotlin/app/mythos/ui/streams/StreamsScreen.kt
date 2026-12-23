@@ -314,6 +314,11 @@ fun StreamsScreen(
         }.apply()
     }
 
+    val compiledAutoStreamRegex = remember(prefs.extended.streamRegexPattern) {
+        val raw = prefs.extended.streamRegexPattern.trim()
+        if (raw.isBlank()) null else runCatching { Regex(raw, RegexOption.IGNORE_CASE) }.getOrNull()
+    }
+
     fun pickBestAutoCandidate(list: List<RankedStream>, safeMediaId: String): RankedStream {
         if (prefs.extended.reuseLastLink) {
             val savedUrl = streamMemoryPrefs.getString("last_url_${safeMediaId}_$resolvedEpisodeKey", null)
@@ -324,13 +329,10 @@ fun StreamsScreen(
             }
         }
         val autoMode = prefs.extended.autoStreamSelectionMode
-        if (autoMode == StreamAutoSelectMode.REGEX && prefs.extended.streamRegexPattern.isNotBlank()) {
-            val regex = runCatching { Regex(prefs.extended.streamRegexPattern, RegexOption.IGNORE_CASE) }.getOrNull()
-            if (regex != null) {
-                list.firstOrNull { r ->
-                    regex.containsMatchIn("${r.candidate.title} ${r.candidate.rawDescription} ${r.candidate.providerName}")
-                }?.let { return it }
-            }
+        if (autoMode == StreamAutoSelectMode.REGEX && compiledAutoStreamRegex != null) {
+            list.firstOrNull { r ->
+                compiledAutoStreamRegex.containsMatchIn("${r.candidate.title} ${r.candidate.rawDescription} ${r.candidate.providerName}")
+            }?.let { return it }
         }
         if (prefs.extended.preferBingeGroup || prefs.extended.reuseBingeGroup) {
             val savedProv = streamMemoryPrefs.getString("binge_provider_$safeMediaId", null)
@@ -1890,10 +1892,18 @@ private fun NuvioStreamCard(
             modifier = Modifier.widthIn(min = 44.dp, max = 66.dp),
         ) {
             if (!addonLogoUrl.isNullOrBlank()) {
+                val context = LocalContext.current
                 var logoFailed by remember(addonLogoUrl) { mutableStateOf(false) }
                 if (!logoFailed) {
+                    val logoReq = remember(context, addonLogoUrl) {
+                        ImageRequest.Builder(context)
+                            .data(addonLogoUrl)
+                            .size(96, 96)
+                            .precision(Precision.INEXACT)
+                            .build()
+                    }
                     AsyncImage(
-                        model = addonLogoUrl,
+                        model = logoReq,
                         contentDescription = s.providerName,
                         contentScale = ContentScale.Fit,
                         onError = { logoFailed = true },

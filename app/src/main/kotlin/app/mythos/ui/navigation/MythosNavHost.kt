@@ -1,6 +1,8 @@
 package app.mythos.ui.navigation
 
 import android.net.Uri
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -290,8 +292,8 @@ fun MythosNavHost(
                     .weight(1f)
                     .fillMaxHeight()
                     .then(topDockModifier),
-                enterTransition = { fadeIn() },
-                exitTransition = { fadeOut() },
+                enterTransition = { fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing)) },
+                exitTransition = { fadeOut(animationSpec = tween(150)) },
             ) {
                 composable(MythosRoutes.HOME) {
                     HomeScreen(

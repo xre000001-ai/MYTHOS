@@ -36,7 +36,7 @@ fun GlassSurface(
 
     val rimModifier = if (showRim) {
         Modifier.border(
-            width = 0.75.dp,
+            width = 0.5.dp,
             color = Color.White.copy(alpha = rimAlpha),
             shape = shape,
         )

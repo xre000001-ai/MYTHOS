@@ -444,7 +444,7 @@ internal fun NuvioSettingsCard(
         color = surfaceColor,
         shape = NuvioCardShape,
         border = BorderStroke(
-            0.75.dp,
+            0.5.dp,
             Brush.verticalGradient(
                 listOf(
                     Color.White.copy(alpha = 0.11f),

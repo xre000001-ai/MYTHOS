@@ -583,14 +583,15 @@ fun DetailsScreen(
                         }
                         if (prefs.extended.showRatingMap && ui.externalRatings.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
+                            val distinctRatings = remember(ui.externalRatings) { ui.externalRatings.distinctBy { it.source } }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(ui.externalRatings, key = { it.source }) { badge ->
+                                items(distinctRatings, key = { it.source }) { badge ->
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(CircleShape)
                                             .background(Color.White.copy(alpha = 0.08f))
-                                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -895,34 +896,36 @@ fun DetailsScreen(
                     ) {
                         if (prefs.extended.tmdbModuleNetworks && ui.networks.isNotEmpty()) {
                             Text("Networks", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MythosColors.TextMuted)
+                            val distinctNetworks = remember(ui.networks) { ui.networks.distinct() }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(ui.networks, key = { "net_$it" }) { net ->
+                                items(distinctNetworks, key = { "net_$it" }) { net ->
                                     Text(
                                         text = net,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = Color.White,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(CircleShape)
                                             .background(tokens.accent.copy(alpha = 0.14f))
-                                            .border(0.75.dp, tokens.accent.copy(alpha = 0.32f), RoundedCornerShape(8.dp))
-                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            .border(0.5.dp, tokens.accent.copy(alpha = 0.28f), CircleShape)
+                                            .padding(horizontal = 11.dp, vertical = 5.dp),
                                     )
                                 }
                             }
                         }
                         if (prefs.extended.tmdbModuleProductions && ui.studios.isNotEmpty()) {
                             Text("Productions", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MythosColors.TextMuted)
+                            val distinctStudios = remember(ui.studios) { ui.studios.distinct() }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(ui.studios, key = { "studio_$it" }) { studio ->
+                                items(distinctStudios, key = { "studio_$it" }) { studio ->
                                     Text(
                                         text = studio,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextSecondary,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(CircleShape)
                                             .background(Color.White.copy(alpha = 0.06f))
-                                            .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            .border(0.5.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                                            .padding(horizontal = 11.dp, vertical = 5.dp),
                                     )
                                 }
                             }
@@ -1051,11 +1054,12 @@ fun DetailsScreen(
                 }
 
                 item(key = "season_tabs", contentType = "season_tabs") {
+                    val distinctSeasons = remember(item.seasons) { item.seasons.distinctBy { it.number } }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = layout.edgePadding),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        items(item.seasons, key = { it.number }) { season ->
+                        items(distinctSeasons, key = { it.number }) { season ->
                             val sel = season.number == selectedSeason
                             Column(
                                 modifier = Modifier.clickable { selectedSeason = season.number }.padding(vertical = 4.dp),
@@ -1081,11 +1085,12 @@ fun DetailsScreen(
                     }
                     if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleSeasonPosters && ui.seasonPosters.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
+                        val distinctSeasonPosters = remember(ui.seasonPosters) { ui.seasonPosters.distinctBy { it.first } }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = layout.edgePadding),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(ui.seasonPosters, key = { "sp_${it.first}" }) { (sNum, posterUrl) ->
+                            items(distinctSeasonPosters, key = { "sp_${it.first}" }) { (sNum, posterUrl) ->
                                 val sel = sNum == selectedSeason
                                 val req = remember(posterUrl) {
                                     ImageRequest.Builder(context).data(posterUrl).size(240, 360).precision(Precision.INEXACT).build()
@@ -1278,11 +1283,12 @@ private fun DetailsPosterRail(
             modifier = Modifier.padding(horizontal = layout.edgePadding),
         )
         Spacer(Modifier.height(12.dp))
+        val distinctRecs = remember(items) { items.distinctBy { it.id } }
         LazyRow(
             contentPadding = PaddingValues(horizontal = layout.edgePadding),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(items, key = { "${title}_${it.id}" }) { rec ->
+            items(distinctRecs, key = { "${title}_${it.id}" }) { rec ->
                 val itemShape = when (globalShapeMode) {
                     GlobalPosterShapeMode.POSTER -> CollectionTileShape.POSTER
                     GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
