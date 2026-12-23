@@ -1,3 +1,7 @@
+# Prevent R8 method inlining / register-type coalescing that triggers ART VerifyError on Android 8-11
+# in large Jetpack Compose screens (e.g. PlayerScreenKt String/Object register mismatch on API 30).
+-dontoptimize
+
 # Keep Kotlinx Serialization models & serializers across ALL modules (R8 full mode safe)
 -keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod, SourceFile, LineNumberTable
 -dontnote kotlinx.serialization.AnnotationsKt
