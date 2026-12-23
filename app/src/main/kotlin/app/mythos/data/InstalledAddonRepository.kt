@@ -1862,8 +1862,8 @@ class InstalledAddonRepository @Inject constructor(
         private const val HOME_SNAPSHOT_MAX_ITEMS_PER_RAIL = 18
         private const val STREAM_SESSION_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val HOME_CATALOG_CONCURRENCY = 8
-        private const val DISCOVER_CATALOG_CONCURRENCY = 8
-        private const val PROGRESSIVE_EMIT_INTERVAL_NS = 180_000_000L
+        private const val DISCOVER_CATALOG_CONCURRENCY = 12
+        private const val PROGRESSIVE_EMIT_INTERVAL_NS = 60_000_000L
         private const val INSTALLED_ADDONS_WAIT_MS = 750L
         private const val CATALOG_TTL_NS = 15L * 60L * 1_000_000_000L
         private const val SEARCH_TTL_NS = 10L * 60L * 1_000_000_000L

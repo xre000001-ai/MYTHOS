@@ -320,13 +320,13 @@ fun LibraryScreen(
                         columns = GridCells.Adaptive(
                             minSize = when (libShape) {
                                 CollectionTileShape.WIDE -> layout.landscapeGridMinSize
-                                CollectionTileShape.SQUARE -> layout.posterGridMinSize * 1.15f
+                                CollectionTileShape.SQUARE -> layout.posterGridMinSize
                                 CollectionTileShape.POSTER -> layout.posterGridMinSize
                             },
                         ),
                         contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(items, key = { it.mediaId }) { entry ->
                             val isLand = libShape == CollectionTileShape.WIDE

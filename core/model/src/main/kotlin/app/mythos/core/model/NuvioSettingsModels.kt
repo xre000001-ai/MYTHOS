@@ -140,6 +140,21 @@ enum class CollectionTileShape(val label: String) {
     WIDE("Landscape"),
 }
 
+/**
+ * Global poster shape policy for addon catalogs, Discover, Collection folder contents,
+ * Library & Details rails.
+ *
+ * [AUTO] (default) respects each addon catalog's declared `posterShape` (`poster`, `square`,
+ * `landscape`), whereas [POSTER], [SQUARE], and [WIDE] explicitly override every card.
+ */
+@Serializable
+enum class GlobalPosterShapeMode(val label: String) {
+    AUTO("Auto (Addon)"),
+    POSTER("Poster 2:3"),
+    SQUARE("Square 1:1"),
+    WIDE("Landscape 16:9"),
+}
+
 @Serializable
 enum class CollectionTmdbSourceType(val label: String, val placeholder: String) {
     PUBLIC_LIST("List", "TMDB list ID or URL (e.g. 8504994)"),
@@ -308,6 +323,7 @@ data class NuvioExtendedSettings(
     val posterHideLabels: Boolean = false,
     val posterLandscapeEnabled: Boolean = false,
     val posterShapeMode: CollectionTileShape = CollectionTileShape.POSTER,
+    val globalPosterShapeMode: GlobalPosterShapeMode = GlobalPosterShapeMode.AUTO,
     val landscapeBackdropWithLogo: Boolean = false,
     val posterShowInLibraryBadge: Boolean = true,
     val cardDepthEnabled: Boolean = true,
@@ -486,14 +502,47 @@ data class NuvioExtendedSettings(
     val updateChannel: UpdateChannelOption = UpdateChannelOption.STABLE,
 ) {
     /**
-     * Unified card shape synced with both the new `posterShapeMode` selector and legacy
-     * `posterLandscapeEnabled` toggle so old backups and current controls always agree.
+     * Global catalog card shape mode:
+     * - [GlobalPosterShapeMode.AUTO] (default): honors each addon catalog's declared `posterShape`
+     *   (`poster` / `square` / `landscape`) while preserving legacy `posterLandscapeEnabled` / `landscapeGrid`
+     *   backups that explicitly opted into Landscape.
+     * - Explicit [POSTER] / [SQUARE] / [WIDE]: overrides every card across all screens.
      */
-    fun effectivePosterShape(legacyLandscapeGrid: Boolean = false): CollectionTileShape = when {
-        posterShapeMode == CollectionTileShape.SQUARE -> CollectionTileShape.SQUARE
-        posterShapeMode == CollectionTileShape.WIDE -> CollectionTileShape.WIDE
-        posterLandscapeEnabled || legacyLandscapeGrid -> CollectionTileShape.WIDE
-        else -> CollectionTileShape.POSTER
+    fun effectiveGlobalPosterShape(legacyLandscapeGrid: Boolean = false): GlobalPosterShapeMode = when {
+        globalPosterShapeMode != GlobalPosterShapeMode.AUTO -> globalPosterShapeMode
+        posterShapeMode == CollectionTileShape.SQUARE -> GlobalPosterShapeMode.SQUARE
+        posterShapeMode == CollectionTileShape.WIDE -> GlobalPosterShapeMode.WIDE
+        posterLandscapeEnabled || legacyLandscapeGrid -> GlobalPosterShapeMode.WIDE
+        else -> GlobalPosterShapeMode.AUTO
+    }
+
+    /**
+     * Resolves a single card's rendered shape from [effectiveGlobalPosterShape] and the
+     * addon/item's declared [PosterShape].
+     */
+    fun resolveCardShape(
+        declaredShape: PosterShape,
+        legacyLandscapeGrid: Boolean = false,
+    ): CollectionTileShape = when (effectiveGlobalPosterShape(legacyLandscapeGrid)) {
+        GlobalPosterShapeMode.POSTER -> CollectionTileShape.POSTER
+        GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
+        GlobalPosterShapeMode.WIDE -> CollectionTileShape.WIDE
+        GlobalPosterShapeMode.AUTO -> when (declaredShape) {
+            PosterShape.LANDSCAPE -> CollectionTileShape.WIDE
+            PosterShape.SQUARE -> CollectionTileShape.SQUARE
+            PosterShape.POSTER -> CollectionTileShape.POSTER
+        }
+    }
+
+    /**
+     * Legacy concrete tile shape helper kept for previews/callers that require a non-Auto enum.
+     */
+    fun effectivePosterShape(legacyLandscapeGrid: Boolean = false): CollectionTileShape = when (
+        effectiveGlobalPosterShape(legacyLandscapeGrid)
+    ) {
+        GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
+        GlobalPosterShapeMode.WIDE -> CollectionTileShape.WIDE
+        GlobalPosterShapeMode.POSTER, GlobalPosterShapeMode.AUTO -> CollectionTileShape.POSTER
     }
 }
 

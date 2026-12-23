@@ -79,8 +79,10 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
+import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.size.Precision
 
 /**
@@ -554,6 +556,8 @@ fun MythosHeroArtwork(
     alignmentBiasY: Float = if (isWideViewport) -0.74f else -0.78f,
     modifier: Modifier = Modifier,
     mediaId: String? = null,
+    extractAmbientColor: Boolean = false,
+    onAmbientColor: ((Color) -> Unit)? = null,
     onBackdropLoadError: ((String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -603,12 +607,16 @@ fun MythosHeroArtwork(
     }
     val decodeW = if (isWideViewport) 1600 else 1280
     val decodeH = if (isWideViewport) 900 else 720
-    val request = remember(resolvedUrl, decodeW, decodeH) {
+    val needsSoftwareBitmap = extractAmbientColor && onAmbientColor != null
+    val request = remember(resolvedUrl, decodeW, decodeH, needsSoftwareBitmap) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
                 .size(decodeW, decodeH)
                 .precision(Precision.INEXACT)
+                .apply {
+                    if (needsSoftwareBitmap) allowHardware(false)
+                }
                 .build()
         }
     }
@@ -637,6 +645,12 @@ fun MythosHeroArtwork(
                             loadedIsPortrait = isPortrait
                             if (!isPortrait && activeCandidate?.second == false) {
                                 onBackdropLoadError?.invoke(null)
+                            }
+                            if (needsSoftwareBitmap) {
+                                val bmp = (im as? BitmapImage)?.bitmap
+                                extractAmbientArtworkColor(bmp)?.let { color ->
+                                    onAmbientColor?.invoke(color)
+                                }
                             }
                         }
                     }
@@ -981,12 +995,13 @@ fun MythosPosterCard(
             }
         }
 
-        // Landscape mode subtly shows clearlogo (when enabled) or title over a smooth dark scrim
-        if (landscape && showImage && (useLogoOverlay || !hideLabel)) {
+        // Landscape mode shows clearlogo overlay ONLY when the user enabled it and a clearlogo exists.
+        // Never stamp text titles on top of clean landscape poster artwork.
+        if (landscape && showImage && useLogoOverlay) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (useLogoOverlay) 64.dp else 50.dp)
+                    .height(64.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
@@ -996,34 +1011,21 @@ fun MythosPosterCard(
                         ),
                     ),
             )
-            if (useLogoOverlay) {
-                val logoReq = remember(cleanLogo) {
-                    ImageRequest.Builder(context).data(cleanLogo).size(512, 192).precision(Precision.INEXACT).build()
-                }
-                AsyncImage(
-                    model = logoReq,
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.BottomStart,
-                    onError = { logoFailed = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.68f)
-                        .height(34.dp)
-                        .padding(start = 10.dp, bottom = 8.dp),
-                )
-            } else {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                )
+            val logoReq = remember(cleanLogo) {
+                ImageRequest.Builder(context).data(cleanLogo).size(512, 192).precision(Precision.INEXACT).build()
             }
+            AsyncImage(
+                model = logoReq,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomStart,
+                onError = { logoFailed = true },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(0.68f)
+                    .height(34.dp)
+                    .padding(start = 10.dp, bottom = 8.dp),
+            )
         }
 
         if (inLibraryBadge) {

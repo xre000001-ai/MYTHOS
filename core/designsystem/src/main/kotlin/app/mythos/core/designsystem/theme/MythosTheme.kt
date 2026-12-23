@@ -100,18 +100,18 @@ data class MythosLayoutSpec(
 
     val posterGridMinSize: Dp
         get() = when {
-            isShortLandscape -> 104.dp
-            widthClass == MythosWidthClass.COMPACT -> 108.dp
-            widthClass == MythosWidthClass.MEDIUM -> 136.dp
-            else -> 154.dp
+            isShortLandscape -> 90.dp
+            widthClass == MythosWidthClass.COMPACT -> 82.dp
+            widthClass == MythosWidthClass.MEDIUM -> 104.dp
+            else -> 116.dp
         }
 
     val landscapeGridMinSize: Dp
         get() = when {
-            isShortLandscape -> 178.dp
-            widthClass == MythosWidthClass.COMPACT -> 170.dp
-            widthClass == MythosWidthClass.MEDIUM -> 228.dp
-            else -> 260.dp
+            isShortLandscape -> 148.dp
+            widthClass == MythosWidthClass.COMPACT -> 140.dp
+            widthClass == MythosWidthClass.MEDIUM -> 168.dp
+            else -> 192.dp
         }
 
     val heroHeight: Dp

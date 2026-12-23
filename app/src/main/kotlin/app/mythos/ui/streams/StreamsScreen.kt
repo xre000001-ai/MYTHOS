@@ -53,15 +53,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -89,6 +92,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -349,9 +353,32 @@ fun StreamsScreen(
         groups.withPinnedGroupsFirst(ui.pinnedSourceIds)
     }
 
-    val filteredGroups = remember(groupedStreams, ui.selectedProviderId) {
+    var streamSearchQuery by rememberSaveable(targetStreamId) { mutableStateOf("") }
+    val activeStreamQuery = if (prefs.showStreamSearchBar) streamSearchQuery.trim() else ""
+
+    val filteredGroups = remember(groupedStreams, ui.selectedProviderId, activeStreamQuery) {
         val filter = ui.selectedProviderId
-        if (filter == null) groupedStreams else groupedStreams.filter { it.addonId == filter }
+        val byProvider = if (filter == null) groupedStreams else groupedStreams.filter { it.addonId == filter }
+        if (activeStreamQuery.isEmpty()) {
+            byProvider
+        } else {
+            val needle = activeStreamQuery.lowercase()
+            byProvider.mapNotNull { group ->
+                val matching = group.streams.filter { ranked ->
+                    val c = ranked.candidate
+                    c.title.lowercase().contains(needle) ||
+                        c.rawDescription.lowercase().contains(needle) ||
+                        c.filename.lowercase().contains(needle) ||
+                        c.providerName.lowercase().contains(needle) ||
+                        c.resolution.name.lowercase().contains(needle) ||
+                        c.codec.name.lowercase().contains(needle) ||
+                        c.hdr.name.lowercase().contains(needle) ||
+                        c.audioLayout.lowercase().contains(needle) ||
+                        c.audioLanguages.any { it.lowercase().contains(needle) }
+                }
+                if (matching.isEmpty() && !group.isLoading) null else group.copy(streams = matching)
+            }
+        }
     }
 
     val streamCountsByProvider = remember(ui.rankedStreams) {
@@ -569,6 +596,10 @@ fun StreamsScreen(
                 rawCountsByProvider = rawCountsByProvider,
                 filteredGroups = filteredGroups,
                 showSectionHeaders = showSectionHeaders,
+                showStreamSearchBar = prefs.showStreamSearchBar,
+                streamSearchQuery = streamSearchQuery,
+                onStreamSearchQueryChange = { streamSearchQuery = it },
+                showAddonLogo = prefs.extended.streamShowAddonLogo,
                 accent = tokens.accent,
                 listState = listState,
                 showSizeBadges = prefs.extended.streamSizeBadges,
@@ -583,7 +614,10 @@ fun StreamsScreen(
                 },
                 onRefresh = onRefreshClick,
                 onResetProvider = { viewModel.setProviderFilter(null, prefs) },
-                onClearFilters = { viewModel.clearStreamFilters(prefs) },
+                onClearFilters = {
+                    streamSearchQuery = ""
+                    viewModel.clearStreamFilters(prefs)
+                },
                 onOpenExternalLink = { url ->
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
                 },
@@ -606,6 +640,10 @@ fun StreamsScreen(
                 rawCountsByProvider = rawCountsByProvider,
                 filteredGroups = filteredGroups,
                 showSectionHeaders = showSectionHeaders,
+                showStreamSearchBar = prefs.showStreamSearchBar,
+                streamSearchQuery = streamSearchQuery,
+                onStreamSearchQueryChange = { streamSearchQuery = it },
+                showAddonLogo = prefs.extended.streamShowAddonLogo,
                 accent = tokens.accent,
                 listState = listState,
                 showSizeBadges = prefs.extended.streamSizeBadges,
@@ -620,7 +658,10 @@ fun StreamsScreen(
                 },
                 onRefresh = onRefreshClick,
                 onResetProvider = { viewModel.setProviderFilter(null, prefs) },
-                onClearFilters = { viewModel.clearStreamFilters(prefs) },
+                onClearFilters = {
+                    streamSearchQuery = ""
+                    viewModel.clearStreamFilters(prefs)
+                },
                 onOpenExternalLink = { url ->
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
                 },
@@ -705,6 +746,10 @@ private fun MobileStreamsLayout(
     rawCountsByProvider: Map<String, Int>,
     filteredGroups: List<AddonStreamGroup>,
     showSectionHeaders: Boolean,
+    showStreamSearchBar: Boolean = false,
+    streamSearchQuery: String = "",
+    onStreamSearchQueryChange: (String) -> Unit = {},
+    showAddonLogo: Boolean = true,
     accent: Color,
     listState: LazyListState,
     showSizeBadges: Boolean = true,
@@ -763,6 +808,15 @@ private fun MobileStreamsLayout(
                 )
             }
 
+            if (showStreamSearchBar) {
+                StreamSearchFilterBar(
+                    query = streamSearchQuery,
+                    accent = accent,
+                    onQueryChange = onStreamSearchQueryChange,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+
             if (visibleAddonTabs.isNotEmpty()) {
                 ProviderFilterRow(
                     tabs = visibleAddonTabs,
@@ -782,6 +836,9 @@ private fun MobileStreamsLayout(
                 ui = ui,
                 filteredGroups = filteredGroups,
                 showSectionHeaders = showSectionHeaders,
+                activeStreamQuery = if (showStreamSearchBar) streamSearchQuery.trim() else "",
+                onClearStreamQuery = { onStreamSearchQueryChange("") },
+                showAddonLogo = showAddonLogo,
                 accent = accent,
                 listState = listState,
                 showSizeBadges = showSizeBadges,
@@ -818,6 +875,10 @@ private fun TabletStreamsLayout(
     rawCountsByProvider: Map<String, Int>,
     filteredGroups: List<AddonStreamGroup>,
     showSectionHeaders: Boolean,
+    showStreamSearchBar: Boolean = false,
+    streamSearchQuery: String = "",
+    onStreamSearchQueryChange: (String) -> Unit = {},
+    showAddonLogo: Boolean = true,
     accent: Color,
     listState: LazyListState,
     showSizeBadges: Boolean = true,
@@ -987,6 +1048,14 @@ private fun TabletStreamsLayout(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
+            if (showStreamSearchBar) {
+                StreamSearchFilterBar(
+                    query = streamSearchQuery,
+                    accent = accent,
+                    onQueryChange = onStreamSearchQueryChange,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            }
             if (visibleAddonTabs.isNotEmpty()) {
                 ProviderFilterRow(
                     tabs = visibleAddonTabs,
@@ -1005,6 +1074,9 @@ private fun TabletStreamsLayout(
                 ui = ui,
                 filteredGroups = filteredGroups,
                 showSectionHeaders = showSectionHeaders,
+                activeStreamQuery = if (showStreamSearchBar) streamSearchQuery.trim() else "",
+                onClearStreamQuery = { onStreamSearchQueryChange("") },
+                showAddonLogo = showAddonLogo,
                 accent = accent,
                 listState = listState,
                 showSizeBadges = showSizeBadges,
@@ -1164,6 +1236,62 @@ private fun ResumeBanner(
 }
 
 @Composable
+private fun StreamSearchFilterBar(
+    query: String,
+    accent: Color,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(0.75.dp, if (query.isNotBlank()) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = if (query.isNotBlank()) accent else MythosColors.TextSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "Filter streams (4K, HDR, HEVC, addon, language…)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MythosColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
+                cursorBrush = SolidColor(accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Clear stream filter",
+                tint = MythosColors.TextSecondary,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .clickable { onQueryChange("") },
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProviderFilterRow(
     tabs: List<Pair<String, String>>,
     totalCount: Int,
@@ -1288,6 +1416,9 @@ private fun StreamList(
     ui: DetailsUiState,
     filteredGroups: List<AddonStreamGroup>,
     showSectionHeaders: Boolean,
+    activeStreamQuery: String = "",
+    onClearStreamQuery: () -> Unit = {},
+    showAddonLogo: Boolean = true,
     accent: Color,
     listState: LazyListState,
     showSizeBadges: Boolean = true,
@@ -1334,21 +1465,24 @@ private fun StreamList(
 
             !anyLoading && ui.allRawStreams.isNotEmpty() && !hasAnyStreams -> {
                 item(key = "streams_filtered_empty", contentType = CT_EMPTY) {
+                    val isQueryFiltered = activeStreamQuery.isNotEmpty()
                     val isProviderFiltered = ui.selectedProviderId != null
                     EmptyStateBlock(
                         title = "No matching streams",
-                        message = if (isProviderFiltered) {
-                            "No streams from this addon match your Settings."
-                        } else {
-                            "No streams match your current quality/resolution Settings."
+                        message = when {
+                            isQueryFiltered -> "No streams match \"$activeStreamQuery\"."
+                            isProviderFiltered -> "No streams from this addon match your Settings."
+                            else -> "No streams match your current quality/resolution Settings."
                         },
                         actionLabel = when {
+                            isQueryFiltered -> "Clear Search"
                             isProviderFiltered -> "Show All Addons"
                             ui.hideLowQuality -> "Show All (incl. CAM/TS)"
                             else -> "Refresh Streams"
                         },
                         accent = accent,
                         onAction = when {
+                            isQueryFiltered -> onClearStreamQuery
                             isProviderFiltered -> onResetProvider
                             ui.hideLowQuality -> onClearFilters
                             else -> onRefresh
@@ -1374,7 +1508,7 @@ private fun StreamList(
                     streamSection(
                         group = group,
                         showHeader = showSectionHeaders,
-                        addonLogoUrl = ui.addonLogos[group.addonId],
+                        addonLogoUrl = if (showAddonLogo) ui.addonLogos[group.addonId] else null,
                         bestRanked = bestRanked,
                         accent = accent,
                         showSizeBadges = showSizeBadges,

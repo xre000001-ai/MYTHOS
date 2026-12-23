@@ -456,6 +456,7 @@ class NuvioCollectionCodecTest {
         assertEquals(CollectionTileShape.WIDE, col.folders[1].tileShape)
 
         val extSquare = NuvioExtendedSettings(
+            globalPosterShapeMode = app.mythos.core.model.GlobalPosterShapeMode.SQUARE,
             posterShapeMode = CollectionTileShape.SQUARE,
             posterLandscapeEnabled = false,
             keepHomeFocused = true,
@@ -464,5 +465,56 @@ class NuvioCollectionCodecTest {
         val decoded = app.mythos.core.model.NuvioExtendedSettingsCodec.decode(encoded)
         assertEquals(CollectionTileShape.SQUARE, decoded.effectivePosterShape(false))
         assertTrue(decoded.keepHomeFocused)
+    }
+
+    @Test
+    fun globalPosterShapeAutoPreservesAddonDeclaredShapesWhileExplicitModesOverride() {
+        val autoMode = NuvioExtendedSettings()
+        assertEquals(
+            app.mythos.core.model.GlobalPosterShapeMode.AUTO,
+            autoMode.effectiveGlobalPosterShape(legacyLandscapeGrid = false),
+        )
+        assertEquals(
+            CollectionTileShape.POSTER,
+            autoMode.resolveCardShape(app.mythos.core.model.PosterShape.POSTER),
+        )
+        assertEquals(
+            CollectionTileShape.SQUARE,
+            autoMode.resolveCardShape(app.mythos.core.model.PosterShape.SQUARE),
+        )
+        assertEquals(
+            CollectionTileShape.WIDE,
+            autoMode.resolveCardShape(app.mythos.core.model.PosterShape.LANDSCAPE),
+        )
+
+        val forcedPoster = NuvioExtendedSettings(
+            globalPosterShapeMode = app.mythos.core.model.GlobalPosterShapeMode.POSTER,
+        )
+        assertEquals(
+            CollectionTileShape.POSTER,
+            forcedPoster.resolveCardShape(app.mythos.core.model.PosterShape.LANDSCAPE),
+        )
+
+        val forcedSquare = NuvioExtendedSettings(
+            globalPosterShapeMode = app.mythos.core.model.GlobalPosterShapeMode.SQUARE,
+        )
+        assertEquals(
+            CollectionTileShape.SQUARE,
+            forcedSquare.resolveCardShape(app.mythos.core.model.PosterShape.POSTER),
+        )
+
+        val forcedWide = NuvioExtendedSettings(
+            globalPosterShapeMode = app.mythos.core.model.GlobalPosterShapeMode.WIDE,
+        )
+        assertEquals(
+            CollectionTileShape.WIDE,
+            forcedWide.resolveCardShape(app.mythos.core.model.PosterShape.POSTER),
+        )
+
+        // Legacy Landscape flag still promotes AUTO -> WIDE for older backups
+        assertEquals(
+            app.mythos.core.model.GlobalPosterShapeMode.WIDE,
+            autoMode.effectiveGlobalPosterShape(legacyLandscapeGrid = true),
+        )
     }
 }

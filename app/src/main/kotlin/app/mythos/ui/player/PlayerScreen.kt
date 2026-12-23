@@ -248,9 +248,26 @@ fun PlayerScreen(
         val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         mutableFloatStateOf((current.toFloat() / maxSystemVol * 100f).coerceIn(0f, 100f))
     }
+    val brightnessPrefs = remember(context) {
+        context.getSharedPreferences("mythos_player_ui", android.content.Context.MODE_PRIVATE)
+    }
     var brightnessPercent by remember {
-        val initial = activity?.window?.attributes?.screenBrightness ?: -1f
-        mutableFloatStateOf(if (initial in 0f..1f) initial * 100f else 65f)
+        val saved = if (prefs.extended.rememberBrightness && brightnessPrefs.contains("saved_brightness_pct")) {
+            brightnessPrefs.getFloat("saved_brightness_pct", 65f).coerceIn(5f, 100f)
+        } else {
+            val initial = activity?.window?.attributes?.screenBrightness ?: -1f
+            if (initial in 0f..1f) initial * 100f else 65f
+        }
+        mutableFloatStateOf(saved)
+    }
+    LaunchedEffect(prefs.extended.rememberBrightness, activity) {
+        if (prefs.extended.rememberBrightness && brightnessPrefs.contains("saved_brightness_pct")) {
+            val saved = brightnessPrefs.getFloat("saved_brightness_pct", 65f).coerceIn(5f, 100f)
+            brightnessPercent = saved
+            activity?.window?.attributes = activity?.window?.attributes?.apply {
+                screenBrightness = saved / 100f
+            }
+        }
     }
     var nightMode by remember { mutableStateOf(prefs.player.nightMode) }
     var resizeModeIdx by remember { mutableIntStateOf(prefs.defaultResizeMode) }
@@ -554,13 +571,21 @@ fun PlayerScreen(
                 volumePercent = prefs.player.volumeBoostPercent.toFloat()
                 viewModel.setVolumeBoost(prefs.player.volumeBoostPercent)
             }
-            viewModel.loadSkipSegments(enabled = prefs.player.skipIntroEnabled, durationMs = 0L)
+            viewModel.loadSkipSegments(
+                enabled = prefs.player.skipIntroEnabled,
+                durationMs = 0L,
+                timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
+            )
         }
     }
 
-    LaunchedEffect(durationMs, prefs.player.skipIntroEnabled, streamUrl) {
+    LaunchedEffect(durationMs, prefs.player.skipIntroEnabled, prefs.extended.skipIntroTimingOffsetSec, streamUrl) {
         if (streamUrl.isNotBlank() && prefs.player.skipIntroEnabled && durationMs > 30_000L) {
-            viewModel.loadSkipSegments(enabled = true, durationMs = durationMs)
+            viewModel.loadSkipSegments(
+                enabled = true,
+                durationMs = durationMs,
+                timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
+            )
         }
     }
 
@@ -975,6 +1000,9 @@ fun PlayerScreen(
                                     brightnessPercent = (brightnessPercent - deltaY * 0.2f).coerceIn(5f, 100f)
                                     activity?.window?.attributes = activity?.window?.attributes?.apply {
                                         screenBrightness = brightnessPercent / 100f
+                                    }
+                                    if (latestPrefs.extended.rememberBrightness) {
+                                        brightnessPrefs.edit().putFloat("saved_brightness_pct", brightnessPercent).apply()
                                     }
                                     lastSideSwipeKind = SideSwipeKind.BRIGHTNESS
                                     sideSwipeKind = SideSwipeKind.BRIGHTNESS
@@ -2549,7 +2577,7 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            SubtitleTextColor.entries.forEach { tc ->
+                            SubtitleTextColor.entries.filter { it != SubtitleTextColor.BLACK }.forEach { tc ->
                                 NuvioPanelButton(
                                     label = tc.label.substringBefore(" "),
                                     highlighted = subTextColorArgb == tc.argb,

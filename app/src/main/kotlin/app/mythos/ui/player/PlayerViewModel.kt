@@ -147,11 +147,19 @@ class PlayerViewModel @Inject constructor(
     }
     fun setSeekIncrementSec(sec: Int) = controller.setSeekIncrementSec(sec)
 
-    fun loadSkipSegments(enabled: Boolean, durationMs: Long = 0L) {
+    fun loadSkipSegments(enabled: Boolean, durationMs: Long = 0L, timingOffsetSec: Int = 0) {
         val s = sessionStore.current ?: return
         if (!enabled || s.mediaId.isBlank() || s.mediaType.equals("live", ignoreCase = true)) {
             _skipIntervals.value = emptyList()
             return
+        }
+        val offsetMs = timingOffsetSec.coerceIn(-15, 15) * 1_000L
+        fun shiftInterval(seg: SkipInterval): SkipInterval {
+            if (offsetMs == 0L) return seg
+            val maxEnd = if (durationMs > 0L) durationMs else Long.MAX_VALUE
+            val newStart = (seg.startMs + offsetMs).coerceIn(0L, maxEnd)
+            val newEnd = (seg.endMs + offsetMs).coerceIn(newStart, maxEnd)
+            return seg.copy(startMs = newStart, endMs = newEnd)
         }
         val embedded = buildList {
             val recapEnd = s.recapEndSec
@@ -170,11 +178,11 @@ class PlayerViewModel @Inject constructor(
             }
         }
         val durBucket = if (durationMs > 0L) durationMs / 60_000L else 0L
-        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket"
+        val key = "${s.mediaId}:${s.mediaType}:${s.seasonNumber ?: -1}:${s.episodeNumber ?: -1}:$durBucket:$timingOffsetSec"
         if (key == lastSkipFetchKey) return
         lastSkipFetchKey = key
         if (embedded.isNotEmpty() && _skipIntervals.value.isEmpty()) {
-            _skipIntervals.value = embedded
+            _skipIntervals.value = embedded.map(::shiftInterval).filter { it.endMs > it.startMs }
         }
         viewModelScope.launch {
             val remote = skipSegmentsClient.fetchSegments(
@@ -191,7 +199,7 @@ class PlayerViewModel @Inject constructor(
                 isMovie = s.mediaType.equals("movie", ignoreCase = true),
             )
             if (lastSkipFetchKey == key) {
-                _skipIntervals.value = merged
+                _skipIntervals.value = merged.map(::shiftInterval).filter { it.endMs > it.startMs }
             }
         }
     }

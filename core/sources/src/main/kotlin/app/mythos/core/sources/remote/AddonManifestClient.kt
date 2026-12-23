@@ -377,7 +377,8 @@ class AddonManifestClient(
         val encodedType = encodeAddonPathSegment(type)
         val encodedCatalogId = encodeAddonPathSegment(catalogId)
         val url = buildUrl("catalog/$encodedType/$encodedCatalogId$extraPath.json")
-        withTimeout(CATALOG_TIMEOUT_MS) {
+        val timeoutMs = if (!searchQuery.isNullOrBlank()) SEARCH_CATALOG_TIMEOUT_MS else CATALOG_TIMEOUT_MS
+        withTimeout(timeoutMs) {
             val raw = fetchJsonText(url, label = "Catalog", forceRefresh = forceRefresh)
             parseCatalogJson(raw, sourceId, sourceName, json, manifestUrl = manifestUrl)
         }
@@ -522,6 +523,7 @@ class AddonManifestClient(
         // Aligned with official NuvioTV timeouts so slow cold catalogs/meta addons don't abort prematurely.
         private const val MANIFEST_TIMEOUT_MS = 20_000L
         private const val CATALOG_TIMEOUT_MS = 25_000L
+        private const val SEARCH_CATALOG_TIMEOUT_MS = 8_000L
         private const val META_TIMEOUT_MS = 25_000L
         private const val STREAM_TIMEOUT_MS = 35_000L
         private const val SUBTITLES_TIMEOUT_MS = 15_000L

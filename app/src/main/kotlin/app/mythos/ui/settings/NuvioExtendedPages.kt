@@ -84,6 +84,7 @@ import app.mythos.core.model.CardDepthCoverage
 import app.mythos.core.model.CardDepthEdge
 import app.mythos.core.model.CardDepthSheen
 import app.mythos.core.model.CollectionTileShape
+import app.mythos.core.model.GlobalPosterShapeMode
 import app.mythos.core.model.DecoderPriorityMode
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.UpdateChannelOption
@@ -138,7 +139,12 @@ internal fun NuvioPosterCustomizationContent(
     var posterUrlDraft by remember(ext.customPosterSourceUrl) { mutableStateOf(ext.customPosterSourceUrl) }
     var radiusDraft by remember(ext.posterCornerRadiusDp) { mutableFloatStateOf(ext.posterCornerRadiusDp.toFloat()) }
     var widthDraft by remember(ext.posterWidthDp) { mutableFloatStateOf(ext.posterWidthDp.toFloat()) }
-    val activeShape = ext.effectivePosterShape(legacyLandscapeGrid = legacyLandscapeGrid)
+    val activeGlobalShape = ext.effectiveGlobalPosterShape(legacyLandscapeGrid = legacyLandscapeGrid)
+    val activeShape = when (activeGlobalShape) {
+        GlobalPosterShapeMode.WIDE -> CollectionTileShape.WIDE
+        GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
+        GlobalPosterShapeMode.POSTER, GlobalPosterShapeMode.AUTO -> CollectionTileShape.POSTER
+    }
     val previewAspect = when (activeShape) {
         CollectionTileShape.WIDE -> 16f / 9f
         CollectionTileShape.SQUARE -> 1f
@@ -216,7 +222,7 @@ internal fun NuvioPosterCustomizationContent(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                         Text("${radiusDraft.roundToInt()} dp radius", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                        Text("Shape: ${activeShape.label}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        Text("Shape: ${if (activeGlobalShape == GlobalPosterShapeMode.AUTO) "Auto (Addon · previewing Poster 2:3)" else activeGlobalShape.label}", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                         Text("Width: ${widthDraft.roundToInt()} dp", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
                         Text(
                             if (ext.cardDepthEnabled) "Depth: ${ext.cardDepthEdge.label} · ${ext.cardDepthSheen.label} · ${ext.cardDepthCoverage.label}"
@@ -234,28 +240,27 @@ internal fun NuvioPosterCustomizationContent(
                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 10.dp)) {
                     NuvioChipGroup(
                         title = "Poster Shape",
-                        options = CollectionTileShape.entries,
-                        selected = activeShape,
-                        labelOf = {
-                            when (it) {
-                                CollectionTileShape.POSTER -> "Poster 2:3"
-                                CollectionTileShape.WIDE -> "Landscape 16:9"
-                                CollectionTileShape.SQUARE -> "Square 1:1"
-                            }
-                        },
+                        options = GlobalPosterShapeMode.entries,
+                        selected = activeGlobalShape,
+                        labelOf = { it.label },
                         accent = accent,
                         showDivider = true,
                     ) { mode ->
-                        onLandscapeFlagChanged?.invoke(mode == CollectionTileShape.WIDE)
+                        onLandscapeFlagChanged?.invoke(mode == GlobalPosterShapeMode.WIDE)
                         onUpdate {
                             it.copy(
-                                posterShapeMode = mode,
-                                posterLandscapeEnabled = mode == CollectionTileShape.WIDE,
+                                globalPosterShapeMode = mode,
+                                posterShapeMode = when (mode) {
+                                    GlobalPosterShapeMode.WIDE -> CollectionTileShape.WIDE
+                                    GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
+                                    GlobalPosterShapeMode.POSTER, GlobalPosterShapeMode.AUTO -> CollectionTileShape.POSTER
+                                },
+                                posterLandscapeEnabled = mode == GlobalPosterShapeMode.WIDE,
                             )
                         }
                     }
                     Text(
-                        text = "Applies to Home catalog rails, Search, Library, Details & titles inside Collections. Collection folder cards use their own shape in Settings → Collections.",
+                        text = "Auto (Addon) honors each addon catalog's declared portrait/square/landscape shape. Selecting Poster 2:3, Square 1:1, or Landscape 16:9 explicitly overrides cards across Home, Search, Library, Details & Collection titles.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MythosColors.TextMuted,
                         modifier = Modifier.padding(bottom = 10.dp),
@@ -343,6 +348,7 @@ internal fun NuvioPosterCustomizationContent(
                                 it.copy(
                                     posterCornerRadiusDp = 12,
                                     posterWidthDp = 126,
+                                    globalPosterShapeMode = GlobalPosterShapeMode.AUTO,
                                     posterShapeMode = CollectionTileShape.POSTER,
                                     posterLandscapeEnabled = false,
                                     posterHideLabels = false,
@@ -839,12 +845,16 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• FIXED Poster / Square / Landscape everywhere: global Poster Shape now strictly overrides addon rail/item hints & Top-10 across Home, Discover (Grid/Unified/Browse), Collection folder titles, Library & Details")
-                        appendLine("• FIXED Collection GIF vs Top Hero image: Home cards play animated focusGifUrl at native resolution (4× less RAM, explicit Animatable.start()), while clicking into a folder displays crisp static coverImageUrl / heroBackdropUrl on top (matching NuvioMobile-Enhanced)")
-                        appendLine("• FIXED Collection & Folder Tile Shape controls: folders inherit collection tileShape when missing, CollectionEditorDialog adds \"Apply Shape to All Folders\", and folder cards obey their own shape directly")
-                        appendLine("• REMOVED ALL numbers stamped on graphics: removed Top-10 rank numerals, Top-10 rating pills, Discover Top Result rating pill, CW % text & Collection folder section counts")
-                        appendLine("• Wired keepHomeFocused (Home reselect keeps scroll position) & streamBackgroundMode (Cinematic vs Normal backdrop on StreamsScreen)")
-                        appendLine("• Includes v1.8.45 fixes: JsonNull collection import fix, automatic infinite scroll in Collection folders, focusGlowEnabled, clean Card Depth & 6 DetailsScreen toggles")
+                        appendLine("• FIXED Dynamic Artwork Background: extracts real dominant colors from the active Hero backdrop and blends a clear ambient glow across Home & Details (pure OLED black when Off)")
+                        appendLine("• FIXED Hero Auto-Advance & added live progress bar: stopped programmatic animateScrollToPage from cancelling itself, pauses only while dragging/scrolled down, and fills the active dot smoothly")
+                        appendLine("• FASTER Discover Search: cut typing debounce from 600ms → 220ms, added 8s fast search timeout for slow addons, boosted concurrency (8 → 12), and cut progressive emit interval (180ms → 60ms)")
+                        appendLine("• FIXED Addon Catalog Shapes: added \"Auto (Addon)\" default mode so addon-declared portrait/square/landscape shapes are honored instead of overwritten; explicit Poster 2:3, Square 1:1 & Landscape 16:9 override everywhere")
+                        appendLine("• FIXED Landscape Poster Title Overlay: removed the dark scrim + text title stamped over clean landscape poster artwork (only optional clearlogo overlay renders when enabled)")
+                        appendLine("• FIXED Oversized Search / Discover / Library / Collection Grids: tuned responsive card min widths (82dp portrait/square, 140dp landscape on phones; tighter 8dp/10dp spacing) so 3–4 posters or 2 landscape cards fit cleanly per row on phones and 5–7 on tablets")
+                        appendLine("• FIXED Subtitle Outline Color bug (added Black option, fixed false \"White\" selection, excluded Black from Text Color, and wired Bold/Outline/Color into live preview) & wired Remember Brightness in Player")
+                        appendLine("• REMOVED unsafe !! in HomeScreen dynamic ambient color lookup")
+                        appendLine("• WIRED Show Stream Search Bar (live filter across title, addon, resolution, codec, HDR & audio with dedicated empty state), Show Addon Logo on StreamsScreen, Hero: Widescreen Backdrops Only, Skip Intro Timing Offset, and fixed Movie Recommendations split toggle")
+                        appendLine("• Includes v1.8.46 fixes: Collection GIF vs static Top Hero, folder shape inheritance, zero numbers on card graphics, keepHomeFocused & streamBackgroundMode")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

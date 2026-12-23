@@ -196,6 +196,7 @@ enum class SubtitleTextColor(val label: String, val argb: Long) {
     CYAN("Cyan", 0xFF67E8F9),
     GREEN("Soft Green", 0xFF86EFAC),
     SILVER("Silver", 0xFFD1D5DB),
+    BLACK("Black", 0xFF000000),
 }
 
 @Serializable

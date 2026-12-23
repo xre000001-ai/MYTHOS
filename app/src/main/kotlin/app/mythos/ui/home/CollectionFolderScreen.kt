@@ -440,9 +440,13 @@ fun CollectionFolderScreen(
     val viewMode = col?.viewMode ?: CollectionViewMode.TABS
     val showAllTab = (col?.showAllTab ?: true) && ui.sections.size > 1
     var selectedTab by remember(collectionId, folderId) { mutableIntStateOf(0) }
-    // Global Poster Shape always controls the movie/series/anime titles inside a folder
-    // (never overridden by the streaming-service folder card's own landscape artwork shape).
-    val effectiveShape = ext.effectivePosterShape(legacyLandscapeGrid = prefs.landscapeGrid)
+    // When global Poster Shape is AUTO (default), respect each section's declared shape;
+    // explicit Poster / Square / Landscape overrides every title inside the folder.
+    val sectionDeclaredShape = ui.sections.firstOrNull()?.items?.firstOrNull()?.posterShape ?: app.mythos.core.model.PosterShape.POSTER
+    val effectiveShape = ext.resolveCardShape(
+        declaredShape = sectionDeclaredShape,
+        legacyLandscapeGrid = prefs.landscapeGrid,
+    )
     val useLandscape = effectiveShape == CollectionTileShape.WIDE
     val useSquare = effectiveShape == CollectionTileShape.SQUARE
 
@@ -671,26 +675,42 @@ fun CollectionFolderScreen(
                                         contentPadding = PaddingValues(horizontal = layout.edgePadding),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
+                                        val secDeclared = when {
+                                            section.items.count { it.posterShape == app.mythos.core.model.PosterShape.LANDSCAPE } * 2 > section.items.size -> app.mythos.core.model.PosterShape.LANDSCAPE
+                                            section.items.count { it.posterShape == app.mythos.core.model.PosterShape.SQUARE } * 2 > section.items.size -> app.mythos.core.model.PosterShape.SQUARE
+                                            else -> app.mythos.core.model.PosterShape.POSTER
+                                        }
+                                        val secShape = ext.resolveCardShape(
+                                            declaredShape = secDeclared,
+                                            legacyLandscapeGrid = prefs.landscapeGrid,
+                                        )
+                                        val secLand = secShape == CollectionTileShape.WIDE
+                                        val secSq = secShape == CollectionTileShape.SQUARE
                                         items(section.items, key = { "${section.key}_${it.kind.name}_${it.id}" }) { item ->
+                                            val itemShape = if (ext.effectiveGlobalPosterShape(prefs.landscapeGrid) == app.mythos.core.model.GlobalPosterShapeMode.AUTO && item.posterShape != app.mythos.core.model.PosterShape.POSTER) {
+                                                ext.resolveCardShape(item.posterShape, prefs.landscapeGrid)
+                                            } else secShape
+                                            val itemLand = itemShape == CollectionTileShape.WIDE
+                                            val itemSq = itemShape == CollectionTileShape.SQUARE
                                             val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
                                                 NuvioCollectionCodec.resolveCustomPosterUrl(
                                                     template = ext.customPosterSourceUrl,
                                                     mediaId = item.id,
                                                     imdbId = item.imdbId,
                                                     kind = item.kind,
-                                                    isLandscape = useLandscape,
-                                                    isSquare = useSquare,
+                                                    isLandscape = itemLand,
+                                                    isSquare = itemSq,
                                                 )
                                             } else null
-                                            val cardImg = customImg ?: if (useLandscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                                            val cardImg = customImg ?: if (itemLand) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
                                             MythosPosterCard(
                                                 title = item.title,
                                                 imageUrl = cardImg,
-                                                landscape = useLandscape,
-                                                aspectRatioOverride = if (useSquare) 1f else null,
+                                                landscape = itemLand,
+                                                aspectRatioOverride = if (itemSq) 1f else null,
                                                 rating = item.rating,
                                                 onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
-                                                modifier = Modifier.width(if (useLandscape) (ext.posterWidthDp * 1.45f).dp else ext.posterWidthDp.dp),
+                                                modifier = Modifier.width(if (itemLand) (ext.posterWidthDp * 1.45f).dp else if (itemSq) (ext.posterWidthDp * 1.10f).dp else ext.posterWidthDp.dp),
                                                 cornerRadiusDp = ext.posterCornerRadiusDp,
                                                 cardDepthEnabled = ext.cardDepthEnabled,
                                                 cardDepthEdge = ext.cardDepthEdge,
@@ -707,7 +727,7 @@ fun CollectionFolderScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .width(64.dp)
-                                                        .aspectRatio(if (useLandscape) 16f / 9f else if (useSquare) 1f else 2f / 3f),
+                                                        .aspectRatio(if (secLand) 16f / 9f else if (secSq) 1f else 2f / 3f),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     CircularProgressIndicator(modifier = Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
@@ -790,7 +810,6 @@ fun CollectionFolderScreen(
                             }
                         }
                     } else {
-                        val columns = if (useLandscape) 2 else if (layout.isExpanded) 5 else if (layout.isMediumOrWider) 4 else 3
                         key(activeKey) {
                             val gridState = rememberLazyGridState()
                             LaunchedEffect(gridState, loadMoreSection?.key, loadMoreSection?.canLoadMore, loadMoreSection?.isLoadingMore, displayItems.size) {
@@ -808,11 +827,13 @@ fun CollectionFolderScreen(
                             }
                             LazyVerticalGrid(
                                 state = gridState,
-                                columns = GridCells.Fixed(columns),
+                                columns = GridCells.Adaptive(
+                                    minSize = if (useLandscape) layout.landscapeGridMinSize else layout.posterGridMinSize,
+                                ),
                                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                                 contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 items(displayItems, key = { "${activeKey}_${it.kind.name}_${it.id}" }) { item ->
                                     val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {

@@ -527,7 +527,7 @@ fun SettingsScreen(
         SettingsCategory.LAYOUT -> "Home, streams, detail page, and navigation bar."
         SettingsCategory.LAYOUT_HOME -> "${prefs.heroStyle.label}${if (prefs.catalogConfig.heroBackdropsOnly) " · Backdrops" else ""}${if (prefs.catalogConfig.maxItemsPerRail > 0) " · ${prefs.catalogConfig.maxItemsPerRail}/rail" else ""}"
         SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
-        SettingsCategory.LAYOUT_POSTER -> "${ext.effectivePosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
+        SettingsCategory.LAYOUT_POSTER -> "${ext.effectiveGlobalPosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
         SettingsCategory.LAYOUT_DETAILS -> "Icon row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
         SettingsCategory.LAYOUT_NAV -> "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CONTENT_DISCOVERY -> "Manage search, addons, Live TV and home catalogs."
@@ -1038,10 +1038,11 @@ fun SettingsScreen(
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     ToggleRow("Catalog Rail Accent Underline", prefs.catalogAccentUnderline) { viewModel.toggleAccentUnderline(it) }
-                                    ToggleRow("Landscape Catalog Grid (16:9)", prefs.landscapeGrid || ext.posterLandscapeEnabled) { on ->
+                                    ToggleRow("Landscape Catalog Grid (16:9)", ext.effectiveGlobalPosterShape(prefs.landscapeGrid) == app.mythos.core.model.GlobalPosterShapeMode.WIDE) { on ->
                                         viewModel.toggleLandscapeGrid(on)
                                         viewModel.updateExtended {
                                             it.copy(
+                                                globalPosterShapeMode = if (on) app.mythos.core.model.GlobalPosterShapeMode.WIDE else app.mythos.core.model.GlobalPosterShapeMode.AUTO,
                                                 posterShapeMode = if (on) app.mythos.core.model.CollectionTileShape.WIDE else app.mythos.core.model.CollectionTileShape.POSTER,
                                                 posterLandscapeEnabled = on,
                                             )
@@ -2053,7 +2054,10 @@ fun SettingsScreen(
                                     ToggleRow("Show Chapter Title", ext.showChapterTitle) { v -> viewModel.updateExtended { it.copy(showChapterTitle = v) } }
                                     ToggleRow("Pause Overlay", ext.pauseOverlayEnabled) { v -> viewModel.updateExtended { it.copy(pauseOverlayEnabled = v) } }
                                     ToggleRow("Loading Overlay", ext.loadingOverlayEnabled) { v -> viewModel.updateExtended { it.copy(loadingOverlayEnabled = v) } }
-                                    ToggleRow("Movie Recommendations on End", prefs.player.movieRecommendations) { viewModel.toggleMovieRecommendations(it) }
+                                    ToggleRow("Movie Recommendations on End", prefs.player.movieRecommendations && ext.movieRecommendationsEnabled) { on ->
+                                        viewModel.toggleMovieRecommendations(on)
+                                        viewModel.updateExtended { it.copy(movieRecommendationsEnabled = on) }
+                                    }
                                     ToggleRow("Seek Bar Thumbnails", ext.seekBarThumbnailsEnabled) { v -> viewModel.updateExtended { it.copy(seekBarThumbnailsEnabled = v) } }
                                     ToggleRow("Seek Bar Thumbnails on Mobile", ext.seekBarThumbnailsMobileData, showDivider = false) { v -> viewModel.updateExtended { it.copy(seekBarThumbnailsMobileData = v) } }
                                 }
@@ -2117,6 +2121,9 @@ fun SettingsScreen(
                             perLine = prefs.subtitles.backgroundPerLine,
                             edgeStyle = prefs.subtitles.edgeStyle,
                             shadowStrength = subShadowDraft,
+                            bold = ext.subtitleBold,
+                            outlineEnabled = ext.subtitleOutlineEnabled,
+                            outlineColor = Color(ext.subtitleOutlineColorArgb),
                         )
                     }
                     item {
@@ -2126,8 +2133,8 @@ fun SettingsScreen(
                                     SegmentedSettingBlock("Font Family", SubtitleFontFamily.entries, prefs.subtitles.fontFamily, { it.label }) { viewModel.updateSubtitles(prefs.subtitles.copy(fontFamily = it)) }
                                     SegmentedColorSettingBlock(
                                         title = "Text Color",
-                                        options = SubtitleTextColor.entries,
-                                        selected = SubtitleTextColor.entries.firstOrNull { it.argb == prefs.subtitles.textColorArgb } ?: SubtitleTextColor.WHITE,
+                                        options = SubtitleTextColor.entries.filter { it != SubtitleTextColor.BLACK },
+                                        selected = SubtitleTextColor.entries.firstOrNull { it != SubtitleTextColor.BLACK && it.argb == prefs.subtitles.textColorArgb } ?: SubtitleTextColor.WHITE,
                                         labelOf = { it.label },
                                         colorOf = { Color(it.argb) },
                                     ) { viewModel.updateSubtitles(prefs.subtitles.copy(textColorArgb = it.argb)) }
@@ -2161,7 +2168,7 @@ fun SettingsScreen(
                                     SegmentedColorSettingBlock(
                                         title = "Outline Color",
                                         options = SubtitleTextColor.entries,
-                                        selected = SubtitleTextColor.entries.firstOrNull { it.argb == ext.subtitleOutlineColorArgb } ?: SubtitleTextColor.WHITE,
+                                        selected = SubtitleTextColor.entries.firstOrNull { it.argb == ext.subtitleOutlineColorArgb } ?: SubtitleTextColor.BLACK,
                                         labelOf = { it.label },
                                         colorOf = { Color(it.argb) },
                                     ) { c -> viewModel.updateExtended { it.copy(subtitleOutlineColorArgb = c.argb) } }
@@ -3047,6 +3054,9 @@ private fun SubtitleLivePreview(
     perLine: Boolean,
     edgeStyle: SubtitleEdgeStyle,
     shadowStrength: Float = 0.65f,
+    bold: Boolean = false,
+    outlineEnabled: Boolean = true,
+    outlineColor: Color = Color.Black,
 ) {
     val fam = when (fontFamily) {
         SubtitleFontFamily.SANS_SERIF -> FontFamily.SansSerif
@@ -3055,9 +3065,9 @@ private fun SubtitleLivePreview(
         SubtitleFontFamily.DEFAULT -> FontFamily.Default
     }
     val clampedShadow = shadowStrength.coerceIn(0f, 1f)
-    val shadow = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW || edgeStyle == SubtitleEdgeStyle.OUTLINE) {
+    val shadow = if (outlineEnabled && (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW || edgeStyle == SubtitleEdgeStyle.OUTLINE)) {
         Shadow(
-            color = Color.Black.copy(alpha = clampedShadow),
+            color = outlineColor.copy(alpha = clampedShadow),
             offset = Offset(1.5f, 1.5f),
             blurRadius = if (edgeStyle == SubtitleEdgeStyle.DROP_SHADOW) (2f + clampedShadow * 8f) else (1f + clampedShadow * 2f),
         )
@@ -3068,7 +3078,7 @@ private fun SubtitleLivePreview(
         fontFamily = fam,
         fontSize = previewSp,
         lineHeight = previewSp * 1.25f,
-        fontWeight = FontWeight.Medium,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
         shadow = shadow,
     )
     val previewFg = textColor.copy(alpha = textOpacity.coerceIn(0.2f, 1f))

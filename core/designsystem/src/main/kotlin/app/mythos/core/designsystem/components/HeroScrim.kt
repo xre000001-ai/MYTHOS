@@ -1,5 +1,6 @@
 package app.mythos.core.designsystem.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,6 +20,61 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 
 /**
+ * Lightweight zero-dependency dominant atmospheric color sampler for hero artwork.
+ * Samples a small 12x12 grid, ignores near-black/near-white pixels, and slightly lifts
+ * saturation so dynamic hero backdrops produce a clear, cinema-grade ambient glow.
+ */
+fun extractAmbientArtworkColor(bitmap: Bitmap?): Color? {
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0 || bitmap.isRecycled) return null
+    if (bitmap.config == Bitmap.Config.HARDWARE) return null
+    return runCatching {
+        val sample = if (bitmap.width > 24 || bitmap.height > 24) {
+            Bitmap.createScaledBitmap(bitmap, 16, 9, true)
+        } else {
+            bitmap
+        }
+        var rSum = 0f
+        var gSum = 0f
+        var bSum = 0f
+        var weightSum = 0f
+        for (y in 0 until sample.height) {
+            for (x in 0 until sample.width) {
+                val px = sample.getPixel(x, y)
+                val r = ((px shr 16) and 0xFF) / 255f
+                val g = ((px shr 8) and 0xFF) / 255f
+                val b = (px and 0xFF) / 255f
+                val max = maxOf(r, g, b)
+                val min = minOf(r, g, b)
+                val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                val sat = if (max > 0f) (max - min) / max else 0f
+                if (lum < 0.08f || lum > 0.92f) continue
+                // Bias toward vivid mid-tone cinema hues instead of neutral darks/greys
+                val w = 0.25f + (sat * 2.2f) + (1f - kotlin.math.abs(lum - 0.45f) * 1.4f).coerceAtLeast(0f)
+                rSum += r * w
+                gSum += g * w
+                bSum += b * w
+                weightSum += w
+            }
+        }
+        if (sample !== bitmap) sample.recycle()
+        if (weightSum <= 0f) return@runCatching null
+        val r = (rSum / weightSum).coerceIn(0f, 1f)
+        val g = (gSum / weightSum).coerceIn(0f, 1f)
+        val b = (bSum / weightSum).coerceIn(0f, 1f)
+        val hsv = FloatArray(3)
+        android.graphics.Color.RGBToHSV(
+            (r * 255f).toInt(),
+            (g * 255f).toInt(),
+            (b * 255f).toInt(),
+            hsv,
+        )
+        hsv[1] = (hsv[1] * 1.18f).coerceIn(0.28f, 0.85f)
+        hsv[2] = hsv[2].coerceIn(0.38f, 0.78f)
+        Color(android.graphics.Color.HSVToColor(hsv))
+    }.getOrNull()
+}
+
+/**
  * Multi-stop cinematic scrim blending hero artwork cleanly into pure #000000 OLED canvas.
  * Adapts automatically between wide tablet/landscape billboards (strong left-to-right fade
  * protecting left-aligned title logo + synopsis) and compact portrait phones (deep lower fade).
@@ -31,13 +87,33 @@ fun HeroAtmosphericScrim(
     modifier: Modifier = Modifier,
 ) {
     val dynamicEnabled = LocalMythosTokens.current.dynamicBackgroundEnabled
-    val tintWash = if (dynamicEnabled) {
-        ambientTint.copy(alpha = if (isDetailsBackdrop && !isWideBillboard) 0.05f else 0.08f)
+    val strongTint = if (dynamicEnabled && ambientTint != Color.Transparent) {
+        ambientTint.copy(alpha = if (isDetailsBackdrop && !isWideBillboard) 0.24f else 0.34f)
+    } else {
+        Color.Transparent
+    }
+    val tintWash = if (dynamicEnabled && ambientTint != Color.Transparent) {
+        ambientTint.copy(alpha = if (isDetailsBackdrop && !isWideBillboard) 0.20f else 0.28f)
     } else {
         Color.Transparent
     }
 
     Box(modifier = modifier.fillMaxSize()) {
+        if (dynamicEnabled && ambientTint != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to strongTint.copy(alpha = strongTint.alpha * 0.62f),
+                            0.42f to Color.Transparent,
+                            0.74f to tintWash.copy(alpha = tintWash.alpha * 0.85f),
+                            1f to tintWash,
+                        ),
+                    ),
+            )
+        }
+
         // Subtle top vignette keeping the top edge of the backdrop bright, unclipped & clean
         Box(
             modifier = Modifier

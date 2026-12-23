@@ -1,8 +1,13 @@
 package app.mythos.ui.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,6 +104,7 @@ import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.CwCardStyle
 import app.mythos.core.model.CwClickAction
 import app.mythos.core.model.CwSortMode
+import app.mythos.core.model.GlobalPosterShapeMode
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
@@ -175,6 +183,24 @@ fun HomeScreen(
             base
         }
     }
+    val heroItems = remember(ui.heroes, prefs.catalogConfig.heroBackdropsOnly) {
+        if (prefs.catalogConfig.heroBackdropsOnly) {
+            ui.heroes.filter { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }.ifEmpty { ui.heroes }
+        } else {
+            ui.heroes
+        }
+    }
+    val heroAmbientColors = remember { mutableStateMapOf<String, Color>() }
+    var activeHeroId by remember { mutableStateOf<String?>(null) }
+    val targetAmbientColor = when {
+        !prefs.dynamicBackground -> Color.Transparent
+        else -> activeHeroId?.let { heroAmbientColors[it] } ?: tokens.accent
+    }
+    val animatedAmbientColor by animateColorAsState(
+        targetValue = targetAmbientColor,
+        animationSpec = tween(durationMillis = 550),
+        label = "homeDynamicAmbient",
+    )
 
     LaunchedEffect(prefs.activeProfileId) {
         viewModel.setProfile(prefs.activeProfileId)
@@ -258,15 +284,32 @@ fun HomeScreen(
             return@Box
         }
 
+        if (prefs.dynamicBackground && ext.showHeroSection && heroItems.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(layout.heroHeight + 180.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to animatedAmbientColor.copy(alpha = 0.42f),
+                            0.52f to animatedAmbientColor.copy(alpha = 0.22f),
+                            0.82f to animatedAmbientColor.copy(alpha = 0.08f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
         ) {
-            if (ext.showHeroSection && ui.heroes.isNotEmpty()) {
+            if (ext.showHeroSection && heroItems.isNotEmpty()) {
                 item(key = "hero") {
-                    val pagerState = rememberPagerState(pageCount = { ui.heroes.size })
-                    val active = ui.heroes[pagerState.currentPage.coerceIn(ui.heroes.indices)]
+                    val pagerState = rememberPagerState(pageCount = { heroItems.size })
+                    val active = heroItems[pagerState.currentPage.coerceIn(heroItems.indices)]
+                    LaunchedEffect(active.id) { activeHeroId = active.id }
                     val activeType = when (active.kind) {
                         MediaKind.ANIME -> "anime"
                         MediaKind.SERIES -> "series"
@@ -281,8 +324,8 @@ fun HomeScreen(
                         isWideViewport = isWide,
                     )
 
-                    LaunchedEffect(ui.filter, ui.heroes.size) {
-                        if (pagerState.currentPage >= ui.heroes.size) {
+                    LaunchedEffect(ui.filter, heroItems.size) {
+                        if (pagerState.currentPage >= heroItems.size) {
                             pagerState.scrollToPage(0)
                         }
                     }
@@ -290,14 +333,27 @@ fun HomeScreen(
                     val heroVisible by remember(listState) {
                         androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex == 0 }
                     }
+                    val isUserDraggingHero by pagerState.interactionSource.collectIsDraggedAsState()
+                    val heroProgress = remember { Animatable(0f) }
 
-                    LaunchedEffect(prefs.heroAutoAdvance, ui.heroes.size, heroVisible, pagerState.isScrollInProgress) {
-                        if (prefs.heroAutoAdvance && ui.heroes.size > 1 && heroVisible && !pagerState.isScrollInProgress) {
-                            while (true) {
-                                delay(7_500)
-                                val next = (pagerState.currentPage + 1) % ui.heroes.size
-                                pagerState.animateScrollToPage(next)
-                            }
+                    LaunchedEffect(
+                        prefs.heroAutoAdvance,
+                        heroItems.size,
+                        heroVisible,
+                        isUserDraggingHero,
+                        pagerState.settledPage,
+                    ) {
+                        heroProgress.snapTo(0f)
+                        if (!prefs.heroAutoAdvance || heroItems.size <= 1 || !heroVisible || isUserDraggingHero) {
+                            return@LaunchedEffect
+                        }
+                        heroProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 5_500, easing = LinearEasing),
+                        )
+                        val next = (pagerState.settledPage + 1) % heroItems.size
+                        heroScope.launch {
+                            pagerState.animateScrollToPage(next)
                         }
                     }
 
@@ -320,10 +376,10 @@ fun HomeScreen(
                     ) {
                         HorizontalPager(
                             state = pagerState,
-                            key = { idx -> ui.heroes.getOrNull(idx)?.id ?: "hero_$idx" },
+                            key = { idx -> heroItems.getOrNull(idx)?.id ?: "hero_$idx" },
                             modifier = Modifier.fillMaxSize(),
                         ) { idx ->
-                            val item = ui.heroes[idx]
+                            val item = heroItems[idx]
                             MythosHeroArtwork(
                                 backdropUrl = item.backdropUrl,
                                 posterUrl = item.posterUrl,
@@ -332,12 +388,14 @@ fun HomeScreen(
                                 alignmentBiasX = if (isWide) biasX else 0f,
                                 alignmentBiasY = biasY,
                                 mediaId = item.id,
+                                extractAmbientColor = prefs.dynamicBackground,
+                                onAmbientColor = { color -> heroAmbientColors[item.id] = color },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
 
                         HeroAtmosphericScrim(
-                            ambientTint = tokens.accent.copy(alpha = 0.24f),
+                            ambientTint = if (prefs.dynamicBackground) animatedAmbientColor else Color.Transparent,
                             isWideBillboard = isWide,
                         )
 
@@ -421,8 +479,8 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Subtle bottom-right pager dots on widescreen billboard
-                            if (ui.heroes.size > 1) {
+                            // Subtle bottom-right pager dots with animated auto-advance progress bar
+                            if (heroItems.size > 1) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -430,7 +488,7 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    repeat(ui.heroes.size) { i ->
+                                    repeat(heroItems.size) { i ->
                                         val activeDot = i == pagerState.currentPage
                                         Box(
                                             modifier = Modifier
@@ -443,10 +501,20 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .height(4.dp)
-                                                    .width(if (activeDot) 22.dp else 6.dp)
+                                                    .width(if (activeDot) 28.dp else 6.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (activeDot) tokens.accent else Color.White.copy(alpha = 0.34f)),
-                                            )
+                                                    .background(Color.White.copy(alpha = if (activeDot) 0.28f else 0.34f)),
+                                            ) {
+                                                if (activeDot) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxHeight()
+                                                            .fillMaxWidth(if (prefs.heroAutoAdvance) heroProgress.value else 1f)
+                                                            .clip(CircleShape)
+                                                            .background(tokens.accent),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -534,10 +602,10 @@ fun HomeScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
-                                if (ui.heroes.size > 1) {
+                                if (heroItems.size > 1) {
                                     Spacer(Modifier.height(12.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        repeat(ui.heroes.size) { i ->
+                                        repeat(heroItems.size) { i ->
                                             val activeDot = i == pagerState.currentPage
                                             Box(
                                                 modifier = Modifier
@@ -550,10 +618,20 @@ fun HomeScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .height(4.dp)
-                                                        .width(if (activeDot) 20.dp else 5.dp)
+                                                        .width(if (activeDot) 26.dp else 5.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (activeDot) tokens.accent else Color.White.copy(alpha = 0.34f)),
-                                                )
+                                                        .background(Color.White.copy(alpha = if (activeDot) 0.28f else 0.34f)),
+                                                ) {
+                                                    if (activeDot) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxHeight()
+                                                                .fillMaxWidth(if (prefs.heroAutoAdvance) heroProgress.value else 1f)
+                                                                .clip(CircleShape)
+                                                                .background(tokens.accent),
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -771,12 +849,16 @@ fun HomeScreen(
 
             items(visibleRails, key = { it.id }) { rail ->
                 Spacer(Modifier.height(26.dp))
-                val effectiveShape = ext.effectivePosterShape(prefs.landscapeGrid)
+                val resolvedRailShape = ext.resolveCardShape(
+                    declaredShape = rail.posterShape,
+                    legacyLandscapeGrid = prefs.landscapeGrid,
+                )
                 AddonCatalogRail(
                     rail = rail,
                     showAccentUnderline = prefs.catalogAccentUnderline,
-                    landscape = effectiveShape == CollectionTileShape.WIDE,
-                    forceSquare = effectiveShape == CollectionTileShape.SQUARE,
+                    landscape = resolvedRailShape == CollectionTileShape.WIDE,
+                    forceSquare = resolvedRailShape == CollectionTileShape.SQUARE,
+                    globalShapeMode = ext.effectiveGlobalPosterShape(prefs.landscapeGrid),
                     showCatalogType = ext.showCatalogType,
                     ext = ext,
                     libraryIds = libraryMap.keys,
@@ -1147,6 +1229,7 @@ private fun AddonCatalogRail(
     showAccentUnderline: Boolean,
     landscape: Boolean,
     forceSquare: Boolean = false,
+    globalShapeMode: GlobalPosterShapeMode = GlobalPosterShapeMode.AUTO,
     showCatalogType: Boolean = false,
     ext: NuvioExtendedSettings = NuvioExtendedSettings(),
     libraryIds: Set<String> = emptySet(),
@@ -1234,8 +1317,18 @@ private fun AddonCatalogRail(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(rail.items, key = { i, it -> "${rail.id}_${it.id}_$i" }) { _, item ->
-                val itemIsLandscape = effectiveLandscape
-                val itemIsSquare = effectiveSquare
+                val itemShape = when (globalShapeMode) {
+                    GlobalPosterShapeMode.POSTER -> CollectionTileShape.POSTER
+                    GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
+                    GlobalPosterShapeMode.WIDE -> CollectionTileShape.WIDE
+                    GlobalPosterShapeMode.AUTO -> when {
+                        item.posterShape == PosterShape.LANDSCAPE || effectiveLandscape -> CollectionTileShape.WIDE
+                        item.posterShape == PosterShape.SQUARE || effectiveSquare -> CollectionTileShape.SQUARE
+                        else -> CollectionTileShape.POSTER
+                    }
+                }
+                val itemIsLandscape = itemShape == CollectionTileShape.WIDE
+                val itemIsSquare = itemShape == CollectionTileShape.SQUARE
                 val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
                     NuvioCollectionCodec.resolveCustomPosterUrl(
                         template = ext.customPosterSourceUrl,
@@ -1269,7 +1362,13 @@ private fun AddonCatalogRail(
                     logoUrl = item.logoUrl,
                     showLogoOverlay = ext.landscapeBackdropWithLogo,
                     onClick = { onItemClick(item) },
-                    modifier = Modifier.width(cardWidth),
+                    modifier = Modifier.width(
+                        when {
+                            itemIsLandscape -> (userPosterWidth * 1.65f)
+                            itemIsSquare -> (userPosterWidth * 1.10f)
+                            else -> userPosterWidth
+                        },
+                    ),
                 )
             }
             if (isLoadingMore) {

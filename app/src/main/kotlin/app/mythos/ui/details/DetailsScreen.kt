@@ -1,6 +1,8 @@
 package app.mythos.ui.details
 
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,6 +96,8 @@ import app.mythos.core.model.CardDepthCoverage
 import app.mythos.core.model.CardDepthEdge
 import app.mythos.core.model.CardDepthSheen
 import app.mythos.core.model.CollectionTileShape
+import app.mythos.core.model.GlobalPosterShapeMode
+import app.mythos.core.model.PosterShape
 import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.MediaItem
@@ -400,6 +404,15 @@ fun DetailsScreen(
                             isSquare = false,
                         )
                     } else null
+                    var detailsAmbientColor by remember(item.id) { mutableStateOf<Color?>(null) }
+                    val animatedDetailsAmbient by animateColorAsState(
+                        targetValue = when {
+                            !prefs.dynamicBackground || prefs.extended.metaBackgroundMode != MetaBackgroundMode.CINEMATIC -> Color.Transparent
+                            else -> detailsAmbientColor ?: tokens.accent
+                        },
+                        animationSpec = tween(durationMillis = 550),
+                        label = "detailsDynamicAmbient",
+                    )
                     MythosHeroArtwork(
                         backdropUrl = item.backdropUrl,
                         posterUrl = customDetailsPoster ?: item.posterUrl,
@@ -408,6 +421,8 @@ fun DetailsScreen(
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
+                        extractAmbientColor = prefs.dynamicBackground && prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC,
+                        onAmbientColor = { detailsAmbientColor = it },
                         onBackdropLoadError = { err ->
                             val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
                             backdropLoadError = if (swapped) null else err
@@ -415,11 +430,7 @@ fun DetailsScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                     HeroAtmosphericScrim(
-                        ambientTint = if (prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC) {
-                            tokens.accent.copy(alpha = 0.22f)
-                        } else {
-                            Color.Transparent
-                        },
+                        ambientTint = animatedDetailsAmbient,
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
                     )
@@ -928,7 +939,7 @@ fun DetailsScreen(
                         cardDepthSheen = prefs.extended.cardDepthSheen,
                         cardDepthCoverage = prefs.extended.cardDepthCoverage,
                         hideLabel = prefs.extended.posterHideLabels,
-                        shapeMode = prefs.extended.effectivePosterShape(prefs.landscapeGrid),
+                        globalShapeMode = prefs.extended.effectiveGlobalPosterShape(prefs.landscapeGrid),
                         showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
                         customPosterTemplate = if (prefs.extended.customPosterOnHome) prefs.extended.customPosterSourceUrl else "",
                         onItemClick = { rec ->
@@ -944,7 +955,7 @@ fun DetailsScreen(
             }
 
             // "More Like This" recommendations rail (TMDB optional, clean matte obsidian styling)
-            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && (item.kind != MediaKind.MOVIE || prefs.extended.movieRecommendationsEnabled) && ui.recommendations.isNotEmpty()) {
+            if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleMoreLikeThis && (item.kind != MediaKind.MOVIE || (prefs.player.movieRecommendations && prefs.extended.movieRecommendationsEnabled)) && ui.recommendations.isNotEmpty()) {
                 item(key = "tmdb_recommendations_rail", contentType = "poster_rail") {
                     DetailsPosterRail(
                         title = "More Like This",
@@ -955,7 +966,7 @@ fun DetailsScreen(
                         cardDepthSheen = prefs.extended.cardDepthSheen,
                         cardDepthCoverage = prefs.extended.cardDepthCoverage,
                         hideLabel = prefs.extended.posterHideLabels,
-                        shapeMode = prefs.extended.effectivePosterShape(prefs.landscapeGrid),
+                        globalShapeMode = prefs.extended.effectiveGlobalPosterShape(prefs.landscapeGrid),
                         showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
                         customPosterTemplate = if (prefs.extended.customPosterOnHome) prefs.extended.customPosterSourceUrl else "",
                         onItemClick = { rec ->
@@ -984,19 +995,12 @@ private fun DetailsPosterRail(
     cardDepthSheen: CardDepthSheen = CardDepthSheen.OFF,
     cardDepthCoverage: CardDepthCoverage = CardDepthCoverage.TOP,
     hideLabel: Boolean = false,
-    shapeMode: CollectionTileShape = CollectionTileShape.POSTER,
+    globalShapeMode: GlobalPosterShapeMode = GlobalPosterShapeMode.AUTO,
     showLogoOverlay: Boolean = false,
     customPosterTemplate: String = "",
     onItemClick: (MediaItem) -> Unit,
 ) {
     val layout = LocalMythosLayout.current
-    val isLand = shapeMode == CollectionTileShape.WIDE
-    val isSq = shapeMode == CollectionTileShape.SQUARE
-    val cardW = when {
-        isLand -> if (layout.isWideBillboard) 232.dp else 196.dp
-        isSq -> if (layout.isWideBillboard) 156.dp else 132.dp
-        else -> if (layout.isWideBillboard) 142.dp else 116.dp
-    }
     Column(modifier = Modifier.fillMaxWidth().padding(top = 26.dp)) {
         Text(
             text = title,
@@ -1010,6 +1014,23 @@ private fun DetailsPosterRail(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(items, key = { "${title}_${it.id}" }) { rec ->
+                val itemShape = when (globalShapeMode) {
+                    GlobalPosterShapeMode.POSTER -> CollectionTileShape.POSTER
+                    GlobalPosterShapeMode.SQUARE -> CollectionTileShape.SQUARE
+                    GlobalPosterShapeMode.WIDE -> CollectionTileShape.WIDE
+                    GlobalPosterShapeMode.AUTO -> when (rec.posterShape) {
+                        PosterShape.LANDSCAPE -> CollectionTileShape.WIDE
+                        PosterShape.SQUARE -> CollectionTileShape.SQUARE
+                        PosterShape.POSTER -> CollectionTileShape.POSTER
+                    }
+                }
+                val isLand = itemShape == CollectionTileShape.WIDE
+                val isSq = itemShape == CollectionTileShape.SQUARE
+                val cardW = when {
+                    isLand -> if (layout.isWideBillboard) 232.dp else 196.dp
+                    isSq -> if (layout.isWideBillboard) 156.dp else 132.dp
+                    else -> if (layout.isWideBillboard) 142.dp else 116.dp
+                }
                 val customImg = if (customPosterTemplate.isNotBlank()) {
                     NuvioCollectionCodec.resolveCustomPosterUrl(
                         template = customPosterTemplate,
