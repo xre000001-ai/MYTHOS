@@ -760,7 +760,7 @@ fun SettingsScreen(
                             val active = listOf(
                                 prefs.webDavUrl.isNotBlank(),
                                 prefs.jellyfinUrl.isNotBlank(),
-                                ext.tmdbApiKey.isNotBlank() || ext.tmdbReadAccessToken.isNotBlank(),
+                                prefs.tmdbApiKey.isNotBlank(),
                                 ext.mdbListApiKey.isNotBlank(),
                                 ext.omdbApiKey.isNotBlank(),
                             ).count { it }
@@ -2430,7 +2430,7 @@ fun SettingsScreen(
                                 )
                                 metaSubs.forEachIndexed { idx, sub ->
                                     val badge = when (sub) {
-                                        SettingsCategory.INTEGRATIONS_TMDB -> if (ext.tmdbApiKey.isNotBlank() || ext.tmdbReadAccessToken.isNotBlank()) "Ready" else null
+                                        SettingsCategory.INTEGRATIONS_TMDB -> if (prefs.tmdbApiKey.isNotBlank()) "Ready" else null
                                         SettingsCategory.INTEGRATIONS_MDBLIST -> if (ext.mdbListApiKey.isNotBlank()) "Ready" else null
                                         SettingsCategory.INTEGRATIONS_OMDB -> if (ext.omdbApiKey.isNotBlank()) "Ready" else null
                                         else -> null
