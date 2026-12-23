@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.sources.remote.CustomStreamBadgeRules
@@ -170,7 +173,7 @@ internal fun CustomStreamBadgesEditor(
                 )
                 OutlinedTextField(
                     value = patternDraft,
-                    onValueChange = { patternDraft = it.take(120); formError = null },
+                    onValueChange = { patternDraft = it.take(300); formError = null },
                     label = { Text(if (isRegexMode) "Regex Pattern" else "Match Keyword") },
                     placeholder = { Text(if (isRegexMode) "e.g. 2160p|\\b4k\\b" else "e.g. remux") },
                     singleLine = true,
@@ -365,6 +368,20 @@ internal fun CustomStreamBadgesEditor(
                             remoteRules.take(24).forEach { r ->
                                 SettingsBadgePreviewChip(rule = r, accent = accent)
                             }
+                            if (remoteRules.size > 24) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        "+${remoteRules.size - 24} more",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MythosColors.TextSecondary,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -373,8 +390,10 @@ internal fun CustomStreamBadgesEditor(
                         value = testSample,
                         onValueChange = { testSample = it },
                         label = { Text("Test a stream title") },
-                        placeholder = { Text("e.g. Movie.2024.2160p.REMUX.Hindi.mkv") },
-                        singleLine = true,
+                        placeholder = { Text("Paste single or multi-line stream description...") },
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 3,
                         colors = fieldColors,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -503,14 +522,24 @@ private fun SettingsBadgePreviewChip(
     accent: Color,
 ) {
     if (rule.imageUrl.isNotBlank()) {
+        val context = LocalContext.current
         var failed by remember(rule.imageUrl) { mutableStateOf(false) }
         if (!failed) {
+            val req = remember(context, rule.imageUrl) {
+                ImageRequest.Builder(context)
+                    .data(rule.imageUrl)
+                    .size(360, 96)
+                    .precision(Precision.INEXACT)
+                    .build()
+            }
             AsyncImage(
-                model = rule.imageUrl,
+                model = req,
                 contentDescription = rule.label,
                 contentScale = ContentScale.Fit,
                 onError = { failed = true },
-                modifier = Modifier.height(22.dp),
+                modifier = Modifier
+                    .height(22.dp)
+                    .widthIn(min = 24.dp, max = 112.dp),
             )
             return
         }

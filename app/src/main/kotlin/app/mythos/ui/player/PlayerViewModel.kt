@@ -58,6 +58,7 @@ class PlayerViewModel @Inject constructor(
     val transportMode: StateFlow<TransportMode> = controller.transportMode
     val skipSilence: StateFlow<Boolean> = controller.skipSilence
     val decoderNotice: StateFlow<String?> = controller.decoderNotice
+    val animeShadersActive: StateFlow<Pair<Boolean, Boolean>> = controller.animeShadersActive
     val ffmpegAvailable: Boolean get() = controller.ffmpegAvailable
     val ffmpegVersion: String get() = controller.ffmpegVersion
 

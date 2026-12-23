@@ -1923,16 +1923,25 @@ private fun CustomStreamBadgeChip(
     fallbackAccent: Color,
 ) {
     if (rule.imageUrl.isNotBlank()) {
+        val context = LocalContext.current
         var imgFailed by remember(rule.imageUrl) { mutableStateOf(false) }
         if (!imgFailed) {
+            val req = remember(context, rule.imageUrl) {
+                ImageRequest.Builder(context)
+                    .data(rule.imageUrl)
+                    // Downsample 1920px-wide Xperience WebPs to crisp badge size (~20x lower RAM per card).
+                    .size(360, 96)
+                    .precision(Precision.INEXACT)
+                    .build()
+            }
             AsyncImage(
-                model = rule.imageUrl,
+                model = req,
                 contentDescription = rule.label,
                 contentScale = ContentScale.Fit,
                 onError = { imgFailed = true },
                 modifier = Modifier
-                    .height(20.dp)
-                    .widthIn(min = 24.dp, max = 76.dp),
+                    .height(22.dp)
+                    .widthIn(min = 24.dp, max = 112.dp),
             )
             return
         }

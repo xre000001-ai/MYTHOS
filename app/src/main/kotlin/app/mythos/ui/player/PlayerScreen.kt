@@ -205,6 +205,7 @@ fun PlayerScreen(
     val transportMode by viewModel.transportMode.collectAsStateWithLifecycle()
     val skipSilence by viewModel.skipSilence.collectAsStateWithLifecycle()
     val decoderNotice by viewModel.decoderNotice.collectAsStateWithLifecycle()
+    val animeShadersActive by viewModel.animeShadersActive.collectAsStateWithLifecycle()
     val skipIntervals by viewModel.skipIntervals.collectAsStateWithLifecycle()
     val activePlayer by viewModel.playerFlow.collectAsStateWithLifecycle()
 
@@ -2625,7 +2626,7 @@ fun PlayerScreen(
             if (audioPanelTab == 0) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (audioTracks.isEmpty()) {
                         item {
@@ -2766,7 +2767,7 @@ fun PlayerScreen(
                 0 -> {
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         items(subtitleTracks, key = { it.id }) { tr ->
                             TrackRow(tr.label, tr.subLabel, tr.isSelected, tokens.accent) {
@@ -2777,9 +2778,11 @@ fun PlayerScreen(
                             }
                         }
                         item {
-                            Spacer(Modifier.height(6.dp))
-                            Text("External URL (.srt / .vtt)", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(14.dp))
+                            PanelHairlineDivider()
+                            Spacer(Modifier.height(14.dp))
+                            PanelSectionLabel("External Subtitle", trailing = ".srt / .vtt")
+                            Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 MythosInputField(
                                     value = extSubUrl,
@@ -2787,16 +2790,25 @@ fun PlayerScreen(
                                     placeholder = "https://.../sub.srt",
                                     modifier = Modifier.weight(1f),
                                 )
-                                Button(
-                                    onClick = {
-                                        viewModel.addExternalSubtitle(extSubUrl, "Custom URL")
-                                        extSubUrl = ""
-                                        gestureHud = "External subtitle loaded"
-                                    },
-                                    enabled = CatalogOrganizer.isHttpUrl(extSubUrl),
-                                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                                val canAdd = CatalogOrganizer.isHttpUrl(extSubUrl)
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(if (canAdd) Color.White else Color.White.copy(alpha = 0.08f))
+                                        .clickable(enabled = canAdd) {
+                                            viewModel.addExternalSubtitle(extSubUrl, "Custom URL")
+                                            extSubUrl = ""
+                                            gestureHud = "External subtitle loaded"
+                                        },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Add")
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = "Add",
+                                        tint = if (canAdd) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
@@ -2851,10 +2863,10 @@ fun PlayerScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text("Font", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        PanelSectionLabel("Font")
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SubtitleFontFamily.entries.forEach { fam ->
                                 NuvioPanelButton(
@@ -2868,27 +2880,47 @@ fun PlayerScreen(
                                 )
                             }
                         }
-                        Text("Color", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        PanelHairlineDivider()
+                        PanelSectionLabel("Color")
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             SubtitleTextColor.entries.filter { it != SubtitleTextColor.BLACK }.forEach { tc ->
-                                NuvioPanelButton(
-                                    label = tc.label.substringBefore(" "),
-                                    highlighted = subTextColorArgb == tc.argb,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        subTextColorArgb = tc.argb
-                                        viewModel.saveSubtitleStyle(prefs.subtitles.copy(textColorArgb = tc.argb))
-                                    },
-                                )
+                                val selected = subTextColorArgb == tc.argb
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(tc.argb))
+                                        .border(
+                                            width = if (selected) 2.dp else 0.75.dp,
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
+                                            shape = CircleShape,
+                                        )
+                                        .clickable {
+                                            subTextColorArgb = tc.argb
+                                            viewModel.saveSubtitleStyle(prefs.subtitles.copy(textColorArgb = tc.argb))
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = tc.label,
+                                            tint = Color(0xFF0A0B0E),
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
-                        Text("Edge", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                        PanelHairlineDivider()
+                        PanelSectionLabel("Edge")
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SubtitleEdgeStyle.entries.forEach { edge ->
                                 NuvioPanelButton(
@@ -2902,6 +2934,7 @@ fun PlayerScreen(
                                 )
                             }
                         }
+                        PanelHairlineDivider()
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             PanelSectionLabel("Size", trailing = "${subFontSp.roundToInt()} sp")
                             Slider(
@@ -3069,12 +3102,22 @@ fun PlayerScreen(
             ) {
                 if (enginePanelTab == 0) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val animeUpscale = prefs.extended.animeUpscaleEnabled
-                        val animeSharpen = prefs.extended.animeLineSharpenEnabled
+                        val animeUpscale = animeShadersActive.first
+                        val animeSharpen = animeShadersActive.second
+                        val prefOn = prefs.extended.animeUpscaleEnabled || prefs.extended.animeLineSharpenEnabled
+                        val liveOn = animeUpscale || animeSharpen
                         PanelSectionLabel(
                             text = "Anime GPU Shaders",
-                            trailing = if (animeUpscale || animeSharpen) "GLSL Active" else "Off",
-                            trailingColor = if (animeUpscale || animeSharpen) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.48f),
+                            trailing = when {
+                                liveOn -> "GLSL Active"
+                                prefOn -> "Auto-Off"
+                                else -> "Off"
+                            },
+                            trailingColor = when {
+                                liveOn -> Color(0xFF4ADE80)
+                                prefOn -> Color(0xFFF59E0B)
+                                else -> Color.White.copy(alpha = 0.48f)
+                            },
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NuvioPanelButton(
@@ -3295,7 +3338,7 @@ fun PlayerScreen(
             )
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(sources, key = { it.url }) { src ->
                     val isCurrent = src.url == streamUrl

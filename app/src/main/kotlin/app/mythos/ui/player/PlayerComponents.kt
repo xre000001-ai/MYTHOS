@@ -1194,64 +1194,76 @@ internal fun NuvioToolbarEditorPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             itemsIndexed(layout.entries, key = { _, e -> e.button.storageId }) { idx, entry ->
                 val badgeBg = when (entry.placement) {
-                    PlayerToolbarPlacement.BAR -> accent.copy(alpha = 0.26f)
-                    PlayerToolbarPlacement.OVERFLOW -> Color.White.copy(alpha = 0.12f)
-                    PlayerToolbarPlacement.HIDDEN -> Color.Black.copy(alpha = 0.35f)
+                    PlayerToolbarPlacement.BAR -> Color.White
+                    PlayerToolbarPlacement.OVERFLOW -> Color.White.copy(alpha = 0.14f)
+                    PlayerToolbarPlacement.HIDDEN -> Color.White.copy(alpha = 0.05f)
                 }
                 val badgeText = when (entry.placement) {
-                    PlayerToolbarPlacement.BAR -> Color.White
-                    PlayerToolbarPlacement.OVERFLOW -> Color.White.copy(alpha = 0.84f)
-                    PlayerToolbarPlacement.HIDDEN -> MythosColors.TextMuted
+                    PlayerToolbarPlacement.BAR -> Color(0xFF0A0B0E)
+                    PlayerToolbarPlacement.OVERFLOW -> Color.White.copy(alpha = 0.88f)
+                    PlayerToolbarPlacement.HIDDEN -> Color.White.copy(alpha = 0.40f)
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MythosColors.Mist)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        entry.button.label,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = if (entry.placement == PlayerToolbarPlacement.HIDDEN) MythosColors.TextMuted else Color.White,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(badgeBg)
-                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                            .clickable { onLayoutChange(layout.withPlacement(entry.button, entry.placement.next())) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(entry.placement.label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = badgeText)
+                        Text(
+                            entry.button.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = if (entry.placement == PlayerToolbarPlacement.HIDDEN) FontWeight.Normal else FontWeight.Medium,
+                            ),
+                            color = if (entry.placement == PlayerToolbarPlacement.HIDDEN) Color.White.copy(alpha = 0.40f) else Color.White,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(badgeBg)
+                                .clickable { onLayoutChange(layout.withPlacement(entry.button, entry.placement.next())) }
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                entry.placement.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = badgeText,
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = "Move up",
+                            tint = if (idx > 0) Color.White.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = idx > 0) { onLayoutChange(layout.moved(idx, idx - 1)) }
+                                .padding(5.dp),
+                        )
+                        Icon(
+                            Icons.Rounded.ArrowDownward,
+                            contentDescription = "Move down",
+                            tint = if (idx < layout.entries.lastIndex) Color.White.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = idx < layout.entries.lastIndex) { onLayoutChange(layout.moved(idx, idx + 1)) }
+                                .padding(5.dp),
+                        )
                     }
-                    Icon(
-                        Icons.Rounded.ArrowUpward,
-                        contentDescription = "Move up",
-                        tint = if (idx > 0) Color.White else Color.White.copy(alpha = 0.22f),
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = idx > 0) { onLayoutChange(layout.moved(idx, idx - 1)) }
-                            .padding(4.dp),
-                    )
-                    Icon(
-                        Icons.Rounded.ArrowDownward,
-                        contentDescription = "Move down",
-                        tint = if (idx < layout.entries.lastIndex) Color.White else Color.White.copy(alpha = 0.22f),
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = idx < layout.entries.lastIndex) { onLayoutChange(layout.moved(idx, idx + 1)) }
-                            .padding(4.dp),
-                    )
+                    if (idx < layout.entries.lastIndex) {
+                        PanelHairlineDivider()
+                    }
                 }
             }
         }

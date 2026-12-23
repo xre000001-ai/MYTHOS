@@ -24,6 +24,9 @@ class AnimeShaderEffectTest {
         assertFalse(hdr.contains("clamp(color, vec3(0.0), vec3(1.0))"))
 
         for (src in listOf(sdr, hdr)) {
+            assertTrue(src.contains("GL_FRAGMENT_PRECISION_HIGH"))
+            assertTrue(src.contains("precision highp float"))
+            assertTrue(src.contains("sampleClamped"))
             assertTrue(src.contains("uTexSampler"))
             assertTrue(src.contains("uTexelSize"))
             assertTrue(src.contains("uUpscaleEnabled"))
@@ -31,5 +34,7 @@ class AnimeShaderEffectTest {
             assertTrue(src.count { it == '{' } == src.count { it == '}' })
             assertTrue(src.count { it == '(' } == src.count { it == ')' })
         }
+        assertTrue(hdr.contains("max(vec3(0.06), c * 0.12)"))
+        assertFalse(hdr.contains("1.12"))
     }
 }

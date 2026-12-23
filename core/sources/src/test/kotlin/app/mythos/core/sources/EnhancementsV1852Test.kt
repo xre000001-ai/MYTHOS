@@ -48,9 +48,12 @@ class EnhancementsV1852Test {
     @Test
     fun cleanVisibleColorStripsTransparentHexValues() {
         assertEquals("", CustomStreamBadgeRules.cleanVisibleColor("#00000000"))
+        assertEquals("", CustomStreamBadgeRules.cleanVisibleColor("#00FFFFFF"))
         assertEquals("", CustomStreamBadgeRules.cleanVisibleColor("#0000"))
+        assertEquals("", CustomStreamBadgeRules.cleanVisibleColor("rgba(0,0,0,0)"))
         assertEquals("", CustomStreamBadgeRules.cleanVisibleColor(""))
         assertEquals("#E50914", CustomStreamBadgeRules.cleanVisibleColor("#E50914"))
         assertEquals("#FF22C55E", CustomStreamBadgeRules.cleanVisibleColor("FF22C55E"))
+        assertEquals("#FFFFFF00", CustomStreamBadgeRules.cleanVisibleColor("#FFFFFF00"))
     }
 }

@@ -86,19 +86,20 @@ object CustomStreamBadgeRules {
         }
     }
 
-    /** Returns "" if color is empty or fully transparent (e.g. Xperience "#00000000"). */
+    /**
+     * Returns "" if color is blank, invalid hex, or fully transparent in Android ARGB format
+     * (e.g. Xperience "#00000000", "#00FFFFFF", or "#0000").
+     */
     fun cleanVisibleColor(raw: String?): String {
         val clean = raw?.trim().orEmpty()
         if (clean.isEmpty()) return ""
         val hex = clean.removePrefix("#")
-        if (hex.length == 8) {
-            val alphaPrefix = hex.substring(0, 2)
-            val alphaSuffix = hex.substring(6, 8)
-            if (alphaPrefix == "00" && clean.equals("#00000000", ignoreCase = true)) return ""
-            if (alphaSuffix == "00" && hex.startsWith("000000")) return ""
+        if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return ""
+        return when (hex.length) {
+            8 -> if (hex.startsWith("00")) "" else "#${hex.uppercase()}"
+            6 -> "#${hex.uppercase()}"
+            else -> ""
         }
-        if (hex.length == 4 && hex == "0000") return ""
-        return if (clean.startsWith("#")) clean else "#$clean"
     }
 
     fun encodeUserRules(rules: List<StreamBadgeRule>): String {

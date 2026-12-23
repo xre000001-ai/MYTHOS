@@ -335,6 +335,9 @@ class MythosPlayerController @Inject constructor(
     private val _decoderNotice = MutableStateFlow<String?>(null)
     val decoderNotice: StateFlow<String?> = _decoderNotice.asStateFlow()
 
+    private val _animeShadersActive = MutableStateFlow(false to false)
+    val animeShadersActive: StateFlow<Pair<Boolean, Boolean>> = _animeShadersActive.asStateFlow()
+
     private val _playbackInfo = MutableStateFlow(PlaybackInfoSnapshot(ffmpegVersion = ffmpegVersion))
     val playbackInfo: StateFlow<PlaybackInfoSnapshot> = _playbackInfo.asStateFlow()
 
@@ -407,8 +410,8 @@ class MythosPlayerController @Inject constructor(
     private fun engineConfigKey(): String =
         "$tunneledPlaybackEnabled|$audioPassthroughEnabled|$dv7ToHevcFallbackEnabled|$audioDownmixEnabled|$audioDownmixChannels|$audioDownmixMaintainVolume|$vodDiskCacheEnabled|$vodDiskCacheAutoSize|$vodDiskCacheSizeMb|$animeUpscaleEnabled|$animeLineSharpenEnabled"
 
-    private fun buildActiveVideoEffects(): List<androidx.media3.common.Effect> =
-        if (animeUpscaleEnabled || animeLineSharpenEnabled) {
+    private fun buildActiveVideoEffects(mode: DecoderMode): List<androidx.media3.common.Effect> =
+        if (mode != DecoderMode.SOFTWARE && (animeUpscaleEnabled || animeLineSharpenEnabled)) {
             listOf(
                 AnimeShaderEffect(
                     upscaleEnabled = animeUpscaleEnabled,
@@ -420,22 +423,30 @@ class MythosPlayerController @Inject constructor(
         }
 
     fun setAnimeShaders(upscale: Boolean, lineSharpen: Boolean) {
-        if (animeUpscaleEnabled == upscale && animeLineSharpenEnabled == lineSharpen) return
+        if (animeUpscaleEnabled == upscale && animeLineSharpenEnabled == lineSharpen &&
+            _animeShadersActive.value == (upscale to lineSharpen)
+        ) return
         animeUpscaleEnabled = upscale
         animeLineSharpenEnabled = lineSharpen
+        val activeAny = upscale || lineSharpen
+        // FFmpeg software video renderer bypasses Media3 VideoSink/GlEffect — switch to AUTO/HW so GPU shaders run.
+        val targetMode = if (activeAny && builtForMode == DecoderMode.SOFTWARE) DecoderMode.AUTO else builtForMode
         val label = when {
+            activeAny && builtForMode == DecoderMode.SOFTWARE ->
+                "Anime Shader active (switched to Auto/HW GPU)"
             upscale && lineSharpen -> "Anime Shader: Upscale + Line Sharpen"
             upscale -> "Anime Shader: Upscale (CAS)"
             lineSharpen -> "Anime Shader: Line Sharpen"
             else -> "Anime Shader: Off"
         }
         _decoderNotice.value = label
+        _animeShadersActive.value = upscale to lineSharpen
         val existing = exoPlayer ?: return
         // Media3 requires ExoPlayer.setVideoEffects(...) to be configured BEFORE prepare().
         // Rebuild seamlessly at the exact current timestamp so the GLSL shader activates immediately.
         val curPos = currentResumePosition(existing)
         val wasPlaying = existing.playWhenReady
-        rebuildAndResume(builtForMode, curPos, wasPlaying, persistMode = false)
+        rebuildAndResume(targetMode, curPos, wasPlaying, persistMode = targetMode != builtForMode)
     }
 
     fun setAudioDelayMs(delayMs: Long) {
@@ -910,15 +921,19 @@ class MythosPlayerController @Inject constructor(
 
         player.setSeekParameters(toMedia3SeekParameters(_seekPrecision.value))
         player.skipSilenceEnabled = _skipSilence.value
-        val activeEffects = buildActiveVideoEffects()
+        val activeEffects = buildActiveVideoEffects(builtForMode)
         if (activeEffects.isNotEmpty()) {
             try {
                 player.setVideoEffects(activeEffects)
+                _animeShadersActive.value = animeUpscaleEnabled to animeLineSharpenEnabled
             } catch (_: Throwable) {
                 animeUpscaleEnabled = false
                 animeLineSharpenEnabled = false
+                _animeShadersActive.value = false to false
                 _decoderNotice.value = "Anime shader unavailable on this device"
             }
+        } else {
+            _animeShadersActive.value = false to false
         }
 
         player.addListener(object : Player.Listener {
@@ -1069,6 +1084,7 @@ class MythosPlayerController @Inject constructor(
                     val wasPlaying = player.playWhenReady
                     animeUpscaleEnabled = false
                     animeLineSharpenEnabled = false
+                    _animeShadersActive.value = false to false
                     _decoderNotice.value = "Anime shader unsupported on this stream — turned off"
                     rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
                     return
@@ -1318,7 +1334,11 @@ class MythosPlayerController @Inject constructor(
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         triedSoftwareFallbackForStream = mode == DecoderMode.SOFTWARE
         ioRecoveryAttempts = 0
-        _decoderNotice.value = "Decoder: ${mode.label}"
+        _decoderNotice.value = if (mode == DecoderMode.SOFTWARE && (animeUpscaleEnabled || animeLineSharpenEnabled)) {
+            "Decoder: SW (GPU Anime shaders paused)"
+        } else {
+            "Decoder: ${mode.label}"
+        }
         rebuildAndResume(mode, curPos, wasPlaying, persistMode = true)
     }
 
