@@ -266,11 +266,14 @@ fun StreamsScreen(
     val streamMemoryPrefs = remember(context) {
         context.getSharedPreferences("mythos_stream_memory", android.content.Context.MODE_PRIVATE)
     }
-    var customBadgeRules by remember { mutableStateOf<List<app.mythos.core.sources.remote.StreamBadgeRule>>(emptyList()) }
+    val inlineCustomRules = remember(prefs.extended.customBadgeRulesJson) {
+        app.mythos.core.sources.remote.CustomStreamBadgeRules.decodeUserRules(prefs.extended.customBadgeRulesJson)
+    }
+    var remoteCustomRules by remember { mutableStateOf<List<app.mythos.core.sources.remote.StreamBadgeRule>>(emptyList()) }
     LaunchedEffect(prefs.extended.streamBadgeRuleUrl) {
         val url = prefs.extended.streamBadgeRuleUrl.trim()
         if (url.isBlank() || !app.mythos.core.sources.remote.CustomStreamBadgeRules.isSafeRuleUrl(url)) {
-            customBadgeRules = emptyList()
+            remoteCustomRules = emptyList()
             return@LaunchedEffect
         }
         val cachePrefs = context.getSharedPreferences("mythos_badge_rules", android.content.Context.MODE_PRIVATE)
@@ -278,21 +281,24 @@ fun StreamsScreen(
         val cachedJson = cachePrefs.getString("json", null)
         val cachedTs = cachePrefs.getLong("ts", 0L)
         if (cachedUrl == url && !cachedJson.isNullOrBlank()) {
-            customBadgeRules = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(cachedJson)
+            remoteCustomRules = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(cachedJson)
         }
         val stale = cachedUrl != url || (System.currentTimeMillis() - cachedTs) > 6L * 3_600_000L
         if (stale) {
-            val fresh = app.mythos.core.sources.remote.CustomStreamBadgeRules.fetchRawJson(url)
-            if (!fresh.isNullOrBlank()) {
-                val parsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(fresh)
-                customBadgeRules = parsed
+            val fetched = app.mythos.core.sources.remote.CustomStreamBadgeRules.fetchRulesWithDiagnostics(url)
+            val freshJson = fetched.rawJson
+            if (fetched.errorMessage == null && !freshJson.isNullOrBlank()) {
+                remoteCustomRules = fetched.rules
                 cachePrefs.edit()
                     .putString("url", url)
-                    .putString("json", fresh)
+                    .putString("json", freshJson)
                     .putLong("ts", System.currentTimeMillis())
                     .apply()
             }
         }
+    }
+    val customBadgeRules = remember(inlineCustomRules, remoteCustomRules) {
+        app.mythos.core.sources.remote.CustomStreamBadgeRules.mergeRules(inlineCustomRules, remoteCustomRules)
     }
 
     fun rememberChosenStream(safeMediaId: String, candidate: StreamCandidate) {
@@ -1779,14 +1785,13 @@ private fun NuvioStreamCard(
     val isCurrent = s.isLastUsed
     val cardShape = RoundedCornerShape(12.dp)
     val customRules = LocalCustomBadgeRules.current
-    val badges = remember(s, showSizeBadges, customRules) {
-        val base = buildStreamBadges(s, showSizeBadges)
-        if (customRules.isEmpty()) base else {
-            val extra = app.mythos.core.sources.remote.CustomStreamBadgeRules.matchLabels(
+    // MYTHOS never emits automatic stream badges — only user-configured custom badge rules match here.
+    val matchedBadges = remember(s, customRules) {
+        if (customRules.isEmpty()) emptyList() else {
+            app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRules(
                 "${s.title} ${s.rawDescription} ${s.providerName} ${s.addonDisplayName}",
                 customRules,
             )
-            (base + extra).distinctBy { it.lowercase() }
         }
     }
     val titleText = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
@@ -1819,18 +1824,19 @@ private fun NuvioStreamCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            if (badgePosition == StreamBadgePosition.TOP && badges.isNotEmpty()) {
+            if (badgePosition == StreamBadgePosition.TOP && matchedBadges.isNotEmpty()) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    badges.forEach { badge ->
+                    matchedBadges.forEach { rule ->
+                        val pillColor = parseBadgeColor(rule.colorHex, accent)
                         StreamTagPill(
-                            label = badge,
-                            bg = Color.White.copy(alpha = 0.08f),
-                            border = Color.White.copy(alpha = 0.12f),
-                            textColor = Color.White.copy(alpha = 0.88f),
+                            label = rule.label,
+                            bg = pillColor.copy(alpha = 0.20f),
+                            border = pillColor.copy(alpha = 0.55f),
+                            textColor = Color.White,
                         )
                     }
                 }
@@ -1853,11 +1859,6 @@ private fun NuvioStreamCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (isCurrent) {
-                    StreamTagPill(label = "LAST", bg = accent.copy(alpha = 0.25f), border = accent.copy(alpha = 0.75f), textColor = Color.White)
-                } else if (isBest) {
-                    StreamTagPill(label = "BEST", bg = accent, border = Color.Transparent, textColor = Color.White)
-                }
             }
 
             if (subtitleText != null) {
@@ -1874,19 +1875,20 @@ private fun NuvioStreamCard(
                 )
             }
 
-            if (badgePosition == StreamBadgePosition.BOTTOM && badges.isNotEmpty()) {
+            if (badgePosition == StreamBadgePosition.BOTTOM && matchedBadges.isNotEmpty()) {
                 Spacer(Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    badges.forEach { badge ->
+                    matchedBadges.forEach { rule ->
+                        val pillColor = parseBadgeColor(rule.colorHex, accent)
                         StreamTagPill(
-                            label = badge,
-                            bg = Color.White.copy(alpha = 0.08f),
-                            border = Color.White.copy(alpha = 0.12f),
-                            textColor = Color.White.copy(alpha = 0.88f),
+                            label = rule.label,
+                            bg = pillColor.copy(alpha = 0.20f),
+                            border = pillColor.copy(alpha = 0.55f),
+                            textColor = Color.White,
                         )
                     }
                 }
@@ -2251,19 +2253,12 @@ private fun findLastUsedItemIndex(
     return null
 }
 
-private fun buildStreamBadges(s: StreamCandidate, includeSize: Boolean = true): List<String> = buildList {
-    if (s.resolution != VideoResolution.UNKNOWN) add(s.resolution.label)
-    if (s.hdr != HdrFormat.SDR) add(s.hdr.label)
-    if (s.codec != VideoCodec.UNKNOWN) add(s.codec.label)
-    if (s.audioLayout.isNotBlank() && !s.audioLayout.equals("2.0", true) && !s.audioLayout.equals("Stereo", true)) add(s.audioLayout)
-    if (includeSize) {
-        s.fileSizeBytes?.takeIf { it > 0L }?.let { bytes ->
-            val gb = bytes / (1024f * 1024f * 1024f)
-            if (gb >= 1f) add(String.format(Locale.US, "%.1f GB", gb))
-            else add(String.format(Locale.US, "%.0f MB", bytes / (1024f * 1024f)))
-        }
-    }
-    if (s.subtitles.isNotEmpty()) add("${s.subtitles.size} Subs")
+private fun parseBadgeColor(colorHex: String, fallback: Color): Color {
+    val clean = colorHex.trim()
+    if (clean.isEmpty()) return fallback
+    return runCatching {
+        Color(android.graphics.Color.parseColor(if (clean.startsWith("#")) clean else "#$clean"))
+    }.getOrDefault(fallback)
 }
 
 private fun Long.toPlaybackClock(): String {

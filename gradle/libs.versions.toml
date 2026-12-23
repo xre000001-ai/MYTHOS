@@ -91,6 +91,7 @@ media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp"
 media3-datasource = { module = "androidx.media3:media3-datasource", version.ref = "media3" }
 media3-database = { module = "androidx.media3:media3-database", version.ref = "media3" }
 media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
+media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }
 nextlib-media3ext = { module = "io.github.anilbeesetti:nextlib-media3ext", version.ref = "nextlib" }
 
 # Networking
@@ -138,6 +139,7 @@ media3 = [
     "media3-datasource",
     "media3-database",
     "media3-common",
+    "media3-effect",
     "nextlib-media3ext",
 ]
 ktor = [

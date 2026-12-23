@@ -297,6 +297,8 @@ class MythosPlayerController @Inject constructor(
     private var vodDiskCacheEnabled: Boolean = false
     private var vodDiskCacheAutoSize: Boolean = true
     private var vodDiskCacheSizeMb: Int = 512
+    private var animeUpscaleEnabled: Boolean = false
+    private var animeLineSharpenEnabled: Boolean = false
     private var builtEngineConfigKey: String = ""
     private var tempSubtitlesActive: Boolean = false
     private var savedSubDisabledBeforeTemp: Boolean = false
@@ -393,6 +395,8 @@ class MythosPlayerController @Inject constructor(
         val vodDiskCacheAutoSize: Boolean = true,
         val vodDiskCacheSizeMb: Int = 512,
         val audioDelayMs: Long = 0L,
+        val animeUpscaleEnabled: Boolean = false,
+        val animeLineSharpenEnabled: Boolean = false,
     )
 
     private var vodCache: SimpleCache? = null
@@ -401,7 +405,38 @@ class MythosPlayerController @Inject constructor(
     private val vodCacheLock = Any()
 
     private fun engineConfigKey(): String =
-        "$tunneledPlaybackEnabled|$audioPassthroughEnabled|$dv7ToHevcFallbackEnabled|$audioDownmixEnabled|$audioDownmixChannels|$audioDownmixMaintainVolume|$vodDiskCacheEnabled|$vodDiskCacheAutoSize|$vodDiskCacheSizeMb"
+        "$tunneledPlaybackEnabled|$audioPassthroughEnabled|$dv7ToHevcFallbackEnabled|$audioDownmixEnabled|$audioDownmixChannels|$audioDownmixMaintainVolume|$vodDiskCacheEnabled|$vodDiskCacheAutoSize|$vodDiskCacheSizeMb|$animeUpscaleEnabled|$animeLineSharpenEnabled"
+
+    private fun buildActiveVideoEffects(): List<androidx.media3.common.Effect> =
+        if (animeUpscaleEnabled || animeLineSharpenEnabled) {
+            listOf(
+                AnimeShaderEffect(
+                    upscaleEnabled = animeUpscaleEnabled,
+                    lineSharpenEnabled = animeLineSharpenEnabled,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+
+    fun setAnimeShaders(upscale: Boolean, lineSharpen: Boolean) {
+        if (animeUpscaleEnabled == upscale && animeLineSharpenEnabled == lineSharpen) return
+        animeUpscaleEnabled = upscale
+        animeLineSharpenEnabled = lineSharpen
+        val player = exoPlayer ?: return
+        runCatching {
+            player.setVideoEffects(buildActiveVideoEffects())
+            if ((upscale || lineSharpen) && tunneledPlaybackEnabled) {
+                trackSelector.parameters = trackSelector.buildUponParameters()
+                    .setTunnelingEnabled(false)
+                    .build()
+            } else if (!upscale && !lineSharpen && tunneledPlaybackEnabled) {
+                trackSelector.parameters = trackSelector.buildUponParameters()
+                    .setTunnelingEnabled(true)
+                    .build()
+            }
+        }
+    }
 
     fun setAudioDelayMs(delayMs: Long) {
         audioDelayUs = delayMs.coerceIn(-5_000L, 5_000L) * 1_000L
@@ -665,7 +700,7 @@ class MythosPlayerController @Inject constructor(
             .clearVideoSizeConstraints()
             .setMaxVideoBitrate(Int.MAX_VALUE)
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-            .setTunnelingEnabled(tunneledPlaybackEnabled)
+            .setTunnelingEnabled(tunneledPlaybackEnabled && !animeUpscaleEnabled && !animeLineSharpenEnabled)
             .setSelectUndeterminedTextLanguage(!lastSubPreferredOnly && hasPreferredSub)
             .setIgnoredTextSelectionFlags(if (lastSubUseForced) 0 else C.SELECTION_FLAG_FORCED)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !hasPreferredSub)
@@ -875,6 +910,10 @@ class MythosPlayerController @Inject constructor(
 
         player.setSeekParameters(toMedia3SeekParameters(_seekPrecision.value))
         player.skipSilenceEnabled = _skipSilence.value
+        val activeEffects = buildActiveVideoEffects()
+        if (activeEffects.isNotEmpty()) {
+            runCatching { player.setVideoEffects(activeEffects) }
+        }
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -1350,6 +1389,8 @@ class MythosPlayerController @Inject constructor(
         vodDiskCacheEnabled = engineOptions.vodDiskCacheEnabled
         vodDiskCacheAutoSize = engineOptions.vodDiskCacheAutoSize
         vodDiskCacheSizeMb = engineOptions.vodDiskCacheSizeMb
+        animeUpscaleEnabled = engineOptions.animeUpscaleEnabled
+        animeLineSharpenEnabled = engineOptions.animeLineSharpenEnabled
         audioDelayUs = engineOptions.audioDelayMs.coerceIn(-5_000L, 5_000L) * 1_000L
         tempSubtitlesActive = false
         savedSubDisabledBeforeTemp = false
@@ -1571,6 +1612,8 @@ class MythosPlayerController @Inject constructor(
                 vodDiskCacheAutoSize = vodDiskCacheAutoSize,
                 vodDiskCacheSizeMb = vodDiskCacheSizeMb,
                 audioDelayMs = audioDelayUs / 1_000L,
+                animeUpscaleEnabled = animeUpscaleEnabled,
+                animeLineSharpenEnabled = animeLineSharpenEnabled,
             ),
         )
     }

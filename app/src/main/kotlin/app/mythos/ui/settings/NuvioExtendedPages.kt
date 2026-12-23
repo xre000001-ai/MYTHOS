@@ -482,11 +482,11 @@ internal fun NuvioVideoSettingsContent(
                 )
             }
         }
-        NuvioSettingsSection(title = "Anime Enhancement", isTablet = isTablet) {
+        NuvioSettingsSection(title = "Anime GPU Shaders (Real-Time GLSL)", isTablet = isTablet) {
             NuvioSettingsCard(surfaceColor = surfaceColor) {
                 NuvioSwitchRow(
-                    title = "Anime 2x Upscaler",
-                    description = "Saved preference for future GPU shader anime upscaling.",
+                    title = "Anime Upscale (CAS)",
+                    description = "Edge-directed Contrast Adaptive Sharpening with anti-ringing clamp on GPU (bypasses hardware tunneling while active).",
                     checked = ext.animeUpscaleEnabled,
                     accent = accent,
                     isTablet = isTablet,
@@ -495,7 +495,7 @@ internal fun NuvioVideoSettingsContent(
                 NuvioPlainDivider(isTablet = isTablet)
                 NuvioSwitchRow(
                     title = "Anime Line Sharpener",
-                    description = "Saved preference for subtle line-art sharpening on animated content.",
+                    description = "Sobel dark-line contour thinning & outline boost for blurry 720p/1080p anime.",
                     checked = ext.animeLineSharpenEnabled,
                     accent = accent,
                     isTablet = isTablet,
@@ -841,11 +841,11 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• WIRED Details & Ratings Modules: MDBList/IMDb hero badge (mdbListUseOnHero), interactive 1–5 star local rating bar (inAppRatingEnabled), TMDB Studios & Networks chips (tmdbModuleProductions / tmdbModuleNetworks), Artwork gallery strip (tmdbModuleArtwork), and clickable Season Poster thumbnails (tmdbModuleSeasonPosters)")
-                        appendLine("• WIRED Player & Skip Intelligence: Mark/Submit Intro button for IntroDB (introSubmitEnabled), Anime ID preference routing in SkipSegmentsClient (IMDB/MAL/KITSU/TVDB), 75%-progress next-episode skip preload (preloadNextEpisode), Subtitle Outline Blur Radius slider & Player preview sync (outlineBlurRadius + outlineColorArgb + outlineEnabled)")
-                        appendLine("• WIRED Streams, Home & Updates: HTTPS Custom Stream Badge Rules JSON loader/cache (streamBadgeRuleUrl), Continue Watching age window filter (trackingCwWindowDays), and live GitHub Releases update checker honoring Update Channel (STABLE vs BETA)")
-                        appendLine("• FIXED Audit Bugs: eliminated the last unsafe !! in ProfileModels.requiredExtraDefaults(), hardened IntroDB submit payload validation, and fixed hardcoded black shadow in Player inline subtitle preview")
-                        appendLine("• Includes v1.8.49 Settings scroll-up stuck bug fix (FlowRow chips, isolated rememberLazyListState, keyed Catalogs cards, nav-bar dock clearance) & UI redesign")
+                        appendLine("• ADDED Real-Time Anime GPU Shaders (Media3 GlEffect / GLSL): Anime4K-inspired Contrast Adaptive Sharpening (CAS) with anti-ringing clamp & Sobel dark-line contour sharpener — toggle live inside Player Engine & Tools or Video & Anime Shaders settings (HDR-safe; bypasses tunneling while active)")
+                        appendLine("• REMOVED All Auto-Generated Stream Badges: MYTHOS no longer injects automatic 4K/HDR/HEVC/size/BEST/LAST badges on stream cards or Player HUD — only your own custom badge rules appear")
+                        appendLine("• REBUILT Custom Stream Badges Manager: create inline Keyword or Regex rules with custom colors, toggle on/off, delete, test against sample stream titles, and import HTTPS JSON URLs (with redirect support & live diagnostics)")
+                        appendLine("• REORGANIZED Settings & Layouts: grouped Playback into Core & Video / Audio & Subtitles / Flow & Controls, Integrations into Cloud Servers / Metadata & Network, collapsed Layout into 2 clean cards, removed duplicate headers, and added live status chips across Settings")
+                        appendLine("• Includes v1.8.50 Details/Player/Streams/Update wiring & compile fixes")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

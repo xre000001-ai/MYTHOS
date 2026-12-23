@@ -154,6 +154,24 @@ class PlayerViewModel @Inject constructor(
         if (persist) viewModelScope.launch { prefsRepo.setSkipSilence(enabled) }
     }
 
+    fun setAnimeShaders(upscale: Boolean, lineSharpen: Boolean, persist: Boolean = false) {
+        lastEngineOptions = lastEngineOptions.copy(
+            animeUpscaleEnabled = upscale,
+            animeLineSharpenEnabled = lineSharpen,
+        )
+        controller.setAnimeShaders(upscale, lineSharpen)
+        if (persist) {
+            viewModelScope.launch {
+                prefsRepo.updateExtended {
+                    it.copy(
+                        animeUpscaleEnabled = upscale,
+                        animeLineSharpenEnabled = lineSharpen,
+                    )
+                }
+            }
+        }
+    }
+
     fun switchHttpTransportFallback() = controller.forceSwitchHttpTransport()
 
     fun clearDecoderNotice() = controller.clearDecoderNotice()

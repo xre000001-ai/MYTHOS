@@ -242,11 +242,11 @@ internal enum class SettingsCategory(
         parent = PLAYBACK,
     ),
     STREAMS(
-        title = "Stream Selection",
-        description = "Smart sorting, resolution cap and auto-play rules.",
+        title = "Streams & Badges",
+        description = "Custom badge rules, sorting, resolution cap and auto-play.",
         icon = Icons.Rounded.AutoAwesome,
         group = SettingsGroup.WATCH,
-        searchKeywords = "smart sorting ranking cam ts low quality default sort resolution cap cellular mobile data auto play fallback next source",
+        searchKeywords = "smart sorting ranking cam ts low quality default sort resolution cap cellular mobile data auto play fallback next source custom stream badges regex keyword rule url",
         parent = PLAYBACK,
     ),
     PLAYBACK_UP_NEXT(
@@ -290,11 +290,11 @@ internal enum class SettingsCategory(
         parent = PLAYBACK,
     ),
     PLAYBACK_VIDEO(
-        title = "Video",
-        description = "Decoder priority, DV7 fallback, passthrough and anime.",
+        title = "Video & Anime Shaders",
+        description = "Decoder priority, DV7 fallback, passthrough and GLSL anime shaders.",
         icon = Icons.Rounded.VideoSettings,
         group = SettingsGroup.WATCH,
-        searchKeywords = "video decoder priority dv7 hevc fallback tunneled playback audio passthrough anime upscale line sharpen",
+        searchKeywords = "video decoder priority dv7 hevc fallback tunneled playback audio passthrough anime upscale line sharpen glsl shader anime4k cas",
         parent = PLAYBACK,
     ),
     PLAYBACK_BUFFER(

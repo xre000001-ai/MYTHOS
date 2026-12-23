@@ -338,12 +338,13 @@ data class NuvioExtendedSettings(
     val customPosterOnDetails: Boolean = false,
 
     // === Layout: Streams Display ===
-    val streamSizeBadges: Boolean = true,
+    val streamSizeBadges: Boolean = false,
     val streamBadgePosition: StreamBadgePosition = StreamBadgePosition.TOP,
     val streamBadgesInPlayer: Boolean = false,
     val streamBackgroundMode: MetaBackgroundMode = MetaBackgroundMode.CINEMATIC,
     val streamShowAddonLogo: Boolean = true,
     val streamBadgeRuleUrl: String = "",
+    val customBadgeRulesJson: String = "",
 
     // === Layout: Detail Page ===
     val metaBackgroundMode: MetaBackgroundMode = MetaBackgroundMode.CINEMATIC,

@@ -427,6 +427,14 @@ fun PlayerScreen(
         viewModel.setStripSdhEnabled(prefs.extended.subtitleStripSdh)
     }
 
+    LaunchedEffect(prefs.extended.animeUpscaleEnabled, prefs.extended.animeLineSharpenEnabled) {
+        viewModel.setAnimeShaders(
+            upscale = prefs.extended.animeUpscaleEnabled,
+            lineSharpen = prefs.extended.animeLineSharpenEnabled,
+            persist = false,
+        )
+    }
+
     LaunchedEffect(seekRippleTick) {
         if (seekRippleTick > 0 && seekRippleSide != null) {
             delay(850L)
@@ -634,6 +642,8 @@ fun PlayerScreen(
                     vodDiskCacheAutoSize = prefs.extended.vodDiskCacheAutoSize,
                     vodDiskCacheSizeMb = prefs.extended.vodDiskCacheSizeMb,
                     audioDelayMs = savedDelay,
+                    animeUpscaleEnabled = prefs.extended.animeUpscaleEnabled,
+                    animeLineSharpenEnabled = prefs.extended.animeLineSharpenEnabled,
                 ),
             )
             viewModel.setNightMode(nightMode)
@@ -2124,29 +2134,25 @@ fun PlayerScreen(
                         }
                     } else ""
                     val streamBadgeSummary = if (prefs.extended.streamBadgesInPlayer) {
-                        val lbl = session?.streamLabel.orEmpty()
-                        buildList {
-                            when {
-                                lbl.contains("2160", true) || lbl.contains("4K", true) -> add("4K")
-                                lbl.contains("1080", true) -> add("1080p")
-                                lbl.contains("720", true) -> add("720p")
+                        val customInline = remember(prefs.extended.customBadgeRulesJson) {
+                            app.mythos.core.sources.remote.CustomStreamBadgeRules.decodeUserRules(prefs.extended.customBadgeRulesJson)
+                        }
+                        val cachedRemote = remember(context, prefs.extended.streamBadgeRuleUrl) {
+                            val url = prefs.extended.streamBadgeRuleUrl.trim()
+                            if (url.isBlank()) emptyList() else {
+                                val cp = context.getSharedPreferences("mythos_badge_rules", android.content.Context.MODE_PRIVATE)
+                                if (cp.getString("url", null) == url) {
+                                    app.mythos.core.sources.remote.CustomStreamBadgeRules.parseRules(cp.getString("json", "").orEmpty())
+                                } else emptyList()
                             }
-                            when {
-                                lbl.contains("DV", true) || lbl.contains("Dolby Vision", true) -> add("DV")
-                                lbl.contains("HDR10+", true) -> add("HDR10+")
-                                lbl.contains("HDR", true) -> add("HDR")
-                            }
-                            when {
-                                lbl.contains("HEVC", true) || lbl.contains("265", true) -> add("HEVC")
-                                lbl.contains("AV1", true) -> add("AV1")
-                            }
-                            when {
-                                lbl.contains("Atmos", true) -> add("Atmos")
-                                lbl.contains("TrueHD", true) -> add("TrueHD")
-                                lbl.contains("5.1", true) -> add("5.1")
-                            }
-                            if (info.widthPx > 0 && isEmpty()) add("${info.heightPx}p")
-                        }.joinToString(" · ")
+                        }
+                        val allCustomRules = remember(customInline, cachedRemote) {
+                            app.mythos.core.sources.remote.CustomStreamBadgeRules.mergeRules(customInline, cachedRemote)
+                        }
+                        val haystack = "${session?.streamLabel.orEmpty()} ${session?.providerName.orEmpty()}"
+                        app.mythos.core.sources.remote.CustomStreamBadgeRules
+                            .matchLabels(haystack, allCustomRules, maxMatches = 4)
+                            .joinToString(" · ")
                     } else ""
                     val statusTags = buildList {
                         if (prefs.player.privateViewing) add("Private")
@@ -3135,6 +3141,41 @@ fun PlayerScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
+                        }
+                        val animeUpscale = prefs.extended.animeUpscaleEnabled
+                        val animeSharpen = prefs.extended.animeLineSharpenEnabled
+                        Text(
+                            text = if (animeUpscale || animeSharpen) "Anime Shaders (Active)" else "Anime Shaders (Off)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (animeUpscale || animeSharpen) tokens.accent else MythosColors.TextSecondary,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            NuvioPanelButton(
+                                label = "Upscale (CAS)",
+                                highlighted = animeUpscale,
+                                accent = tokens.accent,
+                                onClick = {
+                                    viewModel.setAnimeShaders(
+                                        upscale = !animeUpscale,
+                                        lineSharpen = animeSharpen,
+                                        persist = true,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            NuvioPanelButton(
+                                label = "Line Sharpen",
+                                highlighted = animeSharpen,
+                                accent = tokens.accent,
+                                onClick = {
+                                    viewModel.setAnimeShaders(
+                                        upscale = animeUpscale,
+                                        lineSharpen = !animeSharpen,
+                                        persist = true,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 } else {

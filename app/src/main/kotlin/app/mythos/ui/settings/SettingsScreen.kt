@@ -466,7 +466,6 @@ fun SettingsScreen(
 
     val ext = prefs.extended
     var streamRegexDraft by remember(ext.streamRegexPattern) { mutableStateOf(ext.streamRegexPattern) }
-    var streamBadgeUrlDraft by remember(ext.streamBadgeRuleUrl) { mutableStateOf(ext.streamBadgeRuleUrl) }
     var animeSkipClientDraft by remember(ext.animeSkipClientId) { mutableStateOf(ext.animeSkipClientId) }
     var introDbKeyDraft by remember(ext.introDbApiKey) { mutableStateOf(ext.introDbApiKey) }
     var mdbListKeyDraft by remember(ext.mdbListApiKey) { mutableStateOf(ext.mdbListApiKey) }
@@ -756,6 +755,17 @@ fun SettingsScreen(
                     val statusBadge = when (cat) {
                         SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME}"
                         SettingsCategory.NOTIFICATIONS -> if (ext.episodeReleaseAlertsEnabled) "On" else null
+                        SettingsCategory.PLAYBACK -> if (ext.animeUpscaleEnabled || ext.animeLineSharpenEnabled) "Anime ON" else null
+                        SettingsCategory.INTEGRATIONS -> {
+                            val active = listOf(
+                                prefs.webDavUrl.isNotBlank(),
+                                prefs.jellyfinUrl.isNotBlank(),
+                                ext.tmdbApiKey.isNotBlank() || ext.tmdbReadAccessToken.isNotBlank(),
+                                ext.mdbListApiKey.isNotBlank(),
+                                ext.omdbApiKey.isNotBlank(),
+                            ).count { it }
+                            if (active > 0) "$active active" else null
+                        }
                         else -> null
                     }
                     NuvioNavigationRow(
@@ -963,8 +973,8 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT -> {
-                    item(key = "layout_0") {
-                        NuvioSettingsSection(title = "Home", isTablet = isTablet) {
+                    item(key = "layout_home_cards") {
+                        NuvioSettingsSection(title = "Home & Cards", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
                                     title = "Home Layout",
@@ -995,7 +1005,7 @@ fun SettingsScreen(
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioSwitchRow(
                                     title = "Dynamic Artwork Background",
-                                    description = "Tint the Home background from the featured hero artwork.",
+                                    description = "Tint Home background from the featured hero artwork.",
                                     checked = prefs.dynamicBackground,
                                     accent = tokens.accent,
                                     isTablet = isTablet,
@@ -1004,7 +1014,7 @@ fun SettingsScreen(
                                 NuvioPlainDivider(isTablet = isTablet)
                                 NuvioSwitchRow(
                                     title = "Catalog Rail Accent Underline",
-                                    description = "Draw a subtle accent bar below Home catalog headers.",
+                                    description = "Subtle accent bar below Home catalog headers.",
                                     checked = prefs.catalogAccentUnderline,
                                     accent = tokens.accent,
                                     isTablet = isTablet,
@@ -1013,23 +1023,18 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item(key = "layout_1") {
-                        NuvioSettingsSection(title = "Streams", isTablet = isTablet) {
+                    item(key = "layout_screens_nav") {
+                        NuvioSettingsSection(title = "Screens & Navigation", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
-                                    title = "Streams",
-                                    description = dynamicSummary(SettingsCategory.STREAMS),
+                                    title = "Streams & Badges",
+                                    description = "Custom stream badge rules, background mode and sorting.",
                                     icon = Icons.Rounded.AutoAwesome,
                                     accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.STREAMS, fromLayoutStreams = true) },
                                 )
-                            }
-                        }
-                    }
-                    item(key = "layout_2") {
-                        NuvioSettingsSection(title = "Detail Page", isTablet = isTablet) {
-                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
                                     title = "Detail Page",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_DETAILS),
@@ -1038,12 +1043,7 @@ fun SettingsScreen(
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_DETAILS) },
                                 )
-                            }
-                        }
-                    }
-                    item(key = "layout_3") {
-                        NuvioSettingsSection(title = "Navigation Bar", isTablet = isTablet) {
-                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
                                     title = "Navigation Bar",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_NAV),
@@ -1801,30 +1801,88 @@ fun SettingsScreen(
                             }
                 }
                 SettingsCategory.PLAYBACK -> {
-                    item(key = "playback_0") {
-                        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                            val playbackSubs = listOf(
-                                SettingsCategory.PLAYBACK_PLAYER,
-                                SettingsCategory.STREAMS,
-                                SettingsCategory.PLAYBACK_UP_NEXT,
-                                SettingsCategory.PLAYBACK_SKIP,
-                                SettingsCategory.PLAYBACK_INTERFACE,
-                                SettingsCategory.AUDIO,
-                                SettingsCategory.SUBTITLES,
-                                SettingsCategory.PLAYBACK_VIDEO,
-                                SettingsCategory.PLAYBACK_BUFFER,
-                            )
-                            playbackSubs.forEachIndexed { idx, sub ->
-                                NuvioNavigationRow(
-                                    title = sub.title,
-                                    description = sub.description,
-                                    icon = sub.icon,
-                                    accent = tokens.accent,
-                                    isTablet = isTablet,
-                                    onClick = { navigateTo(sub) },
+                    item(key = "playback_core") {
+                        NuvioSettingsSection(title = "Core, Video & Anime Shaders", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                val coreSubs = listOf(
+                                    SettingsCategory.PLAYBACK_PLAYER,
+                                    SettingsCategory.PLAYBACK_VIDEO,
+                                    SettingsCategory.PLAYBACK_BUFFER,
                                 )
-                                if (idx < playbackSubs.lastIndex) {
-                                    NuvioGroupDivider(isTablet = isTablet)
+                                coreSubs.forEachIndexed { idx, sub ->
+                                    val badge = when (sub) {
+                                        SettingsCategory.PLAYBACK_VIDEO -> if (ext.animeUpscaleEnabled || ext.animeLineSharpenEnabled) "Anime ON" else null
+                                        SettingsCategory.PLAYBACK_BUFFER -> prefs.player.bufferProfile.shortLabel
+                                        SettingsCategory.PLAYBACK_PLAYER -> prefs.player.decoderMode.shortLabel
+                                        else -> null
+                                    }
+                                    NuvioNavigationRow(
+                                        title = sub.title,
+                                        description = sub.description,
+                                        icon = sub.icon,
+                                        accent = tokens.accent,
+                                        isTablet = isTablet,
+                                        badge = badge,
+                                        onClick = { navigateTo(sub) },
+                                    )
+                                    if (idx < coreSubs.lastIndex) NuvioGroupDivider(isTablet = isTablet)
+                                }
+                            }
+                        }
+                    }
+                    item(key = "playback_audio_sub") {
+                        NuvioSettingsSection(title = "Audio & Subtitles", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                val asSubs = listOf(
+                                    SettingsCategory.AUDIO,
+                                    SettingsCategory.SUBTITLES,
+                                )
+                                asSubs.forEachIndexed { idx, sub ->
+                                    val badge = when (sub) {
+                                        SettingsCategory.SUBTITLES -> "${prefs.subtitles.fontSizeSp.roundToInt()}sp"
+                                        else -> null
+                                    }
+                                    NuvioNavigationRow(
+                                        title = sub.title,
+                                        description = sub.description,
+                                        icon = sub.icon,
+                                        accent = tokens.accent,
+                                        isTablet = isTablet,
+                                        badge = badge,
+                                        onClick = { navigateTo(sub) },
+                                    )
+                                    if (idx < asSubs.lastIndex) NuvioGroupDivider(isTablet = isTablet)
+                                }
+                            }
+                        }
+                    }
+                    item(key = "playback_flow") {
+                        NuvioSettingsSection(title = "Streams, Up Next & Controls", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                val flowSubs = listOf(
+                                    SettingsCategory.STREAMS,
+                                    SettingsCategory.PLAYBACK_UP_NEXT,
+                                    SettingsCategory.PLAYBACK_SKIP,
+                                    SettingsCategory.PLAYBACK_INTERFACE,
+                                )
+                                val inlineCount = remember(ext.customBadgeRulesJson) {
+                                    app.mythos.core.sources.remote.CustomStreamBadgeRules.decodeUserRules(ext.customBadgeRulesJson).count { it.enabled }
+                                }
+                                flowSubs.forEachIndexed { idx, sub ->
+                                    val badge = when (sub) {
+                                        SettingsCategory.STREAMS -> if (inlineCount > 0) "$inlineCount rules" else if (ext.streamBadgeRuleUrl.isNotBlank()) "URL" else null
+                                        else -> null
+                                    }
+                                    NuvioNavigationRow(
+                                        title = sub.title,
+                                        description = sub.description,
+                                        icon = sub.icon,
+                                        accent = tokens.accent,
+                                        isTablet = isTablet,
+                                        badge = badge,
+                                        onClick = { navigateTo(sub) },
+                                    )
+                                    if (idx < flowSubs.lastIndex) NuvioGroupDivider(isTablet = isTablet)
                                 }
                             }
                         }
@@ -1864,8 +1922,33 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.STREAMS -> {
+                    item(key = "streams_custom_badges") {
+                        NuvioSettingsSection(title = "Custom Stream Badges", isTablet = isTablet) {
+                            CustomStreamBadgesEditor(
+                                ext = ext,
+                                accent = tokens.accent,
+                                surfaceColor = tokens.surfaceColor,
+                                isTablet = isTablet,
+                                onUpdate = { viewModel.updateExtended(it) },
+                                onNotice = { cacheNotice = it },
+                            )
+                        }
+                    }
+                    item(key = "streams_1") {
+                        NuvioSettingsSection(title = "Stream Card Display", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Show Stream Search Bar", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
+                                    NuvioChipGroup("Custom Badge Position", StreamBadgePosition.entries, ext.streamBadgePosition, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBadgePosition = v) } }
+                                    ToggleRow("Show Custom Badges in Player", ext.streamBadgesInPlayer) { v -> viewModel.updateExtended { it.copy(streamBadgesInPlayer = v) } }
+                                    NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.streamBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBackgroundMode = v) } }
+                                    ToggleRow("Show Addon Logo", ext.streamShowAddonLogo, showDivider = false) { v -> viewModel.updateExtended { it.copy(streamShowAddonLogo = v) } }
+                                }
+                            }
+                        }
+                    }
                     item(key = "streams_0") {
-                        NuvioSettingsSection(title = "Smart Ranking & Auto-Play", isTablet = isTablet) {
+                        NuvioSettingsSection(title = "Sorting & Quality Rules", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     ToggleRow("Smart Stream Ranking", prefs.smartSortingEnabled) { viewModel.toggleSmartSort(it) }
@@ -1875,24 +1958,6 @@ fun SettingsScreen(
                                     ToggleRow("Save Data on Mobile Network", prefs.saveDataOnCellular) { viewModel.toggleSaveDataCellular(it) }
                                     ToggleRow("Smart Auto-Play (Best Match)", prefs.smartAutoPlay) { viewModel.toggleSmartAutoPlay(it) }
                                     ToggleRow("Fall Back to Next Source", prefs.fallbackToNextSource, showDivider = false) { viewModel.toggleFallbackNext(it) }
-                                }
-                            }
-                        }
-                    }
-                    item(key = "streams_1") {
-                        NuvioSettingsSection(title = "Stream Card Display", isTablet = isTablet) {
-                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
-                                    ToggleRow("Show Stream Search Bar", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
-                                    ToggleRow("Size Badges", ext.streamSizeBadges) { v -> viewModel.updateExtended { it.copy(streamSizeBadges = v) } }
-                                    NuvioChipGroup("Badge Position", StreamBadgePosition.entries, ext.streamBadgePosition, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBadgePosition = v) } }
-                                    ToggleRow("Show Badge in Player", ext.streamBadgesInPlayer) { v -> viewModel.updateExtended { it.copy(streamBadgesInPlayer = v) } }
-                                    NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.streamBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBackgroundMode = v) } }
-                                    ToggleRow("Show Addon Logo", ext.streamShowAddonLogo) { v -> viewModel.updateExtended { it.copy(streamShowAddonLogo = v) } }
-                                    ByoKeyField("Fusion Badge Rules URL", streamBadgeUrlDraft, ext.streamBadgeRuleUrl, "Optional JSON rules URL", { streamBadgeUrlDraft = it }, showDivider = false) { cleaned ->
-                                        viewModel.updateExtended { it.copy(streamBadgeRuleUrl = cleaned) }
-                                        cacheNotice = if (cleaned.isBlank()) "Badge rules URL cleared." else "Badge rules URL saved."
-                                    }
                                 }
                             }
                         }
@@ -2327,27 +2392,59 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS -> {
-                    item(key = "integrations_0") {
-                        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                            val subIntegrations = listOf(
-                                SettingsCategory.INTEGRATIONS_WEBDAV,
-                                SettingsCategory.INTEGRATIONS_JELLYFIN,
-                                SettingsCategory.INTEGRATIONS_TMDB,
-                                SettingsCategory.INTEGRATIONS_MDBLIST,
-                                SettingsCategory.INTEGRATIONS_OMDB,
-                                SettingsCategory.LIVETV_NETWORK,
-                            )
-                            subIntegrations.forEachIndexed { idx, sub ->
-                                NuvioNavigationRow(
-                                    title = sub.title,
-                                    description = "${sub.description} (${dynamicSummary(sub)})",
-                                    icon = sub.icon,
-                                    accent = tokens.accent,
-                                    isTablet = isTablet,
-                                    onClick = { navigateTo(sub) },
+                    item(key = "integrations_cloud") {
+                        NuvioSettingsSection(title = "Cloud Media Servers", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                val cloudSubs = listOf(
+                                    SettingsCategory.INTEGRATIONS_WEBDAV,
+                                    SettingsCategory.INTEGRATIONS_JELLYFIN,
                                 )
-                                if (idx < subIntegrations.lastIndex) {
-                                    NuvioGroupDivider(isTablet = isTablet)
+                                cloudSubs.forEachIndexed { idx, sub ->
+                                    val badge = when (sub) {
+                                        SettingsCategory.INTEGRATIONS_WEBDAV -> if (prefs.webDavUrl.isNotBlank()) "Connected" else null
+                                        SettingsCategory.INTEGRATIONS_JELLYFIN -> if (prefs.jellyfinUrl.isNotBlank()) "Connected" else null
+                                        else -> null
+                                    }
+                                    NuvioNavigationRow(
+                                        title = sub.title,
+                                        description = sub.description,
+                                        icon = sub.icon,
+                                        accent = tokens.accent,
+                                        isTablet = isTablet,
+                                        badge = badge,
+                                        onClick = { navigateTo(sub) },
+                                    )
+                                    if (idx < cloudSubs.lastIndex) NuvioGroupDivider(isTablet = isTablet)
+                                }
+                            }
+                        }
+                    }
+                    item(key = "integrations_meta") {
+                        NuvioSettingsSection(title = "Metadata, Ratings & Network", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                val metaSubs = listOf(
+                                    SettingsCategory.INTEGRATIONS_TMDB,
+                                    SettingsCategory.INTEGRATIONS_MDBLIST,
+                                    SettingsCategory.INTEGRATIONS_OMDB,
+                                    SettingsCategory.LIVETV_NETWORK,
+                                )
+                                metaSubs.forEachIndexed { idx, sub ->
+                                    val badge = when (sub) {
+                                        SettingsCategory.INTEGRATIONS_TMDB -> if (ext.tmdbApiKey.isNotBlank() || ext.tmdbReadAccessToken.isNotBlank()) "Ready" else null
+                                        SettingsCategory.INTEGRATIONS_MDBLIST -> if (ext.mdbListApiKey.isNotBlank()) "Ready" else null
+                                        SettingsCategory.INTEGRATIONS_OMDB -> if (ext.omdbApiKey.isNotBlank()) "Ready" else null
+                                        else -> null
+                                    }
+                                    NuvioNavigationRow(
+                                        title = sub.title,
+                                        description = sub.description,
+                                        icon = sub.icon,
+                                        accent = tokens.accent,
+                                        isTablet = isTablet,
+                                        badge = badge,
+                                        onClick = { navigateTo(sub) },
+                                    )
+                                    if (idx < metaSubs.lastIndex) NuvioGroupDivider(isTablet = isTablet)
                                 }
                             }
                         }
@@ -2356,7 +2453,7 @@ fun SettingsScreen(
 
                 SettingsCategory.INTEGRATIONS_WEBDAV -> {
                     item(key = "integrations_webdav_0") {
-                        NuvioSettingsSection(title = "Self-Hosted Cloud (Library → Cloud)", isTablet = isTablet) {
+                        NuvioSettingsSection(title = "WebDAV Connection", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 14.dp),
@@ -2401,7 +2498,7 @@ fun SettingsScreen(
 
                 SettingsCategory.INTEGRATIONS_JELLYFIN -> {
                     item(key = "integrations_jellyfin_0") {
-                        NuvioSettingsSection(title = "Self-Hosted Cloud (Library → Cloud)", isTablet = isTablet) {
+                        NuvioSettingsSection(title = "Jellyfin / Emby Connection", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 14.dp),
