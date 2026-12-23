@@ -115,6 +115,7 @@ import app.mythos.core.model.Episode
 import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.MetaBackgroundMode
 import app.mythos.core.model.RankedStream
 import app.mythos.core.model.StreamAutoSelectMode
 import app.mythos.core.model.StreamBadgePosition
@@ -517,8 +518,8 @@ fun StreamsScreen(
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
-        // Full-screen blurred backdrop (matches Nuvio StreamsScreen; gracefully falls back to dark scrim on API < 31).
-        if (backdropBgRequest != null) {
+        // Full-screen blurred backdrop (respects Settings -> Streams -> Background Style: Cinematic vs Normal).
+        if (prefs.extended.streamBackgroundMode == MetaBackgroundMode.CINEMATIC && backdropBgRequest != null) {
             AsyncImage(
                 model = backdropBgRequest,
                 contentDescription = null,

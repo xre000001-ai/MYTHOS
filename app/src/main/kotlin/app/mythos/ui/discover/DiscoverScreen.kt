@@ -1520,13 +1520,8 @@ fun DiscoverScreen(
                         )
                     }
                     val extShapeGlobal = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
-                    val gridIsLandscape = extShapeGlobal == CollectionTileShape.WIDE ||
-                        (visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.LANDSCAPE) ||
-                        (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.LANDSCAPE || (it.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl)) } >= (gridItems.size * 0.55f))
-                    val gridIsSquare = !gridIsLandscape &&
-                        (extShapeGlobal == CollectionTileShape.SQUARE ||
-                            (visibleSections.size == 1 && visibleSections.first().posterShape == PosterShape.SQUARE) ||
-                            (gridItems.isNotEmpty() && gridItems.count { it.posterShape == PosterShape.SQUARE } >= (gridItems.size * 0.55f)))
+                    val gridIsLandscape = extShapeGlobal == CollectionTileShape.WIDE
+                    val gridIsSquare = extShapeGlobal == CollectionTileShape.SQUARE
                     val gridState = rememberLazyGridState(
                         initialFirstVisibleItemIndex = viewModel.gridScrollIndex,
                         initialFirstVisibleItemScrollOffset = viewModel.gridScrollOffset,
@@ -1576,9 +1571,8 @@ fun DiscoverScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         itemsIndexed(gridItems, key = { idx, it -> "grid_${it.sourceId}_${it.kind}_${it.id}_$idx" }) { _, item ->
-                            val extShape = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
-                            val itemLandscape = gridIsLandscape || extShape == CollectionTileShape.WIDE || item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))
-                            val itemSquare = !itemLandscape && (gridIsSquare || extShape == CollectionTileShape.SQUARE || item.posterShape == PosterShape.SQUARE)
+                            val itemLandscape = gridIsLandscape
+                            val itemSquare = gridIsSquare
                             val customImg = if (prefs.extended.customPosterOnSearch && prefs.extended.customPosterSourceUrl.isNotBlank()) {
                                 NuvioCollectionCodec.resolveCustomPosterUrl(
                                     template = prefs.extended.customPosterSourceUrl,
@@ -1824,10 +1818,8 @@ fun DiscoverScreen(
                             ) {
                                 itemsIndexed(section.items, key = { idx, it -> "${section.id}_${it.id}_$idx" }) { _, item ->
                                     val extShape = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
-                                    val secLandscape = extShape == CollectionTileShape.WIDE || section.posterShape == PosterShape.LANDSCAPE ||
-                                        item.posterShape == PosterShape.LANDSCAPE ||
-                                        (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))
-                                    val secSquare = !secLandscape && (extShape == CollectionTileShape.SQUARE || section.posterShape == PosterShape.SQUARE || item.posterShape == PosterShape.SQUARE)
+                                    val secLandscape = extShape == CollectionTileShape.WIDE
+                                    val secSquare = extShape == CollectionTileShape.SQUARE
                                     val customImg = if (prefs.extended.customPosterOnSearch && prefs.extended.customPosterSourceUrl.isNotBlank()) {
                                         NuvioCollectionCodec.resolveCustomPosterUrl(
                                             template = prefs.extended.customPosterSourceUrl,
@@ -1869,8 +1861,8 @@ fun DiscoverScreen(
                                 if (rowLoadingMore) {
                                     item(key = "${section.id}_loading_more") {
                                         val spinnerShape = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
-                                        val rowIsLandscape = spinnerShape == CollectionTileShape.WIDE || section.posterShape == PosterShape.LANDSCAPE
-                                        val rowIsSquare = !rowIsLandscape && (spinnerShape == CollectionTileShape.SQUARE || section.posterShape == PosterShape.SQUARE)
+                                        val rowIsLandscape = spinnerShape == CollectionTileShape.WIDE
+                                        val rowIsSquare = spinnerShape == CollectionTileShape.SQUARE
                                         val spinnerHeight = when {
                                             rowIsLandscape -> layout.landscapeCardWidth * (9f / 16f)
                                             rowIsSquare -> layout.posterWidth * 1.12f
@@ -1969,26 +1961,6 @@ private fun TopResultHeroCard(
                         ),
                     ),
             )
-            if (item.rating > 0f) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Rounded.Star, contentDescription = null, tint = MythosColors.GoldRating, modifier = Modifier.size(13.dp))
-                    Text(
-                        text = String.format(Locale.US, "%.1f", item.rating),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
-                }
-            }
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -2095,9 +2067,8 @@ private fun UnifiedMediaRow(
         LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(items, key = { idx, it -> "${title}_${it.id}_$idx" }) { _, item ->
                 val extShape = ext.effectivePosterShape(legacyLandscapeGrid = false)
-                val itemLandscape = landscape || extShape == CollectionTileShape.WIDE || item.posterShape == PosterShape.LANDSCAPE ||
-                    (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))
-                val itemSquare = !itemLandscape && (extShape == CollectionTileShape.SQUARE || item.posterShape == PosterShape.SQUARE)
+                val itemLandscape = landscape || extShape == CollectionTileShape.WIDE
+                val itemSquare = !itemLandscape && extShape == CollectionTileShape.SQUARE
                 val customImg = if (ext.customPosterOnSearch && ext.customPosterSourceUrl.isNotBlank()) {
                     NuvioCollectionCodec.resolveCustomPosterUrl(
                         template = ext.customPosterSourceUrl,

@@ -440,17 +440,9 @@ fun CollectionFolderScreen(
     val viewMode = col?.viewMode ?: CollectionViewMode.TABS
     val showAllTab = (col?.showAllTab ?: true) && ui.sections.size > 1
     var selectedTab by remember(collectionId, folderId) { mutableIntStateOf(0) }
-    val globalShape = ext.effectivePosterShape(legacyLandscapeGrid = viewMode == CollectionViewMode.FOLLOW_LAYOUT && prefs.landscapeGrid)
-    val folderBaseShape = when {
-        folder != null && folder.tileShape != CollectionTileShape.POSTER -> folder.tileShape
-        col != null -> col.tileShape
-        else -> CollectionTileShape.POSTER
-    }
-    val effectiveShape = when (globalShape) {
-        CollectionTileShape.WIDE -> CollectionTileShape.WIDE
-        CollectionTileShape.SQUARE -> CollectionTileShape.SQUARE
-        CollectionTileShape.POSTER -> folderBaseShape
-    }
+    // Global Poster Shape always controls the movie/series/anime titles inside a folder
+    // (never overridden by the streaming-service folder card's own landscape artwork shape).
+    val effectiveShape = ext.effectivePosterShape(legacyLandscapeGrid = prefs.landscapeGrid)
     val useLandscape = effectiveShape == CollectionTileShape.WIDE
     val useSquare = effectiveShape == CollectionTileShape.SQUARE
 
@@ -651,11 +643,6 @@ fun CollectionFolderScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "${section.items.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MythosColors.TextMuted,
                                     )
                                 }
                                 if (section.items.isEmpty()) {

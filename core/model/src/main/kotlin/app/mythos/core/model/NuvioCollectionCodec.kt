@@ -122,8 +122,11 @@ object NuvioCollectionCodec {
 
     /**
      * Resolves hero header artwork for `CollectionFolderScreen`:
-     * supports looping muted `heroVideoUrl` (or video `focusGifUrl`/`coverGifUrl`), animated GIF/WebP,
-     * static `heroBackdropUrl` / `coverImageUrl` / `collection.backdropImageUrl`, and `titleLogoUrl`.
+     * Matches NuvioMobile-Enhanced (`FolderDetailScreen.kt`):
+     * - Home card plays `focusGifUrl` (animated GIF/WebP), while clicking into the folder
+     *   shows the crisp static top image (`heroBackdropUrl` -> `coverImageUrl` -> collection backdrop/cover).
+     * - `heroVideoUrl` (MP4/WebM/M3U8) plays looping muted video when explicitly configured.
+     * - `focusGifUrl` is only used on the folder hero as a last resort when no static image exists.
      */
     fun resolveFolderHeroMedia(
         collection: MythosCollectionSpec,
@@ -137,22 +140,20 @@ object NuvioCollectionCodec {
         ).firstOrNull { it.isNotBlank() && !isVideoArtworkUrl(it) }?.trim()
 
         val cardMedia = resolveFolderCardMedia(collection, folder)
-        val heroVideo = cardMedia.videoUrl
+        val explicitHeroVideo = folder.heroVideoUrl.trim().takeIf { it.isNotBlank() && isVideoArtworkUrl(it) }
             ?: folder.heroBackdropUrl.trim().takeIf { isVideoArtworkUrl(it) }
             ?: collection.backdropImageUrl.trim().takeIf { isVideoArtworkUrl(it) }
-        val animImage = when {
-            folder.heroBackdropUrl.isNotBlank() && isAnimatedArtworkUrl(folder.heroBackdropUrl) ->
-                normalizePlayableGifUrl(folder.heroBackdropUrl)
-            cardMedia.isAnimated && !cardMedia.imageUrl.isNullOrBlank() ->
-                cardMedia.imageUrl
-            else -> null
-        }
-        val chosenImage = animImage ?: staticBackdrop
+        val explicitAnimatedHero = folder.heroBackdropUrl.trim().takeIf {
+            it.isNotBlank() && isAnimatedArtworkUrl(it)
+        }?.let(::normalizePlayableGifUrl)
+        val lastResortGif = if (staticBackdrop == null && cardMedia.isAnimated) cardMedia.imageUrl else null
+        val chosenImage = explicitAnimatedHero ?: staticBackdrop ?: lastResortGif
+        val chosenAnimated = explicitAnimatedHero != null || (staticBackdrop == null && lastResortGif != null)
         return CollectionFolderMedia(
             imageUrl = chosenImage,
             fallbackUrl = staticBackdrop?.takeIf { it != chosenImage },
-            isAnimated = animImage != null,
-            videoUrl = heroVideo,
+            isAnimated = chosenAnimated,
+            videoUrl = explicitHeroVideo,
             titleLogoUrl = folder.titleLogoUrl.trim().takeIf { it.isNotBlank() },
         )
     }
@@ -361,6 +362,9 @@ object NuvioCollectionCodec {
         val seenColIds = mutableSetOf<String>()
         val collections = rawObjects.mapIndexedNotNull { colIdx, obj ->
             val name = obj.str("title", "name").orEmpty().trim()
+            val vMode = parseViewMode(obj.str("viewMode"))
+            val cShape = parseTileShape(obj.str("tileShape", "shape", "posterShape"))
+            val pinTop = obj.bool("pinToTop") ?: obj.bool("pinAboveCatalogs") ?: false
             val seenFolderIds = mutableSetOf<String>()
             val foldersArr = obj["folders"] as? JsonArray
             val parsedFolders = foldersArr?.mapIndexedNotNull { fIdx, fEl ->
@@ -422,7 +426,8 @@ object NuvioCollectionCodec {
                 var fid = fObj.str("id").orEmpty().trim().ifBlank { UUID.randomUUID().toString() }
                 if (!seenFolderIds.add(fid)) fid = "${fid}_$fIdx"
 
-                val fShape = parseTileShape(fObj.str("tileShape", "shape", "posterShape"))
+                val rawFShape = fObj.str("tileShape", "shape", "posterShape")
+                val fShape = if (rawFShape.isNullOrBlank()) cShape else parseTileShape(rawFShape)
                 MythosCollectionFolder(
                     id = fid,
                     name = fTitle,
@@ -451,10 +456,6 @@ object NuvioCollectionCodec {
 
             var cid = obj.str("id").orEmpty().trim().ifBlank { UUID.randomUUID().toString() }
             if (!seenColIds.add(cid)) cid = "${cid}_$colIdx"
-
-            val vMode = parseViewMode(obj.str("viewMode"))
-            val cShape = parseTileShape(obj.str("tileShape", "shape", "posterShape"))
-            val pinTop = obj.bool("pinToTop") ?: obj.bool("pinAboveCatalogs") ?: false
 
             MythosCollectionSpec(
                 id = cid,

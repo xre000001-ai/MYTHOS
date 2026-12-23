@@ -315,18 +315,22 @@ fun LibraryScreen(
                 if (items.isEmpty()) {
                     EmptyBlock("Your list is empty", "Tap + My List on any title to save it here.")
                 } else {
+                    val libShape = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(
-                            minSize = if (prefs.extended.effectivePosterShape(prefs.landscapeGrid) == CollectionTileShape.WIDE) layout.landscapeGridMinSize else layout.posterGridMinSize,
+                            minSize = when (libShape) {
+                                CollectionTileShape.WIDE -> layout.landscapeGridMinSize
+                                CollectionTileShape.SQUARE -> layout.posterGridMinSize * 1.15f
+                                CollectionTileShape.POSTER -> layout.posterGridMinSize
+                            },
                         ),
                         contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         items(items, key = { it.mediaId }) { entry ->
-                            val extShape = prefs.extended.effectivePosterShape(prefs.landscapeGrid)
-                            val isLand = extShape == CollectionTileShape.WIDE
-                            val isSq = extShape == CollectionTileShape.SQUARE
+                            val isLand = libShape == CollectionTileShape.WIDE
+                            val isSq = libShape == CollectionTileShape.SQUARE
                             val customImg = if (prefs.extended.customPosterOnLibrary && prefs.extended.customPosterSourceUrl.isNotBlank()) {
                                 NuvioCollectionCodec.resolveCustomPosterUrl(
                                     template = prefs.extended.customPosterSourceUrl,
@@ -338,7 +342,11 @@ fun LibraryScreen(
                             } else null
                             MythosPosterCard(
                                 title = entry.title,
-                                imageUrl = customImg ?: entry.posterUrl,
+                                imageUrl = customImg ?: if (isLand) {
+                                    entry.backdropUrl?.takeIf { it.isNotBlank() } ?: entry.posterUrl
+                                } else {
+                                    entry.posterUrl ?: entry.backdropUrl
+                                },
                                 landscape = isLand,
                                 aspectRatioOverride = if (isSq) 1f else null,
                                 rating = entry.userRating?.toFloat() ?: entry.rating,

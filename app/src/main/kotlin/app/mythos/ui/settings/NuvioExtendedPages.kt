@@ -254,6 +254,12 @@ internal fun NuvioPosterCustomizationContent(
                             )
                         }
                     }
+                    Text(
+                        text = "Applies to Home catalog rails, Search, Library, Details & titles inside Collections. Collection folder cards use their own shape in Settings → Collections.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MythosColors.TextMuted,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Corner Radius", style = MaterialTheme.typography.titleMedium)
                         Text("${radiusDraft.roundToInt()} dp", style = MaterialTheme.typography.labelMedium, color = accent)
@@ -833,13 +839,12 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• CRITICAL FIX: Fixed NuvioMobile-Enhanced JSON collection import dropping addon sources when \"traktListId\": null / \"tmdbSourceType\": null / \"tmdbId\": null appeared (JsonNull != null bug)")
-                        appendLine("• Added full focusGlowEnabled support (parse, export, Collection editor toggle & soft ambient accent halo on Home)")
-                        appendLine("• Matched NuvioMobile-Enhanced clean Card Depth (crisp 1dp vertical rim + soft top 22% sheen — removed milky diagonal haze)")
-                        appendLine("• Upgraded poster & collection card decode resolution (600×900 portrait, 720×720 square, 960×540 landscape) for sharper OLED/QHD rendering")
-                        appendLine("• Removed boxy count badges on Home collection cards & added live matched/missing addon status + Replace/Append & Clear in Paste JSON")
-                        appendLine("• Collection folders now auto-load more titles seamlessly as you scroll (removed manual Load More buttons in Rows & Grid views; fixed skip threshold & duplicate stop guard)")
-                        appendLine("• Wired customPosterOnDetails, tmdbModuleBasicInfo, tmdbModuleEpisodes, showEpisodeRatings & movieRecommendationsEnabled live on DetailsScreen")
+                        appendLine("• FIXED Poster / Square / Landscape everywhere: global Poster Shape now strictly overrides addon rail/item hints & Top-10 across Home, Discover (Grid/Unified/Browse), Collection folder titles, Library & Details")
+                        appendLine("• FIXED Collection GIF vs Top Hero image: Home cards play animated focusGifUrl at native resolution (4× less RAM, explicit Animatable.start()), while clicking into a folder displays crisp static coverImageUrl / heroBackdropUrl on top (matching NuvioMobile-Enhanced)")
+                        appendLine("• FIXED Collection & Folder Tile Shape controls: folders inherit collection tileShape when missing, CollectionEditorDialog adds \"Apply Shape to All Folders\", and folder cards obey their own shape directly")
+                        appendLine("• REMOVED ALL numbers stamped on graphics: removed Top-10 rank numerals, Top-10 rating pills, Discover Top Result rating pill, CW % text & Collection folder section counts")
+                        appendLine("• Wired keepHomeFocused (Home reselect keeps scroll position) & streamBackgroundMode (Cinematic vs Normal backdrop on StreamsScreen)")
+                        appendLine("• Includes v1.8.45 fixes: JsonNull collection import fix, automatic infinite scroll in Collection folders, focusGlowEnabled, clean Card Depth & 6 DetailsScreen toggles")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

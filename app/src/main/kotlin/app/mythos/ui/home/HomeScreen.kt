@@ -68,11 +68,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil3.DrawableImage
 import coil3.compose.AsyncImage
 import coil3.gif.repeatCount
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Precision
+import coil3.size.Size
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
@@ -84,7 +86,6 @@ import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.SmartHeroFraming
-import app.mythos.core.designsystem.components.TopTenRankNumeral
 import app.mythos.core.designsystem.components.mythosCardDepth
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
@@ -191,8 +192,8 @@ fun HomeScreen(
         )
     }
 
-    LaunchedEffect(homeReselectTick) {
-        if (viewModel.consumeReselectTick(homeReselectTick) && listState.layoutInfo.totalItemsCount > 0) {
+    LaunchedEffect(homeReselectTick, ext.keepHomeFocused) {
+        if (viewModel.consumeReselectTick(homeReselectTick) && !ext.keepHomeFocused && listState.layoutInfo.totalItemsCount > 0) {
             listState.animateScrollToItem(0)
         }
     }
@@ -369,7 +370,7 @@ fun HomeScreen(
                                     if (active.year > 0) {
                                         NetflixBadge(label = active.year.toString())
                                     }
-                                    if (active.rating > 0f) {
+                                    if (ext.showOverallRatings && active.rating > 0f) {
                                         NetflixBadge(
                                             label = "★ ${String.format(Locale.US, "%.1f", active.rating)}",
                                             contentColor = MythosColors.GoldRating,
@@ -476,7 +477,7 @@ fun HomeScreen(
                                     if (active.year > 0) {
                                         NetflixBadge(label = active.year.toString())
                                     }
-                                    if (active.rating > 0f) {
+                                    if (ext.showOverallRatings && active.rating > 0f) {
                                         NetflixBadge(
                                             label = "★ ${String.format(Locale.US, "%.1f", active.rating)}",
                                             contentColor = MythosColors.GoldRating,
@@ -732,7 +733,7 @@ fun HomeScreen(
                                     ) {
                                         if (prefs.cwShowBadge) {
                                             Text(
-                                                text = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") "UP NEXT · ${(pct * 100).toInt()}%" else "RESUME · ${(pct * 100).toInt()}%",
+                                                text = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") "UP NEXT" else "RESUME",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                                 color = tokens.accent,
                                             )
@@ -877,13 +878,9 @@ private fun HomeCollectionRowSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(collection.folders, key = { "col_${collection.id}_f_${it.id}" }) { folder ->
-                val globalShape = ext.effectivePosterShape(legacyLandscapeGrid = false)
-                val folderRawShape = if (folder.tileShape != CollectionTileShape.POSTER) folder.tileShape else collection.tileShape
-                val shapeKind = when (globalShape) {
-                    CollectionTileShape.WIDE -> CollectionTileShape.WIDE
-                    CollectionTileShape.SQUARE -> CollectionTileShape.SQUARE
-                    CollectionTileShape.POSTER -> folderRawShape
-                }
+                // Respect the Collection / Folder's own Tile Shape directly so changing a folder
+                // or collection shape in Settings -> Collections always takes immediate effect.
+                val shapeKind = folder.tileShape
                 val baseW = ext.posterWidthDp.coerceIn(96, 180)
                 val (cardW, aspect) = when (shapeKind) {
                     CollectionTileShape.WIDE -> (baseW * 1.55f).dp to (16f / 9f)
@@ -947,15 +944,17 @@ private fun HomeCollectionRowSection(
                             val req = remember(activeUrl, activeIsAnimated, decodeW, decodeH) {
                                 ImageRequest.Builder(context)
                                     .data(activeUrl)
-                                    .size(decodeW, decodeH)
-                                    .precision(Precision.INEXACT)
                                     .apply {
                                         if (activeIsAnimated) {
-                                            // Disable hardware bitmap allocation for animated GIF/WebP so
-                                            // Android API 28+ AnimatedImageDrawable never freezes frame 0
-                                            // inside hardware-clipped LazyRow layers.
+                                            // Keep animated GIF/WebP at native dimensions (avoids upscaling
+                                            // 41+ frames to 960x540 in RAM) and disable hardware allocation
+                                            // so Android API 28+ AnimatedImageDrawable always loops smoothly.
+                                            size(Size.ORIGINAL)
                                             allowHardware(false)
                                             repeatCount(-1)
+                                        } else {
+                                            size(decodeW, decodeH)
+                                            precision(Precision.INEXACT)
                                         }
                                     }
                                     .build()
@@ -964,6 +963,12 @@ private fun HomeCollectionRowSection(
                                 model = req,
                                 contentDescription = folder.name,
                                 contentScale = ContentScale.Crop,
+                                onSuccess = { state ->
+                                    if (activeIsAnimated) {
+                                        val drawable = (state.result.image as? DrawableImage)?.drawable
+                                        (drawable as? android.graphics.drawable.Animatable)?.start()
+                                    }
+                                },
                                 onError = {
                                     if (!useFallback && !media.fallbackUrl.isNullOrBlank()) {
                                         useFallback = true
@@ -1166,10 +1171,10 @@ private fun AddonCatalogRail(
         }
     }
     val isTopRanked = rail.style == RailStyle.TOP_RANKED
-    val isNativeLandscape = rail.posterShape == PosterShape.LANDSCAPE
-    val isNativeSquare = rail.posterShape == PosterShape.SQUARE
-    val effectiveLandscape = !isTopRanked && (isNativeLandscape || (landscape && !isNativeSquare))
-    val effectiveSquare = !isTopRanked && !effectiveLandscape && (forceSquare || isNativeSquare)
+    // Global Poster Shape (Poster 2:3 / Square 1:1 / Landscape 16:9) ALWAYS wins across every Home rail
+    // so changing the shape in Settings immediately updates every card without silent addon overrides.
+    val effectiveLandscape = landscape
+    val effectiveSquare = !effectiveLandscape && forceSquare
     val userPosterWidth = ext.posterWidthDp.coerceIn(96, 180).dp
     val cardWidth = when {
         effectiveLandscape -> (userPosterWidth * 1.65f)
@@ -1226,12 +1231,11 @@ private fun AddonCatalogRail(
         LazyRow(
             state = rowState,
             contentPadding = PaddingValues(horizontal = layout.edgePadding),
-            horizontalArrangement = Arrangement.spacedBy(if (isTopRanked) 18.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            itemsIndexed(rail.items, key = { i, it -> "${rail.id}_${it.id}_$i" }) { index, item ->
-                val itemIsLandscape = effectiveLandscape ||
-                    (!isTopRanked && (item.posterShape == PosterShape.LANDSCAPE || (item.posterUrl.isNullOrBlank() && ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl))))
-                val itemIsSquare = !isTopRanked && !itemIsLandscape && (effectiveSquare || item.posterShape == PosterShape.SQUARE)
+            itemsIndexed(rail.items, key = { i, it -> "${rail.id}_${it.id}_$i" }) { _, item ->
+                val itemIsLandscape = effectiveLandscape
+                val itemIsSquare = effectiveSquare
                 val customImg = if (ext.customPosterOnHome && ext.customPosterSourceUrl.isNotBlank()) {
                     NuvioCollectionCodec.resolveCustomPosterUrl(
                         template = ext.customPosterSourceUrl,
@@ -1249,75 +1253,37 @@ private fun AddonCatalogRail(
                     item.posterUrl ?: item.backdropUrl
                 }
                 val inLib = ext.posterShowInLibraryBadge && item.id in libraryIds
-                if (isTopRanked) {
-                    Box(contentAlignment = Alignment.BottomStart) {
-                        TopTenRankNumeral(
-                            rank = index + 1,
-                            fontSize = if (layout.isExpanded) 110.sp else 88.sp,
-                            modifier = Modifier
-                                .offset(x = 0.dp, y = 10.dp)
-                                .zIndex(0f),
-                        )
-                        MythosPosterCard(
-                            title = item.title,
-                            imageUrl = img,
-                            landscape = false,
-                            rating = item.rating,
-                            cornerRadiusDp = ext.posterCornerRadiusDp,
-                            cardDepthEnabled = ext.cardDepthEnabled,
-                            cardDepthEdge = ext.cardDepthEdge,
-                            cardDepthSheen = ext.cardDepthSheen,
-                            cardDepthCoverage = ext.cardDepthCoverage,
-                            inLibraryBadge = inLib,
-                            hideLabel = ext.posterHideLabels,
-                            onClick = { onItemClick(item) },
-                            topEndOverlay = if (ext.showOverallRatings && item.rating > 0f) {
-                                {
-                                    Text(
-                                        text = "★ ${String.format(Locale.US, "%.1f", item.rating)}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                        color = MythosColors.GoldRating,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.Black.copy(alpha = 0.72f))
-                                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                                    )
-                                }
-                            } else null,
-                            modifier = Modifier
-                                .padding(start = if (index >= 9) 56.dp else 36.dp)
-                                .width(cardWidth)
-                                .zIndex(1f),
-                        )
-                    }
-                } else {
-                    MythosPosterCard(
-                        title = item.title,
-                        imageUrl = img,
-                        landscape = itemIsLandscape,
-                        aspectRatioOverride = if (itemIsSquare) 1f else null,
-                        rating = item.rating,
-                        cornerRadiusDp = ext.posterCornerRadiusDp,
-                        cardDepthEnabled = ext.cardDepthEnabled,
-                        cardDepthEdge = ext.cardDepthEdge,
-                        cardDepthSheen = ext.cardDepthSheen,
-                        cardDepthCoverage = ext.cardDepthCoverage,
-                        inLibraryBadge = inLib,
-                        hideLabel = ext.posterHideLabels,
-                        logoUrl = item.logoUrl,
-                        showLogoOverlay = ext.landscapeBackdropWithLogo,
-                        onClick = { onItemClick(item) },
-                        modifier = Modifier.width(if (itemIsLandscape) (userPosterWidth * 1.65f) else cardWidth),
-                    )
-                }
+                MythosPosterCard(
+                    title = item.title,
+                    imageUrl = img,
+                    landscape = itemIsLandscape,
+                    aspectRatioOverride = if (itemIsSquare) 1f else null,
+                    rating = item.rating,
+                    cornerRadiusDp = ext.posterCornerRadiusDp,
+                    cardDepthEnabled = ext.cardDepthEnabled,
+                    cardDepthEdge = ext.cardDepthEdge,
+                    cardDepthSheen = ext.cardDepthSheen,
+                    cardDepthCoverage = ext.cardDepthCoverage,
+                    inLibraryBadge = inLib,
+                    hideLabel = ext.posterHideLabels,
+                    logoUrl = item.logoUrl,
+                    showLogoOverlay = ext.landscapeBackdropWithLogo,
+                    onClick = { onItemClick(item) },
+                    modifier = Modifier.width(cardWidth),
+                )
             }
             if (isLoadingMore) {
                 item(key = "${rail.id}_loading_more") {
                     Box(
                         modifier = Modifier
                             .width(64.dp)
-                            .height(if (effectiveLandscape) (layout.landscapeCardWidth * 9f / 16f) else (cardWidth * 1.5f)),
+                            .height(
+                                when {
+                                    effectiveLandscape -> cardWidth * (9f / 16f)
+                                    effectiveSquare -> cardWidth
+                                    else -> cardWidth * 1.5f
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(

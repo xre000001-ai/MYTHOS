@@ -602,6 +602,7 @@ private fun CollectionEditorDialog(
     var name by remember(initial) { mutableStateOf(initial.name) }
     var viewMode by remember(initial) { mutableStateOf(initial.viewMode) }
     var tileShape by remember(initial) { mutableStateOf(initial.tileShape) }
+    var applyShapeToAllFolders by remember(initial) { mutableStateOf(false) }
     var showAllTab by remember(initial) { mutableStateOf(initial.showAllTab) }
     var pinToTop by remember(initial) { mutableStateOf(initial.pinAboveCatalogs) }
     var hideTitle by remember(initial) { mutableStateOf(initial.hideTitle) }
@@ -623,7 +624,17 @@ private fun CollectionEditorDialog(
             ) {
                 MythosInputField(name, { name = it }, "Collection title")
                 NuvioChipGroup("View Mode", CollectionViewMode.entries, viewMode, { it.label }, accent, showDivider = false) { viewMode = it }
-                NuvioChipGroup("Default Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) { tileShape = it }
+                NuvioChipGroup("Default Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) {
+                    tileShape = it
+                    if (initial.folders.isNotEmpty()) {
+                        applyShapeToAllFolders = true
+                    }
+                }
+                if (initial.folders.isNotEmpty()) {
+                    DialogSwitch("Apply \"${tileShape.label}\" Shape to All ${initial.folders.size} Folders", applyShapeToAllFolders, accent) {
+                        applyShapeToAllFolders = it
+                    }
+                }
                 DialogSwitch("Pin to Top (above Home catalogs)", pinToTop, accent) { pinToTop = it }
                 DialogSwitch("Show \"All\" Tab in Folder View", showAllTab, accent) { showAllTab = it }
                 DialogSwitch("Hide Title on Row", hideTitle, accent) { hideTitle = it }
@@ -639,6 +650,11 @@ private fun CollectionEditorDialog(
             Button(
                 enabled = name.isNotBlank(),
                 onClick = {
+                    val nextFolders = if (applyShapeToAllFolders) {
+                        initial.folders.map { it.copy(tileShape = tileShape) }
+                    } else {
+                        initial.folders
+                    }
                     onSave(
                         initial.copy(
                             name = name.trim(),
@@ -653,6 +669,7 @@ private fun CollectionEditorDialog(
                             coverGifUrl = coverGifUrl.trim(),
                             showGifWhenConfigured = showGifWhenConfigured,
                             backdropImageUrl = backdropUrl.trim(),
+                            folders = nextFolders,
                         ),
                     )
                 },
@@ -706,12 +723,12 @@ private fun FolderEditorDialog(
                 MythosInputField(name, { name = it }, "Folder title")
                 NuvioChipGroup("Tile Shape", CollectionTileShape.entries, tileShape, { it.label }, accent, showDivider = false) { tileShape = it }
                 DialogSwitch("Hide Title", hideTitle, accent) { hideTitle = it }
-                DialogSwitch("Play Animated GIF / WebP on Card", focusGifEnabled, accent) { focusGifEnabled = it }
+                DialogSwitch("Play Animated GIF / WebP on Home Card", focusGifEnabled, accent) { focusGifEnabled = it }
                 MythosInputField(coverEmoji, { coverEmoji = it }, "Cover emoji (optional)")
-                MythosInputField(coverImageUrl, { coverImageUrl = it }, "Cover image URL (optional)")
-                MythosInputField(focusGifUrl, { focusGifUrl = it }, "Animated GIF / WebP / .gifv URL (optional)")
+                MythosInputField(focusGifUrl, { focusGifUrl = it }, "Animated GIF / WebP URL (plays on Home card)")
+                MythosInputField(coverImageUrl, { coverImageUrl = it }, "Cover / Top Hero Image URL (shown on top when opened)")
+                MythosInputField(heroBackdropUrl, { heroBackdropUrl = it }, "Custom Hero Backdrop Override (optional, replaces Cover when opened)")
                 MythosInputField(titleLogoUrl, { titleLogoUrl = it }, "Title logo URL (optional)")
-                MythosInputField(heroBackdropUrl, { heroBackdropUrl = it }, "Hero backdrop URL (optional)")
                 MythosInputField(heroVideoUrl, { heroVideoUrl = it }, "Hero looping video MP4/WebM URL (optional)")
                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
 

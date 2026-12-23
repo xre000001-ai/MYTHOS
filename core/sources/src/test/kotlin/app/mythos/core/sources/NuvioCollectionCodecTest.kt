@@ -422,6 +422,16 @@ class NuvioCollectionCodecTest {
         assertEquals("https://ultramax.vip/images/netflix.jpg", netflixMedia.fallbackUrl)
         assertTrue(netflixMedia.isAnimated)
 
+        // Clicking into the folder MUST show static coverImageUrl ("netflix.jpg") on top, NOT focusGifUrl!
+        val netflixHero = NuvioCollectionCodec.resolveFolderHeroMedia(col, netflix)
+        assertEquals("https://ultramax.vip/images/netflix.jpg", netflixHero.imageUrl)
+        assertFalse(netflixHero.isAnimated)
+        assertNull(netflixHero.videoUrl)
+
+        // Explicit heroBackdropUrl overrides coverImageUrl
+        val withHero = netflix.copy(heroBackdropUrl = "https://ultramax.vip/images/netflix-banner.jpg")
+        assertEquals("https://ultramax.vip/images/netflix-banner.jpg", NuvioCollectionCodec.resolveFolderHeroMedia(col, withHero).imageUrl)
+
         // Genre from `sources` must be preserved even when duplicate `catalogSources` entry has genre: null
         val crunchy = col.folders[1]
         assertEquals(2, crunchy.resolvedAddonSources().size)
@@ -435,5 +445,24 @@ class NuvioCollectionCodecTest {
         val reparsed = NuvioCollectionCodec.parseWithStats(exported).getOrThrow()
         assertEquals(0, reparsed.skippedTraktCount)
         assertEquals(4, reparsed.sourceCount)
+    }
+
+    @Test
+    fun folderWithoutTileShapeInheritsCollectionShapeAndExtendedSettingsRoundTrip() {
+        val raw = """[{"id":"c1","title":"Hub","tileShape":"SQUARE","folders":[{"id":"f1","title":"NoShape","sources":[]},{"id":"f2","title":"WideFolder","tileShape":"LANDSCAPE","sources":[]}]}]"""
+        val col = NuvioCollectionCodec.parse(raw).getOrThrow().single()
+        assertEquals(CollectionTileShape.SQUARE, col.tileShape)
+        assertEquals(CollectionTileShape.SQUARE, col.folders[0].tileShape)
+        assertEquals(CollectionTileShape.WIDE, col.folders[1].tileShape)
+
+        val extSquare = NuvioExtendedSettings(
+            posterShapeMode = CollectionTileShape.SQUARE,
+            posterLandscapeEnabled = false,
+            keepHomeFocused = true,
+        )
+        val encoded = app.mythos.core.model.NuvioExtendedSettingsCodec.encode(extSquare)
+        val decoded = app.mythos.core.model.NuvioExtendedSettingsCodec.decode(encoded)
+        assertEquals(CollectionTileShape.SQUARE, decoded.effectivePosterShape(false))
+        assertTrue(decoded.keepHomeFocused)
     }
 }
