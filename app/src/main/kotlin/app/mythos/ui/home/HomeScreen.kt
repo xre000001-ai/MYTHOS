@@ -1170,13 +1170,13 @@ private fun HomeCollectionRowSection(
                 val corner = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                 val decodeW = when (shapeKind) {
                     CollectionTileShape.WIDE -> 1280
-                    CollectionTileShape.SQUARE -> 800
-                    CollectionTileShape.POSTER -> 780
+                    CollectionTileShape.SQUARE -> 1000
+                    CollectionTileShape.POSTER -> 1000
                 }
                 val decodeH = when (shapeKind) {
                     CollectionTileShape.WIDE -> 720
-                    CollectionTileShape.SQUARE -> 800
-                    CollectionTileShape.POSTER -> 1170
+                    CollectionTileShape.SQUARE -> 1000
+                    CollectionTileShape.POSTER -> 1500
                 }
                 val media = remember(collection.coverImageUrl, collection.coverGifUrl, collection.showGifWhenConfigured, collection.backdropImageUrl, folder) {
                     NuvioCollectionCodec.resolveFolderCardMedia(collection, folder)

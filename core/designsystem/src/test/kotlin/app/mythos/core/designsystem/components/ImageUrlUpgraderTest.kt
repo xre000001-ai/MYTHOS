@@ -82,4 +82,35 @@ class ImageUrlUpgraderTest {
             .isEqualTo("https://m.media-amazon.com/images/M/MV5Babc._V1_SX1280_.png")
         assertThat(ImageUrlUpgrader.upgradeLogo(null)).isNull()
     }
+
+    @Test
+    fun upgrade_respectsAddonExplicitQualityQueryParamsAndRatingHosts() {
+        // Any query parameter or fragment (quality, width, size, signature) is left verbatim.
+        val tmdbWithQ = "https://image.tmdb.org/t/p/w342/abc.jpg?quality=high"
+        assertThat(ImageUrlUpgrader.upgrade(tmdbWithQ, preferHighResBackdrop = true)).isEqualTo(tmdbWithQ)
+        val metahubWithQ = "https://images.metahub.space/poster/small/tt1234567/img?w=600"
+        assertThat(ImageUrlUpgrader.upgrade(metahubWithQ)).isEqualTo(metahubWithQ)
+        val kitsuWithQ = "https://media.kitsu.io/anime/poster_images/123/small.jpg?updated=1"
+        assertThat(ImageUrlUpgrader.upgrade(kitsuWithQ)).isEqualTo(kitsuWithQ)
+
+        // Custom rating-poster addon hosts are never rewritten.
+        val rpdb = "https://api.ratingposterdb.com/t0-free-rpdb/imdb/poster-default/tt0903747.jpg"
+        assertThat(ImageUrlUpgrader.upgrade(rpdb)).isEqualTo(rpdb)
+        val topPosters = "https://api.top-posters.com/tt0903747/poster.jpg"
+        assertThat(ImageUrlUpgrader.upgrade(topPosters)).isEqualTo(topPosters)
+
+        // Amazon explicit crop / quality / format flags are never stripped or overwritten.
+        val amazonCr = "https://m.media-amazon.com/images/M/MV5Babc._V1_QL75_UX380_CR0,0,380,562_.jpg"
+        assertThat(ImageUrlUpgrader.upgrade(amazonCr)).isEqualTo(amazonCr)
+        val amazonFm = "https://m.media-amazon.com/images/M/MV5Babc._V1_FMjpg_UX500_.jpg"
+        assertThat(ImageUrlUpgrader.upgrade(amazonFm)).isEqualTo(amazonFm)
+
+        // Explicit TMDB poster widths >= w500 are preserved on poster cards (while tiny w342 upgrades & w500 backdrop upgrades).
+        assertThat(ImageUrlUpgrader.upgrade("https://image.tmdb.org/t/p/w500/poster.jpg", preferHighResBackdrop = false))
+            .isEqualTo("https://image.tmdb.org/t/p/w500/poster.jpg")
+        assertThat(ImageUrlUpgrader.upgrade("https://image.tmdb.org/t/p/w780/poster.jpg", preferHighResBackdrop = false))
+            .isEqualTo("https://image.tmdb.org/t/p/w780/poster.jpg")
+        assertThat(ImageUrlUpgrader.upgrade("https://image.tmdb.org/t/p/w500/bg.jpg", preferHighResBackdrop = true))
+            .isEqualTo("https://image.tmdb.org/t/p/w1280/bg.jpg")
+    }
 }

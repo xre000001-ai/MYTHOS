@@ -66,6 +66,8 @@ class ArtworkFallbackInterceptor : Interceptor {
             blockedHosts.clear()
         }
 
+        private val httpStatusRegex = Regex("""\bHTTP\s+(\d{3})\b""", RegexOption.IGNORE_CASE)
+
         private fun isNetworkOrTlsFailure(t: Throwable): Boolean {
             var cur: Throwable? = t
             repeat(4) {
@@ -75,6 +77,42 @@ class ArtworkFallbackInterceptor : Interceptor {
                     is SocketTimeoutException,
                     is UnknownHostException,
                     is SSLException -> return true
+                }
+                cur = cur?.cause
+            }
+            return false
+        }
+
+        private fun extractHttpStatusCode(t: Throwable): Int? {
+            var cur: Throwable? = t
+            repeat(4) {
+                if (cur == null) return null
+                runCatching {
+                    val responseObj = cur!!.javaClass.getMethod("getResponse").invoke(cur)
+                    val code = responseObj?.javaClass?.getMethod("getCode")?.invoke(responseObj) as? Int
+                    if (code != null && code in 100..599) return code
+                }
+                val m = httpStatusRegex.find(cur!!.message.orEmpty())
+                if (m != null) {
+                    return m.groupValues[1].toIntOrNull()
+                }
+                cur = cur?.cause
+            }
+            return null
+        }
+
+        private fun isMissingOrDecodeFailure(t: Throwable): Boolean {
+            val status = extractHttpStatusCode(t)
+            if (status != null) {
+                return status == 403 || status == 404 || status == 410 || status == 415
+            }
+            var cur: Throwable? = t
+            repeat(4) {
+                if (cur == null) return false
+                val name = cur!!.javaClass.simpleName.lowercase()
+                val msg = cur!!.message.orEmpty().lowercase()
+                if ("decode" in name || "decode" in msg || "bitmap" in msg || "unrecognized" in msg) {
+                    return true
                 }
                 cur = cur?.cause
             }
@@ -166,14 +204,22 @@ class ArtworkFallbackInterceptor : Interceptor {
                 ?.filter { it.isNotEmpty() && it !in alreadyTried }
                 .orEmpty()
 
+            val allowSizeDowngrade = isMissingOrDecodeFailure(result.throwable)
             val nextUrl = when {
-                // On ISP/network/TLS blocks, jump straight to Cloudflare `wsrv.nl` before trying another size on the same blocked host.
-                isNetOrTls && isProxyEligible(currentUrl) -> {
+                // On ISP/network/TLS blocks or transient HTTP errors (5xx/429/408), keep FULL original quality
+                // via Cloudflare `wsrv.nl` instead of stepping down resolution on the addon URL.
+                (isNetOrTls || !allowSizeDowngrade) && isProxyEligible(currentUrl) -> {
                     val proxied = toCloudflareProxyUrl(currentUrl)
-                    if (proxied !in alreadyTried) proxied else explicitQueue.firstOrNull()
+                    if (proxied !in alreadyTried) {
+                        proxied
+                    } else if (explicitQueue.isNotEmpty()) {
+                        explicitQueue.first()
+                    } else {
+                        deriveCdnFallback(currentUrl, alreadyTried, allowSizeDowngrade = false)
+                    }
                 }
                 explicitQueue.isNotEmpty() -> explicitQueue.first()
-                else -> deriveCdnFallback(currentUrl, alreadyTried)
+                else -> deriveCdnFallback(currentUrl, alreadyTried, allowSizeDowngrade = allowSizeDowngrade)
             } ?: run {
                 Log.w("MythosImg", "Image load failed (exhausted): $currentUrl -> ${result.throwable.javaClass.simpleName}: ${result.throwable.message}")
                 return result
@@ -203,26 +249,32 @@ class ArtworkFallbackInterceptor : Interceptor {
         return result
     }
 
-    private fun deriveCdnFallback(url: String, tried: Set<String>): String? {
-        if (metahubLargeRegex.containsMatchIn(url)) {
-            val medium = metahubLargeRegex.replaceFirst(url, "$1medium/")
-            if (medium != url && medium !in tried) return medium
-        }
+    private fun deriveCdnFallback(
+        url: String,
+        tried: Set<String>,
+        allowSizeDowngrade: Boolean,
+    ): String? {
         if (metahubImagesHostRegex.containsMatchIn(url)) {
             val live = metahubImagesHostRegex.replaceFirst(url, "$1live.metahub.space/")
             if (live != url && live !in tried) return live
         }
-        val tmdbMatch = tmdbSizeRegex.find(url)
-        if (tmdbMatch != null) {
-            val size = tmdbMatch.groupValues[2].lowercase()
-            val nextSize = when (size) {
-                "original" -> "w1280"
-                "w1280" -> "w780"
-                else -> null
+        if (allowSizeDowngrade) {
+            if (metahubLargeRegex.containsMatchIn(url)) {
+                val medium = metahubLargeRegex.replaceFirst(url, "$1medium/")
+                if (medium != url && medium !in tried) return medium
             }
-            if (nextSize != null) {
-                val stepped = tmdbSizeRegex.replaceFirst(url, "$1$nextSize/")
-                if (stepped != url && stepped !in tried) return stepped
+            val tmdbMatch = tmdbSizeRegex.find(url)
+            if (tmdbMatch != null) {
+                val size = tmdbMatch.groupValues[2].lowercase()
+                val nextSize = when (size) {
+                    "original" -> "w1280"
+                    "w1280" -> "w780"
+                    else -> null
+                }
+                if (nextSize != null) {
+                    val stepped = tmdbSizeRegex.replaceFirst(url, "$1$nextSize/")
+                    if (stepped != url && stepped !in tried) return stepped
+                }
             }
         }
         if (isProxyEligible(url)) {

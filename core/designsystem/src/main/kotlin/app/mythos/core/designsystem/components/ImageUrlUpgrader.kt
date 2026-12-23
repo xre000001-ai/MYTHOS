@@ -43,9 +43,35 @@ object ImageUrlUpgrader {
         RegexOption.IGNORE_CASE,
     )
 
+    private val amazonExplicitDirectiveRegex = Regex(
+        """_V1_(?:.*_)?(?:CR|QL|FM)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val preservedAddonHosts: Set<String> = setOf(
+        "ratingposterdb.com",
+        "api.ratingposterdb.com",
+        "aioratings.com",
+        "top-posters.com",
+        "api.top-posters.com",
+        "btttr.cc",
+    )
+
+    private fun extractLowerHost(url: String): String {
+        val afterScheme = url.substringAfter("://", "")
+        if (afterScheme.isEmpty()) return ""
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        return authority.substringBefore(':').lowercase()
+    }
+
     /**
-     * Upgrades known movie/TV CDN URLs (Metahub/Cinemeta, TMDB, IMDb/Amazon) to crisp high-resolution variants.
-     * Leaves signed URLs, query parameters, and unknown CDNs completely untouched.
+     * Upgrades known low-resolution thumbnail URLs (Metahub/Cinemeta, TMDB, IMDb/Amazon, Kitsu, MAL, TVDB)
+     * while strictly preserving addon-specified quality choices:
+     * - Leaves URLs with query parameters or fragments (`?quality=`, `?w=`, `?size=`, `?sig=`, tokens) untouched.
+     * - Leaves custom rating-poster addon hosts (RPDB, AIORatings, Top-Posters, Btttr) untouched.
+     * - Leaves Amazon `_V1_` URLs with explicit crop/quality/format directives (`_CR`, `_QL`, `_FM`) untouched.
+     * - Leaves TMDB poster URLs already at `>= w500` untouched so explicit addon quality choices aren't overwritten,
+     *   and never downgrades any URL (`original`, `w1280`, `w780`, `/large/`, `SX>=960`).
      */
     fun upgrade(
         url: String?,
@@ -53,6 +79,15 @@ object ImageUrlUpgrader {
         preferOriginalBackdrop: Boolean = false,
     ): String? {
         val trimmed = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+
+        // Respect addon-supplied quality/size/signature query params & fragments completely.
+        if ('?' in trimmed || '#' in trimmed) return trimmed
+
+        // Respect custom poster/rating addon hosts verbatim (never overwrite overlays or configured quality).
+        val host = extractLowerHost(trimmed)
+        if (host.isNotEmpty() && preservedAddonHosts.any { host == it || host.endsWith(".$it") }) {
+            return trimmed
+        }
 
         // Stremio / Cinemeta Metahub (images + live): /poster|background|logo/small|medium/ -> /large/
         if (metahubSmallOrMedRegex.containsMatchIn(trimmed)) {
@@ -65,16 +100,16 @@ object ImageUrlUpgrader {
         }
 
         // MyAnimeList CDN: *t.jpg -> *l.jpg (large portrait poster)
-        if (malThumbRegex.containsMatchIn(trimmed) && '?' !in trimmed) {
+        if (malThumbRegex.containsMatchIn(trimmed)) {
             return malThumbRegex.replaceFirst(trimmed, "$1l.$2")
         }
 
         // TheTVDB CDN: *_t.jpg thumbnail -> full resolution
-        if (tvdbThumbRegex.containsMatchIn(trimmed) && '?' !in trimmed) {
+        if (tvdbThumbRegex.containsMatchIn(trimmed)) {
             return tvdbThumbRegex.replaceFirst(trimmed, "$1.$2")
         }
 
-        // TMDB: upgrade low widths -> w780 for posters, w1280 for landscape cards, original for full-bleed heroes
+        // TMDB: never downgrade; preserve addon-specified >=w500 posters; upgrade tiny thumbnails & backdrops/heroes.
         val tmdbMatch = tmdbSizeRegex.find(trimmed)
         if (tmdbMatch != null) {
             val lower = trimmed.lowercase()
@@ -83,15 +118,18 @@ object ImageUrlUpgrader {
             if (preferHighResBackdrop && preferOriginalBackdrop) {
                 return tmdbSizeRegex.replaceFirst(trimmed, "$1original/")
             }
+            if (!preferHighResBackdrop && currentWidth >= 500) {
+                return trimmed
+            }
             val targetSize = if (preferHighResBackdrop) "w1280" else "w780"
-            val minDesired = if (preferHighResBackdrop) 1280 else 780
+            val minDesired = if (preferHighResBackdrop) 1280 else 500
             if (currentWidth in 1 until minDesired) {
                 return tmdbSizeRegex.replaceFirst(trimmed, "$1$targetSize/")
             }
         }
 
-        // IMDb / Amazon media CDN: upgrade tiny _V1_SX300 / _V1_UX182 posters & backdrops to sharp HD
-        if (amazonHostRegex.containsMatchIn(trimmed) && '?' !in trimmed) {
+        // IMDb / Amazon media CDN: upgrade tiny _V1_SX300 / _V1_UX182 posters & backdrops unless explicit directives exist.
+        if (amazonHostRegex.containsMatchIn(trimmed) && !amazonExplicitDirectiveRegex.containsMatchIn(trimmed)) {
             val match = amazonWidthRegex.find(trimmed)
             if (match != null) {
                 val width = match.groupValues[1].toIntOrNull() ?: 0

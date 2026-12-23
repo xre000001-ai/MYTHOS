@@ -908,13 +908,13 @@ fun MythosPosterCard(
                 .size(
                     when {
                         landscape -> 1280
-                        isSquare -> 800
-                        else -> 780
+                        isSquare -> 1000
+                        else -> 1000
                     },
                     when {
                         landscape -> 720
-                        isSquare -> 800
-                        else -> 1170
+                        isSquare -> 1000
+                        else -> 1500
                     },
                 )
                 .scale(Scale.FILL)

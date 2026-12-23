@@ -199,8 +199,8 @@ class PngTsChunkStream(
                                 mode = Mode.EOF
                                 return -1
                             }
-                            // Classic fake-PNG disguise: MPEG-TS bytes appended after IEND.
-                            val tail = ByteArray(TS_PACKET_SIZE * 2)
+                            // Classic fake-PNG disguise: MPEG-TS bytes appended after IEND (scan up to 4 KiB for padded tails).
+                            val tail = ByteArray(POST_IEND_SCAN_BYTES)
                             var tailLen = 0
                             while (tailLen < tail.size) {
                                 val n = readInternal(tail, tailLen, tail.size - tailLen)
@@ -342,7 +342,10 @@ class PngTsChunkStream(
                 ct.startsWith("image/webp") ||
                 ct.startsWith("image/gif") ||
                 ct.startsWith("image/jpeg") ||
+                ct.startsWith("image/jpg") ||
+                ct.startsWith("image/avif") ||
                 ct.startsWith("image/bmp") ||
+                ct == "text/plain" ||
                 ct == "application/octet-stream" ||
                 ct == "binary/octet-stream" ||
                 ct == "video/mp2t" ||
@@ -358,13 +361,23 @@ class PngTsChunkStream(
                 lower.contains("truncated png")
         }
 
+        internal const val POST_IEND_SCAN_BYTES = 4096
+
         internal fun findTsSyncOffset(bytes: ByteArray, length: Int): Int {
-            val limit = minOf(length, TS_PACKET_SIZE)
+            val limit = minOf(length, POST_IEND_SCAN_BYTES)
             for (i in 0 until limit) {
                 if (bytes[i] != 0x47.toByte()) continue
-                if (i + TS_PACKET_SIZE < length) {
-                    if (bytes[i + TS_PACKET_SIZE] == 0x47.toByte()) return i
-                } else {
+                if (i < TS_PACKET_SIZE) {
+                    if (i + TS_PACKET_SIZE < length) {
+                        if (bytes[i + TS_PACKET_SIZE] == 0x47.toByte()) return i
+                    } else {
+                        return i
+                    }
+                } else if (
+                    i + TS_PACKET_SIZE * 2 < length &&
+                    bytes[i + TS_PACKET_SIZE] == 0x47.toByte() &&
+                    bytes[i + TS_PACKET_SIZE * 2] == 0x47.toByte()
+                ) {
                     return i
                 }
             }

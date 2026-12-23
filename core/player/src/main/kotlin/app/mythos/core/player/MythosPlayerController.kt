@@ -166,6 +166,13 @@ class MythosPlayerController @Inject constructor(
         },
     )
 
+    // Bounded LRU of HTTPS hosts that required HTTP/2 after rejecting HTTP/1.1 with 403/426 (matches NuvioTV #4672 / #5254).
+    private val http2Hosts: MutableMap<String, Boolean> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 64
+        },
+    )
+
     private fun userAgentForHost(url: String, sanitized: SanitizedHeaders): String {
         val host = runCatching { url.toUri().host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
         return if (
@@ -179,42 +186,141 @@ class MythosPlayerController @Inject constructor(
         }
     }
 
-    // Matches Nuvio PlayerPlaybackNetworking: 15s/25s/15s (65s read for loopback proxies),
-    // plus automatic single-shot 403/428 retry switching Browser UA -> MYTHOS player UA.
+    // Paired HTTP/2-enabled, cache-free client used ONLY for single-shot HTTPS 403/426 fallback
+    // and cached http2Hosts (never attaches streamingNetworkInterceptor, so zero recursion).
+    private val streamingHttp2Client: OkHttpClient = okHttpClient.newBuilder()
+        .cache(null)
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val host = req.url.host.lowercase(Locale.ROOT)
+            val activeChain = if (StreamPlaybackPolicy.isLoopbackHost(host)) {
+                chain.withReadTimeout(65, TimeUnit.SECONDS)
+            } else {
+                chain
+            }
+            activeChain.proceed(req)
+        }
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+        .build()
+
+    // Matches Nuvio PlayerPlaybackNetworking:
+    // - 15s/25s/15s timeouts (65s read for loopback proxies).
+    // - Single-shot HTTPS 426 / 403 fallback over HTTP/2 with identical headers/UA (NuvioTV #4672 / #5254).
+    // - Single-shot 403/428 User-Agent retry (Browser UA -> MYTHOS UA) with self-healing host cache (NuvioMobile #2813).
     private val streamingNetworkInterceptor = Interceptor { chain ->
         val original = chain.request()
         val host = original.url.host.lowercase(Locale.ROOT)
+        val isHttps = original.url.isHttps
         val activeChain = if (StreamPlaybackPolicy.isLoopbackHost(host)) {
             chain.withReadTimeout(65, TimeUnit.SECONDS)
         } else {
             chain
         }
         val currentUa = original.header("User-Agent")
-        val useCachedFallback = fallbackUaHosts[host] == true && currentUa == StreamPlaybackPolicy.BROWSER_USER_AGENT
-        val firstReq = if (useCachedFallback) {
+        val useCachedFallbackUa = fallbackUaHosts[host] == true && currentUa == StreamPlaybackPolicy.BROWSER_USER_AGENT
+        val firstReq = if (useCachedFallbackUa) {
             original.newBuilder().header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT).build()
         } else {
             original
         }
-        val response: Response = activeChain.proceed(firstReq)
+        val useCachedH2 = isHttps && http2Hosts[host] == true
+        val response: Response = if (useCachedH2) {
+            streamingHttp2Client.newCall(firstReq).execute()
+        } else {
+            activeChain.proceed(firstReq)
+        }
+        val responseHost = response.request.url.host.lowercase(Locale.ROOT)
+        val sameHostResponse = responseHost == host
+
+        // 1) Self-heal if a cached fallback-UA host now rejects MYTHOS UA with 403/428.
+        if (useCachedFallbackUa && StreamPlaybackPolicy.isUserAgentChallengeStatus(response.code)) {
+            fallbackUaHosts.remove(host)
+            response.close()
+            val healedResp = if (useCachedH2) {
+                streamingHttp2Client.newCall(original).execute()
+            } else {
+                activeChain.proceed(original)
+            }
+            if (!useCachedH2 && isHttps && (healedResp.code == 403 || healedResp.code == 426)) {
+                val healedHost = healedResp.request.url.host.lowercase(Locale.ROOT)
+                healedResp.close()
+                val h2Resp = streamingHttp2Client.newCall(original).execute()
+                if (healedHost == host && h2Resp.code < 400) http2Hosts[host] = true
+                return@Interceptor h2Resp
+            }
+            return@Interceptor healedResp
+        }
+
+        // 2) HTTPS 426 Upgrade Required -> retry once over HTTP/2 (cache host only on same-host success).
+        if (!useCachedH2 && isHttps && response.code == 426) {
+            response.close()
+            val h2Resp = streamingHttp2Client.newCall(firstReq).execute()
+            if (sameHostResponse && h2Resp.code < 400) http2Hosts[host] = true
+            return@Interceptor h2Resp
+        }
+
+        // 3) HTTPS 403 Forbidden -> retry once over HTTP/2 with identical headers/UA first (NuvioTV #4672).
+        if (!useCachedH2 && isHttps && response.code == 403) {
+            response.close()
+            val h2Resp = streamingHttp2Client.newCall(firstReq).execute()
+            if (h2Resp.code < 400) {
+                if (sameHostResponse) http2Hosts[host] = true
+                return@Interceptor h2Resp
+            }
+            if (
+                StreamPlaybackPolicy.isUserAgentChallengeStatus(h2Resp.code) &&
+                firstReq.header("User-Agent") == StreamPlaybackPolicy.BROWSER_USER_AGENT
+            ) {
+                h2Resp.close()
+                val uaRetryReq = firstReq.newBuilder()
+                    .header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+                    .build()
+                val uaH2Resp = streamingHttp2Client.newCall(uaRetryReq).execute()
+                if (sameHostResponse && uaH2Resp.code < 400) {
+                    http2Hosts[host] = true
+                    fallbackUaHosts[host] = true
+                }
+                return@Interceptor uaH2Resp
+            }
+            return@Interceptor h2Resp
+        }
+
+        // 4) Non-HTTP/2-upgradable 403/428 challenge on Browser UA -> retry once with MYTHOS UA.
         if (
             StreamPlaybackPolicy.isUserAgentChallengeStatus(response.code) &&
             firstReq.header("User-Agent") == StreamPlaybackPolicy.BROWSER_USER_AGENT
         ) {
             response.close()
-            fallbackUaHosts[host] = true
             val retryReq = firstReq.newBuilder()
                 .header("User-Agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
                 .build()
-            activeChain.proceed(retryReq)
+            val retryResp = if (useCachedH2) {
+                streamingHttp2Client.newCall(retryReq).execute()
+            } else {
+                activeChain.proceed(retryReq)
+            }
+            if (sameHostResponse && retryResp.code < 400) {
+                fallbackUaHosts[host] = true
+            }
+            retryResp
         } else {
             response
         }
     }
 
     // Streaming-tuned OkHttpClient (shares DynamicDohResolver & TLS):
-    // HTTP/1.1 eliminates HTTP/2 RST_STREAM / CANCEL seek errors on Debrid, CDN, nginx, and IPTV hosts.
+    // - cache(null) prevents poisoning the 50MB API disk cache with 200 OK .m3u8 / segment / png2webp bodies.
+    // - HTTP/1.1 default avoids RST_STREAM seek drops on legacy Debrid/IPTV hosts, while streamingNetworkInterceptor
+    //   transparently retries HTTPS 403/426 over HTTP/2 via streamingHttp2Client.
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .cache(null)
         .protocols(listOf(Protocol.HTTP_1_1))
         .addInterceptor(streamingNetworkInterceptor)
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -707,6 +813,7 @@ class MythosPlayerController @Inject constructor(
         val hlsSource = HlsMediaSource.Factory(hlsDataSourceFactory)
             .setExtractorFactory(hlsExtractorFactory)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            .setTimestampAdjusterInitializationTimeoutMs(5_000L)
             .createMediaSource(hlsMediaItem)
         if (local.subtitleConfigurations.isEmpty()) return hlsSource
         val subSources = Array<MediaSource>(local.subtitleConfigurations.size) { idx ->
@@ -825,19 +932,38 @@ class MythosPlayerController @Inject constructor(
         sanitized.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         reqBuilder.header("User-Agent", userAgentForHost(targetUrl, sanitized))
         reqBuilder.header("Accept-Encoding", "identity")
-        reqBuilder.header("Range", "bytes=0-2047")
         val client = streamingOkHttpClient.newBuilder()
             .connectTimeout(timeoutSec, TimeUnit.SECONDS)
             .callTimeout(timeoutSec, TimeUnit.SECONDS)
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
             .build()
-        client.newCall(reqBuilder.build()).execute().use { r ->
-            if (!r.isSuccessful) return@use null
-            val ct = r.header("Content-Type")
-            val finalUrl = r.request.url.toString()
-            val bodyStream = r.body?.byteStream() ?: return@use StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl)
-            val head = readHeadUtf8(bodyStream, 2048)
-            StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
+        val rangedReq = reqBuilder.header("Range", "bytes=0-2047").build()
+        val rangedResult = client.newCall(rangedReq).execute().use { r ->
+            if (r.isSuccessful) {
+                val ct = r.header("Content-Type")
+                val finalUrl = r.request.url.toString()
+                val bodyStream = r.body?.byteStream()
+                    ?: return@use true to StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl)
+                val head = readHeadUtf8(bodyStream, 2048)
+                true to StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
+            } else {
+                // Retry without Range header if origin rejects ranged GET (e.g. 400/405/416/501).
+                (r.code !in setOf(400, 405, 416, 501)) to null
+            }
+        }
+        if (rangedResult.first) {
+            rangedResult.second
+        } else {
+            val plainReq = reqBuilder.removeHeader("Range").build()
+            client.newCall(plainReq).execute().use { r ->
+                if (!r.isSuccessful) return@use null
+                val ct = r.header("Content-Type")
+                val finalUrl = r.request.url.toString()
+                val bodyStream = r.body?.byteStream()
+                    ?: return@use StreamPlaybackPolicy.sniffManifestMimeType(ct, "", finalUrl)
+                val head = readHeadUtf8(bodyStream, 2048)
+                StreamPlaybackPolicy.sniffManifestMimeType(ct, head, finalUrl)
+            }
         }
     }.getOrNull()
 

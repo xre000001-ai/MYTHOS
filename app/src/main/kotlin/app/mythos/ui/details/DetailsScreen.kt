@@ -1139,7 +1139,7 @@ fun DetailsScreen(
                                 val req = remember(upgradedPosterUrl) {
                                     ImageRequest.Builder(context)
                                         .data(upgradedPosterUrl)
-                                        .size(480, 720)
+                                        .size(780, 1170)
                                         .scale(Scale.FILL)
                                         .precision(Precision.INEXACT)
                                         .build()

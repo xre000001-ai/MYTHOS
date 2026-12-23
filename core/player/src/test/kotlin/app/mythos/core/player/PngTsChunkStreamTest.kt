@@ -193,5 +193,22 @@ class PngTsChunkStreamTest {
         assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.m4s", "video/mp4", null, 0L)).isFalse()
         assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/video.mp4", "video/mp4", null, 0L)).isFalse()
         assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.ts", "video/mp2t", null, 0L)).isTrue()
+        assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1", "image/jpg", null, 0L)).isTrue()
+        assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1", "image/avif", null, 0L)).isTrue()
+        assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1", "text/plain", null, 0L)).isTrue()
+    }
+
+    @Test
+    fun unwrapsPaddedPostIendMpegTsWithThreeSyncBytes() {
+        val ts = makeTsPackets(4)
+        val padding = ByteArray(512) { idx -> if (idx == 250) 0x47.toByte() else 0x11.toByte() }
+        val png = makePngWithChunks(
+            "IHDR" to ByteArray(13),
+            "IDAT" to ByteArray(16),
+            "IEND" to ByteArray(0),
+        ) + padding + ts
+        val (unwrapped, out) = drain(png)
+        assertThat(unwrapped).isTrue()
+        assertThat(out).isEqualTo(ts)
     }
 }

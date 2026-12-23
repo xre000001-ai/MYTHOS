@@ -13,11 +13,13 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.8.8 (Android; Media3; FFmpeg)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.8.57 (Android; Media3; FFmpeg)"
     const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
     fun isUserAgentChallengeStatus(code: Int): Boolean = code == 403 || code == 428
+    fun isPermanentHttpStatus(code: Int): Boolean =
+        code in setOf(400, 401, 403, 404, 405, 410, 416, 426, 428, 451)
 
     fun isLoopbackHost(host: String): Boolean {
         val clean = host.trim().trimStart('[').trimEnd(']').lowercase(Locale.ROOT)
