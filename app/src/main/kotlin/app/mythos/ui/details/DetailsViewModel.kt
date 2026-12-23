@@ -848,14 +848,14 @@ class DetailsViewModel @Inject constructor(
                 val pluginStreams = Collections.synchronizedList(mutableListOf<StreamCandidate>())
                 val pluginQueried = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
                 val pluginLoading = Collections.synchronizedSet(mutableSetOf<String>())
-                @Volatile var lastAddonResult: app.mythos.data.AddonStreamsFetchResult? = null
-                @Volatile var addonsDone = false
-                @Volatile var pluginsDone = false
+                val lastAddonResult = java.util.concurrent.atomic.AtomicReference<app.mythos.data.AddonStreamsFetchResult?>(null)
+                val addonsDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                val pluginsDone = java.util.concurrent.atomic.AtomicBoolean(false)
 
                 suspend fun publishMergedProgress() {
                     withContext(Dispatchers.Main.immediate) {
                         if (inFlightStreamKey != cacheKey) return@withContext
-                        val addonPart = lastAddonResult
+                        val addonPart = lastAddonResult.get()
                         val addonStreams = addonPart?.bundle?.directPlayable.orEmpty()
                         val pluginCopy = synchronized(pluginStreams) { pluginStreams.toList() }
                         val combined = (embeddedStreams + addonStreams + pluginCopy)
@@ -865,7 +865,7 @@ class DetailsViewModel @Inject constructor(
                         val allQueried = (addonQueried + pQueriedCopy).distinctBy { it.first }
                         val allLoading = addonPart?.loadingAddonIds.orEmpty() +
                             synchronized(pluginLoading) { pluginLoading.toSet() }
-                        val stillLoading = !(addonsDone && pluginsDone) || allLoading.isNotEmpty()
+                        val stillLoading = !(addonsDone.get() && pluginsDone.get()) || allLoading.isNotEmpty()
                         val partialBundle = CachedStreamBundle(
                             directPlayable = combined,
                             externalLinks = addonPart?.bundle?.externalLinks.orEmpty(),
@@ -968,7 +968,7 @@ class DetailsViewModel @Inject constructor(
                         // Never let a plugin failure disrupt addon stream fetching
                     } finally {
                         synchronized(pluginLoading) { pluginLoading.clear() }
-                        pluginsDone = true
+                        pluginsDone.set(true)
                         publishMergedProgress()
                     }
                 }
@@ -980,11 +980,11 @@ class DetailsViewModel @Inject constructor(
                     forceRefresh = forceRefresh,
                     profileId = prefs.activeProfileId,
                 ) { partial ->
-                    lastAddonResult = partial
+                    lastAddonResult.set(partial)
                     publishMergedProgress()
                 }
-                lastAddonResult = res
-                addonsDone = true
+                lastAddonResult.set(res)
+                addonsDone.set(true)
                 publishMergedProgress()
 
                 suspendOrNull { pluginJob.await() }
