@@ -423,19 +423,19 @@ class MythosPlayerController @Inject constructor(
         if (animeUpscaleEnabled == upscale && animeLineSharpenEnabled == lineSharpen) return
         animeUpscaleEnabled = upscale
         animeLineSharpenEnabled = lineSharpen
-        val player = exoPlayer ?: return
-        runCatching {
-            player.setVideoEffects(buildActiveVideoEffects())
-            if ((upscale || lineSharpen) && tunneledPlaybackEnabled) {
-                trackSelector.parameters = trackSelector.buildUponParameters()
-                    .setTunnelingEnabled(false)
-                    .build()
-            } else if (!upscale && !lineSharpen && tunneledPlaybackEnabled) {
-                trackSelector.parameters = trackSelector.buildUponParameters()
-                    .setTunnelingEnabled(true)
-                    .build()
-            }
+        val label = when {
+            upscale && lineSharpen -> "Anime Shader: Upscale + Line Sharpen"
+            upscale -> "Anime Shader: Upscale (CAS)"
+            lineSharpen -> "Anime Shader: Line Sharpen"
+            else -> "Anime Shader: Off"
         }
+        _decoderNotice.value = label
+        val existing = exoPlayer ?: return
+        // Media3 requires ExoPlayer.setVideoEffects(...) to be configured BEFORE prepare().
+        // Rebuild seamlessly at the exact current timestamp so the GLSL shader activates immediately.
+        val curPos = currentResumePosition(existing)
+        val wasPlaying = existing.playWhenReady
+        rebuildAndResume(builtForMode, curPos, wasPlaying, persistMode = false)
     }
 
     fun setAudioDelayMs(delayMs: Long) {
@@ -912,7 +912,13 @@ class MythosPlayerController @Inject constructor(
         player.skipSilenceEnabled = _skipSilence.value
         val activeEffects = buildActiveVideoEffects()
         if (activeEffects.isNotEmpty()) {
-            runCatching { player.setVideoEffects(activeEffects) }
+            try {
+                player.setVideoEffects(activeEffects)
+            } catch (_: Throwable) {
+                animeUpscaleEnabled = false
+                animeLineSharpenEnabled = false
+                _decoderNotice.value = "Anime shader unavailable on this device"
+            }
         }
 
         player.addListener(object : Player.Listener {
@@ -1049,6 +1055,24 @@ class MythosPlayerController @Inject constructor(
                 val deepCauseMsg = listOfNotNull(error.cause?.message, error.cause?.cause?.message)
                     .joinToString(" | ")
                     .ifBlank { null }
+                // Auto-recover if a device/DRM stream cannot run GPU VideoFrameProcessor shaders.
+                if (
+                    (animeUpscaleEnabled || animeLineSharpenEnabled) && (
+                        error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
+                            deepCauseMsg?.contains("VideoSink", ignoreCase = true) == true ||
+                            deepCauseMsg?.contains("VideoFrame", ignoreCase = true) == true ||
+                            deepCauseMsg?.contains("Anime shader", ignoreCase = true) == true
+                        )
+                ) {
+                    val resumePos = currentResumePosition(player)
+                    val wasPlaying = player.playWhenReady
+                    animeUpscaleEnabled = false
+                    animeLineSharpenEnabled = false
+                    _decoderNotice.value = "Anime shader unsupported on this stream — turned off"
+                    rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
+                    return
+                }
                 // Transparently sniff real manifest format on parsing mismatch
                 // (e.g. Vidy.st Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>` XML or extensionless streams).
                 if (

@@ -2555,34 +2555,45 @@ fun PlayerScreen(
             )
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(qualities, key = { it.id }) { q ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (q.isSelected) tokens.accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
-                            .border(
-                                width = 0.75.dp,
-                                color = if (q.isSelected) tokens.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(12.dp),
-                            )
+                            .background(if (q.isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
                             .clickable(enabled = q.isSupported || q.isAuto) {
                                 viewModel.selectQuality(q)
                                 gestureHud = "Quality: ${q.label}"
                                 activeSheet = PlayerSheet.NONE
                                 interactionTick++
                             }
-                            .padding(14.dp),
+                            .padding(horizontal = 12.dp, vertical = 13.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(q.label, style = MaterialTheme.typography.titleMedium, color = if (q.isSupported || q.isAuto) Color.White else MythosColors.TextMuted)
-                            if (q.subLabel.isNotBlank()) Text(q.subLabel, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
+                            Text(
+                                q.label,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = if (q.isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (q.isSupported || q.isAuto) Color.White else MythosColors.TextMuted,
+                            )
+                            if (q.subLabel.isNotBlank()) {
+                                Spacer(Modifier.height(1.dp))
+                                Text(
+                                    q.subLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                    color = Color.White.copy(alpha = 0.48f),
+                                )
+                            }
                         }
-                        if (q.isSelected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = tokens.accent)
+                        if (q.isSelected) {
+                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -2642,42 +2653,32 @@ fun PlayerScreen(
                         .weight(1f)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("Volume & Boost · ${volumePercent.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PanelSectionLabel(
+                            text = "Volume",
+                            trailing = "${volumePercent.roundToInt()}%" + if (volumePercent > 100f) " · Boost" else "",
+                            trailingColor = if (volumePercent > 100f) tokens.accent else Color.White.copy(alpha = 0.72f),
+                        )
                         Slider(
                             value = volumePercent,
                             onValueChange = { applyVolume(it) },
                             valueRange = 0f..200f,
-                            colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.14f),
+                            ),
                         )
-                        if (volumePercent > 100f) {
-                            Text("Loudness boost active", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
-                        }
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("Dialogue Lift (Night Mode)", style = MaterialTheme.typography.labelMedium, color = Color.White)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("Dialogue Lift")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NightModeLevel.entries.forEach { lvl ->
                                 NuvioPanelButton(
-                                    label = lvl.name,
+                                    label = lvl.name.lowercase().replaceFirstChar { it.uppercase() },
                                     highlighted = nightMode == lvl,
                                     accent = tokens.accent,
                                     onClick = {
@@ -2689,24 +2690,16 @@ fun PlayerScreen(
                             }
                         }
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val routeLabel = audioRouteKey.replaceFirstChar { it.uppercase() }.replace("_", " ")
-                        val delayLabel = "${if (audioDelayMsState > 0) "+" else ""}${audioDelayMsState}ms"
-                        Text(
-                            "Audio Delay · $delayLabel" + if (prefs.extended.rememberAudioDelayPerDevice) " ($routeLabel)" else "",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
+                        val delayLabel = "${if (audioDelayMsState > 0) "+" else ""}${audioDelayMsState} ms"
+                        PanelSectionLabel(
+                            text = "Audio Delay",
+                            trailing = if (prefs.extended.rememberAudioDelayPerDevice) "$delayLabel · $routeLabel" else delayLabel,
                         )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(-100L to "-100", 0L to "Reset", 100L to "+100").forEach { (delta, lbl) ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(-100L to "-100ms", 0L to "Reset", 100L to "+100ms").forEach { (delta, lbl) ->
                                 NuvioPanelButton(
                                     label = lbl,
                                     highlighted = delta == 0L && audioDelayMsState == 0L,
@@ -2725,19 +2718,18 @@ fun PlayerScreen(
                             }
                         }
                     }
+                    PanelHairlineDivider()
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Skip Silence", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Skip Silence", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White)
+                            Text("Fast-forward quiet gaps automatically", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.46f))
+                        }
                         NuvioPanelButton(
-                            label = if (skipSilence) "ON" else "OFF",
+                            label = if (skipSilence) "On" else "Off",
                             highlighted = skipSilence,
                             accent = tokens.accent,
                             onClick = { viewModel.setSkipSilence(!skipSilence, persist = true) },
@@ -2838,10 +2830,9 @@ fun PlayerScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0A0A0F))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black.copy(alpha = 0.42f))
+                                .padding(horizontal = 14.dp, vertical = 16.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -2911,38 +2902,38 @@ fun PlayerScreen(
                                 )
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                            Text("Size · ${subFontSp.roundToInt()} sp", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            PanelSectionLabel("Size", trailing = "${subFontSp.roundToInt()} sp")
                             Slider(
                                 value = subFontSp,
                                 onValueChange = { subFontSp = it },
                                 onValueChangeFinished = { viewModel.saveSubtitleStyle(prefs.subtitles.copy(fontSizeSp = subFontSp)) },
                                 valueRange = 12f..60f,
-                                colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.14f)),
                             )
-                            Text("Text Opacity · ${(subTextOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            PanelSectionLabel("Text Opacity", trailing = "${(subTextOpacity * 100).roundToInt()}%")
                             Slider(
                                 value = subTextOpacity,
                                 onValueChange = { subTextOpacity = it },
                                 onValueChangeFinished = { viewModel.saveSubtitleStyle(prefs.subtitles.copy(textOpacity = subTextOpacity)) },
                                 valueRange = 0.2f..1f,
-                                colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.14f)),
                             )
-                            Text("Background · ${(subBgAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            PanelSectionLabel("Background", trailing = "${(subBgAlpha * 100).roundToInt()}%")
                             Slider(
                                 value = subBgAlpha,
                                 onValueChange = { subBgAlpha = it },
                                 onValueChangeFinished = { viewModel.saveSubtitleStyle(prefs.subtitles.copy(backgroundOpacity = subBgAlpha)) },
                                 valueRange = 0f..1f,
-                                colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.14f)),
                             )
-                            Text("Bottom Offset · ${(subBottomFrac * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            PanelSectionLabel("Bottom Offset", trailing = "${(subBottomFrac * 100).roundToInt()}%")
                             Slider(
                                 value = subBottomFrac,
                                 onValueChange = { subBottomFrac = it },
                                 onValueChangeFinished = { viewModel.saveSubtitleStyle(prefs.subtitles.copy(bottomPaddingFraction = subBottomFrac)) },
                                 valueRange = 0.02f..0.30f,
-                                colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.14f)),
                             )
                         }
                         Spacer(Modifier.height(10.dp))
@@ -2954,96 +2945,88 @@ fun PlayerScreen(
                             .weight(1f)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.05f))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text("Delay Offset · ${subDelayMs} ms", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            Text(
-                                "Applies to external SRT/VTT files. Tap Heard when spoken, then Saw when text appears.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MythosColors.TextSecondary,
+                        PanelSectionLabel("Offset", trailing = "${if (subDelayMs > 0) "+" else ""}${subDelayMs} ms")
+                        Text(
+                            "Tap Heard when dialogue starts, then Saw when text appears (external SRT/VTT only).",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = Color.White.copy(alpha = 0.50f),
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NuvioPanelButton(
+                                label = "Heard",
+                                highlighted = true,
+                                accent = tokens.accent,
+                                onClick = {
+                                    val delta = viewModel.controller.syncCalculator.markHeard(System.currentTimeMillis())
+                                    if (delta != null) {
+                                        subDelayMs += delta
+                                        viewModel.applySubtitleOffset(subDelayMs) { n ->
+                                            gestureHud = if (n > 0) "Shifted $n sub(s) by ${subDelayMs}ms" else "Offset ${subDelayMs}ms (external subs only)"
+                                        }
+                                    } else {
+                                        gestureHud = "Tap 'Saw' when subtitle appears"
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
                             )
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                NuvioPanelButton(
-                                    label = "Heard",
-                                    highlighted = true,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        val delta = viewModel.controller.syncCalculator.markHeard(System.currentTimeMillis())
-                                        if (delta != null) {
-                                            subDelayMs += delta
-                                            viewModel.applySubtitleOffset(subDelayMs) { n ->
-                                                gestureHud = if (n > 0) "Shifted $n sub(s) by ${subDelayMs}ms" else "Offset ${subDelayMs}ms (external subs only)"
-                                            }
-                                        } else {
-                                            gestureHud = "Tap 'Saw' when subtitle appears"
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                NuvioPanelButton(
-                                    label = "Saw",
-                                    highlighted = false,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        val delta = viewModel.controller.syncCalculator.markSaw(System.currentTimeMillis())
-                                        if (delta != null) {
-                                            subDelayMs += delta
-                                            viewModel.applySubtitleOffset(subDelayMs) { n ->
-                                                gestureHud = if (n > 0) "Shifted $n sub(s) by ${subDelayMs}ms" else "Offset ${subDelayMs}ms (external subs only)"
-                                            }
-                                        } else {
-                                            gestureHud = "Tap 'Heard' when voice speaks"
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                NuvioPanelButton(
-                                    label = "-100ms",
-                                    highlighted = false,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        subDelayMs -= 100L
+                            NuvioPanelButton(
+                                label = "Saw",
+                                highlighted = false,
+                                accent = tokens.accent,
+                                onClick = {
+                                    val delta = viewModel.controller.syncCalculator.markSaw(System.currentTimeMillis())
+                                    if (delta != null) {
+                                        subDelayMs += delta
                                         viewModel.applySubtitleOffset(subDelayMs) { n ->
-                                            gestureHud = if (n > 0) "Sync ${subDelayMs}ms" else "Offset ${subDelayMs}ms (no ext sub)"
+                                            gestureHud = if (n > 0) "Shifted $n sub(s) by ${subDelayMs}ms" else "Offset ${subDelayMs}ms (external subs only)"
                                         }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                NuvioPanelButton(
-                                    label = "+100ms",
-                                    highlighted = false,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        subDelayMs += 100L
-                                        viewModel.applySubtitleOffset(subDelayMs) { n ->
-                                            gestureHud = if (n > 0) "Sync ${subDelayMs}ms" else "Offset ${subDelayMs}ms (no ext sub)"
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                NuvioPanelButton(
-                                    label = "Reset",
-                                    highlighted = false,
-                                    accent = tokens.accent,
-                                    onClick = {
-                                        subDelayMs = 0L
-                                        viewModel.controller.syncCalculator.reset()
-                                        viewModel.applySubtitleOffset(0L) { gestureHud = "Subtitle sync reset" }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                                    } else {
+                                        gestureHud = "Tap 'Heard' when voice speaks"
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        PanelHairlineDivider()
+                        PanelSectionLabel("Fine Tune")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NuvioPanelButton(
+                                label = "-100ms",
+                                highlighted = false,
+                                accent = tokens.accent,
+                                onClick = {
+                                    subDelayMs -= 100L
+                                    viewModel.applySubtitleOffset(subDelayMs) { n ->
+                                        gestureHud = if (n > 0) "Sync ${subDelayMs}ms" else "Offset ${subDelayMs}ms (no ext sub)"
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            NuvioPanelButton(
+                                label = "+100ms",
+                                highlighted = false,
+                                accent = tokens.accent,
+                                onClick = {
+                                    subDelayMs += 100L
+                                    viewModel.applySubtitleOffset(subDelayMs) { n ->
+                                        gestureHud = if (n > 0) "Sync ${subDelayMs}ms" else "Offset ${subDelayMs}ms (no ext sub)"
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            NuvioPanelButton(
+                                label = "Reset",
+                                highlighted = false,
+                                accent = tokens.accent,
+                                onClick = {
+                                    subDelayMs = 0L
+                                    viewModel.controller.syncCalculator.reset()
+                                    viewModel.applySubtitleOffset(0L) { gestureHud = "Subtitle sync reset" }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -3085,73 +3068,17 @@ fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (enginePanelTab == 0) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("Decoder", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DecoderMode.entries.forEach { dm ->
-                                NuvioPanelButton(
-                                    label = dm.shortLabel,
-                                    highlighted = decoderMode == dm,
-                                    accent = tokens.accent,
-                                    onClick = { viewModel.switchDecoderMode(dm, persist = true) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        Text("Buffer Cache (${bufferProfile.maxBufferMs / 1000}s)", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            BufferProfile.entries.forEach { bp ->
-                                NuvioPanelButton(
-                                    label = bp.shortLabel,
-                                    highlighted = bufferProfile == bp,
-                                    accent = tokens.accent,
-                                    onClick = { viewModel.setBufferProfile(bp, persist = true) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        Text("HTTP Transport (${info.transportEngine})", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TransportMode.entries.forEach { tm ->
-                                NuvioPanelButton(
-                                    label = tm.shortLabel,
-                                    highlighted = transportMode == tm,
-                                    accent = tokens.accent,
-                                    onClick = { viewModel.setTransportMode(tm, persist = true) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        Text("Seek Precision (${seekPrecision.label})", style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SeekPrecision.entries.forEach { sp ->
-                                NuvioPanelButton(
-                                    label = sp.shortLabel,
-                                    highlighted = seekPrecision == sp,
-                                    accent = tokens.accent,
-                                    onClick = { viewModel.setSeekPrecision(sp, persist = true) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val animeUpscale = prefs.extended.animeUpscaleEnabled
                         val animeSharpen = prefs.extended.animeLineSharpenEnabled
-                        Text(
-                            text = if (animeUpscale || animeSharpen) "Anime Shaders (Active)" else "Anime Shaders (Off)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (animeUpscale || animeSharpen) tokens.accent else MythosColors.TextSecondary,
+                        PanelSectionLabel(
+                            text = "Anime GPU Shaders",
+                            trailing = if (animeUpscale || animeSharpen) "GLSL Active" else "Off",
+                            trailingColor = if (animeUpscale || animeSharpen) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.48f),
                         )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NuvioPanelButton(
-                                label = "Upscale (CAS)",
+                                label = "Upscale",
                                 highlighted = animeUpscale,
                                 accent = tokens.accent,
                                 onClick = {
@@ -3178,23 +3105,79 @@ fun PlayerScreen(
                             )
                         }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Timer, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
-                            Text("Sleep Timer", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("Decoder", trailing = decoderBadge)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DecoderMode.entries.forEach { dm ->
+                                NuvioPanelButton(
+                                    label = dm.shortLabel,
+                                    highlighted = decoderMode == dm,
+                                    accent = tokens.accent,
+                                    onClick = { viewModel.switchDecoderMode(dm, persist = true) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
+                    }
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("Buffer Cache", trailing = "${bufferProfile.maxBufferMs / 1000}s")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BufferProfile.entries.forEach { bp ->
+                                NuvioPanelButton(
+                                    label = bp.shortLabel,
+                                    highlighted = bufferProfile == bp,
+                                    accent = tokens.accent,
+                                    onClick = { viewModel.setBufferProfile(bp, persist = true) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("HTTP Transport", trailing = info.transportEngine)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TransportMode.entries.forEach { tm ->
+                                NuvioPanelButton(
+                                    label = tm.shortLabel,
+                                    highlighted = transportMode == tm,
+                                    accent = tokens.accent,
+                                    onClick = { viewModel.setTransportMode(tm, persist = true) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("Seek Precision", trailing = seekPrecision.label)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SeekPrecision.entries.forEach { sp ->
+                                NuvioPanelButton(
+                                    label = sp.shortLabel,
+                                    highlighted = seekPrecision == sp,
+                                    accent = tokens.accent,
+                                    onClick = { viewModel.setSeekPrecision(sp, persist = true) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel(
+                            text = "Sleep Timer",
+                            trailing = when (sleepSelectedMinutes) {
+                                0 -> "Off"
+                                -1 -> "End of Video"
+                                else -> "${sleepSelectedMinutes}m"
+                            },
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             listOf("Off" to 0, "15m" to 15, "30m" to 30, "45m" to 45, "60m" to 60, "End" to -1).forEach { (lbl, mins) ->
                                 NuvioPanelButton(
@@ -3225,17 +3208,9 @@ fun PlayerScreen(
                             }
                         }
                     }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("A–B Loop · ${StreamPlaybackPolicy.formatAbLoopLabel(abStartMs, abEndMs)}", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("A–B Loop", trailing = StreamPlaybackPolicy.formatAbLoopLabel(abStartMs, abEndMs))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NuvioPanelButton(
                                 label = "Set A",
@@ -3280,17 +3255,9 @@ fun PlayerScreen(
                             )
                         }
                     }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    PanelHairlineDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PanelSectionLabel("Aspect Ratio")
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("Fit" to 0, "Crop" to 1, "Fill" to 2).forEach { (lbl, idx) ->
                                 NuvioPanelButton(
@@ -3389,36 +3356,42 @@ private fun TrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
-            .border(
-                width = 0.75.dp,
-                color = if (selected) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(12.dp),
-            )
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(14.dp),
+            .padding(horizontal = 12.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 15.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                ),
                 color = Color.White,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(1.dp))
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
-                    color = MythosColors.TextSecondary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    color = Color.White.copy(alpha = 0.48f),
                     maxLines = maxSubtitleLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = accent)
+        if (selected) {
+            Icon(
+                Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

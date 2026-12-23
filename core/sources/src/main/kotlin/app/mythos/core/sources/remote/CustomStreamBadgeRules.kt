@@ -21,6 +21,10 @@ data class StreamBadgeRule(
     val colorHex: String = "",
     val isRegex: Boolean = true,
     val enabled: Boolean = true,
+    val imageUrl: String = "",
+    val borderColorHex: String = "",
+    val textColorHex: String = "",
+    val groupId: String = "",
 )
 
 data class FetchBadgeRulesResult(
@@ -32,15 +36,19 @@ data class FetchBadgeRulesResult(
 /**
  * Safe loader, codec, and matcher for user-defined custom stream badge rules.
  *
- * MYTHOS adds ZERO automatic/built-in stream badges — only rules created inline by the user
- * or imported from an HTTPS JSON URL are matched and rendered on stream cards & player HUD.
+ * Supports:
+ * - Inline rules created in Settings (`label`, `keyword`/`regex`, `colorHex`)
+ * - Standard JSON arrays or `{"rules":[...]}` / `{"badges":[...]}` / `{"items":[...]}`
+ * - Xperience / Fusion badge packs: `{"groups":[...], "filters":[{"name","pattern","imageURL","tagColor","borderColor","textColor","isEnabled","groupId"}]}`
+ *
+ * MYTHOS adds ZERO automatic/built-in stream badges — only user rules match and render.
  */
 object CustomStreamBadgeRules {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
-    private const val MAX_BYTES = 128 * 1024
-    private const val MAX_RULES = 48
-    private const val MAX_REGEX_LEN = 120
-    private const val MAX_LABEL_LEN = 24
+    private const val MAX_BYTES = 512 * 1024
+    private const val MAX_RULES = 128
+    private const val MAX_REGEX_LEN = 300
+    private const val MAX_LABEL_LEN = 36
     private const val MAX_REDIRECTS = 3
 
     val PRESET_COLORS = listOf(
@@ -60,6 +68,14 @@ object CustomStreamBadgeRules {
             !clean.contains('\r')
     }
 
+    fun isSafeImageUrl(rawUrl: String): Boolean {
+        val clean = rawUrl.trim()
+        return clean.startsWith("https://", ignoreCase = true) &&
+            clean.length <= 512 &&
+            !clean.contains('\n') &&
+            !clean.contains('\r')
+    }
+
     fun isValidPattern(pattern: String, isRegex: Boolean): Boolean {
         val clean = pattern.trim()
         if (clean.isEmpty() || clean.length > MAX_REGEX_LEN) return false
@@ -68,6 +84,21 @@ object CustomStreamBadgeRules {
         } else {
             true
         }
+    }
+
+    /** Returns "" if color is empty or fully transparent (e.g. Xperience "#00000000"). */
+    fun cleanVisibleColor(raw: String?): String {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return ""
+        val hex = clean.removePrefix("#")
+        if (hex.length == 8) {
+            val alphaPrefix = hex.substring(0, 2)
+            val alphaSuffix = hex.substring(6, 8)
+            if (alphaPrefix == "00" && clean.equals("#00000000", ignoreCase = true)) return ""
+            if (alphaSuffix == "00" && hex.startsWith("000000")) return ""
+        }
+        if (hex.length == 4 && hex == "0000") return ""
+        return if (clean.startsWith("#")) clean else "#$clean"
     }
 
     fun encodeUserRules(rules: List<StreamBadgeRule>): String {
@@ -96,7 +127,8 @@ object CustomStreamBadgeRules {
         val element = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
         val array: JsonArray = when (element) {
             is JsonArray -> element
-            is JsonObject -> (element["rules"] as? JsonArray)
+            is JsonObject -> (element["filters"] as? JsonArray)
+                ?: (element["rules"] as? JsonArray)
                 ?: (element["badges"] as? JsonArray)
                 ?: (element["items"] as? JsonArray)
                 ?: return emptyList()
@@ -104,6 +136,10 @@ object CustomStreamBadgeRules {
         }
         return array.mapIndexedNotNull { idx, entry ->
             val obj = entry as? JsonObject ?: return@mapIndexedNotNull null
+            val type = firstNonBlank(obj, "type")
+            if (type != null && !type.equals("filter", ignoreCase = true) && !type.equals("badge", ignoreCase = true)) {
+                return@mapIndexedNotNull null
+            }
             val label = firstNonBlank(obj, "label", "name", "title", "badge") ?: return@mapIndexedNotNull null
             val isRegexField = (obj["isRegex"] as? JsonPrimitive)?.booleanOrNull
             val keywordPattern = firstNonBlank(obj, "keyword", "contains")
@@ -111,16 +147,27 @@ object CustomStreamBadgeRules {
             val pattern = regexPattern ?: keywordPattern ?: return@mapIndexedNotNull null
             val isRegex = isRegexField ?: (regexPattern != null)
             if (label.length > MAX_LABEL_LEN || !isValidPattern(pattern, isRegex)) return@mapIndexedNotNull null
-            val color = firstNonBlank(obj, "colorHex", "color", "hex", "bgColor").orEmpty()
+            val tagColor = cleanVisibleColor(firstNonBlank(obj, "colorHex", "tagColor", "color", "hex", "bgColor"))
+            val borderColor = cleanVisibleColor(firstNonBlank(obj, "borderColorHex", "borderColor"))
+            val textColor = cleanVisibleColor(firstNonBlank(obj, "textColorHex", "textColor"))
+            val imageUrlRaw = firstNonBlank(obj, "imageURL", "imageUrl", "image", "iconURL", "iconUrl", "icon").orEmpty()
+            val imageUrl = if (isSafeImageUrl(imageUrlRaw)) imageUrlRaw else ""
+            val groupId = firstNonBlank(obj, "groupId", "group").orEmpty()
             val id = firstNonBlank(obj, "id") ?: "r_${idx}_${label.lowercase().hashCode()}"
-            val enabled = (obj["enabled"] as? JsonPrimitive)?.booleanOrNull ?: true
+            val enabled = (obj["isEnabled"] as? JsonPrimitive)?.booleanOrNull
+                ?: (obj["enabled"] as? JsonPrimitive)?.booleanOrNull
+                ?: true
             StreamBadgeRule(
                 id = id,
                 label = label,
                 regex = pattern,
-                colorHex = color,
+                colorHex = tagColor,
                 isRegex = isRegex,
                 enabled = enabled,
+                imageUrl = imageUrl,
+                borderColorHex = borderColor,
+                textColorHex = textColor,
+                groupId = groupId,
             )
         }.distinctBy { it.label.lowercase() }.take(MAX_RULES)
     }
@@ -134,16 +181,18 @@ object CustomStreamBadgeRules {
             .take(MAX_RULES)
     }
 
-    fun matchRules(haystack: String, rules: List<StreamBadgeRule>, maxMatches: Int = 8): List<StreamBadgeRule> {
+    fun matchRules(haystack: String, rules: List<StreamBadgeRule>, maxMatches: Int = 12): List<StreamBadgeRule> {
         if (haystack.isBlank() || rules.isEmpty()) return emptyList()
+        // Flatten newlines so lookahead patterns like `^(?=.*2160p)(?!.*1080p)` work on multi-line Stremio stream descriptions.
+        val normalized = haystack.replace('\r', ' ').replace('\n', ' ')
         val out = ArrayList<StreamBadgeRule>(maxMatches.coerceAtLeast(1))
         for (rule in rules) {
             if (!rule.enabled) continue
             val matched = if (rule.isRegex) {
-                runCatching { Regex(rule.regex, RegexOption.IGNORE_CASE).containsMatchIn(haystack) }
+                runCatching { Regex(rule.regex, RegexOption.IGNORE_CASE).containsMatchIn(normalized) }
                     .getOrDefault(false)
             } else {
-                haystack.contains(rule.regex, ignoreCase = true)
+                normalized.contains(rule.regex, ignoreCase = true)
             }
             if (matched) {
                 out.add(rule)
@@ -153,7 +202,7 @@ object CustomStreamBadgeRules {
         return out
     }
 
-    fun matchLabels(haystack: String, rules: List<StreamBadgeRule>, maxMatches: Int = 8): List<String> =
+    fun matchLabels(haystack: String, rules: List<StreamBadgeRule>, maxMatches: Int = 12): List<String> =
         matchRules(haystack, rules, maxMatches).map { it.label }
 
     suspend fun fetchRawJson(url: String): String? = fetchRulesWithDiagnostics(url).rawJson
@@ -172,11 +221,11 @@ object CustomStreamBadgeRules {
             val res = runCatching {
                 val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 6_000
-                    readTimeout = 6_000
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json, text/plain;q=0.8")
-                    setRequestProperty("User-Agent", "MYTHOS/1.8.51")
+                    setRequestProperty("User-Agent", "MYTHOS/1.8.52")
                 }
                 try {
                     val code = conn.responseCode
@@ -198,7 +247,7 @@ object CustomStreamBadgeRules {
                         while (reader.read(chunk).also { read = it } != -1) {
                             buf.append(chunk, 0, read)
                             if (buf.length > MAX_BYTES) {
-                                return@runCatching Triple(null, null, "Rules file exceeds 128 KB limit")
+                                return@runCatching Triple(null, null, "Rules file exceeds 512 KB limit")
                             }
                         }
                         buf.toString()

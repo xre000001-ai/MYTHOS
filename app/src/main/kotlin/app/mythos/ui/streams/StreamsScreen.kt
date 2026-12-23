@@ -1827,17 +1827,11 @@ private fun NuvioStreamCard(
             if (badgePosition == StreamBadgePosition.TOP && matchedBadges.isNotEmpty()) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     matchedBadges.forEach { rule ->
-                        val pillColor = parseBadgeColor(rule.colorHex, accent)
-                        StreamTagPill(
-                            label = rule.label,
-                            bg = pillColor.copy(alpha = 0.20f),
-                            border = pillColor.copy(alpha = 0.55f),
-                            textColor = Color.White,
-                        )
+                        CustomStreamBadgeChip(rule = rule, fallbackAccent = accent)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -1879,17 +1873,11 @@ private fun NuvioStreamCard(
                 Spacer(Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     matchedBadges.forEach { rule ->
-                        val pillColor = parseBadgeColor(rule.colorHex, accent)
-                        StreamTagPill(
-                            label = rule.label,
-                            bg = pillColor.copy(alpha = 0.20f),
-                            border = pillColor.copy(alpha = 0.55f),
-                            textColor = Color.White,
-                        )
+                        CustomStreamBadgeChip(rule = rule, fallbackAccent = accent)
                     }
                 }
             }
@@ -1927,6 +1915,37 @@ private fun NuvioStreamCard(
             }
         }
     }
+}
+
+@Composable
+private fun CustomStreamBadgeChip(
+    rule: app.mythos.core.sources.remote.StreamBadgeRule,
+    fallbackAccent: Color,
+) {
+    if (rule.imageUrl.isNotBlank()) {
+        var imgFailed by remember(rule.imageUrl) { mutableStateOf(false) }
+        if (!imgFailed) {
+            AsyncImage(
+                model = rule.imageUrl,
+                contentDescription = rule.label,
+                contentScale = ContentScale.Fit,
+                onError = { imgFailed = true },
+                modifier = Modifier
+                    .height(20.dp)
+                    .widthIn(min = 24.dp, max = 76.dp),
+            )
+            return
+        }
+    }
+    val pillColor = parseBadgeColor(rule.colorHex, fallbackAccent)
+    val borderColor = parseBadgeColor(rule.borderColorHex, pillColor.copy(alpha = 0.55f))
+    val textColor = parseBadgeColor(rule.textColorHex, Color.White)
+    StreamTagPill(
+        label = rule.label,
+        bg = pillColor.copy(alpha = if (rule.colorHex.isBlank()) 0.16f else 0.26f),
+        border = borderColor,
+        textColor = textColor,
+    )
 }
 
 @Composable

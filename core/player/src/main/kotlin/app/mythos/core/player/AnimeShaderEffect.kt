@@ -15,13 +15,14 @@ import androidx.media3.effect.GlShaderProgram
 /**
  * Real-time GPU GLSL video shader effect for anime playback on Media3 / ExoPlayer.
  *
- * Implements two Anime4K-inspired passes inside one fast fragment shader pass:
- * 1. `upscaleEnabled`: edge-directed Contrast Adaptive Sharpening (CAS) with local
- *    min/max anti-ringing clamp and mild cel-color clarity boost.
- * 2. `lineSharpenEnabled`: Sobel/Laplacian dark-line contour thinning & darkening so
- *    soft 720p/1080p ink outlines look crisp on high-DPI displays.
+ * Implements two visible, Anime4K-inspired passes inside one fast fragment shader pass:
+ * 1. `upscaleEnabled`: 9-tap Restore + Contrast Adaptive Sharpening (CAS) with soft anti-ringing
+ *    bounds, gentle MPEG block smoothing on flat cel tones, and mild mid-tone clarity boost.
+ * 2. `lineSharpenEnabled`: 3x3 Sobel dark-line thinning & ink contour enhancer that crisply
+ *    darkens soft 720p/1080p ink outlines while lifting bright adjacent edges.
  *
- * HDR-safe: skips upper [0, 1] clamping when [useHdr] is true to preserve specular highlights.
+ * MUST be attached via `ExoPlayer.setVideoEffects(...)` BEFORE `player.prepare()`.
+ * HDR-safe: skips upper [0, 1] clamping when [useHdr] is true.
  */
 @OptIn(UnstableApi::class)
 class AnimeShaderEffect(
@@ -129,48 +130,62 @@ class AnimeShaderEffect(
 
                 void main() {
                     vec2 uv = vTexSamplingCoord;
-                    vec3 c = texture2D(uTexSampler, uv).rgb;
-                    vec3 n = texture2D(uTexSampler, uv + vec2(0.0, -uTexelSize.y)).rgb;
-                    vec3 s = texture2D(uTexSampler, uv + vec2(0.0,  uTexelSize.y)).rgb;
-                    vec3 e = texture2D(uTexSampler, uv + vec2( uTexelSize.x, 0.0)).rgb;
-                    vec3 w = texture2D(uTexSampler, uv + vec2(-uTexelSize.x, 0.0)).rgb;
+                    vec2 dx = vec2(uTexelSize.x, 0.0);
+                    vec2 dy = vec2(0.0, uTexelSize.y);
+
+                    vec3 c  = texture2D(uTexSampler, uv).rgb;
+                    vec3 n  = texture2D(uTexSampler, uv - dy).rgb;
+                    vec3 s  = texture2D(uTexSampler, uv + dy).rgb;
+                    vec3 e  = texture2D(uTexSampler, uv + dx).rgb;
+                    vec3 w  = texture2D(uTexSampler, uv - dx).rgb;
+                    vec3 nw = texture2D(uTexSampler, uv - dx - dy).rgb;
+                    vec3 ne = texture2D(uTexSampler, uv + dx - dy).rgb;
+                    vec3 sw = texture2D(uTexSampler, uv - dx + dy).rgb;
+                    vec3 se = texture2D(uTexSampler, uv + dx + dy).rgb;
+
                     vec3 color = c;
 
                     if (uUpscaleEnabled == 1) {
-                        // Anime4K-inspired Contrast Adaptive Sharpening (CAS) with anti-ringing clamp.
-                        vec3 mn = min(min(min(n, s), min(e, w)), c);
-                        vec3 mx = max(max(max(n, s), max(e, w)), c);
-                        vec3 lap = 0.25 * (n + s + e + w);
+                        // 9-tap Gaussian-weighted blur for Anime4K-style deblur + flat-region denoise.
+                        vec3 blur = (c * 4.0 + (n + s + e + w) * 2.0 + (nw + ne + sw + se)) / 16.0;
                         float lc = luma(c);
                         float edge = abs(luma(n) - luma(s)) + abs(luma(e) - luma(w));
-                        float strength = mix(0.45, 0.78, clamp(edge * 2.5, 0.0, 1.0));
-                        vec3 sharp = c + (c - lap) * strength;
+
+                        // Lightly denoise very flat cel regions, strongly reconstruct soft edges.
+                        float edgeMask = smoothstep(0.015, 0.14, edge);
+                        vec3 base = mix(mix(c, blur, 0.35), c, edgeMask);
+                        float strength = mix(0.60, 1.85, edgeMask);
+                        vec3 sharp = base + (base - blur) * strength;
+
+                        // Wide anti-ringing envelope preserves visible crispness without hard halos.
+                        vec3 mn = min(min(min(n, s), min(e, w)), c) - vec3(0.06);
+                        vec3 mx = max(max(max(n, s), max(e, w)), c) + vec3(0.06);
                         color = clamp(sharp, mn, mx);
-                        // Gentle clarity boost on mid/bright cel tones without crushing shadows.
-                        float midMask = smoothstep(0.06, 0.25, lc);
-                        float avg = (color.r + color.g + color.b) / 3.0;
-                        color = mix(color, avg + (color - avg) * 1.08, midMask);
+
+                        // Gentle cel-color vibrance & local micro-contrast lift on mid-tones.
+                        float midMask = smoothstep(0.05, 0.28, lc);
+                        float avg = (color.r + color.g + color.b) * 0.3333333;
+                        color = mix(color, avg + (color - avg) * 1.12, midMask);
                     }
 
                     if (uLineSharpenEnabled == 1) {
-                        // Dark-line contour thinning & Sobel ink darkening.
-                        vec3 nw = texture2D(uTexSampler, uv + vec2(-uTexelSize.x, -uTexelSize.y)).rgb;
-                        vec3 ne = texture2D(uTexSampler, uv + vec2( uTexelSize.x, -uTexelSize.y)).rgb;
-                        vec3 sw = texture2D(uTexSampler, uv + vec2(-uTexelSize.x,  uTexelSize.y)).rgb;
-                        vec3 se = texture2D(uTexSampler, uv + vec2( uTexelSize.x,  uTexelSize.y)).rgb;
+                        // True Anime4K-inspired Darken + Thin via 3x3 Sobel contour detection.
                         float lnw = luma(nw); float ln = luma(n); float lne = luma(ne);
                         float lw  = luma(w);  float lc = luma(color); float le = luma(e);
                         float lsw = luma(sw); float ls = luma(s); float lse = luma(se);
+
                         float gx = -lnw - 2.0 * lw - lsw + lne + 2.0 * le + lse;
                         float gy = -lnw - 2.0 * ln - lne + lsw + 2.0 * ls + lse;
                         float grad = sqrt(gx * gx + gy * gy);
                         float maxN = max(max(max(ln, ls), max(le, lw)), max(max(lnw, lne), max(lsw, lse)));
                         float darkDip = clamp(maxN - lc, 0.0, 1.0);
-                        float lineWeight = smoothstep(0.06, 0.35, grad) * smoothstep(0.02, 0.20, darkDip);
-                        color *= (1.0 - 0.32 * lineWeight);
-                        // Subtle crisp highlight edge lift next to ink outlines.
-                        float edgeLift = smoothstep(0.10, 0.40, grad) * (1.0 - smoothstep(0.02, 0.14, darkDip));
-                        color += vec3(0.04 * edgeLift);
+
+                        float lineWeight = smoothstep(0.04, 0.28, grad) * smoothstep(0.015, 0.16, darkDip);
+                        color *= (1.0 - 0.52 * lineWeight);
+
+                        // Subtle bright-side contour edge lift next to dark ink lines.
+                        float edgeLift = smoothstep(0.08, 0.34, grad) * (1.0 - smoothstep(0.015, 0.12, darkDip));
+                        color += vec3(0.06 * edgeLift);
                     }
 
                     gl_FragColor = vec4($clampOut, 1.0);

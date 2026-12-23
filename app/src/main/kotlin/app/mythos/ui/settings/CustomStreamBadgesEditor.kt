@@ -46,11 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.sources.remote.CustomStreamBadgeRules
@@ -360,17 +362,8 @@ internal fun CustomStreamBadgesEditor(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            remoteRules.take(16).forEach { r ->
-                                val c = parseSettingsBadgeColor(r.colorHex, accent)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(c.copy(alpha = 0.20f))
-                                        .border(0.75.dp, c.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                ) {
-                                    Text(r.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Color.White)
-                                }
+                            remoteRules.take(24).forEach { r ->
+                                SettingsBadgePreviewChip(rule = r, accent = accent)
                             }
                         }
                     }
@@ -399,16 +392,7 @@ internal fun CustomStreamBadgesEditor(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 matches.forEach { m ->
-                                    val c = parseSettingsBadgeColor(m.colorHex, accent)
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(c.copy(alpha = 0.24f))
-                                            .border(0.8.dp, c.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    ) {
-                                        Text(m.label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                                    }
+                                    SettingsBadgePreviewChip(rule = m, accent = accent)
                                 }
                             }
                         }
@@ -425,7 +409,7 @@ internal fun CustomStreamBadgesEditor(
             ) {
                 Text("Import Rules from HTTPS JSON URL", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
                 Text(
-                    "Supports JSON array or {\"rules\":[{\"label\",\"regex\",\"color\"}]} format.",
+                    "Supports Xperience / Fusion badge packs (filters + imageURL) and standard {\"rules\":[...]} JSON.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextMuted,
                 )
@@ -510,6 +494,40 @@ internal fun CustomStreamBadgesEditor(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsBadgePreviewChip(
+    rule: StreamBadgeRule,
+    accent: Color,
+) {
+    if (rule.imageUrl.isNotBlank()) {
+        var failed by remember(rule.imageUrl) { mutableStateOf(false) }
+        if (!failed) {
+            AsyncImage(
+                model = rule.imageUrl,
+                contentDescription = rule.label,
+                contentScale = ContentScale.Fit,
+                onError = { failed = true },
+                modifier = Modifier.height(22.dp),
+            )
+            return
+        }
+    }
+    val c = parseSettingsBadgeColor(rule.colorHex, accent)
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(c.copy(alpha = 0.22f))
+            .border(0.75.dp, c.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = rule.label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
+            color = Color.White,
+        )
     }
 }
 

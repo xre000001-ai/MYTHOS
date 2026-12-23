@@ -841,11 +841,10 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• ADDED Real-Time Anime GPU Shaders (Media3 GlEffect / GLSL): Anime4K-inspired Contrast Adaptive Sharpening (CAS) with anti-ringing clamp & Sobel dark-line contour sharpener — toggle live inside Player Engine & Tools or Video & Anime Shaders settings (HDR-safe; bypasses tunneling while active)")
-                        appendLine("• REMOVED All Auto-Generated Stream Badges: MYTHOS no longer injects automatic 4K/HDR/HEVC/size/BEST/LAST badges on stream cards or Player HUD — only your own custom badge rules appear")
-                        appendLine("• REBUILT Custom Stream Badges Manager: create inline Keyword or Regex rules with custom colors, toggle on/off, delete, test against sample stream titles, and import HTTPS JSON URLs (with redirect support & live diagnostics)")
-                        appendLine("• REORGANIZED Settings & Layouts: grouped Playback into Core & Video / Audio & Subtitles / Flow & Controls, Integrations into Cloud Servers / Metadata & Network, collapsed Layout into 2 clean cards, removed duplicate headers, and added live status chips across Settings")
-                        appendLine("• Includes v1.8.50 Details/Player/Streams/Update wiring & compile fixes")
+                        appendLine("• FIXED Xperience / Fusion Badge Packs: now parses `filters`, `isEnabled`, `imageURL` (real .webp/.png badge artwork via Coil!), `tagColor`/`borderColor`/`textColor` (ignoring transparent `#00000000`), and flattens multi-line stream descriptions so `^(?=...)` lookaheads match reliably")
+                        appendLine("• FIXED Real-Time Anime GPU Shaders: ExoPlayer.setVideoEffects() now runs strictly BEFORE prepare() via seamless timestamp-preserving rebuild, with stronger Anime4K-inspired 9-tap Restore/CAS deblur + 3x3 Sobel dark-line contour sharpener & graceful auto-fallback on unsupported streams")
+                        appendLine("• REDESIGNED Player Inner Sheets UI: flagship Apple TV+ / Infuse ultra-minimal frosted-glass drawers — zero glass-on-glass boxes, borderless capsule tabs & buttons, clean flat track rows, crisp white sliders & uppercase micro-labels (main player controls untouched!)")
+                        appendLine("• Includes v1.8.51 zero auto stream badges, inline custom badge editor, and reorganized Settings")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,

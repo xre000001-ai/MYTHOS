@@ -722,7 +722,7 @@ internal fun NuvioGestureSideBar(
 internal fun NuvioSidePanel(
     visible: Boolean,
     onDismiss: () -> Unit,
-    width: Dp = 440.dp,
+    width: Dp = 368.dp,
     avoidNotch: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -730,8 +730,8 @@ internal fun NuvioSidePanel(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(160)),
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
         modifier = Modifier.fillMaxSize(),
     ) {
         val bgInteraction = remember { MutableInteractionSource() }
@@ -740,27 +740,35 @@ internal fun NuvioSidePanel(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f))
+                .background(Color.Black.copy(alpha = 0.28f))
                 .clickable(
                     interactionSource = bgInteraction,
                     indication = null,
                     onClick = onDismiss,
                 ),
         ) {
-            val resolvedWidth = minOf(maxWidth * 0.92f, width)
-            val shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+            val resolvedWidth = minOf(maxWidth * 0.88f, width)
+            val shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .animateEnterExit(
-                        enter = slideInHorizontally(tween(250)) { it },
-                        exit = slideOutHorizontally(tween(200)) { it },
+                        enter = slideInHorizontally(tween(240)) { it },
+                        exit = slideOutHorizontally(tween(180)) { it },
                     )
                     .width(resolvedWidth)
                     .fillMaxHeight()
                     .clip(shape)
-                    .background(Color(0xFF101017).copy(alpha = 0.94f), shape)
-                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), shape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xEE0C0E13),
+                                Color(0xF507080B),
+                            ),
+                        ),
+                        shape,
+                    )
+                    .border(0.5.dp, Color.White.copy(alpha = 0.09f), shape)
                     .clickable(
                         interactionSource = panelInteraction,
                         indication = null,
@@ -769,12 +777,58 @@ internal fun NuvioSidePanel(
                     .statusBarsPadding()
                     .then(if (avoidNotch) Modifier.displayCutoutPadding() else Modifier)
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
             ) {
                 content()
             }
         }
     }
+}
+
+@Composable
+internal fun PanelSectionLabel(
+    text: String,
+    trailing: String? = null,
+    trailingColor: Color = Color.White.copy(alpha = 0.62f),
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.9.sp,
+            ),
+            color = Color.White.copy(alpha = 0.44f),
+            maxLines = 1,
+        )
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = trailingColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PanelHairlineDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(Color.White.copy(alpha = 0.07f)),
+    )
 }
 
 @Composable
@@ -787,7 +841,7 @@ internal fun NuvioPanelHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 12.dp),
+            .padding(bottom = 16.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -796,7 +850,11 @@ internal fun NuvioPanelHeader(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                ),
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -812,14 +870,18 @@ internal fun NuvioPanelHeader(
                 if (onClose != null) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.08f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                             .clickable(onClick = onClose),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = Color.White.copy(alpha = 0.84f),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -828,8 +890,8 @@ internal fun NuvioPanelHeader(
             Spacer(Modifier.height(3.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.62f),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                color = Color.White.copy(alpha = 0.50f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -845,23 +907,31 @@ internal fun NuvioPanelButton(
     accent: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (highlighted) Color.White else Color.White.copy(alpha = 0.08f),
+        animationSpec = tween(140),
+        label = "pillBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (highlighted) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.84f),
+        animationSpec = tween(140),
+        label = "pillFg",
+    )
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (highlighted) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
-            .border(
-                0.75.dp,
-                if (highlighted) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
-                RoundedCornerShape(10.dp),
-            )
+            .clip(CircleShape)
+            .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (highlighted) accent else Color.White,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = fgColor,
             maxLines = 1,
             softWrap = false,
             textAlign = TextAlign.Center,
@@ -1074,7 +1144,7 @@ internal fun NuvioToolbarEditorPanel(
     onAlignmentChange: (PlayerBarAlignment) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    NuvioSidePanel(visible = visible, onDismiss = onDismiss, width = 420.dp, avoidNotch = avoidNotch) {
+    NuvioSidePanel(visible = visible, onDismiss = onDismiss, width = 388.dp, avoidNotch = avoidNotch) {
         NuvioPanelHeader(
             title = "Customize Toolbar",
             actions = {
@@ -1085,46 +1155,40 @@ internal fun NuvioToolbarEditorPanel(
                 NuvioPanelButton("Done", highlighted = true, accent = accent, onClick = onDismiss)
             },
         )
-        Text(
-            "Bar Alignment",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MythosColors.TextSecondary,
-        )
-        Spacer(Modifier.height(6.dp))
+        PanelSectionLabel("Bar Alignment")
+        Spacer(Modifier.height(8.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.07f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             PlayerBarAlignment.entries.forEach { align ->
                 val sel = align == alignment
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (sel) accent.copy(alpha = 0.24f) else MythosColors.Mist)
-                        .border(
-                            0.75.dp,
-                            if (sel) accent else Color.White.copy(alpha = 0.12f),
-                            RoundedCornerShape(10.dp),
-                        )
+                        .clip(CircleShape)
+                        .background(if (sel) Color.White else Color.Transparent)
                         .clickable { onAlignmentChange(align) }
-                        .padding(vertical = 9.dp),
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         align.label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
-                        color = if (sel) Color.White else MythosColors.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (sel) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.64f),
                     )
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            "Buttons (tap badge to cycle Bar / More / Hide)",
-            style = MaterialTheme.typography.labelSmall,
-            color = MythosColors.TextMuted,
-        )
+        Spacer(Modifier.height(18.dp))
+        PanelSectionLabel("Buttons", trailing = "Tap pill to cycle")
         Spacer(Modifier.height(8.dp))
         LazyColumn(
             modifier = Modifier
@@ -1330,25 +1394,29 @@ internal fun NuvioPanelTabBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 12.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+            .padding(bottom = 18.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.07f))
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         tabs.forEachIndexed { idx, label ->
             val active = idx == selectedIndex
+            val segBg by animateColorAsState(
+                targetValue = if (active) Color.White else Color.Transparent,
+                animationSpec = tween(160),
+                label = "tabBg",
+            )
+            val segFg by animateColorAsState(
+                targetValue = if (active) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.62f),
+                animationSpec = tween(160),
+                label = "tabFg",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (active) accent.copy(alpha = 0.28f) else Color.Transparent)
-                    .border(
-                        width = if (active) 0.75.dp else 0.dp,
-                        color = if (active) accent.copy(alpha = 0.65f) else Color.Transparent,
-                        shape = RoundedCornerShape(8.dp),
-                    )
+                    .clip(CircleShape)
+                    .background(segBg)
                     .clickable { onSelect(idx) }
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
@@ -1356,9 +1424,10 @@ internal fun NuvioPanelTabBar(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     ),
-                    color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
+                    color = segFg,
                     maxLines = 1,
                 )
             }
