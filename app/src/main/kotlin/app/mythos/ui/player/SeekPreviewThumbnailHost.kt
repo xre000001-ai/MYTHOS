@@ -105,12 +105,17 @@ fun SeekPreviewThumbnailBubble(
                 } else {
                     retriever.setDataSource(streamUrl)
                 }
-                retriever.getScaledFrameAtTime(
-                    bucketMs * 1_000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    240,
-                    135,
-                ) ?: retriever.getFrameAtTime(
+                val scaled = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        bucketMs * 1_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        240,
+                        135,
+                    )
+                } else {
+                    null
+                }
+                scaled ?: retriever.getFrameAtTime(
                     bucketMs * 1_000L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
                 )
