@@ -598,101 +598,46 @@ fun PlayerScreen(
         }
     }
 
-    // 4. Start real session (runs once per streamUrl — avoids duplicate loadStream on source switches!)
-    LaunchedEffect(streamUrl) {
-        abStartMs = null
-        abEndMs = null
-        sleepTargetEpochMs = null
-        sleepSelectedMinutes = 0
-        sleepAtEndOfVideo = false
-        sleepRemainingMs = 0L
-        durationMs = 0L
-        isLiveStream = session?.mediaType == "live"
-        isSeekable = false
-        if (streamUrl.isNotBlank() && streamUrl != lastStartedStreamUrl) {
-            lastStartedStreamUrl = streamUrl
-            val effectiveDecoderMode = when (prefs.extended.decoderPriority) {
-                DecoderPriorityMode.AUTO -> prefs.player.decoderMode
-                DecoderPriorityMode.PREFER_DEVICE -> DecoderMode.AUTO
-                DecoderPriorityMode.DEVICE_ONLY -> DecoderMode.HARDWARE
-                DecoderPriorityMode.PREFER_APP -> DecoderMode.SOFTWARE
-            }
-            val savedDelay = if (prefs.extended.rememberAudioDelayPerDevice) {
-                audioDelayPrefs.getLong("delay_$audioRouteKey", 0L).coerceIn(-2_000L, 2_000L)
-            } else 0L
+    // 4. Start real session (extracted to keep PlayerScreen register count well below ART verifier limits!)
+    PlayerSessionStartEffect(
+        streamUrl = streamUrl,
+        lastStartedStreamUrl = lastStartedStreamUrl,
+        isLiveMediaType = session?.mediaType == "live",
+        prefs = prefs,
+        audioDelayPrefs = audioDelayPrefs,
+        audioRouteKey = audioRouteKey,
+        audioManager = audioManager,
+        maxSystemVol = maxSystemVol,
+        nightMode = nightMode,
+        viewModel = viewModel,
+        onResetPlaybackUi = {
+            abStartMs = null
+            abEndMs = null
+            sleepTargetEpochMs = null
+            sleepSelectedMinutes = 0
+            sleepAtEndOfVideo = false
+            sleepRemainingMs = 0L
+            durationMs = 0L
+            isLiveStream = session?.mediaType == "live"
+            isSeekable = false
+        },
+        onStartedStream = { startedUrl, savedDelay ->
+            lastStartedStreamUrl = startedUrl
             audioDelayMsState = savedDelay
-            viewModel.startActiveSession(
-                initialSpeed = prefs.defaultPlaybackSpeed,
-                preferredAudioLanguage = prefs.preferredAudioLanguage,
-                secondaryAudioLanguage = prefs.secondaryAudioLanguage,
-                preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
-                decoderMode = effectiveDecoderMode,
-                seekPrecision = prefs.player.seekPrecision,
-                bufferProfile = prefs.player.bufferProfile,
-                transportMode = prefs.player.transportMode,
-                skipSilence = prefs.player.skipSilence,
-                engineOptions = MythosPlayerController.EngineOptions(
-                    tunneledPlayback = prefs.extended.tunneledPlayback,
-                    audioPassthrough = prefs.extended.audioPassthrough,
-                    dv7ToHevcFallback = prefs.extended.dv7ToHevcFallback,
-                    autoSwitchEngineOnError = prefs.extended.autoSwitchEngineOnError,
-                    audioDownmixEnabled = prefs.extended.audioDownmixEnabled,
-                    audioDownmixChannels = prefs.extended.audioDownmixChannels,
-                    audioDownmixMaintainVolume = prefs.extended.audioDownmixMaintainVolume,
-                    subtitleStripSdh = prefs.extended.subtitleStripSdh,
-                    subtitleSecondaryLanguage = prefs.extended.subtitleSecondaryLanguage,
-                    subtitleUseForced = prefs.extended.subtitleUseForced,
-                    subtitlePreferredOnly = prefs.extended.subtitlePreferredOnly,
-                    vodDiskCacheEnabled = prefs.extended.vodDiskCacheEnabled,
-                    vodDiskCacheAutoSize = prefs.extended.vodDiskCacheAutoSize,
-                    vodDiskCacheSizeMb = prefs.extended.vodDiskCacheSizeMb,
-                    audioDelayMs = savedDelay,
-                    animeUpscaleEnabled = prefs.extended.animeUpscaleEnabled,
-                    animeLineSharpenEnabled = prefs.extended.animeLineSharpenEnabled,
-                ),
-            )
-            viewModel.setNightMode(nightMode)
-            if (prefs.player.volumeBoostPercent > 100) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVol, 0)
-                lastAppliedSysVol = maxSystemVol
-                lastAppliedBoostPct = prefs.player.volumeBoostPercent
-                volumePercent = prefs.player.volumeBoostPercent.toFloat()
-                viewModel.setVolumeBoost(prefs.player.volumeBoostPercent)
-            }
-            viewModel.loadSkipSegments(
-                enabled = prefs.player.skipIntroEnabled,
-                durationMs = 0L,
-                timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
-                animeSkipEnabled = prefs.extended.animeSkipEnabled,
-                animeSkipClientId = prefs.extended.animeSkipClientId,
-                introDbApiKey = prefs.extended.introDbApiKey,
-                preferredAnimeSource = prefs.extended.animeIdPreference.name,
-            )
-        }
-    }
+        },
+        onVolumeBoostApplied = { boostPct ->
+            lastAppliedSysVol = maxSystemVol
+            lastAppliedBoostPct = boostPct
+            volumePercent = boostPct.toFloat()
+        },
+    )
 
-    LaunchedEffect(
-        durationMs,
-        prefs.player.skipIntroEnabled,
-        prefs.extended.skipIntroTimingOffsetSec,
-        prefs.extended.animeSkipEnabled,
-        prefs.extended.animeSkipClientId,
-        prefs.extended.introDbApiKey,
-        prefs.extended.animeIdPreference,
-        streamUrl,
-    ) {
-        if (streamUrl.isNotBlank() && prefs.player.skipIntroEnabled && durationMs > 30_000L) {
-            viewModel.loadSkipSegments(
-                enabled = true,
-                durationMs = durationMs,
-                timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
-                animeSkipEnabled = prefs.extended.animeSkipEnabled,
-                animeSkipClientId = prefs.extended.animeSkipClientId,
-                introDbApiKey = prefs.extended.introDbApiKey,
-                preferredAnimeSource = prefs.extended.animeIdPreference.name,
-            )
-        }
-    }
+    PlayerSkipSegmentsEffect(
+        streamUrl = streamUrl,
+        durationMs = durationMs,
+        prefs = prefs,
+        viewModel = viewModel,
+    )
 
     // 5. Live telemetry + A-B loop + Sleep Timer + periodic Room save
     LaunchedEffect(exoPlayer) {
@@ -3471,6 +3416,117 @@ private fun TrackRow(
                     modifier = Modifier.size(14.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSessionStartEffect(
+    streamUrl: String,
+    lastStartedStreamUrl: String,
+    isLiveMediaType: Boolean,
+    prefs: MythosAppPreferences,
+    audioDelayPrefs: android.content.SharedPreferences,
+    audioRouteKey: String,
+    audioManager: AudioManager,
+    maxSystemVol: Int,
+    nightMode: NightModeLevel,
+    viewModel: PlayerViewModel,
+    onResetPlaybackUi: () -> Unit,
+    onStartedStream: (String, Long) -> Unit,
+    onVolumeBoostApplied: (Int) -> Unit,
+) {
+    LaunchedEffect(streamUrl) {
+        onResetPlaybackUi()
+        if (streamUrl.isNotBlank() && streamUrl != lastStartedStreamUrl) {
+            val effectiveDecoderMode = when (prefs.extended.decoderPriority) {
+                DecoderPriorityMode.AUTO -> prefs.player.decoderMode
+                DecoderPriorityMode.PREFER_DEVICE -> DecoderMode.AUTO
+                DecoderPriorityMode.DEVICE_ONLY -> DecoderMode.HARDWARE
+                DecoderPriorityMode.PREFER_APP -> DecoderMode.SOFTWARE
+            }
+            val savedDelay = if (prefs.extended.rememberAudioDelayPerDevice) {
+                audioDelayPrefs.getLong("delay_$audioRouteKey", 0L).coerceIn(-2_000L, 2_000L)
+            } else 0L
+            onStartedStream(streamUrl, savedDelay)
+            viewModel.startActiveSession(
+                initialSpeed = prefs.defaultPlaybackSpeed,
+                preferredAudioLanguage = prefs.preferredAudioLanguage,
+                secondaryAudioLanguage = prefs.secondaryAudioLanguage,
+                preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
+                decoderMode = effectiveDecoderMode,
+                seekPrecision = prefs.player.seekPrecision,
+                bufferProfile = prefs.player.bufferProfile,
+                transportMode = prefs.player.transportMode,
+                skipSilence = prefs.player.skipSilence,
+                engineOptions = MythosPlayerController.EngineOptions(
+                    tunneledPlayback = prefs.extended.tunneledPlayback,
+                    audioPassthrough = prefs.extended.audioPassthrough,
+                    dv7ToHevcFallback = prefs.extended.dv7ToHevcFallback,
+                    autoSwitchEngineOnError = prefs.extended.autoSwitchEngineOnError,
+                    audioDownmixEnabled = prefs.extended.audioDownmixEnabled,
+                    audioDownmixChannels = prefs.extended.audioDownmixChannels,
+                    audioDownmixMaintainVolume = prefs.extended.audioDownmixMaintainVolume,
+                    subtitleStripSdh = prefs.extended.subtitleStripSdh,
+                    subtitleSecondaryLanguage = prefs.extended.subtitleSecondaryLanguage,
+                    subtitleUseForced = prefs.extended.subtitleUseForced,
+                    subtitlePreferredOnly = prefs.extended.subtitlePreferredOnly,
+                    vodDiskCacheEnabled = prefs.extended.vodDiskCacheEnabled,
+                    vodDiskCacheAutoSize = prefs.extended.vodDiskCacheAutoSize,
+                    vodDiskCacheSizeMb = prefs.extended.vodDiskCacheSizeMb,
+                    audioDelayMs = savedDelay,
+                    animeUpscaleEnabled = prefs.extended.animeUpscaleEnabled,
+                    animeLineSharpenEnabled = prefs.extended.animeLineSharpenEnabled,
+                ),
+            )
+            viewModel.setNightMode(nightMode)
+            if (prefs.player.volumeBoostPercent > 100) {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVol, 0)
+                onVolumeBoostApplied(prefs.player.volumeBoostPercent)
+                viewModel.setVolumeBoost(prefs.player.volumeBoostPercent)
+            }
+            if (!isLiveMediaType) {
+                viewModel.loadSkipSegments(
+                    enabled = prefs.player.skipIntroEnabled,
+                    durationMs = 0L,
+                    timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
+                    animeSkipEnabled = prefs.extended.animeSkipEnabled,
+                    animeSkipClientId = prefs.extended.animeSkipClientId,
+                    introDbApiKey = prefs.extended.introDbApiKey,
+                    preferredAnimeSource = prefs.extended.animeIdPreference.name,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSkipSegmentsEffect(
+    streamUrl: String,
+    durationMs: Long,
+    prefs: MythosAppPreferences,
+    viewModel: PlayerViewModel,
+) {
+    LaunchedEffect(
+        durationMs,
+        prefs.player.skipIntroEnabled,
+        prefs.extended.skipIntroTimingOffsetSec,
+        prefs.extended.animeSkipEnabled,
+        prefs.extended.animeSkipClientId,
+        prefs.extended.introDbApiKey,
+        prefs.extended.animeIdPreference,
+        streamUrl,
+    ) {
+        if (streamUrl.isNotBlank() && prefs.player.skipIntroEnabled && durationMs > 30_000L) {
+            viewModel.loadSkipSegments(
+                enabled = true,
+                durationMs = durationMs,
+                timingOffsetSec = prefs.extended.skipIntroTimingOffsetSec,
+                animeSkipEnabled = prefs.extended.animeSkipEnabled,
+                animeSkipClientId = prefs.extended.animeSkipClientId,
+                introDbApiKey = prefs.extended.introDbApiKey,
+                preferredAnimeSource = prefs.extended.animeIdPreference.name,
+            )
         }
     }
 }

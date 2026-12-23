@@ -841,6 +841,7 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
+                        appendLine("• FIXED Android 11 (API 30) VerifyError crash on stream click by splitting PlayerScreen session & skip-segment effects into clean standalone composables")
                         appendLine("• UPGRADED Nuvio-Parity Stream Badges: up to 3 HTTPS packs (auto GitHub blob → raw), groups & priority exclusivity, tagStyle (filled / bordered / fill + border / minimal), exact #AARRGGBB alpha, imageURL deduplication, multi-field matching, ReDoS guards, collapsible group browser & per-badge mute toggles")
                         appendLine("• MODERNIZED Settings & Player Tools UI: refined dark-glass cards, animated pill segmented tracks, sleek sliders, live stream specs pills & status indicator dots (main player overlay controls untouched)")
                         appendLine("• WIRED all Nuvio Android/TV settings: Hero & Details background trailers (direct video & cookie-less YouTube), Continue Watching airtime filter / 7-day premieres / furthest-episode / spoiler blur / release alerts, optional scrubbing preview thumbnails, Smart Downloads (auto-next, auto-delete, preferred resolution & background mode), rewatch tracking & TMDB community reviews")
