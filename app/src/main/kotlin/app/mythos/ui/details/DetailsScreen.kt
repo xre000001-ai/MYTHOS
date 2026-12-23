@@ -807,7 +807,7 @@ fun DetailsScreen(
             }
 
             // Organized Metadata & Credits Card (memoized for smooth scrolling)
-            if (detailRows.isNotEmpty()) {
+            if (showOverviewTab && detailRows.isNotEmpty()) {
                 item(key = "details_credits", contentType = "credits") {
                     Column(
                         modifier = Modifier

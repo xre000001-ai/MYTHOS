@@ -309,6 +309,7 @@ class MythosPlayerController @Inject constructor(
     private var activeAudioDecoderName: String = ""
     private var pendingAudioRestore: Triple<String?, String?, Int>? = null
     private var pendingSubRestore: Triple<Boolean, String?, String?>? = null
+    private var pendingForcedSubAutoSelect: Boolean = false
     private var hasPendingTrackRestore: Boolean = false
 
     private val _playerFlow = MutableStateFlow<ExoPlayer?>(null)
@@ -667,7 +668,7 @@ class MythosPlayerController @Inject constructor(
             .setTunnelingEnabled(tunneledPlaybackEnabled)
             .setSelectUndeterminedTextLanguage(!lastSubPreferredOnly && hasPreferredSub)
             .setIgnoredTextSelectionFlags(if (lastSubUseForced) 0 else C.SELECTION_FLAG_FORCED)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !hasPreferredSub && !lastSubUseForced)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !hasPreferredSub)
         if (audioPassthroughEnabled) {
             paramsBuilder.setAudioOffloadPreferences(
                 TrackSelectionParameters.AudioOffloadPreferences.Builder()
@@ -1191,8 +1192,38 @@ class MythosPlayerController @Inject constructor(
             }
         }
 
+        if (pendingSubRestore == null && pendingForcedSubAutoSelect) {
+            val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            if (textGroups.isNotEmpty()) {
+                var forcedTarget: Pair<Tracks.Group, Int>? = null
+                var fallbackForced: Pair<Tracks.Group, Int>? = null
+                val audioLang = lastPreferredAudio.trim()
+                for (g in textGroups) {
+                    for (i in 0 until g.length) {
+                        val f = g.getTrackFormat(i)
+                        if ((f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) {
+                            if (fallbackForced == null) fallbackForced = g to i
+                            if (audioLang.isNotBlank() && f.language.equals(audioLang, ignoreCase = true)) {
+                                forcedTarget = g to i
+                                break
+                            }
+                        }
+                    }
+                    if (forcedTarget != null) break
+                }
+                val chosen = forcedTarget ?: fallbackForced
+                if (chosen != null) {
+                    builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    builder.setOverrideForType(TrackSelectionOverride(chosen.first.mediaTrackGroup, chosen.second))
+                    applied = true
+                }
+                pendingForcedSubAutoSelect = false
+            }
+        }
+
         if (applied) trackSelector.setParameters(builder)
-        hasPendingTrackRestore = pendingAudioRestore != null || pendingSubRestore != null
+        hasPendingTrackRestore = pendingAudioRestore != null || pendingSubRestore != null || pendingForcedSubAutoSelect
     }
 
     private fun rebuildAndResume(
@@ -1322,6 +1353,12 @@ class MythosPlayerController @Inject constructor(
         audioDelayUs = engineOptions.audioDelayMs.coerceIn(-5_000L, 5_000L) * 1_000L
         tempSubtitlesActive = false
         savedSubDisabledBeforeTemp = false
+        pendingForcedSubAutoSelect = preferredSubtitleLanguage.isBlank() &&
+            engineOptions.subtitleSecondaryLanguage.isBlank() &&
+            engineOptions.subtitleUseForced
+        if (pendingForcedSubAutoSelect) {
+            hasPendingTrackRestore = true
+        }
         currentQualityId = "auto"
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
         triedSoftwareFallbackForStream = false
@@ -1576,6 +1613,8 @@ class MythosPlayerController @Inject constructor(
 
     fun selectSubtitleTrack(option: TrackOption) {
         val player = exoPlayer ?: return
+        pendingForcedSubAutoSelect = false
+        hasPendingTrackRestore = pendingAudioRestore != null || pendingSubRestore != null
         val builder = trackSelector.buildUponParameters()
         builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (option.isOff) {

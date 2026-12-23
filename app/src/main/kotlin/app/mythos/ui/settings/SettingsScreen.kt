@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -13,27 +14,31 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -76,6 +81,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,7 +119,6 @@ import app.mythos.core.database.ProfileDao
 import app.mythos.core.database.ProfileEntity
 import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.designsystem.components.MythosInputField
-import app.mythos.core.designsystem.components.ObsidianSectionCard
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosStrings
 import app.mythos.core.designsystem.theme.LocalMythosTokens
@@ -381,6 +386,7 @@ class SettingsViewModel @Inject constructor(
  * indented text-aligned dividers, collapsible Theme picker, nested Playback & Integrations sub-pages,
  * instant cross-page search, two-pane tablet sidebar, and local crash log viewer.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     prefs: MythosAppPreferences,
@@ -395,10 +401,12 @@ fun SettingsScreen(
     val tokens = LocalMythosTokens.current
     val strings = LocalMythosStrings.current
     val layout = LocalMythosLayout.current
+    val focusManager = LocalFocusManager.current
     val isTablet = layout.isExpanded
     val phoneRootListState = rememberLazyListState()
     val tabletRootListState = rememberLazyListState()
-    val detailListStates = remember { mutableMapOf<SettingsCategory, LazyListState>() }
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val scrollBottomPadding = if (layout.useSideRail) layout.bottomContentPadding else layout.bottomContentPadding + navBarBottomPadding + 16.dp
 
     val catalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
@@ -473,6 +481,7 @@ fun SettingsScreen(
     var subShadowDraft by remember(prefs.subtitles.shadowStrength) { mutableFloatStateOf(prefs.subtitles.shadowStrength) }
 
     fun navigateTo(cat: SettingsCategory?, fromLayoutStreams: Boolean = false) {
+        focusManager.clearFocus()
         layoutStreamsOrigin = (cat == SettingsCategory.STREAMS && fromLayoutStreams)
         selectedCategory = cat
         if (cat != null) {
@@ -481,6 +490,7 @@ fun SettingsScreen(
     }
 
     fun navigateBack() {
+        focusManager.clearFocus()
         val current = selectedCategory ?: return
         if (current == SettingsCategory.STREAMS && layoutStreamsOrigin) {
             layoutStreamsOrigin = false
@@ -724,7 +734,7 @@ fun SettingsScreen(
     }
 
     @Composable
-    fun renderGroupCard(group: SettingsGroup, showProfileCardFirst: Boolean) {
+    fun renderGroupCard(group: SettingsGroup, showProfileCardFirst: Boolean, showGroupHeader: Boolean = false) {
         if (showProfileCardFirst) {
             NuvioProfileCard(
                 profileName = profileName,
@@ -739,28 +749,62 @@ fun SettingsScreen(
         val groupItems = remember(group) {
             SettingsCategory.entries.filter { it.parent == null && it.group == group }.sortedBy { it.rootOrder }
         }
-        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-            groupItems.forEachIndexed { idx, cat ->
-                NuvioNavigationRow(
-                    title = cat.localizedTitle(strings),
-                    description = cat.description,
-                    icon = cat.icon,
-                    accent = tokens.accent,
-                    isTablet = isTablet,
-                    onClick = { navigateTo(cat) },
-                )
-                if (idx < groupItems.lastIndex) {
-                    NuvioGroupDivider(isTablet = isTablet)
+        val cardContent: @Composable () -> Unit = {
+            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                groupItems.forEachIndexed { idx, cat ->
+                    val statusBadge = when (cat) {
+                        SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME}"
+                        SettingsCategory.NOTIFICATIONS -> if (ext.episodeReleaseAlertsEnabled) "On" else null
+                        else -> null
+                    }
+                    NuvioNavigationRow(
+                        title = cat.localizedTitle(strings),
+                        description = cat.description,
+                        icon = cat.icon,
+                        accent = tokens.accent,
+                        isTablet = isTablet,
+                        badge = statusBadge,
+                        onClick = { navigateTo(cat) },
+                    )
+                    if (idx < groupItems.lastIndex) {
+                        NuvioGroupDivider(isTablet = isTablet)
+                    }
                 }
             }
+        }
+        if (showGroupHeader) {
+            NuvioSettingsSection(title = group.localizedLabel(strings), isTablet = isTablet) {
+                cardContent()
+            }
+        } else {
+            cardContent()
         }
     }
 
     @Composable
     fun renderCategoryContent(activeCat: SettingsCategory) {
         val horizPad = if (isTablet) 36.dp else layout.edgePadding
-        val catListState = remember(activeCat) {
-            detailListStates.getOrPut(activeCat) { LazyListState() }
+        val catListState = rememberLazyListState()
+        val addonGroups = remember(orderedCatalogs) {
+            orderedCatalogs.map { it.addonId to it.addonName }.distinctBy { it.first }
+        }
+        val shownCatalogs = remember(orderedCatalogs, prefs.catalogConfig) {
+            orderedCatalogs.filter { it.key !in prefs.catalogConfig.hiddenKeys }
+        }
+        val filteredCatalogs = remember(orderedCatalogs, prefs.catalogConfig, catalogFilterQuery, catalogAddonFilter) {
+            val q = catalogFilterQuery.trim().lowercase()
+            orderedCatalogs.filter { ref ->
+                val addonOk = catalogAddonFilter == null || ref.addonId == catalogAddonFilter
+                val display = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig).lowercase()
+                val qOk = q.isEmpty() || display.contains(q) ||
+                    ref.originalName.lowercase().contains(q) ||
+                    ref.addonName.lowercase().contains(q) ||
+                    ref.type.lowercase().contains(q)
+                addonOk && qOk
+            }
+        }
+        val indexByKey = remember(allCatalogKeys) {
+            allCatalogKeys.withIndex().associate { (i, k) -> k to i }
         }
         LazyColumn(
             state = catListState,
@@ -768,10 +812,10 @@ fun SettingsScreen(
             contentPadding = PaddingValues(
                 start = horizPad,
                 end = horizPad,
-                top = if (isTablet) 24.dp else 14.dp,
-                bottom = layout.bottomContentPadding,
+                top = if (isTablet) 24.dp else 16.dp,
+                bottom = scrollBottomPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(if (isTablet) 22.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTablet) 20.dp else 16.dp),
         ) {
             item(key = "header_${activeCat.name}") {
                 NuvioPageHeader(
@@ -785,7 +829,7 @@ fun SettingsScreen(
 
             when (activeCat) {
                 SettingsCategory.ACCOUNT -> {
-                    item {
+                    item(key = "account_0") {
                         NuvioProfileCard(
                             profileName = profileName,
                             profileColor = profileColor,
@@ -795,7 +839,7 @@ fun SettingsScreen(
                             onClick = onOpenProfiles,
                         )
                     }
-                    item {
+                    item(key = "account_1") {
                         NuvioSettingsSection(title = "Watch Insights", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Row(
@@ -814,7 +858,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "account_2") {
                         NuvioSettingsSection(title = "Quick Status", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -840,7 +884,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.APPEARANCE -> {
-                    item {
+                    item(key = "appearance_0") {
                         NuvioSettingsSection(title = "Theme", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 AppearanceThemeSelector(
@@ -851,7 +895,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "appearance_1") {
                         NuvioSettingsSection(title = "App Background", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -875,7 +919,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "appearance_2") {
                         NuvioSettingsSection(title = "Display", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -901,7 +945,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "appearance_3") {
                         NuvioSettingsSection(title = strings.languageAndFont, isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -918,7 +962,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT -> {
-                    item {
+                    item(key = "layout_0") {
                         NuvioSettingsSection(title = "Home", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -968,7 +1012,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "layout_1") {
                         NuvioSettingsSection(title = "Streams", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -982,7 +1026,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "layout_2") {
                         NuvioSettingsSection(title = "Detail Page", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -996,7 +1040,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "layout_3") {
                         NuvioSettingsSection(title = "Navigation Bar", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -1013,7 +1057,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT_HOME -> {
-                    item {
+                    item(key = "layout_home_0") {
                         NuvioSettingsSection(title = "Hero Section", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1033,7 +1077,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "layout_home_1") {
                         NuvioSettingsSection(title = "Catalog Rails & Cards", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1068,7 +1112,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT_CW -> {
-                    item {
+                    item(key = "layout_cw_0") {
                         NuvioSettingsSection(title = "Card Display", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioSwitchRow("Show Continue Watching", "Display the Continue Watching rail on Home.", ext.showContinueWatching, tokens.accent, isTablet) { v -> viewModel.updateExtended { it.copy(showContinueWatching = v) } }
@@ -1085,7 +1129,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "layout_cw_1") {
                         NuvioSettingsSection(title = "Episodes & Spoilers", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1104,7 +1148,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT_POSTER -> {
-                    item {
+                    item(key = "layout_poster_0") {
                         NuvioPosterCustomizationContent(
                             ext = ext,
                             accent = tokens.accent,
@@ -1119,7 +1163,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT_DETAILS -> {
-                    item {
+                    item(key = "layout_details_0") {
                         NuvioSettingsSection(title = "Detail Screen Controls", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioSwitchRow(
@@ -1158,7 +1202,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LAYOUT_NAV -> {
-                    item {
+                    item(key = "layout_nav_0") {
                         NuvioSettingsSection(title = "Navigation Bar", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1178,7 +1222,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.CONTENT_DISCOVERY -> {
-                    item {
+                    item(key = "content_discovery_0") {
                         NuvioSettingsSection(title = "Search", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioSwitchRow(
@@ -1201,7 +1245,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "content_discovery_1") {
                         NuvioSettingsSection(title = "Sources", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -1224,7 +1268,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "content_discovery_2") {
                         NuvioSettingsSection(title = "Home", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -1250,7 +1294,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.COLLECTIONS -> {
-                    item {
+                    item(key = "collections_0") {
                         NuvioCollectionsContent(
                             ext = ext,
                             orderedCatalogs = orderedCatalogs,
@@ -1265,7 +1309,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.SEARCH -> {
-                    item {
+                    item(key = "search_0") {
                         NuvioSettingsSection(title = "Search Layout & Grouping", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1293,7 +1337,7 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    item {
+                    item(key = "search_1") {
                         NuvioSettingsSection(title = "Search History", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1315,388 +1359,378 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.CATALOGS -> {
-                            item {
-                                val addonGroups = remember(orderedCatalogs) {
-                                    orderedCatalogs.map { it.addonId to it.addonName }.distinctBy { it.first }
-                                }
-                                val shownCatalogs = remember(orderedCatalogs, prefs.catalogConfig) {
-                                    orderedCatalogs.filter { it.key !in prefs.catalogConfig.hiddenKeys }
-                                }
-                                val filteredCatalogs = remember(orderedCatalogs, catalogFilterQuery, catalogAddonFilter) {
-                                    val q = catalogFilterQuery.trim().lowercase()
-                                    orderedCatalogs.filter { ref ->
-                                        val addonOk = catalogAddonFilter == null || ref.addonId == catalogAddonFilter
-                                        val display = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig).lowercase()
-                                        val qOk = q.isEmpty() || display.contains(q) ||
-                                            ref.originalName.lowercase().contains(q) ||
-                                            ref.addonName.lowercase().contains(q) ||
-                                            ref.type.lowercase().contains(q)
-                                        addonOk && qOk
+                            val cardPad = if (isTablet) 20.dp else 16.dp
+
+                            if (shownCatalogs.isNotEmpty()) {
+                                item(key = "catalogs_preview") {
+                                    NuvioSettingsSection(
+                                        title = "Live Home Rail Preview",
+                                        isTablet = isTablet,
+                                        badge = "${shownCatalogs.size} active",
+                                    ) {
+                                        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                            FlowRow(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = cardPad, vertical = 14.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                shownCatalogs.take(8).forEachIndexed { idx, ref ->
+                                                    val title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
+                                                    Text(
+                                                        text = "${idx + 1}. $title",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = Color.White,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(tokens.accent.copy(alpha = 0.16f))
+                                                            .border(0.75.dp, tokens.accent.copy(alpha = 0.36f), RoundedCornerShape(8.dp))
+                                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    )
+                                                }
+                                                if (shownCatalogs.size > 8) {
+                                                    Text(
+                                                        text = "+${shownCatalogs.size - 8} more",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MythosColors.TextMuted,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                val indexByKey = remember(allCatalogKeys) {
-                                    allCatalogKeys.withIndex().associate { (i, k) -> k to i }
-                                }
+                            }
 
-                                // Live Home Order Preview Strip
-                                if (shownCatalogs.isNotEmpty()) {
-                                    SettingSectionLabel("Live Home Rail Preview")
-                                    ObsidianSectionCard {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState())
-                                                .padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                        ) {
-                                            shownCatalogs.take(8).forEachIndexed { idx, ref ->
-                                                val title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
+                            item(key = "catalogs_controls") {
+                                NuvioSettingsSection(
+                                    title = "Addon Catalog Order",
+                                    isTablet = isTablet,
+                                    badge = "${shownCatalogs.size} shown · ${orderedCatalogs.size - shownCatalogs.size} hidden",
+                                ) {
+                                    if (orderedCatalogs.isEmpty()) {
+                                        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = cardPad, vertical = 22.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.ViewCarousel, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(32.dp))
+                                                Text("No catalogs found", style = MaterialTheme.typography.titleMedium)
                                                 Text(
-                                                    text = "${idx + 1}. $title",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(tokens.accent.copy(alpha = 0.16f))
-                                                        .border(0.75.dp, tokens.accent.copy(alpha = 0.36f), RoundedCornerShape(8.dp))
-                                                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                                                )
-                                            }
-                                            if (shownCatalogs.size > 8) {
-                                                Text(
-                                                    text = "+${shownCatalogs.size - 8} more",
+                                                    "Install or enable Stremio addons to reorder, rename, or hide their catalogs across Home and Discover.",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MythosColors.TextMuted,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+                                                    textAlign = TextAlign.Center,
                                                 )
+                                                Button(
+                                                    onClick = onOpenAddons,
+                                                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ) {
+                                                    Text("Open Addons")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    MythosInputField(
+                                                        value = catalogFilterQuery,
+                                                        onValueChange = { catalogFilterQuery = it },
+                                                        placeholder = "Filter catalogs by name, addon or type…",
+                                                        leadingIcon = {
+                                                            Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(16.dp))
+                                                        },
+                                                    )
+                                                }
+                                                if (catalogFilterQuery.isNotBlank()) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(38.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MythosColors.Mist)
+                                                            .clickable { catalogFilterQuery = "" },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
+
+                                            if (addonGroups.size > 1) {
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                                ) {
+                                                    HubStatusChip(
+                                                        label = "All Addons (${orderedCatalogs.size})",
+                                                        accent = if (catalogAddonFilter == null) tokens.accent else MythosColors.TextMuted,
+                                                        highlighted = catalogAddonFilter == null,
+                                                        onClick = { catalogAddonFilter = null },
+                                                    )
+                                                    addonGroups.forEach { (id, name) ->
+                                                        val sel = catalogAddonFilter == id
+                                                        val cnt = orderedCatalogs.count { it.addonId == id }
+                                                        HubStatusChip(
+                                                            label = "$name ($cnt)",
+                                                            accent = if (sel) tokens.accent else MythosColors.TextMuted,
+                                                            highlighted = sel,
+                                                            onClick = { catalogAddonFilter = if (sel) null else id },
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            val bulkKeys = filteredCatalogs.map { it.key }
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                BulkActionChip(label = "Show All", icon = Icons.Rounded.Visibility) {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.showAll(bulkKeys, prefs.catalogConfig))
+                                                    cacheNotice = "Shown ${bulkKeys.size} catalog(s)."
+                                                }
+                                                BulkActionChip(label = "Hide All", icon = Icons.Rounded.VisibilityOff) {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.hideAll(bulkKeys, prefs.catalogConfig))
+                                                    cacheNotice = "Hidden ${bulkKeys.size} catalog(s). Hidden catalogs stay searchable."
+                                                }
+                                                if (
+                                                    prefs.catalogConfig.orderedKeys.isNotEmpty() ||
+                                                    prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
+                                                    prefs.catalogConfig.customNames.isNotEmpty()
+                                                ) {
+                                                    BulkActionChip(label = "Reset Order", icon = Icons.Rounded.Refresh) {
+                                                        viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
+                                                        catalogFilterQuery = ""
+                                                        catalogAddonFilter = null
+                                                        cacheNotice = "Catalog order, visibility & names reset."
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(6.dp))
                                 }
+                            }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    SettingSectionLabel("Addon Catalog Order (${orderedCatalogs.size})")
-                                    Text(
-                                        text = "${shownCatalogs.size} shown · ${orderedCatalogs.size - shownCatalogs.size} hidden",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MythosColors.TextMuted,
-                                    )
+                            if (orderedCatalogs.isNotEmpty() && filteredCatalogs.isEmpty()) {
+                                item(key = "catalogs_no_match") {
+                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                        Text(
+                                            "No catalogs match \"$catalogFilterQuery\"",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MythosColors.TextMuted,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = cardPad, vertical = 20.dp),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
                                 }
-
-                                if (orderedCatalogs.isEmpty()) {
-                                    ObsidianSectionCard {
+                            } else {
+                                itemsIndexed(filteredCatalogs, key = { _, ref -> "catalog_row_${ref.key}" }) { localIdx, ref ->
+                                    val globalIdx = indexByKey[ref.key] ?: localIdx
+                                    val isFirst = globalIdx <= 0
+                                    val isLast = globalIdx >= allCatalogKeys.lastIndex
+                                    val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
+                                    val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
+                                    val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
+                                    val badges = buildList {
+                                        add(ref.addonName)
+                                        add(ref.type.uppercase())
+                                        if (ref.supportsSearch) add("Search")
+                                        if (ref.requiresExtra) add("Filter")
+                                    }.joinToString(" · ")
+                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                         Column(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.ViewCarousel, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(32.dp))
-                                            Text("No catalogs found", style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                "Install or enable Stremio addons to reorder, rename, or hide their catalogs across Home and Discover.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MythosColors.TextMuted,
-                                                textAlign = TextAlign.Center,
-                                            )
-                                            Button(
-                                                onClick = onOpenAddons,
-                                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
-                                                shape = RoundedCornerShape(8.dp),
-                                            ) {
-                                                Text("Open Addons")
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    // Quick search + Addon filter chips + Bulk action bar
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            MythosInputField(
-                                                value = catalogFilterQuery,
-                                                onValueChange = { catalogFilterQuery = it },
-                                                placeholder = "Filter catalogs by name, addon or type…",
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(16.dp))
-                                                },
-                                            )
-                                        }
-                                        if (catalogFilterQuery.isNotBlank()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MythosColors.Mist)
-                                                    .clickable { catalogFilterQuery = "" },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White, modifier = Modifier.size(16.dp))
-                                            }
-                                        }
-                                    }
-
-                                    if (addonGroups.size > 1) {
-                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState())
-                                                .padding(bottom = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                .padding(horizontal = cardPad, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            HubStatusChip(
-                                                label = "All Addons (${orderedCatalogs.size})",
-                                                accent = if (catalogAddonFilter == null) tokens.accent else MythosColors.TextMuted,
-                                                highlighted = catalogAddonFilter == null,
-                                                onClick = { catalogAddonFilter = null },
-                                            )
-                                            addonGroups.forEach { (id, name) ->
-                                                val sel = catalogAddonFilter == id
-                                                val cnt = orderedCatalogs.count { it.addonId == id }
-                                                HubStatusChip(
-                                                    label = "$name ($cnt)",
-                                                    accent = if (sel) tokens.accent else MythosColors.TextMuted,
-                                                    highlighted = sel,
-                                                    onClick = { catalogAddonFilter = if (sel) null else id },
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    val bulkKeys = filteredCatalogs.map { it.key }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(bottom = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        BulkActionChip(label = "Show All", icon = Icons.Rounded.Visibility) {
-                                            viewModel.saveCatalogConfig(CatalogOrganizer.showAll(bulkKeys, prefs.catalogConfig))
-                                            cacheNotice = "Shown ${bulkKeys.size} catalog(s)."
-                                        }
-                                        BulkActionChip(label = "Hide All", icon = Icons.Rounded.VisibilityOff) {
-                                            viewModel.saveCatalogConfig(CatalogOrganizer.hideAll(bulkKeys, prefs.catalogConfig))
-                                            cacheNotice = "Hidden ${bulkKeys.size} catalog(s). Hidden catalogs stay searchable."
-                                        }
-                                        if (
-                                            prefs.catalogConfig.orderedKeys.isNotEmpty() ||
-                                            prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
-                                            prefs.catalogConfig.customNames.isNotEmpty()
-                                        ) {
-                                            BulkActionChip(label = "Reset Order", icon = Icons.Rounded.Refresh) {
-                                                viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
-                                                catalogFilterQuery = ""
-                                                catalogAddonFilter = null
-                                                cacheNotice = "Catalog order, visibility & names reset."
-                                            }
-                                        }
-                                    }
-
-                                    ObsidianSectionCard {
-                                        if (filteredCatalogs.isEmpty()) {
-                                            Text(
-                                                "No catalogs match \"$catalogFilterQuery\"",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MythosColors.TextMuted,
-                                                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                                textAlign = TextAlign.Center,
-                                            )
-                                        } else {
-                                            filteredCatalogs.forEachIndexed { localIdx, ref ->
-                                                val globalIdx = indexByKey[ref.key] ?: localIdx
-                                                val isFirst = globalIdx <= 0
-                                                val isLast = globalIdx >= allCatalogKeys.lastIndex
-                                                val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
-                                                val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
-                                                val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
-                                                val badges = buildList {
-                                                    add(ref.addonName)
-                                                    add(ref.type.uppercase())
-                                                    if (ref.supportsSearch) add("Search")
-                                                    if (ref.requiresExtra) add("Filter")
-                                                }.joinToString(" · ")
-                                                Column(
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Box(
                                                     modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(vertical = 10.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(if (isVisible) tokens.accent.copy(alpha = 0.16f) else MythosColors.Mist)
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .background(if (isVisible) tokens.accent.copy(alpha = 0.16f) else MythosColors.Mist)
-                                                                .padding(horizontal = 7.dp, vertical = 4.dp),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Text(
-                                                                text = "#${globalIdx + 1}",
-                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                                color = if (isVisible) tokens.accent else MythosColors.TextMuted,
-                                                            )
-                                                        }
-                                                        Column(
-                                                            modifier = Modifier.weight(1f),
-                                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                        ) {
-                                                            Text(
-                                                                text = displayTitle,
-                                                                style = MaterialTheme.typography.titleMedium,
-                                                                color = if (isVisible) Color.White else MythosColors.TextMuted,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                            Text(
-                                                                text = if (hasCustomName) "$badges · renamed" else badges,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MythosColors.TextMuted,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(32.dp)
-                                                                .clip(RoundedCornerShape(8.dp))
-                                                                .background(if (isVisible) tokens.accent.copy(alpha = 0.18f) else MythosColors.Mist)
-                                                                .border(
-                                                                    0.75.dp,
-                                                                    if (isVisible) tokens.accent.copy(alpha = 0.45f) else MythosColors.HairlineSubtle,
-                                                                    RoundedCornerShape(8.dp),
-                                                                )
-                                                                .clickable {
-                                                                    val toggled = CatalogOrganizer.toggleVisible(ref.key, prefs.catalogConfig)
-                                                                    viewModel.saveCatalogConfig(toggled)
-                                                                },
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Icon(
-                                                                if (isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                                                contentDescription = if (isVisible) "Hide catalog" else "Show catalog",
-                                                                tint = if (isVisible) tokens.accent else MythosColors.TextMuted,
-                                                                modifier = Modifier.size(16.dp),
-                                                            )
-                                                        }
-                                                    }
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        CatalogOrderButton(label = "Top", enabled = !isFirst) {
-                                                            viewModel.saveCatalogConfig(
-                                                                CatalogOrganizer.moveToTop(allCatalogKeys, ref.key, prefs.catalogConfig),
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(Icons.Rounded.ArrowUpward, "Move Up", enabled = !isFirst) {
-                                                            viewModel.saveCatalogConfig(
-                                                                CatalogOrganizer.moveUp(allCatalogKeys, ref.key, prefs.catalogConfig),
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(Icons.Rounded.ArrowDownward, "Move Down", enabled = !isLast) {
-                                                            viewModel.saveCatalogConfig(
-                                                                CatalogOrganizer.moveDown(allCatalogKeys, ref.key, prefs.catalogConfig),
-                                                            )
-                                                        }
-                                                        CatalogOrderButton(label = "Bottom", enabled = !isLast) {
-                                                            viewModel.saveCatalogConfig(
-                                                                CatalogOrganizer.moveToBottom(allCatalogKeys, ref.key, prefs.catalogConfig),
-                                                            )
-                                                        }
-                                                        CatalogOrderIconButton(Icons.Rounded.Edit, "Rename", enabled = true) {
-                                                            renameCatalogDraft = prefs.catalogConfig.customNames[ref.key] ?: ref.originalName
-                                                            renamingCatalog = ref
-                                                        }
-                                                    }
+                                                    Text(
+                                                        text = "#${globalIdx + 1}",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (isVisible) tokens.accent else MythosColors.TextMuted,
+                                                    )
                                                 }
-                                                if (localIdx < filteredCatalogs.lastIndex) {
-                                                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = displayTitle,
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = if (isVisible) Color.White else MythosColors.TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = if (hasCustomName) "$badges · renamed" else badges,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MythosColors.TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .background(if (isVisible) tokens.accent.copy(alpha = 0.18f) else MythosColors.Mist)
+                                                        .border(
+                                                            0.75.dp,
+                                                            if (isVisible) tokens.accent.copy(alpha = 0.45f) else MythosColors.HairlineSubtle,
+                                                            RoundedCornerShape(9.dp),
+                                                        )
+                                                        .clickable {
+                                                            val toggled = CatalogOrganizer.toggleVisible(ref.key, prefs.catalogConfig)
+                                                            viewModel.saveCatalogConfig(toggled)
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        if (isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                                        contentDescription = if (isVisible) "Hide catalog" else "Show catalog",
+                                                        tint = if (isVisible) tokens.accent else MythosColors.TextMuted,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                CatalogOrderButton(label = "Top", enabled = !isFirst) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.moveToTop(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
+                                                CatalogOrderIconButton(Icons.Rounded.ArrowUpward, "Move Up", enabled = !isFirst) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.moveUp(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
+                                                CatalogOrderIconButton(Icons.Rounded.ArrowDownward, "Move Down", enabled = !isLast) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.moveDown(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
+                                                CatalogOrderButton(label = "Bottom", enabled = !isLast) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.moveToBottom(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
+                                                CatalogOrderIconButton(Icons.Rounded.Edit, "Rename", enabled = true) {
+                                                    renameCatalogDraft = prefs.catalogConfig.customNames[ref.key] ?: ref.originalName
+                                                    renamingCatalog = ref
                                                 }
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(6.dp))
+                                }
+                            }
+
+                            if (orderedCatalogs.isNotEmpty()) {
+                                item(key = "catalogs_sync_note") {
                                     Text(
                                         "Changes sync immediately to Home and Discover. Disabled addons keep their saved position, and hidden catalogs remain searchable in Search.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
-                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp),
                                     )
                                 }
                             }
-                            item {
+                            item(key = "catalogs_upgraded_tmdb") {
                                 val hasTmdbKey = prefs.tmdbApiKey.isNotBlank()
-                                Spacer(Modifier.height(10.dp))
-                                SettingSectionLabel("Upgraded TMDB Catalogs (Optional · Off by Default)")
-                                ObsidianSectionCard {
-                                    if (!hasTmdbKey) {
-                                        Text(
-                                            "Add your own TMDB API key in Settings → Integrations to enable optional high-resolution TMDB catalogs.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MythosColors.TextMuted,
-                                            modifier = Modifier.padding(vertical = 8.dp),
-                                        )
-                                    }
-                                    UpgradedCatalogPreset.entries.forEachIndexed { idx, preset ->
-                                        val isOn = preset.key in prefs.enabledUpgradedCatalogs
-                                        ToggleRow(
-                                            title = preset.title,
-                                            checked = isOn,
-                                            showDivider = idx < UpgradedCatalogPreset.entries.lastIndex,
-                                        ) { enabled ->
-                                            if (enabled && !hasTmdbKey) {
-                                                cacheNotice = "Add your TMDB API key in Integrations first."
-                                            } else {
-                                                viewModel.toggleUpgradedCatalog(preset.key, enabled)
+                                NuvioSettingsSection(
+                                    title = "Upgraded TMDB Catalogs",
+                                    isTablet = isTablet,
+                                    badge = if (hasTmdbKey) "Optional" else "Key needed",
+                                ) {
+                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                        Column(modifier = Modifier.padding(horizontal = cardPad, vertical = 6.dp)) {
+                                            if (!hasTmdbKey) {
+                                                Text(
+                                                    "Add your own TMDB API key in Settings → Integrations to enable optional high-resolution TMDB catalogs.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MythosColors.TextMuted,
+                                                    modifier = Modifier.padding(vertical = 8.dp),
+                                                )
+                                            }
+                                            UpgradedCatalogPreset.entries.forEachIndexed { idx, preset ->
+                                                val isOn = preset.key in prefs.enabledUpgradedCatalogs
+                                                ToggleRow(
+                                                    title = preset.title,
+                                                    checked = isOn,
+                                                    showDivider = idx < UpgradedCatalogPreset.entries.lastIndex,
+                                                ) { enabled ->
+                                                    if (enabled && !hasTmdbKey) {
+                                                        cacheNotice = "Add your TMDB API key in Integrations first."
+                                                    } else {
+                                                        viewModel.toggleUpgradedCatalog(preset.key, enabled)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                            item {
+                            item(key = "catalogs_custom_tmdb") {
                                 val hasTmdbKey = prefs.tmdbApiKey.isNotBlank()
-                                Spacer(Modifier.height(10.dp))
-                                SettingSectionLabel("Custom TMDB Catalogs (${prefs.customCatalogs.size})")
-                                ObsidianSectionCard {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(
-                                            "Add any TMDB List, Collection, or Genre ID as its own separate Home rail.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MythosColors.TextMuted,
-                                        )
-                                        SegmentedSettingBlock(
-                                            title = "Catalog Type",
-                                            options = CustomCatalogKind.entries,
-                                            selected = customCatalogKind,
-                                            labelOf = { it.label },
-                                            showDivider = false,
-                                        ) { customCatalogKind = it }
-                                        MythosInputField(
-                                            value = customCatalogName,
-                                            onValueChange = { customCatalogName = it },
-                                            placeholder = "Rail title (e.g. Sci-Fi Favorites)",
-                                        )
-                                        MythosInputField(
-                                            value = customCatalogId,
-                                            onValueChange = { raw -> customCatalogId = raw.filter(Char::isDigit) },
-                                            placeholder = customCatalogKind.hint,
-                                        )
+                                NuvioSettingsSection(
+                                    title = "Custom TMDB Catalogs",
+                                    isTablet = isTablet,
+                                    badge = "${prefs.customCatalogs.size}",
+                                ) {
+                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = cardPad, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text(
+                                                "Add any TMDB List, Collection, or Genre ID as its own separate Home rail.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MythosColors.TextMuted,
+                                            )
+                                            SegmentedSettingBlock(
+                                                title = "Catalog Type",
+                                                options = CustomCatalogKind.entries,
+                                                selected = customCatalogKind,
+                                                labelOf = { it.label },
+                                                showDivider = false,
+                                            ) { customCatalogKind = it }
+                                            MythosInputField(
+                                                value = customCatalogName,
+                                                onValueChange = { customCatalogName = it },
+                                                placeholder = "Rail title (e.g. Sci-Fi Favorites)",
+                                            )
+                                            MythosInputField(
+                                                value = customCatalogId,
+                                                onValueChange = { raw -> customCatalogId = raw.filter(Char::isDigit) },
+                                                placeholder = customCatalogKind.hint,
+                                            )
                                         Button(
                                             onClick = {
                                                 val cleanName = customCatalogName.trim()
@@ -1760,12 +1794,13 @@ fun SettingsScreen(
                                                 }
                                             }
                                         }
+                                        }
                                     }
                                 }
                             }
                 }
                 SettingsCategory.PLAYBACK -> {
-                    item {
+                    item(key = "playback_0") {
                         NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                             val playbackSubs = listOf(
                                 SettingsCategory.PLAYBACK_PLAYER,
@@ -1796,7 +1831,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.PLAYBACK_PLAYER -> {
-                    item {
+                    item(key = "playback_player_0") {
                         NuvioSettingsSection(title = "Decoder & Playback", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1808,7 +1843,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_player_1") {
                         NuvioSettingsSection(title = "Behavior & Privacy", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1828,7 +1863,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.STREAMS -> {
-                    item {
+                    item(key = "streams_0") {
                         NuvioSettingsSection(title = "Smart Ranking & Auto-Play", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1843,7 +1878,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "streams_1") {
                         NuvioSettingsSection(title = "Stream Card Display", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1861,7 +1896,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "streams_2") {
                         NuvioSettingsSection(title = "Auto-Play & Reuse", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1882,7 +1917,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.PLAYBACK_UP_NEXT -> {
-                    item {
+                    item(key = "playback_up_next_0") {
                         NuvioSettingsSection(title = "Next Episode Prompt", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1898,7 +1933,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_up_next_1") {
                         NuvioSettingsSection(title = "Binge & Preloading", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1915,7 +1950,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.PLAYBACK_SKIP -> {
-                    item {
+                    item(key = "playback_skip_0") {
                         NuvioSettingsSection(title = "Skip Intro, Recap & Credits", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1931,7 +1966,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_skip_1") {
                         NuvioSettingsSection(title = "Timing & Skip Providers", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -1953,7 +1988,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.PLAYBACK_INTERFACE -> {
-                    item {
+                    item(key = "playback_interface_0") {
                         NuvioSettingsSection(title = "Controls & Overlay", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2031,7 +2066,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_interface_1") {
                         NuvioSettingsSection(title = "Touch Gestures", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2046,7 +2081,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_interface_2") {
                         NuvioSettingsSection(title = "Chapters & Overlays", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2067,7 +2102,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.AUDIO -> {
-                    item {
+                    item(key = "audio_0") {
                         NuvioSettingsSection(title = "Audio & Dialogue Enhancement", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2097,7 +2132,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "audio_1") {
                         NuvioSettingsSection(title = "Channel Downmix", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2111,7 +2146,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.SUBTITLES -> {
-                    item {
+                    item(key = "subtitles_0") {
                         SubtitleLivePreview(
                             fontFamily = prefs.subtitles.fontFamily,
                             fontSizeSp = subFontDraft,
@@ -2126,7 +2161,7 @@ fun SettingsScreen(
                             outlineColor = Color(ext.subtitleOutlineColorArgb),
                         )
                     }
-                    item {
+                    item(key = "subtitles_1") {
                         NuvioSettingsSection(title = "Typography & Appearance", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2159,7 +2194,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "subtitles_2") {
                         NuvioSettingsSection(title = "Extra Styling & Behavior", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2196,7 +2231,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.PLAYBACK_VIDEO -> {
-                    item {
+                    item(key = "playback_video_0") {
                         NuvioVideoSettingsContent(
                             ext = ext,
                             accent = tokens.accent,
@@ -2208,7 +2243,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.PLAYBACK_BUFFER -> {
-                    item {
+                    item(key = "playback_buffer_0") {
                         NuvioSettingsSection(title = "Buffer & Transport", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2218,7 +2253,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_buffer_1") {
                         NuvioSettingsSection(title = "Custom Playback Buffers", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2235,7 +2270,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "playback_buffer_2") {
                         NuvioSettingsSection(title = "VOD Disk Cache", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2251,7 +2286,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.DOWNLOADS -> {
-                    item {
+                    item(key = "downloads_0") {
                         NuvioSettingsSection(title = "Offline Storage", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioSwitchRow(
@@ -2288,7 +2323,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS -> {
-                    item {
+                    item(key = "integrations_0") {
                         NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                             val subIntegrations = listOf(
                                 SettingsCategory.INTEGRATIONS_WEBDAV,
@@ -2316,7 +2351,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS_WEBDAV -> {
-                    item {
+                    item(key = "integrations_webdav_0") {
                         NuvioSettingsSection(title = "Self-Hosted Cloud (Library → Cloud)", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(
@@ -2361,7 +2396,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS_JELLYFIN -> {
-                    item {
+                    item(key = "integrations_jellyfin_0") {
                         NuvioSettingsSection(title = "Self-Hosted Cloud (Library → Cloud)", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(
@@ -2406,7 +2441,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS_TMDB -> {
-                    item {
+                    item(key = "integrations_tmdb_0") {
                         NuvioSettingsSection(title = "Metadata Enrichment", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2431,7 +2466,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "integrations_tmdb_1") {
                         NuvioSettingsSection(title = "TMDB Data Modules", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2454,7 +2489,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS_MDBLIST -> {
-                    item {
+                    item(key = "integrations_mdblist_0") {
                         NuvioSettingsSection(title = "MDBList Ratings", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2471,7 +2506,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.INTEGRATIONS_OMDB -> {
-                    item {
+                    item(key = "integrations_omdb_0") {
                         NuvioSettingsSection(title = "OMDb Ratings", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2486,7 +2521,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.LIVETV_NETWORK -> {
-                    item {
+                    item(key = "livetv_network_0") {
                         NuvioSettingsSection(title = "Encrypted DNS & EPG", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2510,7 +2545,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.TRACKING -> {
-                    item {
+                    item(key = "tracking_0") {
                         NuvioSettingsSection(title = "Tracking Services (Local Keys)", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2563,7 +2598,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "tracking_1") {
                         NuvioSettingsSection(title = "Privacy", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioSwitchRow(
@@ -2577,7 +2612,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "tracking_2") {
                         NuvioSettingsSection(title = "Ratings", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2588,7 +2623,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "tracking_3") {
                         NuvioSettingsSection(title = "Sources & Window", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2601,7 +2636,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "tracking_4") {
                         NuvioSettingsSection(title = "Tracking Preferences", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2616,7 +2651,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.NOTIFICATIONS -> {
-                    item {
+                    item(key = "notifications_0") {
                         NuvioNotificationsContent(
                             ext = ext,
                             accent = tokens.accent,
@@ -2629,7 +2664,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.ADVANCED -> {
-                    item {
+                    item(key = "advanced_0") {
                         NuvioSettingsSection(title = "Startup", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioSwitchRow(
@@ -2643,7 +2678,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "advanced_1") {
                         NuvioSettingsSection(title = "Network", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2652,7 +2687,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "advanced_2") {
                         NuvioBackupSection(
                             ext = ext,
                             accent = tokens.accent,
@@ -2664,7 +2699,7 @@ fun SettingsScreen(
                             onNotice = { cacheNotice = it },
                         )
                     }
-                    item {
+                    item(key = "advanced_3") {
                         NuvioSettingsSection(title = "Cache & Maintenance", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -2729,7 +2764,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "advanced_4") {
                         NuvioSettingsSection(title = "Debugging", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 NuvioNavigationRow(
@@ -2752,7 +2787,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "advanced_5") {
                         NuvioSettingsSection(title = "Active Configuration Check", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
@@ -2770,7 +2805,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.DEBUG_LOGS -> {
-                    item {
+                    item(key = "debug_logs_0") {
                         NuvioDebugLogsContent(
                             crashLogText = crashLogText,
                             accent = tokens.accent,
@@ -2783,7 +2818,7 @@ fun SettingsScreen(
                 }
 
                 SettingsCategory.ABOUT -> {
-                    item {
+                    item(key = "about_0") {
                         NuvioAboutContent(
                             ext = ext,
                             accent = tokens.accent,
@@ -2839,11 +2874,13 @@ fun SettingsScreen(
                     AnimatedContent(
                         targetState = selectedCategory,
                         contentKey = { it },
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        transitionSpec = {
+                            (fadeIn(tween(180)) togetherWith fadeOut(tween(120))).using(null)
+                        },
                         label = "tabletSettingsDetail",
                     ) { activeCat ->
                         if (activeCat != null) {
-                            renderCategoryContent(activeCat)
+                            key(activeCat) { renderCategoryContent(activeCat) }
                         } else {
                             LazyColumn(
                                 state = tabletRootListState,
@@ -2852,7 +2889,7 @@ fun SettingsScreen(
                                     start = 40.dp,
                                     end = 40.dp,
                                     top = 24.dp,
-                                    bottom = layout.bottomContentPadding,
+                                    bottom = scrollBottomPadding,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) {
@@ -2884,28 +2921,34 @@ fun SettingsScreen(
                                 }
                                 if (searchQuery.isNotBlank()) {
                                     item(key = "tablet_search_results") {
-                                        if (searchMatches.isEmpty()) {
-                                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                                Text(
-                                                    "No settings matching \"$searchQuery\"",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MythosColors.TextMuted,
-                                                    modifier = Modifier.padding(20.dp),
-                                                )
-                                            }
-                                        } else {
-                                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                                searchMatches.forEachIndexed { idx, cat ->
-                                                    NuvioNavigationRow(
-                                                        title = cat.localizedTitle(strings),
-                                                        description = pageBreadcrumb(cat),
-                                                        icon = cat.icon,
-                                                        accent = tokens.accent,
-                                                        isTablet = true,
-                                                        onClick = { navigateTo(cat) },
+                                        NuvioSettingsSection(
+                                            title = "Search Results",
+                                            isTablet = true,
+                                            badge = "${searchMatches.size} found",
+                                        ) {
+                                            if (searchMatches.isEmpty()) {
+                                                NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                                    Text(
+                                                        "No settings matching \"$searchQuery\"",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MythosColors.TextMuted,
+                                                        modifier = Modifier.padding(20.dp),
                                                     )
-                                                    if (idx < searchMatches.lastIndex) {
-                                                        NuvioGroupDivider(isTablet = true)
+                                                }
+                                            } else {
+                                                NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                                    searchMatches.forEachIndexed { idx, cat ->
+                                                        NuvioNavigationRow(
+                                                            title = cat.localizedTitle(strings),
+                                                            description = pageBreadcrumb(cat),
+                                                            icon = cat.icon,
+                                                            accent = tokens.accent,
+                                                            isTablet = true,
+                                                            onClick = { navigateTo(cat) },
+                                                        )
+                                                        if (idx < searchMatches.lastIndex) {
+                                                            NuvioGroupDivider(isTablet = true)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2931,12 +2974,14 @@ fun SettingsScreen(
             AnimatedContent(
                 targetState = selectedCategory,
                 contentKey = { it },
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    (fadeIn(tween(180)) togetherWith fadeOut(tween(120))).using(null)
+                },
                 label = "phoneSettingsNav",
                 modifier = Modifier.widthIn(max = 860.dp).fillMaxSize(),
             ) { activeCat ->
                 if (activeCat != null) {
-                    renderCategoryContent(activeCat)
+                    key(activeCat) { renderCategoryContent(activeCat) }
                 } else {
                     LazyColumn(
                         state = phoneRootListState,
@@ -2945,17 +2990,33 @@ fun SettingsScreen(
                             start = layout.edgePadding,
                             end = layout.edgePadding,
                             top = 18.dp,
-                            bottom = layout.bottomContentPadding,
+                            bottom = scrollBottomPadding,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         item(key = "phone_header") {
-                            Text(
-                                text = strings.settingsTitle,
-                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = strings.settingsTitle,
+                                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .padding(bottom = 6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(tokens.accent.copy(alpha = 0.14f))
+                                        .border(0.75.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                         item(key = "phone_search") {
                             MythosInputField(
@@ -2978,28 +3039,34 @@ fun SettingsScreen(
                         }
                         if (searchQuery.isNotBlank()) {
                             item(key = "phone_search_results") {
-                                if (searchMatches.isEmpty()) {
-                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                        Text(
-                                            "No settings matching \"$searchQuery\"",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MythosColors.TextMuted,
-                                            modifier = Modifier.padding(20.dp),
-                                        )
-                                    }
-                                } else {
-                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                        searchMatches.forEachIndexed { idx, cat ->
-                                            NuvioNavigationRow(
-                                                title = cat.localizedTitle(strings),
-                                                description = pageBreadcrumb(cat),
-                                                icon = cat.icon,
-                                                accent = tokens.accent,
-                                                isTablet = false,
-                                                onClick = { navigateTo(cat) },
+                                NuvioSettingsSection(
+                                    title = "Search Results",
+                                    isTablet = false,
+                                    badge = "${searchMatches.size} found",
+                                ) {
+                                    if (searchMatches.isEmpty()) {
+                                        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                            Text(
+                                                "No settings matching \"$searchQuery\"",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MythosColors.TextMuted,
+                                                modifier = Modifier.padding(20.dp),
                                             )
-                                            if (idx < searchMatches.lastIndex) {
-                                                NuvioGroupDivider(isTablet = false)
+                                        }
+                                    } else {
+                                        NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                            searchMatches.forEachIndexed { idx, cat ->
+                                                NuvioNavigationRow(
+                                                    title = cat.localizedTitle(strings),
+                                                    description = pageBreadcrumb(cat),
+                                                    icon = cat.icon,
+                                                    accent = tokens.accent,
+                                                    isTablet = false,
+                                                    onClick = { navigateTo(cat) },
+                                                )
+                                                if (idx < searchMatches.lastIndex) {
+                                                    NuvioGroupDivider(isTablet = false)
+                                                }
                                             }
                                         }
                                     }
@@ -3011,6 +3078,7 @@ fun SettingsScreen(
                                     renderGroupCard(
                                         group = group,
                                         showProfileCardFirst = group == SettingsGroup.YOU,
+                                        showGroupHeader = true,
                                     )
                                 }
                             }
@@ -3160,12 +3228,31 @@ private fun queryVideoPlayers(context: Context): List<Pair<String, String>> = ru
 
 @Composable
 private fun SliderHeader(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.titleMedium)
-        Text(value, style = MaterialTheme.typography.labelMedium, color = LocalMythosTokens.current.accent)
+    val accent = LocalMythosTokens.current.accent
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = accent,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(accent.copy(alpha = 0.14f))
+                .border(0.5.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 9.dp, vertical = 3.dp),
+        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> SegmentedSettingBlock(
     title: String,
@@ -3175,14 +3262,16 @@ private fun <T> SegmentedSettingBlock(
     showDivider: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 11.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val accent = LocalMythosTokens.current.accent
+    val lum = accent.red * 0.299f + accent.green * 0.587f + accent.blue * 0.114f
+    val onAccent = if (lum > 0.58f) Color.Black else Color.White
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             options.forEach { opt ->
                 val isSel = opt == selected
@@ -3191,18 +3280,18 @@ private fun <T> SegmentedSettingBlock(
                     maxLines = 1,
                     softWrap = false,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
-                    color = if (isSel) Color.Black else Color.White,
+                    color = if (isSel) onAccent else MythosColors.TextSecondary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSel) Color.White else MythosColors.Mist)
-                        .border(0.75.dp, if (isSel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSel) accent else Color.White.copy(alpha = 0.06f))
+                        .border(0.75.dp, if (isSel) accent else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
                         .clickable { onSelect(opt) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
                 )
             }
         }
-        Spacer(Modifier.height(11.dp))
-        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        Spacer(Modifier.height(12.dp))
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
     }
 }
 
@@ -3319,6 +3408,7 @@ private fun StatusTag(configured: Boolean, accent: Color) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> SegmentedColorSettingBlock(
     title: String,
@@ -3329,25 +3419,27 @@ private fun <T> SegmentedColorSettingBlock(
     showDivider: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 11.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val accent = LocalMythosTokens.current.accent
+    val lum = accent.red * 0.299f + accent.green * 0.587f + accent.blue * 0.114f
+    val onAccent = if (lum > 0.58f) Color.Black else Color.White
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             options.forEach { opt ->
                 val isSel = opt == selected
                 val swatch = colorOf(opt)
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSel) Color.White else MythosColors.Mist)
-                        .border(0.75.dp, if (isSel) Color.White else MythosColors.HairlineSubtle, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSel) accent else Color.White.copy(alpha = 0.06f))
+                        .border(0.75.dp, if (isSel) accent else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
                         .clickable { onSelect(opt) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -3363,13 +3455,13 @@ private fun <T> SegmentedColorSettingBlock(
                         maxLines = 1,
                         softWrap = false,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
-                        color = if (isSel) Color.Black else Color.White,
+                        color = if (isSel) onAccent else MythosColors.TextSecondary,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(11.dp))
-        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        Spacer(Modifier.height(12.dp))
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
     }
 }
 
@@ -3469,9 +3561,14 @@ private fun SettingRow(title: String, value: String, showDivider: Boolean = true
 private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = true, onToggle: (Boolean) -> Unit) {
     val tokens = LocalMythosTokens.current
     val accentLum = tokens.accent.red * 0.299f + tokens.accent.green * 0.587f + tokens.accent.blue * 0.114f
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle(!checked) }
+            .padding(top = 6.dp),
+    ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f).padding(end = 10.dp))
             Switch(
                 checked = checked,
                 onCheckedChange = onToggle,
@@ -3486,7 +3583,7 @@ private fun ToggleRow(title: String, checked: Boolean, showDivider: Boolean = tr
             )
         }
         Spacer(Modifier.height(4.dp))
-        if (showDivider) HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        if (showDivider) HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
     }
 }
 

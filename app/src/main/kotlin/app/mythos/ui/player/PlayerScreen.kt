@@ -1769,6 +1769,7 @@ fun PlayerScreen(
                 accent = tokens.accent,
                 onPlayNext = {
                     if (!nextEpisodeTriggered) {
+                        viewModel.resetAutoPlayCount()
                         nextEpisodeTriggered = true
                         latestOnPlayNextEpisode(session.mediaId, session.mediaType, nextEp.videoId)
                     }

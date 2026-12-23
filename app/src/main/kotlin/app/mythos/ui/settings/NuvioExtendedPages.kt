@@ -12,10 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -271,19 +272,14 @@ internal fun NuvioPosterCustomizationContent(
                     }
                     Slider(
                         value = radiusDraft,
-                        onValueChange = { v ->
-                            radiusDraft = v
-                            val rounded = v.roundToInt().coerceIn(0, 28)
-                            if (rounded != ext.posterCornerRadiusDp) {
-                                onUpdate { it.copy(posterCornerRadiusDp = rounded) }
-                            }
-                        },
+                        onValueChange = { radiusDraft = it },
                         onValueChangeFinished = {
                             val rounded = radiusDraft.roundToInt().coerceIn(0, 28)
+                            radiusDraft = rounded.toFloat()
                             onUpdate { it.copy(posterCornerRadiusDp = rounded) }
                         },
                         valueRange = 0f..28f,
-                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.14f)),
                     )
                     NuvioChipGroup(
                         title = "Radius Presets",
@@ -302,19 +298,14 @@ internal fun NuvioPosterCustomizationContent(
                     }
                     Slider(
                         value = widthDraft,
-                        onValueChange = { v ->
-                            widthDraft = v
-                            val rounded = v.roundToInt().coerceIn(96, 180)
-                            if (rounded != ext.posterWidthDp) {
-                                onUpdate { it.copy(posterWidthDp = rounded) }
-                            }
-                        },
+                        onValueChange = { widthDraft = it },
                         onValueChangeFinished = {
                             val rounded = widthDraft.roundToInt().coerceIn(96, 180)
+                            widthDraft = rounded.toFloat()
                             onUpdate { it.copy(posterWidthDp = rounded) }
                         },
                         valueRange = 96f..180f,
-                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.14f)),
                     )
                     NuvioChipGroup(
                         title = "Width Presets",
@@ -789,7 +780,7 @@ internal fun NuvioDebugLogsContent(
                 )
             }
         }
-        NuvioSettingsSection(title = "Last Captured Report", isTablet = isTablet) {
+        NuvioSettingsSection(title = "Last Captured Report", isTablet = isTablet, badge = if (hasCrash) "Scroll inside" else null) {
             NuvioSettingsCard(surfaceColor = surfaceColor) {
                 if (!hasCrash) {
                     Row(
@@ -845,10 +836,10 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
-                        appendLine("• WIRED Media3/NuvioTV Player Engine: Strip SDH filter (SdhFilteringTextOutput), per-device Audio Delay (video-PTS AudioDelayMediaSource for BT/USB/HDMI/wired/speaker), Tunneled Playback, Audio Offload/Passthrough, Dolby Vision 7→HEVC fallback, Stereo/5.1 ChannelMixing downmix, VOD SimpleCache disk caching, and Auto-Switch Engine on error")
-                        appendLine("• WIRED Player Controls & Subtitles: Still Watching prompt, Auto-Show Subtitles on Mute/Rewind, Subtitle Background Color picker, Secondary Subtitle Language, Forced & Preferred-Only subtitles, Stream Badges in Player, Chapter titles, Speed Rail toggle, Fallback Max Sources & Startup Timeout, External Player subtitle + skip-segment forwarding")
-                        appendLine("• WIRED Streams & Integrations: External player preference, Reuse Last Link & Binge Group priority, Stream Selection Timeout, AnimeSkip GraphQL + IntroDB API key, TMDB Preferred/Original Language, MDBList & OMDb ratings strip on Details, Meta Poster Transition & Tabbed Layout, Remember Last Profile, CW Episode Thumbnails toggle & Launch Resume Banner")
-                        appendLine("• Includes v1.8.47 fixes: dynamic artwork background, hero auto-advance bar, fast Discover search, Auto addon shapes, tighter grids, Subtitle Outline Color & Remember Brightness")
+                        appendLine("• FIXED Settings Sub-Page Scroll Bug: replaced non-saveable LazyListState map + default AnimatedContent SizeTransform clipping with isolated key(activeCat) rememberLazyListState(), converted all nested horizontalScroll chip rows to wrapping FlowRow (eliminates diagonal upward-swipe hijack), split Catalogs into recycled keyed LazyColumn items, fixed navigation bar / floating dock bottom clearance, and stopped Slider DataStore write storms during drags")
+                        appendLine("• POLISHED Settings UI: elevated tonal card borders, crisp breadcrumbs & 42dp back pill, active profile glow & status badge, uppercase group headers, value pill badges on sliders, unified NuvioSettingsCard across Catalogs, whole-row switch tap targets, and v1.8.49 root header badge")
+                        appendLine("• FIXED Playback & Details Audit Bugs: forced-only subtitle auto-selection when preferred subtitle is blank (no longer enables full subtitles), Details Overview tab gating for Metadata/Credits, and manual Next Episode resets Still Watching auto-play counter")
+                        appendLine("• Includes v1.8.48 Media3/NuvioTV engine, SDH filter, per-device Audio Delay, AnimeSkip/IntroDB, MDBList/OMDb ratings & external player forwarding")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MythosColors.TextSecondary,
@@ -968,6 +959,7 @@ internal fun NuvioAboutContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> NuvioChipGroup(
     title: String,
@@ -978,11 +970,16 @@ internal fun <T> NuvioChipGroup(
     showDivider: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             options.forEach { opt ->
                 val active = opt == selected
@@ -990,21 +987,27 @@ internal fun <T> NuvioChipGroup(
                 val activeText = if (lum > 0.55f) Color.Black else Color.White
                 Text(
                     text = labelOf(opt),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    ),
                     color = if (active) activeText else MythosColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) accent else MythosColors.Mist)
-                        .border(0.75.dp, if (active) accent else MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
+                        .background(if (active) accent else Color.White.copy(alpha = 0.06f))
+                        .border(
+                            0.75.dp,
+                            if (active) accent else Color.White.copy(alpha = 0.10f),
+                            RoundedCornerShape(10.dp),
+                        )
                         .clickable { onSelect(opt) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
                 )
             }
         }
     }
     if (showDivider) {
-        androidx.compose.material3.HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
+        androidx.compose.material3.HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
     }
 }
