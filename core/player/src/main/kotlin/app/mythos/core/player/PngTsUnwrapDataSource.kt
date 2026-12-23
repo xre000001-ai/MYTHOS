@@ -75,8 +75,8 @@ internal class PngTsUnwrapDataSource(
         }
 
         chunkStream = stream
-        return if (stream.unwrappedPng) {
-            cachedHeaders = rewriteHeadersToMpegTs(headers)
+        return if (stream.unwrappedAny) {
+            cachedHeaders = rewriteHeadersToMedia(headers, stream.detectedMimeType)
             C.LENGTH_UNSET.toLong()
         } else {
             cachedHeaders = headers
@@ -114,7 +114,7 @@ internal class PngTsUnwrapDataSource(
         return null
     }
 
-    private fun rewriteHeadersToMpegTs(headers: Map<String, List<String>>): Map<String, List<String>> {
+    private fun rewriteHeadersToMedia(headers: Map<String, List<String>>, mimeType: String): Map<String, List<String>> {
         val updated = LinkedHashMap<String, List<String>>(headers.size + 1)
         for ((k, v) in headers) {
             when {
@@ -123,7 +123,7 @@ internal class PngTsUnwrapDataSource(
                 else -> updated[k] = v
             }
         }
-        updated["Content-Type"] = listOf("video/mp2t")
+        updated["Content-Type"] = listOf(mimeType)
         return updated
     }
 }

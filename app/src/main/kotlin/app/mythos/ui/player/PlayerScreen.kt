@@ -733,7 +733,7 @@ fun PlayerScreen(
                 fallbackRevision++
                 val nextLabel = next.providerName.ifBlank { "Mirror" }
                 gestureHud = if (errorMsg?.contains("png2webp", ignoreCase = true) == true) {
-                    "CDN corrupted segment (png2webp) — trying $nextLabel"
+                    "Upstream CDN error (png2webp) — trying $nextLabel"
                 } else {
                     "Trying next source: $nextLabel"
                 }

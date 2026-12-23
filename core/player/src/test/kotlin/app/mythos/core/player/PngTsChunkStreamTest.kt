@@ -71,7 +71,7 @@ class PngTsChunkStreamTest {
             if (n < 0) break
             out.write(tmp, 0, n)
         }
-        return stream.unwrappedPng to out.toByteArray()
+        return stream.unwrappedAny to out.toByteArray()
     }
 
     @Test
@@ -202,13 +202,131 @@ class PngTsChunkStreamTest {
     fun unwrapsPaddedPostIendMpegTsWithThreeSyncBytes() {
         val ts = makeTsPackets(4)
         val padding = ByteArray(512) { idx -> if (idx == 250) 0x47.toByte() else 0x11.toByte() }
-        val png = makePngWithChunks(
-            "IHDR" to ByteArray(13),
-            "IDAT" to ByteArray(16),
-            "IEND" to ByteArray(0),
-        ) + padding + ts
-        val (unwrapped, out) = drain(png)
+        val wrapped = makePngWithChunks("IHDR" to ByteArray(13), "IEND" to ByteArray(0)) + padding + ts
+        val (unwrapped, out) = drain(wrapped, maxReadStep = 64)
         assertThat(unwrapped).isTrue()
         assertThat(out).isEqualTo(ts)
+    }
+
+    @Test
+    fun unwrapsLowercaseTsdaAndStopsCleanlyOnTrailingCorruptChunk() {
+        val ts = makeTsPackets(2, seed = 7)
+        val garbage = byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0x01, 0x02, 0x03, 0x04)
+        val wrapped = makePngWithChunks(
+            "IHDR" to ByteArray(13),
+            "tsda" to ts.copyOfRange(0, 188),
+            "TSDA" to ts.copyOfRange(188, ts.size),
+        ) + garbage
+        val (unwrapped, out) = drain(wrapped, maxReadStep = 99)
+        assertThat(unwrapped).isTrue()
+        assertThat(out).isEqualTo(ts)
+    }
+
+    @Test
+    fun unwrapsPngWithLarge16KiBPostIendPaddingAndMpegTs() {
+        val ts = makeTsPackets(4, seed = 5)
+        val pad = ByteArray(16_384) { 0x22 }
+        val wrapped = makePngWithChunks("IHDR" to ByteArray(13), "IEND" to ByteArray(0)) + pad + ts
+        val (unwrapped, out) = drain(wrapped, maxReadStep = 512)
+        assertThat(unwrapped).isTrue()
+        assertThat(out).isEqualTo(ts)
+    }
+
+    @Test
+    fun unwrapsPngWithCorruptChunkHeaderContainingFallbackTs() {
+        val ts = makeTsPackets(4, seed = 11)
+        val badChunk = byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte(), 0x01, 0x02, 0x03, 0x04)
+        val wrapped = makePngWithChunks("IHDR" to ByteArray(13)) + badChunk + ts
+        val (unwrapped, out) = drain(wrapped, maxReadStep = 128)
+        assertThat(unwrapped).isTrue()
+        assertThat(out).isEqualTo(ts)
+    }
+
+    @Test
+    fun unwrapsWebpGifJpegBmpWrappedMpegTs() {
+        val ts = makeTsPackets(4, seed = 9)
+        val webpHeader = byteArrayOf(
+            'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
+            0x40, 0x00, 0x00, 0x00,
+            'W'.code.toByte(), 'E'.code.toByte(), 'B'.code.toByte(), 'P'.code.toByte(),
+        ) + ByteArray(60) { 0x33 }
+        val (uWebp, oWebp) = drain(webpHeader + ts, contentType = "image/webp", imagexFmt = "png2webp")
+        assertThat(uWebp).isTrue()
+        assertThat(oWebp).isEqualTo(ts)
+
+        val gifHeader = "GIF89a".toByteArray(Charsets.US_ASCII) + ByteArray(48) { 0x44 }
+        val (uGif, oGif) = drain(gifHeader + ts, contentType = "image/gif")
+        assertThat(uGif).isTrue()
+        assertThat(oGif).isEqualTo(ts)
+
+        val jpegHeader = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + ByteArray(64) { 0x55 }
+        val (uJpg, oJpg) = drain(jpegHeader + ts, contentType = "image/jpeg")
+        assertThat(uJpg).isTrue()
+        assertThat(oJpg).isEqualTo(ts)
+
+        val bmpHeader = byteArrayOf('B'.code.toByte(), 'M'.code.toByte()) + ByteArray(52) { 0x66 }
+        val (uBmp, oBmp) = drain(bmpHeader + ts, contentType = "image/bmp")
+        assertThat(uBmp).isTrue()
+        assertThat(oBmp).isEqualTo(ts)
+    }
+
+    @Test
+    fun unwrapsUnknownGarbagePrefixBeforeTripleSyncTsAndPreservesHevcFmp4() {
+        val ts = makeTsPackets(4, seed = 13)
+        val junk = ByteArray(1024) { idx -> if (idx % 17 == 0) 0x0A else 'X'.code.toByte() }
+        val (uJunk, oJunk) = drain(junk + ts, contentType = "application/octet-stream")
+        assertThat(uJunk).isTrue()
+        assertThat(oJunk).isEqualTo(ts)
+
+        // Ensure real fMP4 with `hevc` brand is NEVER misclassified as a HEIF still image.
+        val hevcFmp4 = byteArrayOf(
+            0x00, 0x00, 0x00, 0x14,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'h'.code.toByte(), 'e'.code.toByte(), 'v'.code.toByte(), 'c'.code.toByte(),
+        ) + ByteArray(64) { 0x7A }
+        val (uHevc, oHevc) = drain(hevcFmp4, contentType = "application/octet-stream")
+        assertThat(uHevc).isFalse()
+        assertThat(oHevc).isEqualTo(hevcFmp4)
+    }
+
+    @Test
+    fun unwrapsPngWrappedFmp4AndReportsVideoMp4MimeType() {
+        val fmp4 = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+        ) + ByteArray(128) { 0x42 }
+        val wrapped = makePngWithChunks("IHDR" to ByteArray(13), "IEND" to ByteArray(0)) + fmp4
+        var pos = 0
+        val stream = PngTsChunkStream(
+            readUpstream = { buf, off, len ->
+                if (pos >= wrapped.size) -1 else {
+                    val n = minOf(len, 64, wrapped.size - pos)
+                    System.arraycopy(wrapped, pos, buf, off, n)
+                    pos += n
+                    n
+                }
+            },
+            contentLength = wrapped.size.toLong(),
+            contentType = "image/png",
+        )
+        stream.open()
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(128)
+        while (true) {
+            val n = stream.read(buf, 0, buf.size)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+        }
+        assertThat(stream.unwrappedAny).isTrue()
+        assertThat(stream.detectedMimeType).isEqualTo("video/mp4")
+        assertThat(out.toByteArray()).isEqualTo(fmp4)
+    }
+
+    @Test
+    fun shouldInspectSegment_inspectsDisguisedM4sOnlyWhenImageOrImagexHeaderPresent() {
+        assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.m4s", "image/png", null, 0L)).isTrue()
+        assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.m4s", "application/octet-stream", "png2png", 0L)).isTrue()
+        assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.m4s", "video/mp4", null, 0L)).isFalse()
     }
 }

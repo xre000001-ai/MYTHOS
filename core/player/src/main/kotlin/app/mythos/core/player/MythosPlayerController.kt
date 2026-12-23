@@ -14,6 +14,7 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
@@ -53,7 +54,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -62,7 +63,11 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.TsExtractor
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DecoderMode
@@ -333,18 +338,26 @@ class MythosPlayerController @Inject constructor(
         .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
         .build()
 
+    private val subtitleParserFactory = DefaultSubtitleParserFactory()
+
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
+        .setTextTrackTranscodingEnabled(true)
+        .setSubtitleParserFactory(subtitleParserFactory)
+        .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
         .setTsExtractorFlags(
             DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS,
         )
 
     private val hlsExtractorFactory = DefaultHlsExtractorFactory(
         DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+            DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS,
         /* exposeCea608WhenMissingDeclarations = */ true,
-    )
+    ).setSubtitleParserFactory(subtitleParserFactory)
+        .experimentalParseSubtitlesDuringExtraction(true)
 
     private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
         override fun getFallbackSelectionFor(
@@ -370,6 +383,11 @@ class MythosPlayerController @Inject constructor(
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val ex = loadErrorInfo.exception
             if (ex is FileNotFoundException || ex is ParserException) return C.TIME_UNSET
+            if (PngTsChunkStream.isUnrecoverableImageSegmentError(ex.message) ||
+                PngTsChunkStream.isUnrecoverableImageSegmentError(ex.cause?.message)
+            ) {
+                return C.TIME_UNSET
+            }
             if (ex is HttpDataSource.InvalidResponseCodeException &&
                 !StreamPlaybackPolicy.shouldRetryHttpStatus(ex.responseCode)
             ) {
@@ -412,6 +430,10 @@ class MythosPlayerController @Inject constructor(
     private var builtWithFallbackHttp: Boolean = false
     private var triedSoftwareFallbackForStream: Boolean = false
     private var triedManifestSniffForStream: Boolean = false
+    private var triedNonChunklessHlsForStream: Boolean = false
+    private var useChunklessHls: Boolean = true
+    private var triedWithoutExternalSubsForStream: Boolean = false
+    private var skipExternalSubsForStream: Boolean = false
     private var mimeOverride: String? = null
     private var useFallbackHttp: Boolean = false
     private var ioRecoveryAttempts: Int = 0
@@ -819,6 +841,8 @@ class MythosPlayerController @Inject constructor(
     private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
         val finalFactory = buildDataSourceFactory(useFallback, headers)
         return DefaultMediaSourceFactory(finalFactory, extractorsFactory)
+            .setSubtitleParserFactory(subtitleParserFactory)
+            .experimentalParseSubtitlesDuringExtraction(true)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
     }
 
@@ -840,18 +864,58 @@ class MythosPlayerController @Inject constructor(
             mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
         }
         val hlsSource = HlsMediaSource.Factory(hlsDataSourceFactory)
-            .setAllowChunklessPreparation(true)
+            .setAllowChunklessPreparation(useChunklessHls)
             .setExtractorFactory(hlsExtractorFactory)
+            .setSubtitleParserFactory(subtitleParserFactory)
+            .experimentalParseSubtitlesDuringExtraction(true)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
             .setTimestampAdjusterInitializationTimeoutMs(5_000L)
             .createMediaSource(hlsMediaItem)
         if (local.subtitleConfigurations.isEmpty()) return hlsSource
-        val subSources = Array<MediaSource>(local.subtitleConfigurations.size) { idx ->
-            SingleSampleMediaSource.Factory(rawDataSourceFactory)
+        // Media3 1.11+ disables legacy TextRenderer decoding by default: SingleSampleMediaSource emits raw
+        // text/vtt samples and crashes with IllegalStateException ("expected application/x-media3-cues").
+        // Transcode sidecar subtitles via SubtitleExtractor inside ProgressiveMediaSource, matching DefaultMediaSourceFactory.
+        val subSources = ArrayList<MediaSource>(local.subtitleConfigurations.size)
+        for (subCfg in local.subtitleConfigurations) {
+            val resolvedMime = subCfg.mimeType?.takeIf { it.isNotBlank() } ?: inferSubtitleMime(subCfg.uri)
+            val format = Format.Builder()
+                .setSampleMimeType(resolvedMime)
+                .setLanguage(subCfg.language)
+                .setSelectionFlags(subCfg.selectionFlags)
+                .setRoleFlags(subCfg.roleFlags)
+                .setLabel(subCfg.label)
+                .setId(subCfg.id)
+                .build()
+            if (!subtitleParserFactory.supportsFormat(format)) continue
+            val subExtractorFactory = ExtractorsFactory {
+                arrayOf(
+                    SubtitleExtractor(
+                        subtitleParserFactory.create(format),
+                        format,
+                    ),
+                )
+            }
+            val subMediaItem = MediaItem.Builder()
+                .setUri(subCfg.uri)
+                .build()
+            subSources += ProgressiveMediaSource.Factory(rawDataSourceFactory, subExtractorFactory)
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                .createMediaSource(local.subtitleConfigurations[idx], C.TIME_UNSET)
+                .createMediaSource(subMediaItem)
         }
-        return MergingMediaSource(hlsSource, *subSources)
+        if (subSources.isEmpty()) return hlsSource
+        return MergingMediaSource(hlsSource, *subSources.toTypedArray())
+    }
+
+    private fun inferSubtitleMime(uri: Uri): String? {
+        val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            path.endsWith(".vtt") || path.endsWith(".webvtt") -> MimeTypes.TEXT_VTT
+            path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            path.endsWith(".ttml") || path.endsWith(".xml") || path.endsWith(".dfxp") -> MimeTypes.APPLICATION_TTML
+            path.endsWith(".tx3g") -> MimeTypes.APPLICATION_TX3G
+            else -> null
+        }
     }
 
     private inline fun <reified T : Throwable> findCause(throwable: Throwable?): T? {
@@ -866,6 +930,12 @@ class MythosPlayerController @Inject constructor(
     }
 
     private fun formatPlaybackError(error: PlaybackException): String {
+        val deepCauseMsg = listOfNotNull(error.cause?.message, error.cause?.cause?.message)
+            .joinToString(" | ")
+            .ifBlank { null }
+        if (PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg)) {
+            return "Upstream CDN error: video segment was replaced with an image (png2webp) — no video data. Try another source."
+        }
         val parts = mutableListOf(error.errorCodeName)
         var cur: Throwable? = error.cause
         var depth = 0
@@ -1004,7 +1074,8 @@ class MythosPlayerController @Inject constructor(
         playWhenReady: Boolean,
     ) {
         if (lastUrl.isBlank()) return
-        val mediaItem = buildMediaItem(lastUrl, activeSubtitles)
+        val effectiveSubs = if (skipExternalSubsForStream) emptyList() else activeSubtitles
+        val mediaItem = buildMediaItem(lastUrl, effectiveSubs)
         val rawSource = buildMediaSource(mediaItem, builtWithFallbackHttp, lastHeaders)
         val source = AudioDelayMediaSource(rawSource) { audioDelayUs }
         if (positionMs == C.TIME_UNSET) {
@@ -1185,6 +1256,17 @@ class MythosPlayerController @Inject constructor(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (exoPlayer !== player) return
+                // Fail fast on permanently corrupted CDN image segments (e.g. Polaris png2webp 72 B):
+                // never waste time switching decoders, transports, or retrying manifest sniffs.
+                val initialCauseMsg = listOfNotNull(error.cause?.message, error.cause?.cause?.message)
+                    .joinToString(" | ")
+                    .ifBlank { null }
+                if (PngTsChunkStream.isUnrecoverableImageSegmentError(initialCauseMsg)) {
+                    cancelPendingCallbacks()
+                    _isBuffering.value = false
+                    _errorMessage.value = formatPlaybackError(error)
+                    return
+                }
                 // Live HLS/DASH streams falling behind the sliding window recover cleanly to the live edge.
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && lastUrl.isNotBlank()) {
                     totalRecoveriesThisStream++
@@ -1299,6 +1381,59 @@ class MythosPlayerController @Inject constructor(
                     rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
                     return
                 }
+                // 1) Isolate broken sidecar subtitles so one malformed .vtt/.srt never kills video playback.
+                val looksLikeSubtitleFailure = error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
+                    deepCauseMsg?.contains("text/vtt", ignoreCase = true) == true ||
+                    deepCauseMsg?.contains("x-media3-cues", ignoreCase = true) == true ||
+                    deepCauseMsg?.contains("subtitle", ignoreCase = true) == true ||
+                    deepCauseMsg?.contains("subrip", ignoreCase = true) == true ||
+                    deepCauseMsg?.contains("webvtt", ignoreCase = true) == true ||
+                    deepCauseMsg?.contains("legacy decoding", ignoreCase = true) == true
+                if (
+                    lastUrl.isNotBlank() &&
+                    activeSubtitles.isNotEmpty() &&
+                    !triedWithoutExternalSubsForStream &&
+                    looksLikeSubtitleFailure
+                ) {
+                    triedWithoutExternalSubsForStream = true
+                    skipExternalSubsForStream = true
+                    totalRecoveriesThisStream++
+                    val resumePos = currentResumePosition(player)
+                    val wasPlaying = player.playWhenReady
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Skipped malformed external subtitle"
+                    prepareWithCurrentSource(player, resumePos, wasPlaying)
+                    return
+                }
+
+                // 2) For HLS manifests with missing/lying CODECS attributes, disable chunkless prep once
+                //    so ExoPlayer inspects actual container bytes instead of trusting broken playlist headers.
+                //    Leave MANIFEST_MALFORMED to the manifest format sniffer below first (e.g. DASH XML at .m3u8 URL).
+                val isHlsActive = lastContainerMime.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
+                    lastContainerMime.equals("application/vnd.apple.mpegurl", ignoreCase = true)
+                val isContainerParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                if (
+                    lastUrl.isNotBlank() &&
+                    isHlsActive &&
+                    useChunklessHls &&
+                    !triedNonChunklessHlsForStream &&
+                    isContainerParseError &&
+                    !PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg)
+                ) {
+                    triedNonChunklessHlsForStream = true
+                    useChunklessHls = false
+                    totalRecoveriesThisStream++
+                    val resumePos = currentResumePosition(player)
+                    val wasPlaying = player.playWhenReady
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Re-probing malformed HLS stream..."
+                    prepareWithCurrentSource(player, resumePos, wasPlaying)
+                    return
+                }
+
                 // Transparently sniff real manifest format on parsing mismatch
                 // (e.g. Vidy.st Nashville `/vh/<b64>/p.m3u8` serving DASH `<MPD>` XML or extensionless streams).
                 if (
@@ -1663,6 +1798,10 @@ class MythosPlayerController @Inject constructor(
         currentSpeed = initialSpeed.coerceIn(0.25f, 3.0f)
         triedSoftwareFallbackForStream = false
         triedManifestSniffForStream = false
+        triedNonChunklessHlsForStream = false
+        useChunklessHls = true
+        triedWithoutExternalSubsForStream = false
+        skipExternalSubsForStream = false
         mimeOverride = null
         ioRecoveryAttempts = 0
         if (urlChanged) {
@@ -2156,6 +2295,10 @@ class MythosPlayerController @Inject constructor(
         activeSubtitles = emptyList()
         triedSoftwareFallbackForStream = false
         triedManifestSniffForStream = false
+        triedNonChunklessHlsForStream = false
+        useChunklessHls = true
+        triedWithoutExternalSubsForStream = false
+        skipExternalSubsForStream = false
         mimeOverride = null
         ioRecoveryAttempts = 0
         totalRecoveriesThisStream = 0
