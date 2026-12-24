@@ -164,12 +164,14 @@ class PngTsChunkStream(
 
         // 5. Unknown/garbage prefix (e.g. random bytes, HTML banner, custom padding before TS):
         //    strip leading junk only when a verified 3-packet MPEG-TS sync sequence is found.
-        if (strictHlsSegment && tryStripWrapperOrGarbage(peek, peekLen, minOffset = 1, maxScan = GARBAGE_PREFIX_SCAN_BYTES, requireTripleSync = true, allowFmp4 = false)) {
-            return
+        if (strictHlsSegment) {
+            if (tryStripWrapperOrGarbage(peek, peekLen, minOffset = 1, maxScan = GARBAGE_PREFIX_SCAN_BYTES, requireTripleSync = true, allowFmp4 = false)) {
+                return
+            }
+            // tryStripWrapperOrGarbage() already placed probe[0..probeLen] into pushback when returning false.
+        } else if (peekLen > 0) {
+            setPushback(peek, 0, peekLen)
         }
-
-        // Never drop peeked bytes when passing through an unrecognized payload.
-        if (peekLen > 0) setPushback(peek, 0, peekLen)
         mode = Mode.PASSTHROUGH
     }
 

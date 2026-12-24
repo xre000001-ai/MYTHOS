@@ -399,5 +399,31 @@ class PngTsChunkStreamTest {
         val (unwrapped, out) = drain(raw, contentType = "application/octet-stream")
         assertThat(unwrapped).isFalse()
         assertThat(out).isEqualTo(raw)
+
+        // Also cover strictHlsSegment = false (must restore initial peek instead of dropping first 16 bytes).
+        var pos = 0
+        val nonStrict = PngTsChunkStream(
+            readUpstream = { buf, off, len ->
+                if (pos >= raw.size) -1 else {
+                    val n = minOf(len, raw.size - pos)
+                    System.arraycopy(raw, pos, buf, off, n)
+                    pos += n
+                    n
+                }
+            },
+            contentLength = raw.size.toLong(),
+            contentType = "application/octet-stream",
+            strictHlsSegment = false,
+        )
+        nonStrict.open()
+        val nsOut = ByteArrayOutputStream()
+        val tmp = ByteArray(64)
+        while (true) {
+            val n = nonStrict.read(tmp, 0, tmp.size)
+            if (n <= 0) break
+            nsOut.write(tmp, 0, n)
+        }
+        assertThat(nonStrict.unwrappedAny).isFalse()
+        assertThat(nsOut.toByteArray()).isEqualTo(raw)
     }
 }
