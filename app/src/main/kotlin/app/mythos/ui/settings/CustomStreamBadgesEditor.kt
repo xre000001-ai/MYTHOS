@@ -81,7 +81,9 @@ import app.mythos.data.CachedBadgePackEntry
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Full Nuvio-parity Custom Stream Badges Studio:
@@ -117,7 +119,9 @@ internal fun CustomStreamBadgesEditor(
 
     var cachedPacks by remember { mutableStateOf<List<CachedBadgePackEntry>>(emptyList()) }
     LaunchedEffect(packUrls) {
-        cachedPacks = packUrls.mapNotNull { BadgePackCache.loadCachedPack(context, it) }
+        cachedPacks = withContext(Dispatchers.Default) {
+            packUrls.mapNotNull { BadgePackCache.loadCachedPack(context, it) }
+        }
     }
 
     val remoteGroups = remember(cachedPacks) {
@@ -225,15 +229,18 @@ internal fun CustomStreamBadgesEditor(
             val raw = res.rawJson
             if (res.errorMessage == null && !raw.isNullOrBlank()) {
                 val finalUrl = res.resolvedUrl ?: normalized
-                BadgePackCache.savePack(context, finalUrl, raw)
                 val updatedList = if (addIfMissing && finalUrl.lowercase() !in packUrls.map { it.lowercase() }) {
                     (packUrls + finalUrl).take(CustomStreamBadgeRules.MAX_PACK_URLS)
                 } else packUrls
+                val updatedEntries = withContext(Dispatchers.Default) {
+                    BadgePackCache.savePack(context, finalUrl, raw)
+                    updatedList.mapNotNull { BadgePackCache.loadCachedPack(context, it) }
+                }
                 if (addIfMissing) {
                     updatePackUrls(updatedList)
                     newPackUrlDraft = ""
                 }
-                cachedPacks = updatedList.mapNotNull { BadgePackCache.loadCachedPack(context, it) }
+                cachedPacks = updatedEntries
                 packStatusMessage = "Loaded ${res.rules.size} badges across ${res.groups.size.coerceAtLeast(1)} group(s)."
                 onNotice("Synced ${res.rules.size} badges")
             } else {

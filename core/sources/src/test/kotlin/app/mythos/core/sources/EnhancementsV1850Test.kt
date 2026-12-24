@@ -29,13 +29,13 @@ class EnhancementsV1850Test {
               "poster_path": "/poster.jpg",
               "backdrop_path": "/backdrop.jpg",
               "production_companies": [
-                {"name": "High Bridge Productions"},
-                {"name": "Sony Pictures Television"},
+                {"id": 2605, "name": "High Bridge Productions", "logo_path": "/hb.png", "origin_country": "US"},
+                {"id": 11073, "name": "Sony Pictures Television", "logo_path": null, "origin_country": "US"},
                 {"name": "  "}
               ],
               "networks": [
-                {"name": "AMC"},
-                {"name": "AMC"}
+                {"id": 174, "name": "AMC", "logo_path": "/amc.png", "origin_country": "US"},
+                {"id": 174, "name": "AMC", "logo_path": "/amc.png", "origin_country": "US"}
               ],
               "images": {
                 "backdrops": [
@@ -56,12 +56,19 @@ class EnhancementsV1850Test {
         assertNotNull(parsed)
         assertEquals(listOf("High Bridge Productions", "Sony Pictures Television"), parsed!!.studios)
         assertEquals(listOf("AMC"), parsed.networks)
+        assertEquals(2, parsed.studioBadges.size)
+        assertEquals("https://image.tmdb.org/t/p/w500/hb.png", parsed.studioBadges[0].logoUrl)
+        assertNull(parsed.studioBadges[1].logoUrl)
+        assertEquals(1, parsed.networkBadges.size)
+        assertEquals("https://image.tmdb.org/t/p/w500/amc.png", parsed.networkBadges[0].logoUrl)
         assertEquals(2, parsed.artworkUrls.size)
         assertTrue(parsed.artworkUrls[0].endsWith("/art1.jpg"))
-        assertEquals(2, parsed.seasonPosters.size)
+        assertEquals(3, parsed.seasonPosters.size)
         assertEquals(1, parsed.seasonPosters[0].first)
         assertTrue(parsed.seasonPosters[0].second.endsWith("/s1.jpg"))
         assertEquals(2, parsed.seasonPosters[1].first)
+        assertEquals(0, parsed.seasonPosters[2].first)
+        assertTrue(parsed.seasonPosters[2].second.endsWith("/special.jpg"))
     }
 
     @Test

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class StreamBadgeGroup(
@@ -95,7 +96,7 @@ object CustomStreamBadgeRules {
             get() = delegate.length
 
         override fun get(index: Int): Char {
-            if ((++steps and 0x3FF) == 0 && System.nanoTime() > deadlineNs) {
+            if ((++steps and 0x3FFF) == 0 && System.nanoTime() > deadlineNs) {
                 throw RegexTimeoutException()
             }
             return delegate[index]
@@ -115,10 +116,15 @@ object CustomStreamBadgeRules {
     private val catastrophicBacktrackRegex = Regex("""\((?!\?[=!<:])[^()]*[+*][^()]*\)\s*(?:[+*]|\{\d+,)""")
     private val githubBlobRegex = Regex("""^https://github\.com/([^/\s]+)/([^/\s]+)/blob/([^/\s]+)/(.+)$""", RegexOption.IGNORE_CASE)
 
-    private val compiledRegexCache = object : LinkedHashMap<String, Regex>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>?): Boolean =
-            size > MAX_REGEX_CACHE
-    }
+    private class CompiledRule(
+        val regex: Regex,
+        val needsPerFieldCheck: Boolean,
+    )
+
+    private const val MAX_MATCH_CACHE = 2_048
+
+    private val compiledRegexCache = ConcurrentHashMap<String, CompiledRule>(256)
+    private val matchResultCache = ConcurrentHashMap<String, List<StreamBadgeRule>>(256)
 
     val PRESET_COLORS = listOf(
         "#E50914" to "Red",
@@ -220,12 +226,11 @@ object CustomStreamBadgeRules {
     fun hasNestedQuantifierRisk(pattern: String): Boolean =
         catastrophicBacktrackRegex.containsMatchIn(pattern)
 
-    private fun getCompiledRegex(pattern: String, caseSensitive: Boolean): Regex? {
-        if (pattern.length > MAX_REGEX_LEN || hasNestedQuantifierRisk(pattern)) return null
+    private fun getCompiledRule(pattern: String, caseSensitive: Boolean): CompiledRule? {
+        if (pattern.length > MAX_REGEX_LEN) return null
         val cacheKey = "${if (caseSensitive) "CS" else "CI"}:$pattern"
-        synchronized(compiledRegexCache) {
-            compiledRegexCache[cacheKey]?.let { return it }
-        }
+        compiledRegexCache[cacheKey]?.let { return it }
+        if (hasNestedQuantifierRisk(pattern)) return null
         val explicitDisableIgnoreCase = leadingDisableFlagRegex.find(pattern)?.groupValues?.get(1)?.contains('i') == true ||
             leadingInlineFlagRegex.find(pattern)?.groupValues?.get(2)?.contains('i') == true
         val explicitEnableIgnoreCase = leadingInlineFlagRegex.find(pattern)?.groupValues?.get(1)?.contains('i') == true
@@ -240,11 +245,21 @@ object CustomStreamBadgeRules {
         } catch (_: Throwable) {
             null
         } ?: return null
-        synchronized(compiledRegexCache) {
-            compiledRegexCache[cacheKey] = compiled
+        val needsPerField = pattern.contains('^') ||
+            pattern.contains('$') ||
+            pattern.contains("(?!") ||
+            pattern.contains("(?<!")
+        val entry = CompiledRule(regex = compiled, needsPerFieldCheck = needsPerField)
+        if (compiledRegexCache.size >= MAX_REGEX_CACHE) {
+            compiledRegexCache.clear()
+            matchResultCache.clear()
         }
-        return compiled
+        compiledRegexCache[cacheKey] = entry
+        return entry
     }
+
+    private fun getCompiledRegex(pattern: String, caseSensitive: Boolean): Regex? =
+        getCompiledRule(pattern, caseSensitive)?.regex
 
     /**
      * Returns "" if color is blank, invalid hex, or fully transparent in Android ARGB format
@@ -500,14 +515,34 @@ object CustomStreamBadgeRules {
     ): List<StreamBadgeRule> {
         if (fields.isEmpty() || rules.isEmpty()) return emptyList()
         val limit = maxMatches.coerceIn(1, 32)
-        val cleanFields = fields.mapNotNull { raw ->
+        val cleanFields = ArrayList<String>(fields.size)
+        val seenFields = HashSet<String>(fields.size)
+        for (raw in fields) {
+            if (raw.isBlank()) continue
             val collapsed = raw.replace('\r', ' ').replace('\n', ' ').replace(whitespaceCollapse, " ").trim()
-            if (collapsed.isEmpty()) null else collapsed.take(MAX_HAYSTACK_MATCH_LEN)
+            if (collapsed.isEmpty()) continue
+            val capped = if (collapsed.length > MAX_HAYSTACK_MATCH_LEN) collapsed.substring(0, MAX_HAYSTACK_MATCH_LEN) else collapsed
+            if (seenFields.add(capped)) cleanFields.add(capped)
         }
         if (cleanFields.isEmpty()) return emptyList()
         val joined = if (cleanFields.size == 1) cleanFields[0]
-        else cleanFields.joinToString(" ").take(MAX_HAYSTACK_MATCH_LEN)
-        val candidates = if (cleanFields.size == 1) listOf(joined) else cleanFields + joined
+        else cleanFields.joinToString(" ").let {
+            if (it.length > MAX_HAYSTACK_MATCH_LEN) it.substring(0, MAX_HAYSTACK_MATCH_LEN) else it
+        }
+        val resultCacheKey = "${rules.size}|${rules.hashCode()}|$limit|$exclusiveGroups|${disabledIds.hashCode()}|$joined"
+        matchResultCache[resultCacheKey]?.let { return it }
+
+        val fullCandidates = if (cleanFields.size == 1) {
+            listOf(joined)
+        } else {
+            val list = ArrayList<String>(cleanFields.size + 1)
+            for (f in cleanFields) {
+                if (f != joined) list.add(f)
+            }
+            list.add(joined)
+            list
+        }
+        val joinedOnly = listOf(joined)
 
         val out = ArrayList<StreamBadgeRule>(limit)
         val usedGroups = if (exclusiveGroups) HashSet<String>() else null
@@ -521,7 +556,13 @@ object CustomStreamBadgeRules {
             val dedupKey = if (imageKey.isNotEmpty()) "img:$imageKey" else "lbl:${rule.label.trim().lowercase()}"
             if (dedupKey in usedKeys) continue
 
-            val matched = matchesAnyCandidate(rule, candidates)
+            val matched = if (rule.isRegex) {
+                val compiledRule = getCompiledRule(rule.regex, rule.caseSensitive) ?: continue
+                val candidates = if (compiledRule.needsPerFieldCheck) fullCandidates else joinedOnly
+                matchesCompiledRegex(compiledRule.regex, rule.regex, candidates)
+            } else {
+                joined.contains(rule.regex, ignoreCase = !rule.caseSensitive)
+            }
             if (matched) {
                 out.add(rule)
                 if (usedGroups != null && groupKey.isNotEmpty()) usedGroups.add(groupKey)
@@ -529,33 +570,34 @@ object CustomStreamBadgeRules {
                 if (out.size >= limit) break
             }
         }
+        if (matchResultCache.size >= MAX_MATCH_CACHE) {
+            matchResultCache.clear()
+        }
+        matchResultCache[resultCacheKey] = out
         return out
     }
 
-    private fun matchesAnyCandidate(rule: StreamBadgeRule, candidates: List<String>): Boolean {
-        if (rule.isRegex) {
-            val compiled = getCompiledRegex(rule.regex, rule.caseSensitive) ?: return false
-            val deadlineNs = System.nanoTime() + REGEX_MATCH_DEADLINE_NS
-            for (text in candidates) {
-                val hit = try {
-                    compiled.containsMatchIn(DeadlineCharSequence(text, deadlineNs))
-                } catch (_: RegexTimeoutException) {
-                    false
-                } catch (_: StackOverflowError) {
-                    false
-                } catch (_: Exception) {
-                    false
-                }
-                if (hit) return true
+    private fun matchesCompiledRegex(
+        compiled: Regex,
+        pattern: String,
+        candidates: List<String>,
+    ): Boolean {
+        val needsDeadline = pattern.length >= 64 || pattern.contains(".*") || pattern.contains(".+")
+        val deadlineNs = if (needsDeadline) System.nanoTime() + REGEX_MATCH_DEADLINE_NS else 0L
+        for (text in candidates) {
+            val hit = try {
+                val target: CharSequence = if (needsDeadline) DeadlineCharSequence(text, deadlineNs) else text
+                compiled.containsMatchIn(target)
+            } catch (_: RegexTimeoutException) {
+                false
+            } catch (_: StackOverflowError) {
+                false
+            } catch (_: Exception) {
+                false
             }
-            return false
-        } else {
-            val ignoreCase = !rule.caseSensitive
-            for (text in candidates) {
-                if (text.contains(rule.regex, ignoreCase = ignoreCase)) return true
-            }
-            return false
+            if (hit) return true
         }
+        return false
     }
 
     fun matchLabels(

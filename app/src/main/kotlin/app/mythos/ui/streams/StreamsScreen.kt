@@ -141,7 +141,9 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -161,12 +163,23 @@ private const val CT_FOOTER_LOADING = "streams_footer_loading"
 private const val CT_EXTERNAL = "streams_external"
 private const val CT_NOTE = "streams_note"
 
+private data class BadgeVisualStyle(
+    val style: String,
+    val fillParsed: Pair<Long, Boolean>?,
+    val borderParsed: Pair<Long, Boolean>?,
+    val textParsed: Pair<Long, Boolean>?,
+)
+
 private data class BadgeMatchConfig(
     val exclusiveGroups: Boolean = true,
     val maxBadges: Int = 12,
 )
 private val LocalCustomBadgeRules = compositionLocalOf<List<app.mythos.core.sources.remote.StreamBadgeRule>> { emptyList() }
 private val LocalBadgeMatchConfig = compositionLocalOf { BadgeMatchConfig() }
+private val LocalPrecomputedBadges = compositionLocalOf<Map<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>> { emptyMap() }
+
+private fun streamBadgeKey(s: StreamCandidate): String =
+    "${s.url}|${s.filename.hashCode()}|${s.bingeGroup.hashCode()}|${s.addonDisplayName.hashCode()}|${s.title.hashCode()}|${s.rawDescription.hashCode()}|${s.providerName.hashCode()}"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -310,21 +323,25 @@ fun StreamsScreen(
             remoteCustomRules = emptyList()
             return@LaunchedEffect
         }
-        val collected = mutableListOf<app.mythos.core.sources.remote.StreamBadgeRule>()
-        val cachedEntries = badgePackUrls.map { url ->
-            url to app.mythos.data.BadgePackCache.loadCachedPack(context, url)
+        val cachedEntries = withContext(Dispatchers.Default) {
+            badgePackUrls.map { url ->
+                url to app.mythos.data.BadgePackCache.loadCachedPack(context, url)
+            }
         }
+        val collected = ArrayList<app.mythos.core.sources.remote.StreamBadgeRule>()
         cachedEntries.forEach { (_, entry) -> if (entry != null) collected.addAll(entry.pack.rules) }
         // Show cached badges immediately (Nuvio PR #2992 style), then refresh stale packs in background.
         remoteCustomRules = collected.toList()
         var refreshedAny = false
-        val updatedCollected = mutableListOf<app.mythos.core.sources.remote.StreamBadgeRule>()
+        val updatedCollected = ArrayList<app.mythos.core.sources.remote.StreamBadgeRule>()
         for ((url, entry) in cachedEntries) {
             if (app.mythos.data.BadgePackCache.isStale(entry)) {
                 val fetched = app.mythos.core.sources.remote.CustomStreamBadgeRules.fetchRulesWithDiagnostics(url)
                 val freshJson = fetched.rawJson
                 if (fetched.errorMessage == null && !freshJson.isNullOrBlank()) {
-                    app.mythos.data.BadgePackCache.savePack(context, fetched.resolvedUrl ?: url, freshJson)
+                    withContext(Dispatchers.Default) {
+                        app.mythos.data.BadgePackCache.savePack(context, fetched.resolvedUrl ?: url, freshJson)
+                    }
                     updatedCollected.addAll(fetched.rules)
                     refreshedAny = true
                     continue
@@ -349,6 +366,35 @@ fun StreamsScreen(
             exclusiveGroups = prefs.extended.streamBadgeExclusiveGroups,
             maxBadges = prefs.extended.streamBadgeMaxPerStream.coerceIn(1, 24),
         )
+    }
+    // Precompute ALL stream badges off the Main UI thread (Dispatchers.Default) incrementally so
+    // LazyColumn scrolling performs only an O(1) map lookup per card (zero regex jank at 120 Hz).
+    var precomputedBadges by remember(customBadgeRules, badgeMatchConfig) {
+        mutableStateOf<Map<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>>(emptyMap())
+    }
+    LaunchedEffect(ui.rankedStreams, customBadgeRules, badgeMatchConfig) {
+        if (customBadgeRules.isEmpty() || ui.rankedStreams.isEmpty()) {
+            if (precomputedBadges.isNotEmpty()) precomputedBadges = emptyMap()
+            return@LaunchedEffect
+        }
+        val existing = precomputedBadges
+        val missing = ui.rankedStreams.filter { streamBadgeKey(it.candidate) !in existing }
+        if (missing.isEmpty()) return@LaunchedEffect
+        val computed = withContext(Dispatchers.Default) {
+            val next = HashMap<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>(existing.size + missing.size)
+            next.putAll(existing)
+            for (ranked in missing) {
+                val s = ranked.candidate
+                next[streamBadgeKey(s)] = app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRulesFields(
+                    fields = listOf(s.filename, s.bingeGroup, s.addonDisplayName, s.title, s.rawDescription, s.providerName),
+                    rules = customBadgeRules,
+                    maxMatches = badgeMatchConfig.maxBadges,
+                    exclusiveGroups = badgeMatchConfig.exclusiveGroups,
+                )
+            }
+            next
+        }
+        precomputedBadges = computed
     }
 
     fun rememberChosenStream(safeMediaId: String, candidate: StreamCandidate) {
@@ -758,6 +804,7 @@ fun StreamsScreen(
         CompositionLocalProvider(
             LocalCustomBadgeRules provides customBadgeRules,
             LocalBadgeMatchConfig provides badgeMatchConfig,
+            LocalPrecomputedBadges provides precomputedBadges,
         ) {
         if (isTabletLayout) {
             TabletStreamsLayout(
@@ -1108,7 +1155,7 @@ private fun TabletStreamsLayout(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "SEASON $seasonNumber · EPISODE $episodeNumber",
+                        text = if (seasonNumber == 0) "SPECIALS · EPISODE $episodeNumber" else "SEASON $seasonNumber · EPISODE $episodeNumber",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = accent,
                     )
@@ -1851,27 +1898,13 @@ private fun NuvioStreamCard(
     val isCurrent = s.isLastUsed
     val cardShape = RoundedCornerShape(12.dp)
     val customRules = LocalCustomBadgeRules.current
-    val badgeConfig = LocalBadgeMatchConfig.current
+    val precomputedBadges = LocalPrecomputedBadges.current
     // MYTHOS never emits automatic stream badges — only user-configured custom badge rules match here.
-    val matchedBadges = remember(
-        s.filename,
-        s.bingeGroup,
-        s.addonDisplayName,
-        s.title,
-        s.rawDescription,
-        s.providerName,
-        customRules,
-        badgeConfig,
-    ) {
-        if (customRules.isEmpty()) emptyList() else {
-            app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRulesFields(
-                fields = listOf(s.filename, s.bingeGroup, s.addonDisplayName, s.title, s.rawDescription, s.providerName),
-                rules = customRules,
-                maxMatches = badgeConfig.maxBadges,
-                exclusiveGroups = badgeConfig.exclusiveGroups,
-            )
-        }
+    // All regex matching runs off the Main thread in StreamsScreen (O(1) lookup here = locked 120 FPS scroll).
+    val badgeKey = remember(s.url, s.filename, s.bingeGroup, s.addonDisplayName, s.title, s.rawDescription, s.providerName) {
+        streamBadgeKey(s)
     }
+    val matchedBadges = if (customRules.isEmpty()) emptyList() else precomputedBadges[badgeKey].orEmpty()
     val sizeBytes = s.fileSizeBytes?.takeIf { showSizeBadges && it > 0L }
     val titleText = s.addonDisplayName.ifBlank { s.providerName }.ifBlank { "Stream" }
     val subtitleText = s.rawDescription.ifBlank { s.title }.takeIf { it.isNotBlank() && it != titleText }
@@ -2055,10 +2088,18 @@ private fun StreamFileSizeBadge(bytes: Long) {
 private fun CustomStreamBadgeChip(
     rule: app.mythos.core.sources.remote.StreamBadgeRule,
 ) {
-    val style = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle)
-    val fillParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
-    val borderParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
-    val textParsed = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
+    val (style, fillParsed, borderParsed, textParsed) = remember(
+        rule.tagStyle,
+        rule.colorHex,
+        rule.borderColorHex,
+        rule.textColorHex,
+    ) {
+        val st = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle)
+        val fp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
+        val bp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
+        val tp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
+        BadgeVisualStyle(st, fp, bp, tp)
+    }
     val wantsFill = style == "filled" || style == "filled and bordered"
     val backgroundColor = fillParsed?.takeIf { wantsFill }?.let { Color(it.first) }
     val outlineColor = borderParsed?.let { Color(it.first) }

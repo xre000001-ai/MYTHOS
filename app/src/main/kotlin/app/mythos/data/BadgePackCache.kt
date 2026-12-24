@@ -6,6 +6,7 @@ import app.mythos.core.sources.remote.CustomStreamBadgeRules
 import app.mythos.core.sources.remote.ParsedBadgePack
 import app.mythos.core.sources.remote.StreamBadgeGroup
 import app.mythos.core.sources.remote.StreamBadgeRule
+import java.util.concurrent.ConcurrentHashMap
 
 data class CachedBadgePackEntry(
     val url: String,
@@ -16,33 +17,46 @@ data class CachedBadgePackEntry(
 
 /**
  * Shared multi-pack cache (`mythos_badge_rules`) supporting up to 3 independent Nuvio HTTPS badge packs
- * with backward compatibility for the legacy single-URL keys (`url`, `json`, `ts`).
+ * with backward compatibility for the legacy single-URL keys (`url`, `json`, `ts`) and an in-memory
+ * parsed-pack cache so large community packs (~200 KB) are never re-parsed on every screen visit.
  */
 object BadgePackCache {
     private const val PREFS_NAME = "mythos_badge_rules"
     private const val STALE_MS = 6L * 3_600_000L
+
+    private val parsedMemCache = ConcurrentHashMap<String, CachedBadgePackEntry>()
 
     fun loadCachedPack(context: Context, rawUrl: String): CachedBadgePackEntry? {
         val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
         if (!CustomStreamBadgeRules.isSafeRuleUrl(url)) return null
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val key = CustomStreamBadgeRules.packCacheKey(url)
-        val storedJson = prefs.getString("json_$key", null)
-            ?: if (prefs.getString("url", null)?.let { CustomStreamBadgeRules.normalizePackUrl(it) } == url) {
-                prefs.getString("json", null)
-            } else null
-        if (storedJson.isNullOrBlank()) return null
         val storedTs = if (prefs.contains("ts_$key")) {
             prefs.getLong("ts_$key", 0L)
         } else {
             prefs.getLong("ts", 0L)
         }
-        return CachedBadgePackEntry(
+        val storedJson = prefs.getString("json_$key", null)
+            ?: if (prefs.getString("url", null)?.let { CustomStreamBadgeRules.normalizePackUrl(it) } == url) {
+                prefs.getString("json", null)
+            } else null
+        if (storedJson.isNullOrBlank()) {
+            parsedMemCache.remove(key)
+            return null
+        }
+        parsedMemCache[key]?.let { cached ->
+            if (cached.url == url && cached.timestampMs == storedTs && cached.json.length == storedJson.length) {
+                return cached
+            }
+        }
+        val entry = CachedBadgePackEntry(
             url = url,
             json = storedJson,
             timestampMs = storedTs,
             pack = CustomStreamBadgeRules.parsePack(storedJson),
         )
+        parsedMemCache[key] = entry
+        return entry
     }
 
     fun isStale(entry: CachedBadgePackEntry?, nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -52,6 +66,13 @@ object BadgePackCache {
         val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
         if (!CustomStreamBadgeRules.isSafeRuleUrl(url) || rawJson.isBlank()) return
         val key = CustomStreamBadgeRules.packCacheKey(url)
+        val entry = CachedBadgePackEntry(
+            url = url,
+            json = rawJson,
+            timestampMs = nowMs,
+            pack = CustomStreamBadgeRules.parsePack(rawJson),
+        )
+        parsedMemCache[key] = entry
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString("url_$key", url)
@@ -67,6 +88,7 @@ object BadgePackCache {
     fun removePack(context: Context, rawUrl: String) {
         val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
         val key = CustomStreamBadgeRules.packCacheKey(url)
+        parsedMemCache.remove(key)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit()
             .remove("url_$key")

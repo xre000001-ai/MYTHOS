@@ -29,6 +29,13 @@ import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class TmdbCompanyBadge(
+    val id: Long = 0L,
+    val name: String,
+    val logoUrl: String? = null,
+    val originCountry: String = "",
+)
+
 data class TmdbEnrichment(
     val tmdbId: Long,
     val imdbId: String? = null,
@@ -39,6 +46,8 @@ data class TmdbEnrichment(
     val collectionId: Long? = null,
     val studios: List<String> = emptyList(),
     val networks: List<String> = emptyList(),
+    val studioBadges: List<TmdbCompanyBadge> = emptyList(),
+    val networkBadges: List<TmdbCompanyBadge> = emptyList(),
     val artworkUrls: List<String> = emptyList(),
     val seasonPosters: List<Pair<Int, String>> = emptyList(),
 )
@@ -188,13 +197,29 @@ object TmdbParser {
         val collectionId = collectionObj?.long("id")
         val collectionName = collectionObj?.str("name").orEmpty()
 
-        val studios = (obj["production_companies"] as? JsonArray)?.mapNotNull { el ->
-            (el as? JsonObject)?.str("name")?.trim()?.takeIf { it.isNotEmpty() }
-        }?.distinct()?.take(12).orEmpty()
+        val studioBadges = (obj["production_companies"] as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            TmdbCompanyBadge(
+                id = o.long("id") ?: 0L,
+                name = name,
+                logoUrl = imageUrl(o.str("logo_path"), IMAGE_W500),
+                originCountry = o.str("origin_country").orEmpty(),
+            )
+        }?.distinctBy { it.name.lowercase() }?.take(12).orEmpty()
+        val studios = studioBadges.map { it.name }
 
-        val networks = (obj["networks"] as? JsonArray)?.mapNotNull { el ->
-            (el as? JsonObject)?.str("name")?.trim()?.takeIf { it.isNotEmpty() }
-        }?.distinct()?.take(10).orEmpty()
+        val networkBadges = (obj["networks"] as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            TmdbCompanyBadge(
+                id = o.long("id") ?: 0L,
+                name = name,
+                logoUrl = imageUrl(o.str("logo_path"), IMAGE_W500),
+                originCountry = o.str("origin_country").orEmpty(),
+            )
+        }?.distinctBy { it.name.lowercase() }?.take(10).orEmpty()
+        val networks = networkBadges.map { it.name }
 
         val artworkUrls = ((obj["images"] as? JsonObject)?.get("backdrops") as? JsonArray)
             ?.mapNotNull { el -> imageUrl((el as? JsonObject)?.str("file_path"), IMAGE_W1280) }
@@ -202,13 +227,16 @@ object TmdbParser {
             ?.take(12)
             .orEmpty()
 
+        // Keep Specials (season_number == 0) and place them cleanly at the end after regular seasons 1..N.
         val seasonPosters = (obj["seasons"] as? JsonArray)?.mapNotNull { el ->
             val s = el as? JsonObject ?: return@mapNotNull null
             val num = s.int("season_number") ?: return@mapNotNull null
-            if (num < 1) return@mapNotNull null
+            if (num < 0) return@mapNotNull null
             val poster = imageUrl(s.str("poster_path"), IMAGE_W780) ?: return@mapNotNull null
             num to poster
-        }?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
+        }?.distinctBy { it.first }
+            ?.sortedBy { if (it.first == 0) Int.MAX_VALUE else it.first }
+            .orEmpty()
 
         val recommendations = parseRecommendations(
             results = (obj["recommendations"] as? JsonObject)?.get("results") as? JsonArray,
@@ -256,6 +284,8 @@ object TmdbParser {
             collectionId = collectionId,
             studios = studios,
             networks = networks,
+            studioBadges = studioBadges,
+            networkBadges = networkBadges,
             artworkUrls = artworkUrls,
             seasonPosters = seasonPosters,
         )

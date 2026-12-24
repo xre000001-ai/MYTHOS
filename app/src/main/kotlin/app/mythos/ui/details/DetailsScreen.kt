@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -69,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -111,6 +113,7 @@ import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MetaBackgroundMode
 import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.preferences.MythosAppPreferences
+import app.mythos.core.sources.remote.TmdbCompanyBadge
 import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
 import coil3.compose.AsyncImage
@@ -157,7 +160,7 @@ fun DetailsScreen(
 
     LaunchedEffect(ui.item, ui.loading, ui.metaFinalized, autoOpenSources, autoEpisodeId, mediaType, ui.lastEpisodeKey) {
         val it = ui.item ?: return@LaunchedEffect
-        val seasons = it.seasons
+        val seasons = it.seasons.sortedBy { s -> if (s.number == 0) Int.MAX_VALUE else s.number }
         if (seasons.isNotEmpty() && seasons.none { s -> s.number == selectedSeason }) {
             selectedSeason = seasons.first().number
         }
@@ -385,7 +388,16 @@ fun DetailsScreen(
                 if (item.ageRating.isNotBlank()) add("Rated" to item.ageRating)
                 if (item.country.isNotBlank()) add("Country" to item.country)
                 if (item.language.isNotBlank()) add("Language" to item.language.uppercase())
-                if (totalEps > 0) add("Episodes" to "${item.seasons.size} season(s) · $totalEps episode(s)")
+                if (totalEps > 0) {
+                    val regSeasons = item.seasons.count { it.number > 0 }
+                    val hasSpecials = item.seasons.any { it.number == 0 }
+                    val seasonSummary = when {
+                        regSeasons > 0 && hasSpecials -> "$regSeasons season(s) + Specials"
+                        regSeasons > 0 -> "$regSeasons season(s)"
+                        else -> "Specials"
+                    }
+                    add("Episodes" to "$seasonSummary · $totalEps episode(s)")
+                }
                 if (item.sourceName.isNotBlank()) add("Metadata" to item.sourceName)
             }
         }
@@ -916,49 +928,60 @@ fun DetailsScreen(
             }
 
             if (showOverviewTab && prefs.extended.tmdbEnabled &&
-                ((prefs.extended.tmdbModuleProductions && ui.studios.isNotEmpty()) ||
-                    (prefs.extended.tmdbModuleNetworks && ui.networks.isNotEmpty()))
+                ((prefs.extended.tmdbModuleProductions && (ui.studioBadges.isNotEmpty() || ui.studios.isNotEmpty())) ||
+                    (prefs.extended.tmdbModuleNetworks && (ui.networkBadges.isNotEmpty() || ui.networks.isNotEmpty())))
             ) {
-                item(key = "details_studios_networks", contentType = "chips") {
+                item(key = "details_studios_networks", contentType = "company_logos") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = layout.edgePadding)
                             .padding(top = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (prefs.extended.tmdbModuleNetworks && ui.networks.isNotEmpty()) {
-                            Text("Networks", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MythosColors.TextMuted)
-                            val distinctNetworks = remember(ui.networks) { ui.networks.distinct() }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(distinctNetworks, key = { "net_$it" }) { net ->
-                                    Text(
-                                        text = net,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(tokens.accent.copy(alpha = 0.14f))
-                                            .border(0.5.dp, tokens.accent.copy(alpha = 0.28f), CircleShape)
-                                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        if (prefs.extended.tmdbModuleNetworks && (ui.networkBadges.isNotEmpty() || ui.networks.isNotEmpty())) {
+                            val resolvedNetworks = remember(ui.networkBadges, ui.networks) {
+                                (if (ui.networkBadges.isNotEmpty()) ui.networkBadges else ui.networks.map { TmdbCompanyBadge(name = it) })
+                                    .distinctBy { it.name.lowercase(Locale.ROOT) }
+                            }
+                            Text(
+                                "Networks",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MythosColors.TextMuted,
+                                modifier = Modifier.padding(horizontal = layout.edgePadding),
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = layout.edgePadding),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(resolvedNetworks, key = { "net_${it.id}_${it.name}" }) { badge ->
+                                    CompanyLogoBadgeCard(
+                                        badge = badge,
+                                        isNetwork = true,
+                                        accent = tokens.accent,
                                     )
                                 }
                             }
                         }
-                        if (prefs.extended.tmdbModuleProductions && ui.studios.isNotEmpty()) {
-                            Text("Productions", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MythosColors.TextMuted)
-                            val distinctStudios = remember(ui.studios) { ui.studios.distinct() }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(distinctStudios, key = { "studio_$it" }) { studio ->
-                                    Text(
-                                        text = studio,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MythosColors.TextSecondary,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.06f))
-                                            .border(0.5.dp, Color.White.copy(alpha = 0.10f), CircleShape)
-                                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        if (prefs.extended.tmdbModuleProductions && (ui.studioBadges.isNotEmpty() || ui.studios.isNotEmpty())) {
+                            val resolvedStudios = remember(ui.studioBadges, ui.studios) {
+                                (if (ui.studioBadges.isNotEmpty()) ui.studioBadges else ui.studios.map { TmdbCompanyBadge(name = it) })
+                                    .distinctBy { it.name.lowercase(Locale.ROOT) }
+                            }
+                            Text(
+                                "Productions",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MythosColors.TextMuted,
+                                modifier = Modifier.padding(horizontal = layout.edgePadding),
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = layout.edgePadding),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(resolvedStudios, key = { "studio_${it.id}_${it.name}" }) { badge ->
+                                    CompanyLogoBadgeCard(
+                                        badge = badge,
+                                        isNetwork = false,
+                                        accent = tokens.accent,
                                     )
                                 }
                             }
@@ -1095,81 +1118,182 @@ fun DetailsScreen(
                 }
 
                 item(key = "season_tabs", contentType = "season_tabs") {
-                    val distinctSeasons = remember(item.seasons) { item.seasons.distinctBy { it.number } }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = layout.edgePadding),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        items(distinctSeasons, key = { it.number }) { season ->
-                            val sel = season.number == selectedSeason
-                            Column(
-                                modifier = Modifier.clickable { selectedSeason = season.number }.padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = season.title,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    ),
-                                    color = if (sel) Color.White else MythosColors.TextMuted,
-                                )
-                                Spacer(Modifier.height(5.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .width(if (sel) 42.dp else 0.dp)
-                                        .height(2.5.dp)
-                                        .clip(CircleShape)
-                                        .background(tokens.accent),
-                                )
-                            }
+                    val distinctSeasons = remember(item.seasons) {
+                        item.seasons
+                            .distinctBy { it.number }
+                            .sortedBy { if (it.number == 0) Int.MAX_VALUE else it.number }
+                    }
+                    val showSeasonCards = prefs.extended.tmdbEnabled &&
+                        prefs.extended.tmdbModuleSeasonPosters &&
+                        ui.seasonPosters.isNotEmpty()
+                    val seasonPosterMap = remember(ui.seasonPosters) { ui.seasonPosters.toMap() }
+                    val seasonListState = rememberLazyListState()
+                    LaunchedEffect(selectedSeason, distinctSeasons) {
+                        val targetIdx = distinctSeasons.indexOfFirst { it.number == selectedSeason }
+                        if (targetIdx >= 0) {
+                            seasonListState.animateScrollToItem(targetIdx)
                         }
                     }
-                    if (prefs.extended.tmdbEnabled && prefs.extended.tmdbModuleSeasonPosters && ui.seasonPosters.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        val distinctSeasonPosters = remember(ui.seasonPosters) { ui.seasonPosters.distinctBy { it.first } }
+                    // Unified single LazyRow so every "Season N" / "Specials" header stays locked 1:1 above its card,
+                    // Specials (Season 0) is never dropped, and missing TMDB season posters gracefully fall back.
+                    if (showSeasonCards) {
                         LazyRow(
+                            state = seasonListState,
                             contentPadding = PaddingValues(horizontal = layout.edgePadding),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(distinctSeasonPosters, key = { "sp_${it.first}" }) { (sNum, posterUrl) ->
-                                val sel = sNum == selectedSeason
-                                val upgradedPosterUrl = remember(posterUrl) {
-                                    ImageUrlUpgrader.upgrade(posterUrl, preferHighResBackdrop = false) ?: posterUrl
+                            items(distinctSeasons, key = { "sc_${it.number}" }) { season ->
+                                val sel = season.number == selectedSeason
+                                val seasonLabel = if (season.number == 0) {
+                                    "Specials"
+                                } else {
+                                    season.title.ifBlank { "Season ${season.number}" }
                                 }
+                                val shortTag = if (season.number == 0) "SP" else "S${season.number}"
+                                val dedicatedPoster = seasonPosterMap[season.number]?.takeIf { it.isNotBlank() }
+                                val rawPosterUrl = dedicatedPoster ?: item.posterUrl?.takeIf { it.isNotBlank() }
+                                val upgradedPosterUrl = remember(rawPosterUrl) {
+                                    rawPosterUrl?.let { ImageUrlUpgrader.upgrade(it, preferHighResBackdrop = false) ?: it }
+                                }
+                                var posterFailed by remember(upgradedPosterUrl) { mutableStateOf(false) }
                                 val req = remember(upgradedPosterUrl) {
-                                    ImageRequest.Builder(context)
-                                        .data(upgradedPosterUrl)
-                                        .size(780, 1170)
-                                        .scale(Scale.FILL)
-                                        .precision(Precision.INEXACT)
-                                        .build()
+                                    upgradedPosterUrl?.let {
+                                        ImageRequest.Builder(context)
+                                            .data(it)
+                                            .size(780, 1170)
+                                            .scale(Scale.FILL)
+                                            .precision(Precision.INEXACT)
+                                            .build()
+                                    }
                                 }
                                 Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .width(74.dp)
-                                        .clickable { if (item.seasons.any { it.number == sNum }) selectedSeason = sNum },
+                                        .width(88.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { selectedSeason = season.number }
+                                        .padding(vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    AsyncImage(
-                                        model = req,
-                                        contentDescription = "Season $sNum",
-                                        contentScale = ContentScale.Crop,
+                                    Text(
+                                        text = seasonLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.sp,
+                                        ),
+                                        color = if (sel) Color.White else MythosColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(if (sel) 36.dp else 0.dp)
+                                            .height(2.5.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.accent),
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(2f / 3f)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(tokens.mistColor)
                                             .border(
                                                 if (sel) 1.5.dp else 0.75.dp,
                                                 if (sel) tokens.accent else MythosColors.HairlineSubtle,
-                                                RoundedCornerShape(8.dp),
+                                                RoundedCornerShape(10.dp),
                                             ),
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (req != null && !posterFailed) {
+                                            AsyncImage(
+                                                model = req,
+                                                contentDescription = seasonLabel,
+                                                contentScale = ContentScale.Crop,
+                                                alpha = if (sel) 1f else 0.74f,
+                                                onError = { posterFailed = true },
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            if (dedicatedPoster == null) {
+                                                // Using series poster fallback: show subtle scrim + tag so seasons stay distinguishable.
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                                                            ),
+                                                        ),
+                                                )
+                                                Text(
+                                                    text = shortTag,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = Color.White,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .padding(bottom = 8.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color.Black.copy(alpha = 0.65f))
+                                                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = shortTag,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (sel) tokens.accent else MythosColors.TextPrimary,
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.height(4.dp))
+                                    val epCount = season.episodes.size
                                     Text(
-                                        "S$sNum",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                                        text = "$epCount ${if (epCount == 1) "ep" else "eps"}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
                                         color = if (sel) tokens.accent else MythosColors.TextMuted,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            state = seasonListState,
+                            contentPadding = PaddingValues(horizontal = layout.edgePadding),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            items(distinctSeasons, key = { it.number }) { season ->
+                                val sel = season.number == selectedSeason
+                                val seasonLabel = if (season.number == 0) {
+                                    "Specials"
+                                } else {
+                                    season.title.ifBlank { "Season ${season.number}" }
+                                }
+                                Column(
+                                    modifier = Modifier.clickable { selectedSeason = season.number }.padding(vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = seasonLabel,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = if (sel) Color.White else MythosColors.TextMuted,
+                                    )
+                                    Spacer(Modifier.height(5.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(if (sel) 42.dp else 0.dp)
+                                            .height(2.5.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.accent),
                                     )
                                 }
                             }
@@ -1477,7 +1601,10 @@ private fun DetailsMetaBadges(item: MediaItem, showOverallRatings: Boolean = tru
             if (item.year > 0) add(item.year.toString())
             item.runtimeMinutes?.takeIf { it > 0 }?.let { add(formatRuntimeMinutes(it)) }
             if (item.status.isNotBlank()) add(item.status)
-            else if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) add("${item.seasons.size} ${if (item.seasons.size == 1) "Season" else "Seasons"}")
+            else if (item.kind != MediaKind.MOVIE && item.seasons.isNotEmpty()) {
+                val regularCount = item.seasons.count { it.number > 0 }.takeIf { it > 0 } ?: item.seasons.size
+                add("$regularCount ${if (regularCount == 1) "Season" else "Seasons"}")
+            }
         }
         if (facts.isNotEmpty()) {
             Text(
@@ -1634,6 +1761,92 @@ private fun EpisodeCardItem(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CompanyLogoBadgeCard(
+    badge: TmdbCompanyBadge,
+    isNetwork: Boolean,
+    accent: Color,
+) {
+    val context = LocalContext.current
+    val logoUrl = badge.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+    val showLogo = logoUrl != null && !logoFailed
+    val shape = RoundedCornerShape(10.dp)
+    val logoReq = remember(logoUrl) {
+        logoUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(500, 240)
+                .scale(Scale.FIT)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    }
+    Column(
+        modifier = Modifier.width(108.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .clip(shape)
+                // Soft light matte plate so dark/black transparent PNG logos (HBO, AMC, A24, BBC, Warner, Sony) stay crisp on OLED dark.
+                .background(
+                    when {
+                        showLogo -> Color(0xFFEEF0F5)
+                        isNetwork -> accent.copy(alpha = 0.14f)
+                        else -> Color.White.copy(alpha = 0.07f)
+                    },
+                )
+                .border(
+                    width = 0.75.dp,
+                    color = when {
+                        isNetwork -> accent.copy(alpha = if (showLogo) 0.45f else 0.30f)
+                        showLogo -> Color.White.copy(alpha = 0.22f)
+                        else -> Color.White.copy(alpha = 0.12f)
+                    },
+                    shape = shape,
+                )
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (showLogo && logoReq != null) {
+                AsyncImage(
+                    model = logoReq,
+                    contentDescription = badge.name,
+                    contentScale = ContentScale.Fit,
+                    onError = { logoFailed = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = badge.name,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                    ),
+                    color = if (isNetwork) Color.White else MythosColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = if (showLogo) badge.name else "",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = MythosColors.TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().height(14.dp),
+        )
     }
 }
 
