@@ -58,14 +58,14 @@ internal data class DecoderPipelineConfig(
 }
 
 /**
- * Organized decoder & audio/video renderer pipeline for Media3 1.11.1 + NextLib 0.19.0.
+ * Organized decoder & audio/video renderer pipeline for Media3 1.12.0-rc02 + NextLib 0.20.0.
  *
  * Responsibilities:
  * - Single shared AudioSink builder (passthrough AudioCapabilities, safe ChannelMixing downmix fallback)
  * - Dolby Vision Profile 7 -> HEVC base-layer fallback selector (appends HEVC decoders even when
- *   devices advertise a partial/buggy DV decoder)
- * - Unified NextRenderersFactory (FFmpeg + dav1d + libass) vs DefaultRenderersFactory construction
- *   with SDH text cue filtering and MediaCodec decoder fallback enabled
+ *   devices advertise a partial/buggy DV decoder; NextLib 0.20.0 also supports DV7 in HW+ and SW)
+ * - Unified NextRenderersFactory (FFmpeg + DV7 + legacy MPEG/Xvid/WMV/DVD PCM + dav1d + libass 0.17.5)
+ *   vs DefaultRenderersFactory construction with SDH text cue filtering and decoder fallback enabled
  * - GPU AnimeShader effect assembly (skipped cleanly on software FFmpeg video decode)
  */
 @OptIn(UnstableApi::class)
@@ -168,10 +168,15 @@ internal object PlayerDecoderPipeline {
         ffmpegAvailable: Boolean,
         config: DecoderPipelineConfig,
         sdhEnabledProvider: () -> Boolean,
+        preferFfmpegRenderers: Boolean = false,
     ): DefaultRenderersFactory {
-        val extMode = StreamPlaybackPolicy.resolveExtensionRendererMode(mode.name, ffmpegAvailable)
+        val extMode = if (preferFfmpegRenderers && ffmpegAvailable) {
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        } else {
+            StreamPlaybackPolicy.resolveExtensionRendererMode(mode.name, ffmpegAvailable)
+        }
         val codecSelector = buildCodecSelector(config.dv7ToHevcFallback)
-        val useNextLib = ffmpegAvailable && mode != DecoderMode.HARDWARE
+        val useNextLib = ffmpegAvailable && (preferFfmpegRenderers || mode != DecoderMode.HARDWARE)
         val factory: DefaultRenderersFactory = if (useNextLib) {
             object : NextRenderersFactory(context) {
                 override fun createRenderers(

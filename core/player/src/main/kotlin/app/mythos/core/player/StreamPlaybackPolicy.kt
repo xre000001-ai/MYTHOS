@@ -13,7 +13,7 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.8.62 (Android; Media3; FFmpeg)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.8.63 (Android; Media3; FFmpeg)"
     const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
@@ -369,6 +369,71 @@ object StreamPlaybackPolicy {
             msg.contains("extm3u") || msg.contains("unrecognizedinputformatexception") || msg.contains("xmlpullparser")
         }
     }
+
+    /**
+     * True when the error indicates a malformed, truncated, non-standard, or unsupported
+     * media container/bitstream that tolerant extractor flags or FFmpeg `libavformat` may rescue.
+     * Excludes manifest-only errors (`CODE_PARSING_MANIFEST_*`) which need manifest MIME sniffing.
+     */
+    fun isContainerParseOrFormatError(errorCode: Int, causeMessage: String?): Boolean = when (errorCode) {
+        CODE_PARSING_CONTAINER_MALFORMED,
+        CODE_PARSING_CONTAINER_UNSUPPORTED,
+        -> true
+        CODE_PARSING_MANIFEST_MALFORMED,
+        CODE_PARSING_MANIFEST_UNSUPPORTED,
+        in 2000..2999,
+        -> false
+        else -> {
+            val msg = causeMessage.orEmpty().lowercase(Locale.ROOT)
+            msg.contains("unrecognizedinputformatexception") ||
+                msg.contains("parserexception") ||
+                msg.contains("malformed") ||
+                msg.contains("corrupt") ||
+                msg.contains("truncated") ||
+                msg.contains("invalid nal") ||
+                msg.contains("missing moov") ||
+                msg.contains("ebml") ||
+                msg.contains("matroska") ||
+                msg.contains("none of the available extractors")
+        }
+    }
+
+    /**
+     * Decides whether to retry a malformed non-DASH/non-SS container with Media3 tolerant
+     * extractor flags (ignore broken edit lists / TFDT / MKV cues, multi-PMT TS, always-CBR seek).
+     */
+    fun shouldTryTolerantExtractors(
+        isDash: Boolean,
+        isSmoothStreaming: Boolean,
+        alreadyTriedTolerant: Boolean,
+        errorCode: Int,
+        causeMessage: String?,
+    ): Boolean =
+        !isDash &&
+            !isSmoothStreaming &&
+            !alreadyTriedTolerant &&
+            isContainerParseOrFormatError(errorCode, causeMessage)
+
+    /**
+     * Decides whether to escalate a progressive/exotic container failure to NextLib's
+     * native FFmpeg `libavformat` demuxer + `libass 0.17.5` subtitle renderer.
+     * Adaptive manifests (HLS/DASH/SS) stay on Media3's adaptive pipelines.
+     */
+    fun shouldTryFfmpegDemuxer(
+        isHls: Boolean,
+        isDash: Boolean,
+        isSmoothStreaming: Boolean,
+        ffmpegAvailable: Boolean,
+        alreadyTriedFfmpegDemuxer: Boolean,
+        errorCode: Int,
+        causeMessage: String?,
+    ): Boolean =
+        ffmpegAvailable &&
+            !isHls &&
+            !isDash &&
+            !isSmoothStreaming &&
+            !alreadyTriedFfmpegDemuxer &&
+            isContainerParseOrFormatError(errorCode, causeMessage)
 
     /**
      * Sniffs the real streaming manifest MIME type from HTTP Content-Type, final redirected URL,

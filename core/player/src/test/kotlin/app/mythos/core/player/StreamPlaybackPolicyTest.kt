@@ -255,7 +255,7 @@ class StreamPlaybackPolicyTest {
     @Test
     fun decoderPipelinePolicies_handleDv7FallbackExtensionModesAndSwitchTransitions() {
         assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
-            .isEqualTo("MYTHOS/1.8.62 (Android; Media3; FFmpeg)")
+            .isEqualTo("MYTHOS/1.8.63 (Android; Media3; FFmpeg)")
         assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_DECODING_RESOURCES_RECLAIMED, null)).isTrue()
         assertThat(StreamPlaybackPolicy.isDecoderError(9999, "AudioSink initialization failed")).isTrue()
         assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_IO_NETWORK_FAILED, "AudioSink")).isFalse()
@@ -357,5 +357,90 @@ class StreamPlaybackPolicyTest {
 
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://cdn.example/track.tx3g")).isEqualTo("application/x-quicktime-tx3g")
         assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://cdn.example/track?format=mp4vtt")).isEqualTo("application/x-mp4-vtt")
+    }
+
+    @Test
+    fun malformedContainerRescuePolicies_escalateTolerantExtractorsThenFfmpegDemuxer() {
+        assertThat(StreamPlaybackPolicy.isContainerParseOrFormatError(StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isContainerParseOrFormatError(StreamPlaybackPolicy.CODE_PARSING_CONTAINER_UNSUPPORTED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isContainerParseOrFormatError(StreamPlaybackPolicy.CODE_PARSING_MANIFEST_MALFORMED, null)).isFalse()
+        assertThat(StreamPlaybackPolicy.isContainerParseOrFormatError(StreamPlaybackPolicy.CODE_IO_NETWORK_FAILED, "corrupt header")).isFalse()
+        assertThat(StreamPlaybackPolicy.isContainerParseOrFormatError(0, "UnrecognizedInputFormatException: none of the available extractors")).isTrue()
+        assertThat(StreamPlaybackPolicy.isContainerParseOrFormatError(0, "missing moov atom in truncated mp4")).isTrue()
+
+        // Step 1: tolerant Media3 extractors allowed for progressive/HLS malformed containers, skipped for DASH/SS or repeat
+        assertThat(
+            StreamPlaybackPolicy.shouldTryTolerantExtractors(
+                isDash = false,
+                isSmoothStreaming = false,
+                alreadyTriedTolerant = false,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED,
+                causeMessage = null,
+            ),
+        ).isTrue()
+        assertThat(
+            StreamPlaybackPolicy.shouldTryTolerantExtractors(
+                isDash = true,
+                isSmoothStreaming = false,
+                alreadyTriedTolerant = false,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED,
+                causeMessage = null,
+            ),
+        ).isFalse()
+        assertThat(
+            StreamPlaybackPolicy.shouldTryTolerantExtractors(
+                isDash = false,
+                isSmoothStreaming = false,
+                alreadyTriedTolerant = true,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED,
+                causeMessage = null,
+            ),
+        ).isFalse()
+
+        // Step 2: native FFmpeg libavformat demuxer rescues progressive/exotic containers only (never HLS/DASH/SS)
+        assertThat(
+            StreamPlaybackPolicy.shouldTryFfmpegDemuxer(
+                isHls = false,
+                isDash = false,
+                isSmoothStreaming = false,
+                ffmpegAvailable = true,
+                alreadyTriedFfmpegDemuxer = false,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_UNSUPPORTED,
+                causeMessage = null,
+            ),
+        ).isTrue()
+        assertThat(
+            StreamPlaybackPolicy.shouldTryFfmpegDemuxer(
+                isHls = true,
+                isDash = false,
+                isSmoothStreaming = false,
+                ffmpegAvailable = true,
+                alreadyTriedFfmpegDemuxer = false,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED,
+                causeMessage = null,
+            ),
+        ).isFalse()
+        assertThat(
+            StreamPlaybackPolicy.shouldTryFfmpegDemuxer(
+                isHls = false,
+                isDash = false,
+                isSmoothStreaming = false,
+                ffmpegAvailable = false,
+                alreadyTriedFfmpegDemuxer = false,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED,
+                causeMessage = null,
+            ),
+        ).isFalse()
+        assertThat(
+            StreamPlaybackPolicy.shouldTryFfmpegDemuxer(
+                isHls = false,
+                isDash = false,
+                isSmoothStreaming = false,
+                ffmpegAvailable = true,
+                alreadyTriedFfmpegDemuxer = true,
+                errorCode = StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED,
+                causeMessage = null,
+            ),
+        ).isFalse()
     }
 }

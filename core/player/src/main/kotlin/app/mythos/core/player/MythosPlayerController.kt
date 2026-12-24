@@ -310,7 +310,8 @@ class MythosPlayerController @Inject constructor(
         .build()
 
     private val subtitleParserFactory = DefaultSubtitleParserFactory()
-    private val extractorsFactory = PlayerMediaSourcePipeline.createExtractorsFactory(subtitleParserFactory)
+    private val extractorsFactory = PlayerMediaSourcePipeline.createExtractorsFactory(subtitleParserFactory, tolerantMalformedMode = false)
+    private val tolerantExtractorsFactory = PlayerMediaSourcePipeline.createExtractorsFactory(subtitleParserFactory, tolerantMalformedMode = true)
     private val hlsExtractorFactory = PlayerMediaSourcePipeline.createHlsExtractorFactory(subtitleParserFactory)
 
     private val loadErrorHandlingPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
@@ -383,10 +384,16 @@ class MythosPlayerController @Inject constructor(
         customBufferOverride = override
     }
     private var builtWithFallbackHttp: Boolean = false
+    private var builtWithTolerantExtractors: Boolean = false
+    private var builtWithFfmpegDemuxer: Boolean = false
     private var triedSoftwareFallbackForStream: Boolean = false
     private var triedHardwareFallbackForStream: Boolean = false
     private var triedManifestSniffForStream: Boolean = false
     private var triedNonChunklessHlsForStream: Boolean = false
+    private var triedTolerantExtractorsForStream: Boolean = false
+    private var useTolerantExtractors: Boolean = false
+    private var triedFfmpegDemuxerForStream: Boolean = false
+    private var useFfmpegDemuxer: Boolean = false
     private var useChunklessHls: Boolean = true
     private var triedWithoutExternalSubsForStream: Boolean = false
     private var skipExternalSubsForStream: Boolean = false
@@ -503,8 +510,14 @@ class MythosPlayerController @Inject constructor(
         SeekPrecision.EXACT -> SeekParameters.EXACT
     }
 
-    private fun activeTransportLabel(): String =
-        if (builtWithFallbackHttp) "Android HTTP" else "OkHttp H1"
+    private fun activeTransportLabel(): String {
+        val base = if (builtWithFallbackHttp) "Android HTTP" else "OkHttp H1"
+        return when {
+            builtWithFfmpegDemuxer -> "$base · libavformat"
+            builtWithTolerantExtractors -> "$base · Tolerant"
+            else -> base
+        }
+    }
 
     data class EngineOptions(
         val tunneledPlayback: Boolean = false,
@@ -549,7 +562,7 @@ class MythosPlayerController @Inject constructor(
 
     private fun buildActiveVideoEffects(mode: DecoderMode): List<androidx.media3.common.Effect> =
         PlayerDecoderPipeline.buildVideoEffects(
-            mode = mode,
+            mode = if (useFfmpegDemuxer) DecoderMode.SOFTWARE else mode,
             upscaleEnabled = animeUpscaleEnabled,
             lineSharpenEnabled = animeLineSharpenEnabled,
         )
@@ -647,19 +660,26 @@ class MythosPlayerController @Inject constructor(
     private fun isCacheableVodUrl(url: String): Boolean =
         PlayerMediaSourcePipeline.isCacheableVodUrl(url, mimeOverride)
 
-    private fun buildRenderersFactory(mode: DecoderMode) =
-        PlayerDecoderPipeline.buildRenderersFactory(
-            context = context,
-            mode = mode,
-            ffmpegAvailable = ffmpegAvailable,
-            config = currentDecoderConfig(),
-            sdhEnabledProvider = { stripSdhEnabled },
-        )
+    private fun buildRenderersFactory(
+        mode: DecoderMode,
+        preferFfmpegRenderers: Boolean = useFfmpegDemuxer,
+    ) = PlayerDecoderPipeline.buildRenderersFactory(
+        context = context,
+        mode = mode,
+        ffmpegAvailable = ffmpegAvailable,
+        config = currentDecoderConfig(),
+        sdhEnabledProvider = { stripSdhEnabled },
+        preferFfmpegRenderers = preferFfmpegRenderers,
+    )
 
     private fun buildMediaSourceFactory(useFallback: Boolean, headers: Map<String, String>): DefaultMediaSourceFactory {
         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headers)
         val effectiveUa = userAgentForHost(lastUrl, sanitized)
-        val cache = if (vodDiskCacheEnabled && isCacheableVodUrl(lastUrl)) obtainVodCache() else null
+        val cache = if (vodDiskCacheEnabled && !useTolerantExtractors && !useFfmpegDemuxer && isCacheableVodUrl(lastUrl)) {
+            obtainVodCache()
+        } else {
+            null
+        }
         val dataSourceFactory = PlayerMediaSourcePipeline.buildDataSourceFactory(
             context = context,
             requestUrl = lastUrl,
@@ -671,7 +691,7 @@ class MythosPlayerController @Inject constructor(
         )
         return PlayerMediaSourcePipeline.buildDefaultMediaSourceFactory(
             dataSourceFactory = dataSourceFactory,
-            extractorsFactory = extractorsFactory,
+            extractorsFactory = if (useTolerantExtractors) tolerantExtractorsFactory else extractorsFactory,
             subtitleParserFactory = subtitleParserFactory,
             loadErrorHandlingPolicy = loadErrorHandlingPolicy,
         )
@@ -682,7 +702,11 @@ class MythosPlayerController @Inject constructor(
         useFallback: Boolean,
         headers: Map<String, String>,
     ): MediaSource {
-        val cache = if (vodDiskCacheEnabled && isCacheableVodUrl(lastUrl)) obtainVodCache() else null
+        val cache = if (vodDiskCacheEnabled && !useTolerantExtractors && !useFfmpegDemuxer && isCacheableVodUrl(lastUrl)) {
+            obtainVodCache()
+        } else {
+            null
+        }
         return PlayerMediaSourcePipeline.buildMediaSource(
             context = context,
             mediaItem = mediaItem,
@@ -693,10 +717,11 @@ class MythosPlayerController @Inject constructor(
             okHttpClient = streamingOkHttpClient,
             cache = cache,
             useChunklessHls = useChunklessHls,
-            extractorsFactory = extractorsFactory,
+            extractorsFactory = if (useTolerantExtractors) tolerantExtractorsFactory else extractorsFactory,
             hlsExtractorFactory = hlsExtractorFactory,
             subtitleParserFactory = subtitleParserFactory,
             loadErrorHandlingPolicy = loadErrorHandlingPolicy,
+            useFfmpegDemuxer = useFfmpegDemuxer,
         )
     }
 
@@ -895,6 +920,7 @@ class MythosPlayerController @Inject constructor(
             builtForMode == _decoderMode.value &&
             builtForBufferProfile == _bufferProfile.value &&
             builtWithFallbackHttp == useFallbackHttp &&
+            builtWithFfmpegDemuxer == useFfmpegDemuxer &&
             builtEngineConfigKey == engineConfigKey()
         ) {
             return existing
@@ -911,6 +937,8 @@ class MythosPlayerController @Inject constructor(
         builtForMode = mode
         builtForBufferProfile = buf
         builtWithFallbackHttp = fallbackHttpNow
+        builtWithTolerantExtractors = useTolerantExtractors
+        builtWithFfmpegDemuxer = useFfmpegDemuxer
         builtEngineConfigKey = engineConfigKey()
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
@@ -1200,6 +1228,8 @@ class MythosPlayerController @Inject constructor(
                 //    Leave MANIFEST_MALFORMED to the manifest format sniffer below first (e.g. DASH XML at .m3u8 URL).
                 val isHlsActive = lastContainerMime.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
                     lastContainerMime.equals("application/vnd.apple.mpegurl", ignoreCase = true)
+                val isDashActive = lastContainerMime.equals(MimeTypes.APPLICATION_MPD, ignoreCase = true)
+                val isSsActive = lastContainerMime.equals(MimeTypes.APPLICATION_SS, ignoreCase = true)
                 val isContainerParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
                 if (
@@ -1219,6 +1249,75 @@ class MythosPlayerController @Inject constructor(
                     _errorMessage.value = null
                     _decoderNotice.value = "Re-probing malformed HLS stream..."
                     prepareWithCurrentSource(player, resumePos, wasPlaying)
+                    return
+                }
+
+                val isManifestSpecificError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                    isHlsActive || isDashActive || isSsActive ||
+                    StreamPlaybackPolicy.looksLikeManifestRelayUrl(lastUrl) ||
+                    deepCauseMsg?.contains("extm3u", ignoreCase = true) == true ||
+                    deepCauseMsg?.contains("xmlpullparser", ignoreCase = true) == true
+
+                // 3) Malformed/non-standard progressive containers: try tolerant Media3 extractors first
+                //    (ignore broken edit lists / TFDT / MKV cues, multi-PMT TS, 564 KB sync scan, always-CBR seek).
+                if (
+                    lastUrl.isNotBlank() &&
+                    !isManifestSpecificError &&
+                    !PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg) &&
+                    StreamPlaybackPolicy.shouldTryTolerantExtractors(
+                        isDash = isDashActive,
+                        isSmoothStreaming = isSsActive,
+                        alreadyTriedTolerant = triedTolerantExtractorsForStream,
+                        errorCode = error.errorCode,
+                        causeMessage = deepCauseMsg,
+                    )
+                ) {
+                    triedTolerantExtractorsForStream = true
+                    useTolerantExtractors = true
+                    builtWithTolerantExtractors = true
+                    totalRecoveriesThisStream++
+                    val resumePos = currentResumePosition(player)
+                    val wasPlaying = player.playWhenReady
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Re-probing malformed container..."
+                    prepareWithCurrentSource(player, resumePos, wasPlaying)
+                    return
+                }
+
+                // 4) NextLib 0.20.0 native FFmpeg `libavformat` + `libass 0.17.5` demuxer rescue for
+                //    malformed/exotic progressive containers (AVI, WMV, ASF, FLV, RMVB, MPEG-PS/TS, broken MKV/MP4).
+                if (
+                    lastUrl.isNotBlank() &&
+                    !isManifestSpecificError &&
+                    !PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg) &&
+                    StreamPlaybackPolicy.shouldTryFfmpegDemuxer(
+                        isHls = isHlsActive,
+                        isDash = isDashActive,
+                        isSmoothStreaming = isSsActive,
+                        ffmpegAvailable = ffmpegAvailable,
+                        alreadyTriedFfmpegDemuxer = triedFfmpegDemuxerForStream,
+                        errorCode = error.errorCode,
+                        causeMessage = deepCauseMsg,
+                    )
+                ) {
+                    triedFfmpegDemuxerForStream = true
+                    useFfmpegDemuxer = true
+                    totalRecoveriesThisStream++
+                    val resumePos = currentResumePosition(player)
+                    val wasPlaying = player.playWhenReady
+                    cancelPendingCallbacks()
+                    val runnable = Runnable {
+                        pendingFallbackRunnable = null
+                        if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
+                        _isBuffering.value = true
+                        _errorMessage.value = null
+                        _decoderNotice.value = "Switched to FFmpeg Demuxer (libavformat + libass)"
+                        rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
+                    }
+                    pendingFallbackRunnable = runnable
+                    mainHandler.post(runnable)
                     return
                 }
 
@@ -1610,6 +1709,10 @@ class MythosPlayerController @Inject constructor(
         triedHardwareFallbackForStream = false
         triedManifestSniffForStream = false
         triedNonChunklessHlsForStream = false
+        triedTolerantExtractorsForStream = false
+        useTolerantExtractors = false
+        triedFfmpegDemuxerForStream = false
+        useFfmpegDemuxer = false
         useChunklessHls = true
         triedWithoutExternalSubsForStream = false
         skipExternalSubsForStream = false
@@ -1655,6 +1758,7 @@ class MythosPlayerController @Inject constructor(
             builtForMode != decoderMode ||
             builtForBufferProfile != bufferProfile ||
             builtWithFallbackHttp != useFallbackHttp ||
+            builtWithFfmpegDemuxer != useFfmpegDemuxer ||
             builtEngineConfigKey != engineConfigKey()
 
         val existingPlayer = exoPlayer
@@ -2091,6 +2195,12 @@ class MythosPlayerController @Inject constructor(
         triedHardwareFallbackForStream = false
         triedManifestSniffForStream = false
         triedNonChunklessHlsForStream = false
+        triedTolerantExtractorsForStream = false
+        useTolerantExtractors = false
+        triedFfmpegDemuxerForStream = false
+        useFfmpegDemuxer = false
+        builtWithTolerantExtractors = false
+        builtWithFfmpegDemuxer = false
         useChunklessHls = true
         triedWithoutExternalSubsForStream = false
         skipExternalSubsForStream = false

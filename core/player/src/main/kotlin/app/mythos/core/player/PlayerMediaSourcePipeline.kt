@@ -23,21 +23,32 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import app.mythos.core.model.CatalogOrganizer
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.SubtitleRenderingMode
 import okhttp3.OkHttpClient
 import java.util.Locale
 
 /**
  * Organized container/demuxer, subtitle transcoding, transport DataSource,
- * and HLS/DASH/SmoothStreaming/RTSP/Progressive MediaSource pipeline.
+ * and HLS/DASH/SmoothStreaming/RTSP/Progressive/FFmpeg-libavformat MediaSource pipeline.
  *
  * Key guarantees:
- * - Single shared MPEG-TS extractor flag mask (access units, non-IDR keyframes, HDMV DTS)
- * - Sidecar subtitles transcoded via SubtitleExtractor for Media3 1.11+ (avoids legacy TextRenderer crash)
+ * - Single shared MPEG-TS extractor flag mask (access units, non-IDR keyframes, HDMV DTS, splice ignore)
+ * - Optional tolerant malformed-container extractor mode (ignore broken edit lists / TFDT / MKV cues,
+ *   merge fragmented SIDX, multi-PMT TS, always-CBR seeking for corrupt headers)
+ * - Native FFmpeg `libavformat` + `libass 0.17.5` (`SubtitleRenderingMode.FFMPEG`) fallback demuxer
+ *   for malformed/exotic progressive containers (AVI, WMV, ASF, FLV, RMVB, MPEG-PS/TS, broken MKV/MP4)
+ * - Sidecar subtitles transcoded via SubtitleExtractor for Media3 1.11+/1.12+ (avoids legacy TextRenderer crash)
  * - Host-aware subtitle HTTP headers (video Referer/Origin/Cookie sent ONLY to same-host sidecars)
  * - Transparent PngTsUnwrapDataSource wrapper for disguised HLS segments (`tsDa`, post-`IEND`, etc.)
  */
@@ -47,18 +58,50 @@ internal object PlayerMediaSourcePipeline {
     private const val TS_EXTRACTOR_FLAGS =
         DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-            DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+            DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
+            DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
 
-    private const val TS_TIMESTAMP_SEARCH_PACKETS = 1500
+    private const val TS_TIMESTAMP_SEARCH_PACKETS = 3000
     private const val HLS_TIMESTAMP_INIT_TIMEOUT_MS = 5_000L
 
-    fun createExtractorsFactory(subtitleParserFactory: SubtitleParser.Factory): DefaultExtractorsFactory =
-        DefaultExtractorsFactory()
+    fun createExtractorsFactory(
+        subtitleParserFactory: SubtitleParser.Factory,
+        tolerantMalformedMode: Boolean = false,
+    ): DefaultExtractorsFactory {
+        val factory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setTextTrackTranscodingEnabled(true)
             .setSubtitleParserFactory(subtitleParserFactory)
+            .setTsExtractorMode(TsExtractor.MODE_MULTI_PMT)
             .setTsExtractorTimestampSearchBytes(TS_TIMESTAMP_SEARCH_PACKETS * TsExtractor.TS_PACKET_SIZE)
             .setTsExtractorFlags(TS_EXTRACTOR_FLAGS)
+            .setAdtsExtractorFlags(
+                if (tolerantMalformedMode) {
+                    AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                } else {
+                    AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING
+                },
+            )
+            .setMp3ExtractorFlags(
+                if (tolerantMalformedMode) {
+                    Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                } else {
+                    Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING
+                },
+            )
+        if (tolerantMalformedMode) {
+            factory
+                .setConstantBitrateSeekingAlwaysEnabled(true)
+                .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+                .setMp4ExtractorFlags(Mp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
+                .setFragmentedMp4ExtractorFlags(
+                    FragmentedMp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS or
+                        FragmentedMp4Extractor.FLAG_WORKAROUND_IGNORE_TFDT_BOX or
+                        FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX,
+                )
+        }
+        return factory
+    }
 
     fun createHlsExtractorFactory(subtitleParserFactory: SubtitleParser.Factory): DefaultHlsExtractorFactory =
         DefaultHlsExtractorFactory(
@@ -170,13 +213,49 @@ internal object PlayerMediaSourcePipeline {
         hlsExtractorFactory: DefaultHlsExtractorFactory,
         subtitleParserFactory: SubtitleParser.Factory,
         loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+        useFfmpegDemuxer: Boolean = false,
     ): MediaSource {
         val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headers)
         val videoUa = userAgentResolver(videoUrl, sanitized)
         val local = mediaItem.localConfiguration
-        val isHls = local?.mimeType.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
-            local?.mimeType.equals("application/vnd.apple.mpegurl", ignoreCase = true)
+        val mimeLower = local?.mimeType?.lowercase(Locale.ROOT).orEmpty()
+        val isHls = mimeLower == MimeTypes.APPLICATION_M3U8.lowercase(Locale.ROOT) ||
+            mimeLower == "application/vnd.apple.mpegurl"
+        val isDash = mimeLower == MimeTypes.APPLICATION_MPD.lowercase(Locale.ROOT)
+        val isSs = mimeLower == MimeTypes.APPLICATION_SS.lowercase(Locale.ROOT)
         if (!isHls || local == null) {
+            // Native FFmpeg libavformat + libass 0.17.5 demuxer for malformed/exotic progressive containers.
+            // Strip subtitleConfigurations before calling FfmpegMediaSourceFactory so cross-host sidecar
+            // subtitles (OpenSubtitles/SubDL) never inherit video Referer/Origin/Cookie headers.
+            if (useFfmpegDemuxer && local != null && !isDash && !isSs && local.drmConfiguration == null) {
+                val rawVideoDataSourceFactory = buildDataSourceFactory(
+                    context = context,
+                    requestUrl = videoUrl,
+                    userAgent = videoUa,
+                    headers = sanitized.headers,
+                    useFallbackHttp = useFallbackHttp,
+                    okHttpClient = okHttpClient,
+                    cache = null,
+                )
+                val primaryItem = if (local.subtitleConfigurations.isEmpty()) {
+                    mediaItem
+                } else {
+                    mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
+                }
+                val ffSource = FfmpegMediaSourceFactory(rawVideoDataSourceFactory)
+                    .createMediaSource(primaryItem, SubtitleRenderingMode.FFMPEG)
+                return mergeExternalSubtitles(
+                    context = context,
+                    primarySource = ffSource,
+                    subtitleConfigs = local.subtitleConfigurations,
+                    videoUrl = videoUrl,
+                    rawVideoDataSourceFactory = rawVideoDataSourceFactory,
+                    useFallbackHttp = useFallbackHttp,
+                    okHttpClient = okHttpClient,
+                    subtitleParserFactory = subtitleParserFactory,
+                    loadErrorHandlingPolicy = loadErrorHandlingPolicy,
+                )
+            }
             val dataSourceFactory = buildDataSourceFactory(
                 context = context,
                 requestUrl = videoUrl,
@@ -218,7 +297,31 @@ internal object PlayerMediaSourcePipeline {
             .setTimestampAdjusterInitializationTimeoutMs(HLS_TIMESTAMP_INIT_TIMEOUT_MS)
             .createMediaSource(hlsMediaItem)
 
-        if (local.subtitleConfigurations.isEmpty()) return hlsSource
+        return mergeExternalSubtitles(
+            context = context,
+            primarySource = hlsSource,
+            subtitleConfigs = local.subtitleConfigurations,
+            videoUrl = videoUrl,
+            rawVideoDataSourceFactory = rawVideoDataSourceFactory,
+            useFallbackHttp = useFallbackHttp,
+            okHttpClient = okHttpClient,
+            subtitleParserFactory = subtitleParserFactory,
+            loadErrorHandlingPolicy = loadErrorHandlingPolicy,
+        )
+    }
+
+    private fun mergeExternalSubtitles(
+        context: Context,
+        primarySource: MediaSource,
+        subtitleConfigs: List<MediaItem.SubtitleConfiguration>,
+        videoUrl: String,
+        rawVideoDataSourceFactory: DataSource.Factory,
+        useFallbackHttp: Boolean,
+        okHttpClient: OkHttpClient,
+        subtitleParserFactory: SubtitleParser.Factory,
+        loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+    ): MediaSource {
+        if (subtitleConfigs.isEmpty()) return primarySource
 
         // Clean header-free DataSource for cross-host sidecar subtitles (e.g. OpenSubtitles/SubDL),
         // preventing video host Referer/Origin/Cookie headers from triggering HTTP 403.
@@ -234,10 +337,10 @@ internal object PlayerMediaSourcePipeline {
             )
         }
 
-        // Media3 1.11+ disables legacy TextRenderer decoding by default: transcode sidecar subtitles
+        // Media3 1.11+/1.12+ disables legacy TextRenderer decoding by default: transcode sidecar subtitles
         // via SubtitleExtractor inside ProgressiveMediaSource to avoid raw text/vtt crashes.
-        val subSources = ArrayList<MediaSource>(local.subtitleConfigurations.size)
-        for (subCfg in local.subtitleConfigurations) {
+        val subSources = ArrayList<MediaSource>(subtitleConfigs.size)
+        for (subCfg in subtitleConfigs) {
             val resolvedMime = subCfg.mimeType?.takeIf { it.isNotBlank() }
                 ?: StreamPlaybackPolicy.guessSubtitleMimeType(subCfg.uri.toString(), subCfg.label)
             val format = Format.Builder()
@@ -265,6 +368,6 @@ internal object PlayerMediaSourcePipeline {
                     .createMediaSource(subMediaItem)
             }.getOrNull()?.let { subSources += it }
         }
-        return if (subSources.isEmpty()) hlsSource else MergingMediaSource(hlsSource, *subSources.toTypedArray())
+        return if (subSources.isEmpty()) primarySource else MergingMediaSource(primarySource, *subSources.toTypedArray())
     }
 }
