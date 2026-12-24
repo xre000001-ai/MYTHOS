@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -90,6 +91,8 @@ import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.model.AddonStreamRetryConfig
+import app.mythos.core.model.AddonStreamRetryMode
 import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonManifestClient
 import app.mythos.data.InstalledAddon
@@ -143,6 +146,9 @@ class AddonsViewModel @Inject constructor(
 
     val installed: StateFlow<List<InstalledAddon>> = repo.installedAddons
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val streamRetryConfigs: StateFlow<Map<String, AddonStreamRetryConfig>> = repo.streamRetryConfigs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val _status = MutableStateFlow(AddonsUiStatus())
     val status: StateFlow<AddonsUiStatus> = _status.asStateFlow()
@@ -252,6 +258,20 @@ class AddonsViewModel @Inject constructor(
         }
     }
 
+    fun setStreamRetryConfig(addon: InstalledAddon, config: AddonStreamRetryConfig) {
+        viewModelScope.launch {
+            repo.setStreamRetryConfig(addon.id, config)
+            val msg = when (config.mode) {
+                AddonStreamRetryMode.OFF -> "Auto-retry turned off for ${addon.manifest.name}"
+                AddonStreamRetryMode.AFTER_DELAY ->
+                    "${addon.manifest.name}: retry after ${config.clampedDelaySeconds}s"
+                AddonStreamRetryMode.AFTER_FIRST_RESPONSE ->
+                    "${addon.manifest.name}: retry after 1st response finishes"
+            }
+            _status.value = AddonsUiStatus(message = msg)
+        }
+    }
+
     fun runDiagnostics(addon: InstalledAddon) {
         viewModelScope.launch {
             _diagnostics.value = DiagnosticsReport(addonName = addon.manifest.name, loading = true)
@@ -291,6 +311,7 @@ fun AddonsScreen(
     val layout = LocalMythosLayout.current
     val clipboard = LocalClipboardManager.current
     val installed by viewModel.installed.collectAsStateWithLifecycle()
+    val streamRetryConfigs by viewModel.streamRetryConfigs.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
 
@@ -460,6 +481,8 @@ fun AddonsScreen(
             AddonManageSheetContent(
                 addon = addon,
                 accent = tokens.accent,
+                retryConfig = streamRetryConfigs[addon.id] ?: AddonStreamRetryConfig(),
+                onUpdateRetryConfig = { viewModel.setStreamRetryConfig(addon, it) },
                 onToggle = { viewModel.toggle(addon, it) },
                 onTogglePin = { viewModel.togglePin(addon) },
                 onConfigure = { openConfigurePage(addon) },
@@ -1193,6 +1216,7 @@ fun AddonsScreen(
                             AddonCard(
                                 addon = addon,
                                 accent = tokens.accent,
+                                retryConfig = streamRetryConfigs[addon.id],
                                 canMoveUp = globalIdx > 0,
                                 canMoveDown = globalIdx in 0 until installed.lastIndex,
                                 onMoveUp = { viewModel.moveAddon(addon, -1) },
@@ -1213,6 +1237,7 @@ fun AddonsScreen(
                     AddonCard(
                         addon = addon,
                         accent = tokens.accent,
+                        retryConfig = streamRetryConfigs[addon.id],
                         canMoveUp = globalIdx > 0,
                         canMoveDown = globalIdx in 0 until installed.lastIndex,
                         onMoveUp = { viewModel.moveAddon(addon, -1) },
@@ -1417,6 +1442,7 @@ private fun StatPill(label: String, value: String, valueColor: Color) {
 private fun AddonCard(
     addon: InstalledAddon,
     accent: Color,
+    retryConfig: AddonStreamRetryConfig?,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -1526,6 +1552,7 @@ private fun AddonCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
@@ -1536,6 +1563,9 @@ private fun AddonCard(
                         BadgeTag("CATALOG", ConfigBlue.copy(alpha = 0.14f), ConfigBlue)
                     } else if (hasSubs) {
                         BadgeTag("SUBS", Color(0xFFB392F0).copy(alpha = 0.16f), Color(0xFFCBB2FF))
+                    }
+                    if (hasStreams && retryConfig != null && retryConfig.isEnabled) {
+                        BadgeTag(retryConfig.badgeLabel(), accent.copy(alpha = 0.18f), accent)
                     }
                     when {
                         addon.manifest.isP2p -> BadgeTag("P2P", P2pAmber.copy(alpha = 0.16f), P2pAmber)
@@ -1594,6 +1624,8 @@ private fun AddonCard(
 private fun AddonManageSheetContent(
     addon: InstalledAddon,
     accent: Color,
+    retryConfig: AddonStreamRetryConfig,
+    onUpdateRetryConfig: (AddonStreamRetryConfig) -> Unit,
     onToggle: (Boolean) -> Unit,
     onTogglePin: () -> Unit,
     onConfigure: () -> Unit,
@@ -1716,6 +1748,14 @@ private fun AddonManageSheetContent(
             SheetActionPill(Icons.Rounded.BugReport, "Diagnostics", accent, onTest)
             SheetActionPill(Icons.Rounded.Refresh, "Refresh", Color.White, onRefresh)
             SheetActionPill(Icons.Rounded.DeleteOutline, "Remove", DangerCoral, onRemove)
+        }
+
+        if (addon.manifest.supportsResource("stream")) {
+            AddonStreamRetrySection(
+                config = retryConfig,
+                accent = accent,
+                onChange = onUpdateRetryConfig,
+            )
         }
 
         if (addon.manifest.types.isNotEmpty()) {
@@ -1932,6 +1972,214 @@ private fun SheetMetaGroup(title: String, items: List<String>) {
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddonStreamRetrySection(
+    config: AddonStreamRetryConfig,
+    accent: Color,
+    onChange: (AddonStreamRetryConfig) -> Unit,
+) {
+    val presetDelays = remember { listOf(2, 3, 5, 7, 10, 15) }
+    val activeDelay = config.clampedDelaySeconds
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MythosColors.Abyss)
+            .border(
+                width = if (config.isEnabled) 1.dp else 0.75.dp,
+                color = if (config.isEnabled) accent.copy(alpha = 0.42f) else MythosColors.HairlineSubtle,
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = if (config.isEnabled) accent else MythosColors.TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    "Auto-Retry (Pre-warm)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                )
+            }
+            BadgeTag(
+                label = if (config.isEnabled) config.badgeLabel() else "OFF",
+                background = if (config.isEnabled) accent.copy(alpha = 0.18f) else MythosColors.Mist,
+                textColor = if (config.isEnabled) accent else MythosColors.TextMuted,
+            )
+        }
+
+        Text(
+            "For addons that miss streams on the 1st request. The 1st response is discarded and only the retry result is shown.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MythosColors.TextMuted,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AddonStreamRetryMode.entries.forEach { mode ->
+                val selected = config.mode == mode
+                RetryOptionChip(
+                    label = mode.label,
+                    selected = selected,
+                    accent = accent,
+                    onClick = {
+                        onChange(config.copy(mode = mode, delaySeconds = activeDelay))
+                    },
+                )
+            }
+        }
+
+        when (config.mode) {
+            AddonStreamRetryMode.OFF -> Unit
+
+            AddonStreamRetryMode.AFTER_DELAY -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Retry delay after fetch starts",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MythosColors.TextSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presetDelays.forEach { sec ->
+                            RetryOptionChip(
+                                label = "${sec}s",
+                                selected = activeDelay == sec,
+                                accent = accent,
+                                onClick = {
+                                    onChange(config.copy(mode = AddonStreamRetryMode.AFTER_DELAY, delaySeconds = sec))
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RetryStepperButton(
+                            label = "−",
+                            enabled = activeDelay > AddonStreamRetryConfig.MIN_DELAY_SECONDS,
+                            onClick = {
+                                onChange(
+                                    config.copy(
+                                        mode = AddonStreamRetryMode.AFTER_DELAY,
+                                        delaySeconds = (activeDelay - 1).coerceAtLeast(AddonStreamRetryConfig.MIN_DELAY_SECONDS),
+                                    ),
+                                )
+                            },
+                        )
+                        Text(
+                            "${activeDelay}s",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(min = 42.dp),
+                        )
+                        RetryStepperButton(
+                            label = "+",
+                            enabled = activeDelay < AddonStreamRetryConfig.MAX_DELAY_SECONDS,
+                            onClick = {
+                                onChange(
+                                    config.copy(
+                                        mode = AddonStreamRetryMode.AFTER_DELAY,
+                                        delaySeconds = (activeDelay + 1).coerceAtMost(AddonStreamRetryConfig.MAX_DELAY_SECONDS),
+                                    ),
+                                )
+                            },
+                        )
+                        Text(
+                            "Fires retry ${activeDelay}s after start",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MythosColors.TextMuted,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            AddonStreamRetryMode.AFTER_FIRST_RESPONSE -> {
+                Text(
+                    "Waits for the 1st request to finish, discards it without showing it, then retries immediately and displays only the retry result.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MythosColors.TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RetryOptionChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        ),
+        color = if (selected) Color.White else MythosColors.TextSecondary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.05f))
+            .border(
+                width = if (selected) 1.dp else 0.75.dp,
+                color = if (selected) accent.copy(alpha = 0.75f) else MythosColors.HairlineSubtle,
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+    )
+}
+
+@Composable
+private fun RetryStepperButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.03f))
+            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = if (enabled) Color.White else MythosColors.TextMuted.copy(alpha = 0.35f),
+        )
     }
 }
 

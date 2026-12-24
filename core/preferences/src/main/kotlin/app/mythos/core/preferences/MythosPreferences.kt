@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.mythos.core.model.AccentTheme
+import app.mythos.core.model.AddonStreamRetryConfig
 import app.mythos.core.model.BackgroundMode
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.CatalogOrganizationConfig
@@ -66,6 +67,7 @@ data class MythosAppPreferences(
     val enabledUpgradedCatalogs: Set<String> = emptySet(),
     val customCatalogs: List<CustomCatalogSpec> = emptyList(),
     val addonOrder: List<String> = emptyList(),
+    val addonStreamRetryConfigs: Map<String, AddonStreamRetryConfig> = emptyMap(),
 
     // Search & Discover
     val searchGroupingMode: SearchGroupingMode = SearchGroupingMode.UNIFIED,
@@ -144,6 +146,7 @@ class MythosPreferencesRepository @Inject constructor(
         val UPGRADED_CATALOGS = stringPreferencesKey("enabled_upgraded_catalogs")
         val CUSTOM_CATALOGS = stringPreferencesKey("custom_tmdb_catalogs_json")
         val ADDON_ORDER = stringPreferencesKey("installed_addon_order_json")
+        val ADDON_STREAM_RETRY_CONFIGS = stringPreferencesKey("addon_stream_retry_configs_json")
         val SEARCH_GROUPING = stringPreferencesKey("search_grouping_mode")
         val DISCOVER_LAYOUT = stringPreferencesKey("discover_default_layout")
         val RECENT_SEARCHES_ENABLED = booleanPreferencesKey("recent_searches_enabled")
@@ -265,6 +268,7 @@ class MythosPreferencesRepository @Inject constructor(
             enabledUpgradedCatalogs = decodeStringSet(p[Keys.UPGRADED_CATALOGS]),
             customCatalogs = decodeCustomCatalogs(p[Keys.CUSTOM_CATALOGS]),
             addonOrder = decodeStringList(p[Keys.ADDON_ORDER]),
+            addonStreamRetryConfigs = decodeAddonStreamRetryConfigs(p[Keys.ADDON_STREAM_RETRY_CONFIGS]),
             searchGroupingMode = SearchGroupingMode.entries.firstOrNull { it.name == p[Keys.SEARCH_GROUPING] } ?: SearchGroupingMode.UNIFIED,
             discoverDefaultLayout = DiscoverLayoutMode.entries.firstOrNull { it.name == p[Keys.DISCOVER_LAYOUT] } ?: DiscoverLayoutMode.ROWS,
             recentSearchesEnabled = p[Keys.RECENT_SEARCHES_ENABLED] ?: true,
@@ -606,6 +610,19 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setAddonOrder(ids: List<String>) {
         context.mythosDataStore.edit { it[Keys.ADDON_ORDER] = encodeStringList(ids.distinct()) }
     }
+    suspend fun setAddonStreamRetryConfig(addonId: String, config: AddonStreamRetryConfig) {
+        val cleanId = addonId.trim()
+        if (cleanId.isEmpty()) return
+        context.mythosDataStore.edit { prefs ->
+            val current = decodeAddonStreamRetryConfigs(prefs[Keys.ADDON_STREAM_RETRY_CONFIGS]).toMutableMap()
+            if (!config.isEnabled) {
+                current.remove(cleanId)
+            } else {
+                current[cleanId] = config.copy(delaySeconds = config.clampedDelaySeconds)
+            }
+            prefs[Keys.ADDON_STREAM_RETRY_CONFIGS] = encodeAddonStreamRetryConfigs(current)
+        }
+    }
     suspend fun setSearchGroupingMode(mode: SearchGroupingMode) {
         context.mythosDataStore.edit { it[Keys.SEARCH_GROUPING] = mode.name }
     }
@@ -796,6 +813,33 @@ class MythosPreferencesRepository @Inject constructor(
             return runCatching {
                 jsonCodec.decodeFromString(kotlinx.serialization.builtins.ListSerializer(CustomCatalogSpec.serializer()), clean)
             }.getOrDefault(emptyList())
+        }
+
+        fun encodeAddonStreamRetryConfigs(items: Map<String, AddonStreamRetryConfig>): String =
+            runCatching {
+                jsonCodec.encodeToString(
+                    kotlinx.serialization.builtins.MapSerializer(
+                        kotlinx.serialization.serializer<String>(),
+                        AddonStreamRetryConfig.serializer(),
+                    ),
+                    items,
+                )
+            }.getOrDefault("")
+
+        fun decodeAddonStreamRetryConfigs(raw: String?): Map<String, AddonStreamRetryConfig> {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return emptyMap()
+            return runCatching {
+                jsonCodec.decodeFromString(
+                    kotlinx.serialization.builtins.MapSerializer(
+                        kotlinx.serialization.serializer<String>(),
+                        AddonStreamRetryConfig.serializer(),
+                    ),
+                    clean,
+                ).mapValues { (_, cfg) ->
+                    cfg.copy(delaySeconds = cfg.clampedDelaySeconds)
+                }.filterValues { it.isEnabled }
+            }.getOrDefault(emptyMap())
         }
     }
 }

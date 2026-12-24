@@ -5,6 +5,7 @@ import android.util.Log
 import app.mythos.core.database.SourceDao
 import app.mythos.core.database.SourceProviderEntity
 import app.mythos.core.model.AddonManifest
+import app.mythos.core.model.AddonStreamRetryConfig
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
@@ -18,6 +19,7 @@ import app.mythos.core.sources.remote.AddonDiagnosticStep
 import app.mythos.core.sources.remote.AddonHealthTracker
 import app.mythos.core.sources.remote.AddonHttpException
 import app.mythos.core.sources.remote.AddonManifestClient
+import app.mythos.core.sources.remote.AddonStreamRetryExecutor
 import app.mythos.core.sources.remote.HedgedMetaResolver
 import app.mythos.core.sources.remote.TimedCache
 import app.mythos.core.model.StreamCandidate
@@ -530,7 +532,20 @@ class InstalledAddonRepository @Inject constructor(
         if (id in currentOrder) {
             prefsRepo.setAddonOrder(currentOrder.filterNot { it == id })
         }
+        prefsRepo.setAddonStreamRetryConfig(id, AddonStreamRetryConfig())
         clearResponseCaches()
+    }
+
+    val streamRetryConfigs: Flow<Map<String, AddonStreamRetryConfig>> =
+        prefsRepo.preferences
+            .map { it.addonStreamRetryConfigs }
+            .distinctUntilChanged()
+
+    suspend fun setStreamRetryConfig(addonId: String, config: AddonStreamRetryConfig) {
+        prefsRepo.setAddonStreamRetryConfig(addonId, config)
+        streamSessionsMutex.withLock {
+            synchronized(streamSessions) { streamSessions.clear() }
+        }
     }
 
     suspend fun runDiagnostics(manifestUrl: String): List<AddonDiagnosticStep> {
@@ -1688,12 +1703,21 @@ class InstalledAddonRepository @Inject constructor(
                 enabledStreamAddonCount = enabledStreamAddons,
             )
         }
+        val retryConfigs = prefsRepo.preferences.first().addonStreamRetryConfigs
         val sessionKey = StreamSessionKey(
             profileId = profileId.ifBlank { "default" },
             type = type,
             videoId = id,
             altIdsKey = altIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(","),
-            sourceConfig = targets.joinToString("|") { "${it.addon.id}@${it.addon.manifestUrl}:${it.effectiveType}:${it.effectiveId}" },
+            sourceConfig = targets.joinToString("|") {
+                val retryCfg = retryConfigs[it.addon.id]
+                val retryKey = if (retryCfg != null && retryCfg.isEnabled) {
+                    "r=${retryCfg.mode.name}:${retryCfg.clampedDelaySeconds}"
+                } else {
+                    "r=OFF"
+                }
+                "${it.addon.id}@${it.addon.manifestUrl}:${it.effectiveType}:${it.effectiveId}:$retryKey"
+            },
         )
         if (forceRefresh) {
             streamSessionsMutex.withLock {
@@ -1736,13 +1760,16 @@ class InstalledAddonRepository @Inject constructor(
             targets.forEach { target ->
                 launch {
                     val client = AddonManifestClient(httpClient, target.addon.manifestUrl, json)
-                    val pair = client.fetchStreamBundle(
-                        type = target.effectiveType,
-                        id = target.effectiveId,
-                        addonName = target.addon.manifest.name,
-                        providerId = target.addon.id,
-                        forceRefresh = forceRefresh,
-                    ).fold(
+                    val retryConfig = retryConfigs[target.addon.id]
+                    val pair = AddonStreamRetryExecutor.execute(retryConfig) { isRetry ->
+                        client.fetchStreamBundle(
+                            type = target.effectiveType,
+                            id = target.effectiveId,
+                            addonName = target.addon.manifest.name,
+                            providerId = target.addon.id,
+                            forceRefresh = if (isRetry) true else forceRefresh,
+                        )
+                    }.fold(
                         onSuccess = {
                             healthTracker.recordSuccess(target.addon.id, AddonHealthTracker.RESOURCE_STREAM)
                             it to null
