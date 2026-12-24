@@ -710,7 +710,7 @@ object CustomStreamBadgeRules {
                     readTimeout = 8_000
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json, text/plain;q=0.8")
-                    setRequestProperty("User-Agent", "MYTHOS/1.9.1")
+                    setRequestProperty("User-Agent", "MYTHOS/1.9.2")
                 }
                 try {
                     val code = conn.responseCode

@@ -1,9 +1,10 @@
 package app.mythos.core.player.mpv
 
+import android.app.ActivityManager
 import android.content.Context
 import android.util.AttributeSet
 import android.util.Log
-import android.view.SurfaceHolder
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -13,6 +14,7 @@ import app.mythos.core.player.StreamPlaybackPolicy
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -22,7 +24,6 @@ import kotlin.math.roundToLong
 internal const val MPV_TRACK_LIST_PROPERTY = "track-list"
 internal const val MPV_CHAPTER_LIST_PROPERTY = "chapter-list"
 internal const val MPV_SID_PROPERTY = "sid"
-internal const val MPV_SUB_TEXT_PROPERTY = "sub-text"
 
 enum class MpvAspectMode {
     ORIGINAL,
@@ -62,8 +63,15 @@ data class MpvMediaInfo(
 )
 
 /**
- * Direct port of NuvioTV's NuvioMpvSurfaceView (GPL-3.0) backed by
+ * Low-latency, zero-ANR port of NuvioTV's NuvioMpvSurfaceView (GPL-3.0) backed by
  * `io.github.abdallahmehiz:mpv-android-lib:0.2.2` (`is.xyz.mpv.MPV`).
+ *
+ * Phone-tuned for smooth playback on 3–4 GB RAM / MediaTek / PowerVR devices:
+ * - Adaptive RAM demuxer cache (24 MB / 12 MB on <=4.5 GB RAM vs 48 MB / 24 MB otherwise)
+ * - `framedrop=vo` + `video-sync=audio` + bilinear scaling + fast lavc decoding on low-RAM phones
+ * - Cached video aspect ratio so `applyAspectMode` / `onSizeChanged` never touch JNI on Main
+ * - Deduplicated subtitle style & aspect pushes so recompositions cause zero JNI calls
+ * - Synchronized `ensureInitialized()` + single-shot `cacert.pem` copy check
  */
 @OptIn(UnstableApi::class)
 class MythosMpvSurfaceView @JvmOverloads constructor(
@@ -71,9 +79,12 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : MythosBaseMpvView(context, attrs) {
 
+    @Volatile
     private var initialized = false
+    private val initLock = Any()
     private val playbackFailure = AtomicReference<String?>(null)
     private val trackRefreshGate = MpvTrackRefreshGate()
+
     private val failureObserver = object : MPV.EventObserver {
         override fun event(eventId: Int, data: MPVNode) {
             if (eventId == MPV.mpvEvent.MPV_EVENT_END_FILE) {
@@ -103,43 +114,61 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     fun consumePlaybackFailure(): String? = playbackFailure.getAndSet(null)
     fun hasStaleTracks(): Boolean = trackRefreshGate.isStale
 
-    private var hasQueuedInitialMedia = false
-    private var lastMediaRequestKey: String? = null
-    private var pendingInitialMediaUrl: String? = null
-    private var pendingInitialStartOption: String? = null
-    private var deferredLoadUntilSurface: Boolean = false
-    private var requestedMediaUrl: String? = null
-    private var pathAtMediaRequest: String? = null
-    private var hardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY
-    private var hi10pGnextSoftwareFallbackActive = false
-    private var appliedHi10pGnextSoftwareFallback: Boolean? = null
-    private var cachedTrackList: MpvTrackListCache? = null
-    private var currentAspectMode: MpvAspectMode = MpvAspectMode.ORIGINAL
-    private var pendingAspectRetryCount = 0
-    private var lastAppliedSubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig()
-    private val aspectReapplyRunnable = Runnable {
-        applyAspectModeInternal(currentAspectMode, allowRetry = true)
+    @Volatile private var hasQueuedInitialMedia = false
+    @Volatile private var lastMediaRequestKey: String? = null
+    @Volatile private var pendingInitialMediaUrl: String? = null
+    @Volatile private var pendingInitialStartOption: String? = null
+    @Volatile private var deferredLoadUntilSurface: Boolean = false
+    @Volatile private var requestedMediaUrl: String? = null
+    @Volatile private var pathAtMediaRequest: String? = null
+    @Volatile private var hardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY
+    @Volatile private var hi10pGnextSoftwareFallbackActive = false
+    @Volatile private var appliedHi10pGnextSoftwareFallback: Boolean? = null
+    @Volatile private var cachedTrackList: MpvTrackListCache? = null
+    @Volatile private var cachedVideoAspect: Float? = null
+    @Volatile private var currentAspectMode: MpvAspectMode = MpvAspectMode.ORIGINAL
+    @Volatile private var lastAppliedSubStyleKey: String? = null
+    @Volatile private var lastAppliedSubStyle: SubtitleStyleConfig = SubtitleStyleConfig()
+
+    private val isLowRamDevice: Boolean by lazy {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(info) }
+        am?.isLowRamDevice == true || info.totalMem in 1L..(4_500L * 1024L * 1024L)
     }
 
+    /** Must be called from a background thread (never blocks Android Main). */
     fun ensureInitialized() {
-        if (initialized) return
-        Utils.copyAssets(context)
-        initialize(
-            configDir = context.filesDir.path,
-            cacheDir = context.cacheDir.path,
-        )
-        initialized = true
-        mpv.addObserver(failureObserver)
+        if (initialized || isClosing) return
+        synchronized(initLock) {
+            if (initialized || isClosing) return
+            val caFile = File(context.applicationContext.filesDir, "cacert.pem")
+            if (!caFile.exists() || caFile.length() == 0L) {
+                runCatching { Utils.copyAssets(context.applicationContext) }
+            }
+            initialize(
+                configDir = context.applicationContext.filesDir.path,
+                cacheDir = context.applicationContext.cacheDir.path,
+            )
+            if (!isClosing) {
+                activeMpvOrNull()?.addObserver(failureObserver)
+                initialized = true
+            }
+        }
     }
 
+    /** Must be called from a background thread. */
     fun setMedia(
         url: String,
         headers: Map<String, String>,
         startPositionMs: Long = 0L,
         startPercent: Float? = null,
     ) {
+        if (isClosing) return
         playbackFailure.set(null)
         ensureInitialized()
+        if (isClosing) return
+        val instance = activeMpvOrNull() ?: return
         val percentStart = startPercent?.takeIf { startPositionMs <= 0L && it > 0f && it < 100f }
         val requestKey = buildMediaRequestKey(url = url, headers = headers) +
             "#start=${startPositionMs.coerceAtLeast(0L)}" +
@@ -149,6 +178,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         }
         applyHeaders(headers)
         markMediaRequested(url)
+        cachedVideoAspect = null
         val startValue = when {
             startPositionMs > 0L -> String.format(Locale.US, "+%.3f", startPositionMs / 1000.0)
             percentStart != null -> String.format(Locale.US, "%.4f%%", percentStart)
@@ -157,13 +187,14 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         val startOption = startValue?.let {
             buildList {
                 add("start=$it")
-                // Avoid decoding forward from a distant keyframe before showing resumed Hi10P video.
                 if (hi10pGnextSoftwareFallbackActive) add("hr-seek=no")
             }.joinToString(",")
         }
-        if (startOption != null && holder.surface?.isValid == true) {
-            ensureSurfaceAttachedIfAlreadyAvailable()
-            loadFileWithOptions(url, startOption)
+        val currentSurface = holder.surface
+        val surfaceReady = currentSurface?.isValid == true
+        if (startOption != null && surfaceReady) {
+            attachSurfaceSafely(currentSurface!!, width, height)
+            loadFileWithOptions(instance, url, startOption)
             hasQueuedInitialMedia = true
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
@@ -176,9 +207,9 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         } else if (hasQueuedInitialMedia) {
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
-            if (holder.surface?.isValid == true) {
-                ensureSurfaceAttachedIfAlreadyAvailable()
-                mpv.command("loadfile", url, "replace")
+            if (surfaceReady) {
+                attachSurfaceSafely(currentSurface!!, width, height)
+                instance.command("loadfile", url, "replace")
                 deferredLoadUntilSurface = false
             } else {
                 playFile(url)
@@ -188,88 +219,77 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
             playFile(url)
-            ensureSurfaceAttachedIfAlreadyAvailable()
-            deferredLoadUntilSurface = holder.surface?.isValid != true
+            if (surfaceReady) {
+                attachSurfaceSafely(currentSurface!!, width, height)
+            }
+            deferredLoadUntilSurface = !surfaceReady
             hasQueuedInitialMedia = true
         }
         lastMediaRequestKey = requestKey
         trackRefreshGate.markStale()
         applyDefaultTrackSelectionForNewLoad()
-        scheduleAspectModeRefresh(resetRetryCount = true)
+        postAspectScaleUpdate()
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        super.surfaceCreated(holder)
+    override fun onSurfaceAttachedAsync(surface: Surface) {
         deferredLoadUntilSurface = false
+        val instance = activeMpvOrNull() ?: return
         val url = pendingInitialMediaUrl ?: return
         val startOption = pendingInitialStartOption
         pendingInitialMediaUrl = null
         pendingInitialStartOption = null
         if (startOption != null) {
-            loadFileWithOptions(url, startOption)
+            loadFileWithOptions(instance, url, startOption)
         } else {
-            mpv.command("loadfile", url, "replace")
+            runCatching { instance.command("loadfile", url, "replace") }
         }
     }
 
-    private fun loadFileWithOptions(url: String, options: String) {
-        mpv.command("loadfile", url, "replace", LOADFILE_DEFAULT_INDEX, options)
-    }
-
-    private fun ensureSurfaceAttachedIfAlreadyAvailable() {
-        val surface = holder.surface
-        if (surface?.isValid == true) {
-            mpv.attachSurface(surface)
-            mpv.setOptionString("force-window", "yes")
-            val w = width
-            val h = height
-            if (w > 0 && h > 0) {
-                mpv.setPropertyString("android-surface-size", "${w}x$h")
-            }
-        }
+    private fun loadFileWithOptions(instance: MPV, url: String, options: String) {
+        runCatching { instance.command("loadfile", url, "replace", LOADFILE_DEFAULT_INDEX, options) }
     }
 
     private fun applyDefaultTrackSelectionForNewLoad() {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         runCatching {
-            mpv.setPropertyString("vid", "auto")
-            mpv.setPropertyString("aid", "auto")
+            instance.setPropertyString("vid", "auto")
+            instance.setPropertyString("aid", "auto")
         }
     }
 
     fun setPaused(paused: Boolean) {
-        if (!initialized) return
-        runCatching { mpv.setPropertyBoolean("pause", paused) }
+        val instance = activeMpvOrNull() ?: return
+        runCatching { instance.setPropertyBoolean("pause", paused) }
     }
 
     fun isPlayingNow(): Boolean {
-        if (!initialized) return false
+        val instance = activeMpvOrNull() ?: return false
         return runCatching {
-            mpv.getPropertyBoolean("pause") == false &&
-                mpv.getPropertyBoolean("idle-active") != true &&
-                mpv.getPropertyBoolean("eof-reached") != true
+            instance.getPropertyBoolean("pause") == false &&
+                instance.getPropertyBoolean("idle-active") != true &&
+                instance.getPropertyBoolean("eof-reached") != true
         }.getOrDefault(false)
     }
 
     fun isPausedForCacheNow(): Boolean {
-        if (!initialized) return false
-        return runCatching { mpv.getPropertyBoolean("paused-for-cache") == true }.getOrDefault(false)
+        val instance = activeMpvOrNull() ?: return false
+        return runCatching { instance.getPropertyBoolean("paused-for-cache") == true }.getOrDefault(false)
     }
 
     fun demuxerCacheDurationSec(): Double {
-        if (!initialized) return 0.0
-        return runCatching { mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0 }.getOrDefault(0.0)
+        val instance = activeMpvOrNull() ?: return 0.0
+        return runCatching { instance.getPropertyDouble("demuxer-cache-duration") ?: 0.0 }.getOrDefault(0.0)
     }
 
     fun isCoreIdleNow(): Boolean {
-        if (!initialized) return false
-        return runCatching { mpv.getPropertyBoolean("idle-active") == true }.getOrDefault(false)
+        val instance = activeMpvOrNull() ?: return false
+        return runCatching { instance.getPropertyBoolean("idle-active") == true }.getOrDefault(false)
     }
 
     fun isWaitingForSurface(): Boolean = pendingInitialMediaUrl != null || deferredLoadUntilSurface
 
     fun markMediaRequested(url: String) {
-        val currentPath = if (initialized) runCatching { mpv.getPropertyString("path") }.getOrNull() else null
+        val currentPath = activeMpvOrNull()?.let { runCatching { it.getPropertyString("path") }.getOrNull() }
         pathAtMediaRequest = mpvPathBaselineForRequest(
             url = url,
             requestedUrl = requestedMediaUrl,
@@ -281,175 +301,162 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     }
 
     fun isPositionFromRequestedMedia(): Boolean {
-        if (!initialized) return false
+        val instance = activeMpvOrNull() ?: return false
         return isMpvPositionFromMediaRequest(
             requestedUrl = requestedMediaUrl,
             pathAtRequest = pathAtMediaRequest,
-            currentPath = runCatching { mpv.getPropertyString("path") }.getOrNull(),
+            currentPath = runCatching { instance.getPropertyString("path") }.getOrNull(),
         )
     }
 
     fun isEofReached(): Boolean {
-        if (!initialized) return false
-        return runCatching { mpv.getPropertyBoolean("eof-reached") == true }.getOrDefault(false)
+        val instance = activeMpvOrNull() ?: return false
+        return runCatching { instance.getPropertyBoolean("eof-reached") == true }.getOrDefault(false)
     }
 
     fun seekToMs(positionMs: Long) {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         val seconds = positionMs.coerceAtLeast(0L) / 1000.0
-        runCatching { mpv.setPropertyDouble("time-pos", seconds) }
+        runCatching { instance.setPropertyDouble("time-pos", seconds) }
     }
 
     fun seekToMsExact(positionMs: Long) {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         val seconds = String.format(Locale.US, "%.3f", positionMs.coerceAtLeast(0L) / 1000.0)
-        runCatching { mpv.command("seek", seconds, "absolute+exact") }
+        runCatching { instance.command("seek", seconds, "absolute+exact") }
             .onFailure { Log.w(TAG, "Exact seek failed: ${it.message}") }
     }
 
     fun currentPositionMs(): Long {
-        if (!initialized) return 0L
+        val instance = activeMpvOrNull() ?: return 0L
         return runCatching {
-            val timePos = mpv.getPropertyDouble("time-pos/full")
-                ?: mpv.getPropertyDouble("time-pos")
+            val timePos = instance.getPropertyDouble("time-pos/full")
+                ?: instance.getPropertyDouble("time-pos")
                 ?: 0.0
             val seconds = mpvPlaybackPositionSec(
                 timePosSec = timePos,
-                audioPtsSec = mpv.getPropertyDouble("audio-pts"),
-                seeking = mpv.getPropertyBoolean("seeking") == true,
-                audioDelaySec = mpv.getPropertyDouble("audio-delay") ?: 0.0,
+                audioPtsSec = instance.getPropertyDouble("audio-pts"),
+                seeking = instance.getPropertyBoolean("seeking") == true,
+                audioDelaySec = instance.getPropertyDouble("audio-delay") ?: 0.0,
             )
             (seconds * 1000.0).roundToLong().coerceAtLeast(0L)
         }.getOrDefault(0L)
     }
 
     fun durationMs(): Long {
-        if (!initialized) return 0L
+        val instance = activeMpvOrNull() ?: return 0L
         return runCatching {
-            val seconds = mpv.getPropertyDouble("duration/full") ?: 0.0
+            val seconds = instance.getPropertyDouble("duration/full") ?: 0.0
             (seconds * 1000.0).roundToLong().coerceAtLeast(0L)
         }.getOrDefault(0L)
     }
 
-    fun isLiveStreamNow(): Boolean {
-        if (!initialized) return false
-        return runCatching { mpv.getPropertyBoolean("seekable") == false }.getOrDefault(false)
-    }
-
     fun hasVideoTrackSelectedNow(): Boolean {
-        if (!initialized) return false
-        val vid = runCatching { mpv.getPropertyString("vid")?.trim() }.getOrNull()
+        val instance = activeMpvOrNull() ?: return false
+        val vid = runCatching { instance.getPropertyString("vid")?.trim() }.getOrNull()
         return !vid.isNullOrBlank() && !vid.equals("no", ignoreCase = true)
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        if (!initialized) return
-        runCatching { mpv.setPropertyDouble("speed", speed.coerceIn(0.25f, 4.0f).toDouble()) }
+        val instance = activeMpvOrNull() ?: return
+        runCatching { instance.setPropertyDouble("speed", speed.coerceIn(0.25f, 4.0f).toDouble()) }
     }
 
     fun applyVolumePercent(percent: Int) {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         runCatching {
-            mpv.setPropertyDouble("volume", percent.toDouble().coerceIn(0.0, MPV_MAX_VOLUME_PERCENT))
+            instance.setPropertyDouble("volume", percent.toDouble().coerceIn(0.0, MPV_MAX_VOLUME_PERCENT))
         }
     }
 
     fun applyAudioAmplificationDb(db: Int) {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         val clampedDb = db.coerceIn(-12, 12)
         val linearScale = 10.0.pow(clampedDb / 20.0)
         val targetVolumePercent = (100.0 * linearScale).coerceIn(0.0, MPV_MAX_VOLUME_PERCENT)
-        runCatching { mpv.setPropertyDouble("volume", targetVolumePercent) }
+        runCatching { instance.setPropertyDouble("volume", targetVolumePercent) }
     }
 
     fun applyAudioLanguagePreferences(languages: List<String>) {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         val normalized = languages.mapNotNull { it.trim().takeIf(String::isNotBlank) }.distinct()
         runCatching {
-            mpv.setPropertyString("alang", normalized.joinToString(","))
-            mpv.setPropertyString("aid", "auto")
+            instance.setPropertyString("alang", normalized.joinToString(","))
+            instance.setPropertyString("aid", "auto")
         }
     }
 
     fun applyHardwareDecodeMode(mode: MpvHardwareDecodeMode) {
         hardwareDecodeMode = mode
-        if (!initialized || hi10pGnextSoftwareFallbackActive) return
-        runCatching { mpv.setPropertyString("hwdec", mode.toMpvHwdecValue()) }
+        if (hi10pGnextSoftwareFallbackActive) return
+        val instance = activeMpvOrNull() ?: return
+        runCatching { instance.setPropertyString("hwdec", mode.toMpvHwdecValue()) }
     }
 
     fun applyHi10pGnextSoftwareFallback(active: Boolean) {
         hi10pGnextSoftwareFallbackActive = active
-        if (!initialized || appliedHi10pGnextSoftwareFallback == active) return
+        if (appliedHi10pGnextSoftwareFallback == active) return
+        val instance = activeMpvOrNull() ?: return
         runCatching {
             val videoOutput = if (active) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU
             val hardwareDecoder = if (active) MPV_HWDEC_DISABLED else hardwareDecodeMode.toMpvHwdecValue()
             setVo(videoOutput)
-            mpv.setPropertyString("vo", videoOutput)
-            mpv.setPropertyString("hwdec", hardwareDecoder)
+            instance.setPropertyString("vo", videoOutput)
+            instance.setPropertyString("hwdec", hardwareDecoder)
             appliedHi10pGnextSoftwareFallback = active
         }
     }
 
     fun setSubtitleDelayMs(delayMs: Int) {
-        if (!initialized) return
-        runCatching { mpv.setPropertyDouble("sub-delay", delayMs / 1000.0) }
+        val instance = activeMpvOrNull() ?: return
+        runCatching { instance.setPropertyDouble("sub-delay", delayMs / 1000.0) }
     }
 
     fun setAudioDelayMs(delayMs: Int) {
-        if (!initialized) return
-        runCatching { mpv.setPropertyDouble("audio-delay", delayMs / 1000.0) }
+        val instance = activeMpvOrNull() ?: return
+        runCatching { instance.setPropertyDouble("audio-delay", delayMs / 1000.0) }
     }
 
     fun setSubtitlesVisible(visible: Boolean) {
-        if (!initialized) return
-        runCatching { mpv.setPropertyBoolean("sub-visibility", visible) }
+        val instance = activeMpvOrNull() ?: return
+        runCatching { instance.setPropertyBoolean("sub-visibility", visible) }
     }
 
+    /** Zero-JNI Main-thread safe: uses `cachedVideoAspect` updated on the background poller. */
     fun applyAspectMode(mode: MpvAspectMode) {
         currentAspectMode = mode
-        pendingAspectRetryCount = 0
-        removeCallbacks(aspectReapplyRunnable)
-        applyAspectModeInternal(mode, allowRetry = true)
+        postAspectScaleUpdate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == oldw && h == oldh) return
-        pendingAspectRetryCount = 0
-        removeCallbacks(aspectReapplyRunnable)
-        post { applyAspectModeInternal(currentAspectMode, allowRetry = true) }
+        postAspectScaleUpdate()
     }
 
-    private fun applyAspectModeInternal(mode: MpvAspectMode, allowRetry: Boolean) {
-        val viewAspect = if (width > 0 && height > 0) width.toFloat() / height.toFloat() else 0f
-        val videoAspect = readVideoAspectRatio()
-        val (sx, sy) = resolveAspectScale(mode = mode, viewAspect = viewAspect, videoAspect = videoAspect)
-        scaleX = sx
-        scaleY = sy
-        if (
-            allowRetry &&
-            (mode == MpvAspectMode.FULL_SCREEN || mode == MpvAspectMode.STRETCH ||
-                mode == MpvAspectMode.VERTICAL_STRETCH || mode == MpvAspectMode.HORIZONTAL_STRETCH) &&
-            (viewAspect <= 0f || videoAspect == null || videoAspect <= 0f)
-        ) {
-            scheduleAspectModeRefresh(resetRetryCount = false)
+    private fun postAspectScaleUpdate() {
+        post {
+            if (isClosing) return@post
+            val viewAspect = if (width > 0 && height > 0) width.toFloat() / height.toFloat() else 0f
+            val (sx, sy) = resolveAspectScale(
+                mode = currentAspectMode,
+                viewAspect = viewAspect,
+                videoAspect = cachedVideoAspect,
+            )
+            if (scaleX != sx) scaleX = sx
+            if (scaleY != sy) scaleY = sy
         }
     }
 
-    private fun scheduleAspectModeRefresh(resetRetryCount: Boolean) {
-        if (resetRetryCount) pendingAspectRetryCount = 0
-        removeCallbacks(aspectReapplyRunnable)
-        if (pendingAspectRetryCount >= MAX_ASPECT_RETRY_COUNT) return
-        val delayMs = if (pendingAspectRetryCount == 0) 0L else ASPECT_RETRY_DELAY_MS
-        pendingAspectRetryCount += 1
-        postDelayed(aspectReapplyRunnable, delayMs)
-    }
-
-    fun applySubtitleStyle(style: SubtitleStyleConfig, stripSdh: Boolean = false) {
-        lastAppliedSubtitleStyle = style
-        if (!initialized) return
+    /** Background-thread safe & deduplicated so unchanged styles trigger zero JNI calls. */
+    fun applySubtitleStyle(style: SubtitleStyleConfig, stripSdh: Boolean = false, force: Boolean = false) {
+        val key = "${style.fontSizeSp}|${style.backgroundOpacity}|${style.textOpacity}|${style.textColorArgb}|${style.bottomPaddingFraction}|$stripSdh"
+        if (!force && key == lastAppliedSubStyleKey) return
+        lastAppliedSubStyle = style
+        val instance = activeMpvOrNull() ?: return
+        lastAppliedSubStyleKey = key
         runCatching {
-            val codec = mpv.getPropertyString("current-tracks/sub/codec")?.lowercase(Locale.US)
+            val codec = instance.getPropertyString("current-tracks/sub/codec")?.lowercase(Locale.US)
             val isAss = codec == "ass" || codec == "ssa"
             val scale = (style.fontSizeSp / 22.0).coerceIn(0.5, 3.0)
             val bgAlpha = (style.backgroundOpacity.coerceIn(0f, 1f) * 255).toInt()
@@ -457,40 +464,56 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             val fgAlpha = (style.textOpacity.coerceIn(0.2f, 1f) * 255).toInt()
             val fgRgb = style.textColorArgb.toInt() and 0x00FFFFFF
             val fgArgb = (fgAlpha shl 24) or fgRgb
-            mpv.setPropertyDouble("sub-scale", scale)
-            mpv.setPropertyString("sub-color", toMpvColor(fgArgb))
-            mpv.setPropertyString("sub-back-color", toMpvColor(bgArgb))
-            mpv.setPropertyString("sub-border-style", if (bgAlpha > 0) "background-box" else "outline-and-shadow")
-            mpv.setPropertyDouble("sub-shadow-offset", if (bgAlpha > 0) 4.0 else 0.0)
-            mpv.setPropertyDouble("sub-pos", (100.0 - style.bottomPaddingFraction * 100.0).coerceIn(60.0, 100.0))
-            mpv.setPropertyBoolean("sub-filter-sdh", stripSdh)
-            mpv.setPropertyBoolean("sub-filter-sdh-harder", stripSdh)
+            instance.setPropertyDouble("sub-scale", scale)
+            instance.setPropertyString("sub-color", toMpvColor(fgArgb))
+            instance.setPropertyString("sub-back-color", toMpvColor(bgArgb))
+            instance.setPropertyString("sub-border-style", if (bgAlpha > 0) "background-box" else "outline-and-shadow")
+            instance.setPropertyDouble("sub-shadow-offset", if (bgAlpha > 0) 4.0 else 0.0)
+            instance.setPropertyDouble("sub-pos", (100.0 - style.bottomPaddingFraction * 100.0).coerceIn(60.0, 100.0))
+            instance.setPropertyBoolean("sub-filter-sdh", stripSdh)
+            instance.setPropertyBoolean("sub-filter-sdh-harder", stripSdh)
             if (isAss && style.textColorArgb == 0xFFFFFFFFL && style.backgroundOpacity <= 0.50f) {
-                mpv.setPropertyString("sub-ass-override", "no")
+                instance.setPropertyString("sub-ass-override", "no")
             } else if (isAss) {
-                mpv.setPropertyString("sub-ass-override", "scale")
+                instance.setPropertyString("sub-ass-override", "scale")
             }
         }
     }
 
+    /** Background-thread only: reads media telemetry and refreshes `cachedVideoAspect`. */
     fun readMediaInfo(): MpvMediaInfo? {
-        if (!initialized) return null
+        val instance = activeMpvOrNull() ?: return null
         return runCatching {
-            val vCodec = mpv.getPropertyString("video-codec")?.trim().orEmpty()
-                .ifBlank { mpv.getPropertyString("current-tracks/video/codec")?.trim().orEmpty() }
-            val aCodec = mpv.getPropertyString("audio-codec-name")?.trim().orEmpty()
-                .ifBlank { mpv.getPropertyString("current-tracks/audio/codec")?.trim().orEmpty() }
-            val w = mpv.getPropertyInt("video-params/w") ?: mpv.getPropertyInt("video-out-params/dw") ?: 0
-            val h = mpv.getPropertyInt("video-params/h") ?: mpv.getPropertyInt("video-out-params/dh") ?: 0
-            val fps = (mpv.getPropertyDouble("estimated-vf-fps")
-                ?: mpv.getPropertyDouble("container-fps")
-                ?: 0.0).toFloat()
-            val channels = mpv.getPropertyInt("current-tracks/audio/demux-channel-count")
-                ?: mpv.getPropertyInt("audio-params/channel-count")
+            val vCodec = instance.getPropertyString("video-codec")?.trim().orEmpty()
+                .ifBlank { instance.getPropertyString("current-tracks/video/codec")?.trim().orEmpty() }
+            val aCodec = instance.getPropertyString("audio-codec-name")?.trim().orEmpty()
+                .ifBlank { instance.getPropertyString("current-tracks/audio/codec")?.trim().orEmpty() }
+            val w = instance.getPropertyInt("video-out-params/dw")
+                ?: instance.getPropertyInt("video-params/w")
                 ?: 0
-            val aLang = mpv.getPropertyString("current-tracks/audio/lang")?.trim().orEmpty()
-            val hwdec = mpv.getPropertyString("hwdec-current")?.trim().orEmpty()
-            val bitrateBps = mpv.getPropertyDouble("video-bitrate") ?: 0.0
+            val h = instance.getPropertyInt("video-out-params/dh")
+                ?: instance.getPropertyInt("video-params/h")
+                ?: 0
+            val directAspect = instance.getPropertyDouble("video-out-params/aspect")
+                ?: instance.getPropertyDouble("video-params/aspect")
+            val newAspect = when {
+                directAspect != null && directAspect > 0.0 -> directAspect.toFloat()
+                w > 0 && h > 0 -> w.toFloat() / h.toFloat()
+                else -> null
+            }
+            if (newAspect != null && newAspect != cachedVideoAspect) {
+                cachedVideoAspect = newAspect
+                postAspectScaleUpdate()
+            }
+            val fps = (instance.getPropertyDouble("estimated-vf-fps")
+                ?: instance.getPropertyDouble("container-fps")
+                ?: 0.0).toFloat()
+            val channels = instance.getPropertyInt("current-tracks/audio/demux-channel-count")
+                ?: instance.getPropertyInt("audio-params/channel-count")
+                ?: 0
+            val aLang = instance.getPropertyString("current-tracks/audio/lang")?.trim().orEmpty()
+            val hwdec = instance.getPropertyString("hwdec-current")?.trim().orEmpty()
+            val bitrateBps = instance.getPropertyDouble("video-bitrate") ?: 0.0
             MpvMediaInfo(
                 videoCodec = vCodec.ifBlank { "—" },
                 audioCodec = aCodec.ifBlank { "—" },
@@ -506,29 +529,30 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     }
 
     fun selectAudioTrackById(trackId: Int): Boolean {
-        if (!initialized) return false
+        val instance = activeMpvOrNull() ?: return false
         return runCatching {
-            mpv.setPropertyInt("aid", trackId)
+            instance.setPropertyInt("aid", trackId)
             trackRefreshGate.markStale()
             true
         }.getOrDefault(false)
     }
 
     fun selectSubtitleTrackById(trackId: Int): Boolean {
-        if (!initialized) return false
+        val instance = activeMpvOrNull() ?: return false
         return runCatching {
-            mpv.setPropertyBoolean("sub-visibility", true)
-            mpv.setPropertyInt("sid", trackId)
+            instance.setPropertyBoolean("sub-visibility", true)
+            instance.setPropertyInt("sid", trackId)
+            lastAppliedSubStyleKey = null
             trackRefreshGate.markStale()
             true
         }.getOrDefault(false)
     }
 
     fun disableSubtitles(): Boolean {
-        if (!initialized) return false
+        val instance = activeMpvOrNull() ?: return false
         return runCatching {
-            mpv.setPropertyString("sid", "no")
-            mpv.setPropertyBoolean("sub-visibility", false)
+            instance.setPropertyString("sid", "no")
+            instance.setPropertyBoolean("sub-visibility", false)
             trackRefreshGate.markStale()
             true
         }.getOrDefault(false)
@@ -539,26 +563,28 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         title: String? = null,
         language: String? = null,
     ): Boolean {
-        if (!initialized || url.isBlank()) return false
+        val instance = activeMpvOrNull() ?: return false
+        if (url.isBlank()) return false
         return runCatching {
             val safeTitle = title?.takeIf { it.isNotBlank() }
             val safeLanguage = language?.takeIf { it.isNotBlank() }
             when {
                 safeTitle != null && safeLanguage != null ->
-                    mpv.command("sub-add", url, "select", safeTitle, safeLanguage)
+                    instance.command("sub-add", url, "select", safeTitle, safeLanguage)
                 safeTitle != null ->
-                    mpv.command("sub-add", url, "select", safeTitle)
+                    instance.command("sub-add", url, "select", safeTitle)
                 else ->
-                    mpv.command("sub-add", url, "select")
+                    instance.command("sub-add", url, "select")
             }
-            mpv.setPropertyBoolean("sub-visibility", true)
+            instance.setPropertyBoolean("sub-visibility", true)
+            lastAppliedSubStyleKey = null
             trackRefreshGate.markStale()
             true
         }.getOrDefault(false)
     }
 
     fun applySubtitleLanguagePreferences(preferred: String, secondary: String? = null) {
-        if (!initialized) return
+        val instance = activeMpvOrNull() ?: return
         val languages = listOfNotNull(
             preferred.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) },
             secondary?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) },
@@ -567,21 +593,22 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             disableSubtitles()
             return
         }
-        runCatching { mpv.setPropertyString("slang", languages.joinToString(",")) }
+        runCatching { instance.setPropertyString("slang", languages.joinToString(",")) }
     }
 
+    /** Background-thread only. */
     fun readTrackSnapshot(): MpvTrackSnapshot {
-        if (!initialized) return MpvTrackSnapshot(emptyList(), emptyList())
+        val instance = activeMpvOrNull() ?: return MpvTrackSnapshot(emptyList(), emptyList())
         trackRefreshGate.onRefreshStarted()
-        val trackCount = runCatching { mpv.getPropertyInt("track-list/count") ?: 0 }.getOrDefault(0)
+        val trackCount = runCatching { instance.getPropertyInt("track-list/count") ?: 0 }.getOrDefault(0)
         if (trackCount <= 0) return MpvTrackSnapshot(emptyList(), emptyList())
 
-        val path = runCatching { mpv.getPropertyString("path") }.getOrNull()
+        val path = runCatching { instance.getPropertyString("path") }.getOrNull()
         val cached = cachedTrackList?.takeIf { it.path == path && it.count == trackCount }
         val tracks = if (cached != null && !cached.awaitsChannelCount()) {
             cached.tracks
         } else {
-            readTrackList(trackCount).also {
+            readTrackList(instance, trackCount).also {
                 cachedTrackList = MpvTrackListCache(
                     path = path,
                     count = trackCount,
@@ -592,10 +619,10 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             }
         }
         val selectedAudioId = runCatching {
-            mpv.getPropertyString("aid")?.toIntOrNull() ?: mpv.getPropertyInt("current-tracks/audio/id")
+            instance.getPropertyString("aid")?.toIntOrNull() ?: instance.getPropertyInt("current-tracks/audio/id")
         }.getOrNull()
         val selectedSubId = runCatching {
-            mpv.getPropertyString("sid")?.toIntOrNull() ?: mpv.getPropertyInt("current-tracks/sub/id")
+            instance.getPropertyString("sid")?.toIntOrNull() ?: instance.getPropertyInt("current-tracks/sub/id")
         }.getOrNull()
         return MpvTrackSnapshot(
             audioTracks = tracks.filter { it.type == "audio" }
@@ -605,21 +632,21 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         )
     }
 
-    private fun readTrackList(trackCount: Int): List<MpvTrack> {
+    private fun readTrackList(instance: MPV, trackCount: Int): List<MpvTrack> {
         val tracks = mutableListOf<MpvTrack>()
         for (i in 0 until trackCount) {
-            val type = runCatching { mpv.getPropertyString("track-list/$i/type")?.lowercase() }.getOrNull() ?: continue
+            val type = runCatching { instance.getPropertyString("track-list/$i/type")?.lowercase() }.getOrNull() ?: continue
             if (type != "audio" && type != "sub") continue
-            val id = runCatching { mpv.getPropertyInt("track-list/$i/id") }.getOrNull() ?: continue
-            val language = runCatching { mpv.getPropertyString("track-list/$i/lang")?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
-            val title = runCatching { mpv.getPropertyString("track-list/$i/title")?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
-            val codec = runCatching { mpv.getPropertyString("track-list/$i/codec")?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
-            val external = runCatching { mpv.getPropertyBoolean("track-list/$i/external") == true }.getOrDefault(false)
+            val id = runCatching { instance.getPropertyInt("track-list/$i/id") }.getOrNull() ?: continue
+            val language = runCatching { instance.getPropertyString("track-list/$i/lang")?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
+            val title = runCatching { instance.getPropertyString("track-list/$i/title")?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
+            val codec = runCatching { instance.getPropertyString("track-list/$i/codec")?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
+            val external = runCatching { instance.getPropertyBoolean("track-list/$i/external") == true }.getOrDefault(false)
             if (type == "audio") {
                 val ch = runCatching {
-                    mpv.getPropertyInt("track-list/$i/demux-channel-count")
-                        ?: mpv.getPropertyInt("track-list/$i/audio-channels")
-                        ?: mpv.getPropertyInt("track-list/$i/channels")
+                    instance.getPropertyInt("track-list/$i/demux-channel-count")
+                        ?: instance.getPropertyInt("track-list/$i/audio-channels")
+                        ?: instance.getPropertyInt("track-list/$i/channels")
                 }.getOrNull()
                 tracks += MpvTrack(
                     id = id,
@@ -633,7 +660,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
                     isExternal = external,
                 )
             } else {
-                val forced = runCatching { mpv.getPropertyBoolean("track-list/$i/forced") == true }.getOrDefault(false) ||
+                val forced = runCatching { instance.getPropertyBoolean("track-list/$i/forced") == true }.getOrDefault(false) ||
                     listOfNotNull(title, language).any { it.contains("forced", ignoreCase = true) }
                 tracks += MpvTrack(
                     id = id,
@@ -651,24 +678,25 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         return tracks
     }
 
+    /** Background-thread only. */
     fun readChapters(): List<MpvChapter> {
-        if (!initialized) return emptyList()
-        val count = runCatching { mpv.getPropertyInt("chapter-list/count") ?: 0 }.getOrDefault(0)
+        val instance = activeMpvOrNull() ?: return emptyList()
+        val count = runCatching { instance.getPropertyInt("chapter-list/count") ?: 0 }.getOrDefault(0)
         if (count <= 0) return emptyList()
         return (0 until count).mapNotNull { i ->
-            val seconds = runCatching { mpv.getPropertyDouble("chapter-list/$i/time") }.getOrNull() ?: return@mapNotNull null
+            val seconds = runCatching { instance.getPropertyDouble("chapter-list/$i/time") }.getOrNull() ?: return@mapNotNull null
             MpvChapter(
                 startMs = (seconds * 1000.0).roundToLong(),
-                title = runCatching { mpv.getPropertyString("chapter-list/$i/title")?.trim()?.takeIf(String::isNotBlank) }.getOrNull(),
+                title = runCatching { instance.getPropertyString("chapter-list/$i/title")?.trim()?.takeIf(String::isNotBlank) }.getOrNull(),
             )
         }
     }
 
+    /** Must be called from a background thread (via MpvPlayerController). */
     fun releasePlayer() {
-        if (!initialized) return
-        mpv.removeObserver(failureObserver)
+        markClosing()
+        activeMpvOrNull()?.removeObserver(failureObserver)
         playbackFailure.set(null)
-        removeCallbacks(aspectReapplyRunnable)
         runCatching { destroy() }
             .onFailure { Log.w(TAG, "Failed to destroy libmpv view cleanly: ${it.message}") }
         initialized = false
@@ -681,37 +709,55 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         pathAtMediaRequest = null
         appliedHi10pGnextSoftwareFallback = null
         cachedTrackList = null
+        cachedVideoAspect = null
+        lastAppliedSubStyleKey = null
     }
 
     override fun initOptions() {
-        mpv.command("apply-profile", "fast")
-        mpv.setOptionString("msg-level", "ffmpeg=warn,vd=warn,ad=warn,vo=warn,ao=warn,demux=warn,lavf=warn,cplayer=warn,autoconvert=warn,hwupload=warn")
+        val instance = mpv
+        instance.command("apply-profile", "fast")
+        instance.setOptionString("msg-level", "ffmpeg=warn,vd=warn,ad=warn,vo=warn,ao=warn,demux=warn,lavf=warn,cplayer=warn")
         setVo(if (hi10pGnextSoftwareFallbackActive) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU)
-        mpv.setOptionString("gpu-context", "android")
-        mpv.setOptionString("opengl-es", "yes")
-        mpv.setOptionString("user-agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
-        mpv.setOptionString("sub-ass-override", "no")
-        mpv.setOptionString("sub-codepage", "auto:utf-8")
-        mpv.setOptionString("sub-font", "Roboto")
-        mpv.setOptionString("sub-use-margins", "yes")
-        mpv.setOptionString("sub-ass-force-margins", "yes")
-        mpv.setOptionString(
+        instance.setOptionString("gpu-context", "android")
+        instance.setOptionString("opengl-es", "yes")
+        instance.setOptionString("framedrop", "vo")
+        instance.setOptionString("video-sync", "audio")
+        instance.setOptionString("user-agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+        instance.setOptionString("sub-ass-override", "no")
+        instance.setOptionString("sub-codepage", "auto:utf-8")
+        instance.setOptionString("sub-font", "Roboto")
+        instance.setOptionString("sub-use-margins", "yes")
+        instance.setOptionString("sub-ass-force-margins", "yes")
+        instance.setOptionString(
             "hwdec",
             if (hi10pGnextSoftwareFallbackActive) MPV_HWDEC_DISABLED else hardwareDecodeMode.toMpvHwdecValue(),
         )
         appliedHi10pGnextSoftwareFallback = hi10pGnextSoftwareFallbackActive
-        mpv.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
-        mpv.setOptionString("ao", "audiotrack,opensles")
-        mpv.setOptionString("audio-set-media-role", "yes")
-        mpv.setOptionString("tls-verify", "yes")
-        mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
-        mpv.setOptionString("input-default-bindings", "yes")
-        mpv.setOptionString("demuxer-max-bytes", "${64 * 1024 * 1024}")
-        mpv.setOptionString("cache-on-disk", "no")
-        mpv.setOptionString("demuxer-max-back-bytes", "${64 * 1024 * 1024}")
-        mpv.setOptionString("keep-open", "yes")
-        mpv.setOptionString("softvol", "yes")
-        mpv.setOptionString("volume-max", MPV_MAX_VOLUME_PERCENT.toInt().toString())
+        instance.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
+        instance.setOptionString("ao", "audiotrack,opensles")
+        instance.setOptionString("audio-set-media-role", "yes")
+        instance.setOptionString("tls-verify", "yes")
+        instance.setOptionString("tls-ca-file", "${context.applicationContext.filesDir.path}/cacert.pem")
+        instance.setOptionString("input-default-bindings", "no")
+        instance.setOptionString("cache-on-disk", "no")
+        if (isLowRamDevice) {
+            // Budget phone tuning (3–4 GB RAM / Helio P22 / PowerVR): prevents LMKD & UI lag.
+            instance.setOptionString("demuxer-max-bytes", "${24 * 1024 * 1024}")
+            instance.setOptionString("demuxer-max-back-bytes", "${12 * 1024 * 1024}")
+            instance.setOptionString("scale", "bilinear")
+            instance.setOptionString("dscale", "bilinear")
+            instance.setOptionString("cscale", "bilinear")
+            instance.setOptionString("dither", "no")
+            instance.setOptionString("vd-lavc-fast", "yes")
+            instance.setOptionString("vd-lavc-skiploopfilter", "nonref")
+            instance.setOptionString("vd-lavc-threads", Runtime.getRuntime().availableProcessors().coerceIn(2, 4).toString())
+        } else {
+            instance.setOptionString("demuxer-max-bytes", "${48 * 1024 * 1024}")
+            instance.setOptionString("demuxer-max-back-bytes", "${24 * 1024 * 1024}")
+        }
+        instance.setOptionString("keep-open", "yes")
+        instance.setOptionString("softvol", "yes")
+        instance.setOptionString("volume-max", MPV_MAX_VOLUME_PERCENT.toInt().toString())
     }
 
     override fun postInitOptions() {
@@ -722,19 +768,19 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         mpv.observeProperty(MPV_TRACK_LIST_PROPERTY, MPV.mpvFormat.MPV_FORMAT_NONE)
         mpv.observeProperty(MPV_CHAPTER_LIST_PROPERTY, MPV.mpvFormat.MPV_FORMAT_NONE)
         mpv.observeProperty(MPV_SID_PROPERTY, MPV.mpvFormat.MPV_FORMAT_STRING)
-        mpv.observeProperty(MPV_SUB_TEXT_PROPERTY, MPV.mpvFormat.MPV_FORMAT_STRING)
     }
 
     fun applyClearKeys(clearKeys: String?) {
         ensureInitialized()
-        mpv.setPropertyString("demuxer-lavf-o", clearKeys?.let(::clearKeyLavfOptions).orEmpty())
+        activeMpvOrNull()?.setPropertyString("demuxer-lavf-o", clearKeys?.let(::clearKeyLavfOptions).orEmpty())
     }
 
     private fun applyHeaders(headers: Map<String, String>) {
+        val instance = activeMpvOrNull() ?: return
         val (userAgent, otherHeaders) = extractMpvUserAgentAndHeaders(headers)
-        mpv.setPropertyString("user-agent", userAgent)
+        instance.setPropertyString("user-agent", userAgent)
         if (otherHeaders.isEmpty()) {
-            mpv.setPropertyString("http-header-fields", "")
+            instance.setPropertyString("http-header-fields", "")
             return
         }
         val raw = otherHeaders.entries
@@ -744,7 +790,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
                     .replace("\\", "\\\\")
                     .replace(",", "\\,")
             }
-        mpv.setPropertyString("http-header-fields", raw)
+        instance.setPropertyString("http-header-fields", raw)
     }
 
     private fun buildMediaRequestKey(url: String, headers: Map<String, String>): String {
@@ -801,18 +847,6 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         }
     }
 
-    private fun readVideoAspectRatio(): Float? {
-        if (!initialized) return null
-        val directAspect = runCatching {
-            mpv.getPropertyDouble("video-out-params/aspect")
-                ?: mpv.getPropertyDouble("video-params/aspect")
-        }.getOrNull()
-        if (directAspect != null && directAspect > 0.0) return directAspect.toFloat()
-        val w = runCatching { mpv.getPropertyInt("video-out-params/dw") ?: mpv.getPropertyInt("video-params/w") }.getOrNull() ?: return null
-        val h = runCatching { mpv.getPropertyInt("video-out-params/dh") ?: mpv.getPropertyInt("video-params/h") }.getOrNull() ?: return null
-        return if (w > 0 && h > 0) w.toFloat() / h.toFloat() else null
-    }
-
     companion object {
         private const val TAG = "MythosMpvSurfaceView"
         private const val MPV_VIDEO_OUTPUT_GPU = "gpu"
@@ -820,8 +854,6 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         private const val MPV_HWDEC_DISABLED = "no"
         private const val LOADFILE_DEFAULT_INDEX = "-1"
         private const val MPV_MAX_VOLUME_PERCENT = 400.0
-        private const val ASPECT_RETRY_DELAY_MS = 120L
-        private const val MAX_ASPECT_RETRY_COUNT = 10
         private const val TRACK_CHANNEL_COUNT_RETRIES = 10
     }
 }

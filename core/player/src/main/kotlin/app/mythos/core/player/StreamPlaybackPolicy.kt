@@ -13,7 +13,7 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.9.1 (Android; Media3; MPV)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.9.2 (Android; Media3; MPV)"
     const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 

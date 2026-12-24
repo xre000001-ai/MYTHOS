@@ -3,41 +3,113 @@ package app.mythos.core.player.mpv
 import android.content.Context
 import android.util.AttributeSet
 import android.util.Log
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import `is`.xyz.mpv.MPV
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
- * Direct port of NuvioTV's NuvioBaseMpvView (GPL-3.0) backed by
+ * Thread-safe, zero-ANR port of NuvioTV's NuvioBaseMpvView (GPL-3.0) backed by
  * `io.github.abdallahmehiz:mpv-android-lib:0.2.2` (`is.xyz.mpv.MPV`).
+ *
+ * All blocking `libmpv` calls (asset copy, init, option setup, property reads/writes,
+ * `loadfile`, `close`) run off the Android Main thread so the UI never freezes or drops frames.
  */
 abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : SurfaceView(context, attrs),
     SurfaceHolder.Callback {
 
+    protected val mpvLock = Any()
+
+    @Volatile
     private var mpvInstance: MPV? = null
 
-    val mpv: MPV
-        get() = mpvInstance ?: MPV(context).also { mpvInstance = it }
+    @Volatile
+    protected var isClosing: Boolean = false
+        private set
 
+    @Volatile
+    private var isDestroyed: Boolean = false
+
+    @Volatile
+    private var surfaceAttached: Boolean = false
+
+    @Volatile
+    private var attachedSurface: Surface? = null
+
+    @Volatile
     private var filePath: String? = null
 
+    @Volatile
     private var voInUse: String = "gpu"
 
+    /** Dedicated single-thread executor per active MPV view (stops surface callbacks from blocking UI). */
+    private val surfaceExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "mythos-mpv-surface").apply { isDaemon = true }
+    }
+
+    val mpv: MPV
+        get() = synchronized(mpvLock) {
+            mpvInstance ?: MPV(context.applicationContext).also { mpvInstance = it }
+        }
+
+    protected fun activeMpvOrNull(): MPV? = if (isClosing || isDestroyed) null else mpvInstance
+
+    fun markClosing() {
+        isClosing = true
+    }
+
     fun initialize(configDir: String, cacheDir: String) {
-        mpv.setConfigDir(configDir)
-        mpv.setCacheDir(cacheDir)
-        initOptions()
-        postInitOptions()
-        mpv.setOptionString("force-window", "no")
-        mpv.setOptionString("idle", "once")
-        holder.addCallback(this)
-        observeProperties()
+        synchronized(mpvLock) {
+            if (isClosing || isDestroyed) return
+            val instance = mpv
+            instance.setConfigDir(configDir)
+            instance.setCacheDir(cacheDir)
+            initOptions()
+            postInitOptions()
+            instance.setOptionString("force-window", "no")
+            instance.setOptionString("idle", "once")
+            observeProperties()
+        }
+        post {
+            if (!isClosing && !isDestroyed) {
+                holder.addCallback(this)
+                val existing = holder.surface
+                val w = width
+                val h = height
+                if (existing?.isValid == true) {
+                    runCatching {
+                        surfaceExecutor.execute {
+                            attachSurfaceSafely(existing, w, h)
+                            onSurfaceAttachedAsync(existing)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun destroy() {
-        holder.removeCallback(this)
-        mpvInstance?.close()
-        mpvInstance = null
+        isClosing = true
+        post { runCatching { holder.removeCallback(this) } }
+        synchronized(mpvLock) {
+            if (isDestroyed) return
+            isDestroyed = true
+            val instance = mpvInstance
+            mpvInstance = null
+            surfaceAttached = false
+            attachedSurface = null
+            if (instance != null) {
+                runCatching {
+                    instance.setPropertyString("vo", "null")
+                    instance.setPropertyString("force-window", "no")
+                    instance.detachSurface()
+                }
+                runCatching { instance.close() }
+            }
+        }
+        surfaceExecutor.shutdownNow()
     }
 
     protected abstract fun initOptions()
@@ -48,34 +120,90 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
         this.filePath = filePath
     }
 
-    fun setVo(vo: String) {
-        voInUse = vo
-        mpv.setOptionString("vo", vo)
+    protected fun consumePendingFilePath(): String? {
+        val pending = filePath
+        filePath = null
+        return pending
     }
 
+    fun setVo(vo: String) {
+        voInUse = vo
+        activeMpvOrNull()?.setOptionString("vo", vo)
+    }
+
+    protected fun attachSurfaceSafely(surface: Surface, w: Int, h: Int) {
+        if (isClosing || isDestroyed || !surface.isValid) return
+        synchronized(mpvLock) {
+            if (isClosing || isDestroyed || !surface.isValid) return
+            val instance = mpvInstance ?: return
+            if (surfaceAttached && attachedSurface === surface) {
+                if (w > 0 && h > 0) {
+                    runCatching { instance.setPropertyString("android-surface-size", "${w}x$h") }
+                }
+                return
+            }
+            Log.w(TAG, "attaching surface (${w}x$h)")
+            runCatching {
+                instance.attachSurface(surface)
+                surfaceAttached = true
+                attachedSurface = surface
+                instance.setOptionString("force-window", "yes")
+                if (w > 0 && h > 0) {
+                    instance.setPropertyString("android-surface-size", "${w}x$h")
+                }
+                val pendingFile = consumePendingFilePath()
+                if (pendingFile != null) {
+                    instance.command("loadfile", pendingFile)
+                } else {
+                    instance.setPropertyString("vo", voInUse)
+                }
+            }
+        }
+    }
+
+    protected open fun onSurfaceAttachedAsync(surface: Surface) = Unit
+
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        mpv.setPropertyString("android-surface-size", "${width}x$height")
+        if (isClosing || isDestroyed || width <= 0 || height <= 0) return
+        runCatching {
+            surfaceExecutor.execute {
+                synchronized(mpvLock) {
+                    if (isClosing || isDestroyed) return@execute
+                    val instance = mpvInstance ?: return@execute
+                    runCatching { instance.setPropertyString("android-surface-size", "${width}x$height") }
+                }
+            }
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        Log.w(TAG, "attaching surface")
-        mpv.attachSurface(holder.surface)
-        mpv.setOptionString("force-window", "yes")
-
-        val pendingFile = filePath
-        if (pendingFile != null) {
-            mpv.command("loadfile", pendingFile)
-            filePath = null
-        } else {
-            mpv.setPropertyString("vo", voInUse)
+        if (isClosing || isDestroyed) return
+        val surface = holder.surface ?: return
+        val w = width
+        val h = height
+        runCatching {
+            surfaceExecutor.execute {
+                attachSurfaceSafely(surface, w, h)
+                onSurfaceAttachedAsync(surface)
+            }
         }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        Log.w(TAG, "detaching surface")
-        mpv.setPropertyString("vo", "null")
-        mpv.setPropertyString("force-window", "no")
-        mpv.detachSurface()
+        // Return immediately if stopAndRelease() is already closing libmpv off-thread.
+        if (isClosing || isDestroyed) return
+        synchronized(mpvLock) {
+            if (isClosing || isDestroyed) return
+            val instance = mpvInstance ?: return
+            Log.w(TAG, "detaching surface")
+            runCatching {
+                instance.setPropertyString("vo", "null")
+                instance.setPropertyString("force-window", "no")
+                instance.detachSurface()
+            }
+            surfaceAttached = false
+            attachedSurface = null
+        }
     }
 
     companion object {

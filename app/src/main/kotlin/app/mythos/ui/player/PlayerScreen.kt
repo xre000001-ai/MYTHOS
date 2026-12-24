@@ -499,7 +499,8 @@ fun PlayerScreen(
     }
 
     // 0. Instant Player.Listener sync (eliminates 500ms lag on Bluetooth / notification / tap play-pause)
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, isMpvActive) {
+        if (isMpvActive) return@DisposableEffect onDispose {}
         isPlaying = exoPlayer.isPlaying
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -1177,6 +1178,12 @@ fun PlayerScreen(
             DisposableEffect(Unit) {
                 onDispose { viewModel.mpvController.attachView(null) }
             }
+            LaunchedEffect(resizeMode) {
+                viewModel.mpvController.applyMedia3ResizeMode(resizeMode)
+            }
+            LaunchedEffect(prefs.subtitles, prefs.extended.subtitleStripSdh) {
+                viewModel.mpvController.applySubtitleStyle(prefs.subtitles, prefs.extended.subtitleStripSdh)
+            }
             AndroidView(
                 factory = { ctx ->
                     MythosMpvSurfaceView(ctx).apply {
@@ -1187,10 +1194,9 @@ fun PlayerScreen(
                         viewModel.mpvController.attachView(this)
                     }
                 },
-                update = { mpvView ->
-                    viewModel.mpvController.attachView(mpvView)
-                    viewModel.mpvController.applyMedia3ResizeMode(resizeMode)
-                    viewModel.mpvController.applySubtitleStyle(prefs.subtitles, prefs.extended.subtitleStripSdh)
+                update = { _ ->
+                    // All resize/subtitle/lifecycle updates run via deduplicated LaunchedEffects
+                    // so Compose recompositions never fire JNI calls into libmpv.
                 },
                 modifier = Modifier.fillMaxSize(),
             )

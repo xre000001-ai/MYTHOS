@@ -9,6 +9,7 @@ import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.player.TrackOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -21,36 +22,45 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Clean StateFlow controller bridging NuvioTV's exact [MythosMpvSurfaceView] (`libmpv 0.2.2`)
- * into MYTHOS's `PlayerViewModel` and `PlayerScreen` with identical API semantics to
- * `MythosPlayerController` (ExoPlayer).
+ * Zero-ANR StateFlow controller bridging NuvioTV's [MythosMpvSurfaceView] (`libmpv 0.2.2`)
+ * into MYTHOS's `PlayerViewModel` and `PlayerScreen`.
+ *
+ * Every blocking `libmpv` call (`initialize`, `loadfile`, property polling, track scanning,
+ * subtitle styling, `close`) runs sequentially on a dedicated single-thread worker dispatcher
+ * so the Android UI thread stays 100% responsive even on 3 GB RAM phones.
  */
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class MpvPlayerController @Inject constructor() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mpvDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + mpvDispatcher)
     private var pollJob: Job? = null
-    private var mpvView: MythosMpvSurfaceView? = null
+    private var startJob: Job? = null
 
-    private var currentUrl: String = ""
-    private var currentHeaders: Map<String, String> = emptyMap()
-    private var currentStartMs: Long = 0L
-    private var currentSubtitles: List<ExternalSubtitleInput> = emptyList()
-    private var currentSpeed: Float = 1.0f
-    private var currentVolumePercent: Int = 100
-    private var currentAudioLangs: List<String> = emptyList()
-    private var currentSubLang: String = "en"
-    private var currentAudioDelayMs: Int = 0
-    private var currentSubDelayMs: Int = 0
-    private var currentStripSdh: Boolean = false
-    private var currentAspectMode: MpvAspectMode = MpvAspectMode.ORIGINAL
-    private var currentHwdecMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY
-    private var currentSubStyle: SubtitleStyleConfig = SubtitleStyleConfig()
-    private var userPaused: Boolean = false
-    private var externalSubsAttached: Boolean = false
-    private var eofSeenClear: Boolean = false
-    private var lastCacheDurationSec: Double = 0.0
+    @Volatile private var mpvView: MythosMpvSurfaceView? = null
+    @Volatile private var sessionGeneration: Long = 0L
+
+    @Volatile private var currentUrl: String = ""
+    @Volatile private var currentHeaders: Map<String, String> = emptyMap()
+    @Volatile private var currentStartMs: Long = 0L
+    @Volatile private var currentSubtitles: List<ExternalSubtitleInput> = emptyList()
+    @Volatile private var currentSpeed: Float = 1.0f
+    @Volatile private var currentVolumePercent: Int = 100
+    @Volatile private var currentAudioLangs: List<String> = emptyList()
+    @Volatile private var currentSubLang: String = "en"
+    @Volatile private var currentAudioDelayMs: Int = 0
+    @Volatile private var currentSubDelayMs: Int = 0
+    @Volatile private var currentStripSdh: Boolean = false
+    @Volatile private var currentAspectMode: MpvAspectMode = MpvAspectMode.ORIGINAL
+    @Volatile private var currentHwdecMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY
+    @Volatile private var currentSubStyle: SubtitleStyleConfig = SubtitleStyleConfig()
+    @Volatile private var currentStreamHintTitle: String = ""
+    @Volatile private var userPaused: Boolean = false
+    @Volatile private var externalSubsAttached: Boolean = false
+    @Volatile private var eofSeenClear: Boolean = false
+    @Volatile private var lastCacheDurationSec: Double = 0.0
     private var watchdogCounters = MpvStartupWatchdogPolicy.Counters()
 
     private val _positionMs = MutableStateFlow(0L)
@@ -92,16 +102,19 @@ class MpvPlayerController @Inject constructor() {
     private val _selectedSpeed = MutableStateFlow(1.0f)
     val selectedSpeed: StateFlow<Float> = _selectedSpeed.asStateFlow()
 
+    /** Instant & non-blocking on Main: swaps view ref and schedules init/teardown on `mpvDispatcher`. */
     fun attachView(view: MythosMpvSurfaceView?) {
-        if (mpvView === view) return
-        mpvView?.releasePlayer()
+        val previous = mpvView
+        if (previous === view) return
         mpvView = view
-        if (view == null) {
-            stopPolling()
-            return
+        stopPolling()
+        startJob?.cancel()
+        if (previous != null) {
+            previous.markClosing()
+            scope.launch { previous.releasePlayer() }
         }
-        if (currentUrl.isNotBlank()) {
-            startOnView(view)
+        if (view != null && currentUrl.isNotBlank()) {
+            scheduleStartOnView(view, sessionGeneration)
         }
     }
 
@@ -121,6 +134,7 @@ class MpvPlayerController @Inject constructor() {
         audioDelayMs: Int = 0,
         stripSdh: Boolean = false,
     ) {
+        val gen = ++sessionGeneration
         currentUrl = url
         currentHeaders = headers
         currentStartMs = startPositionMs.coerceAtLeast(0L)
@@ -134,6 +148,7 @@ class MpvPlayerController @Inject constructor() {
         currentSubStyle = subtitleStyle
         currentAudioDelayMs = audioDelayMs
         currentStripSdh = stripSdh
+        currentStreamHintTitle = streamHintTitle
         userPaused = false
         externalSubsAttached = false
         eofSeenClear = false
@@ -152,43 +167,48 @@ class MpvPlayerController @Inject constructor() {
         _subtitleTracks.value = emptyList()
         _chapters.value = emptyList()
 
-        mpvView?.let { view ->
-            view.applyHi10pGnextSoftwareFallback(mpvPlaybackHintsIndicateHi10p(streamHintTitle, url))
-            startOnView(view)
+        mpvView?.let { view -> scheduleStartOnView(view, gen) }
+    }
+
+    private fun scheduleStartOnView(view: MythosMpvSurfaceView, gen: Long) {
+        startJob?.cancel()
+        pollJob?.cancel()
+        startJob = scope.launch {
+            if (gen != sessionGeneration || mpvView !== view || currentUrl.isBlank()) return@launch
+            runCatching {
+                view.ensureInitialized()
+                if (gen != sessionGeneration || mpvView !== view) return@launch
+                view.applyHi10pGnextSoftwareFallback(mpvPlaybackHintsIndicateHi10p(currentStreamHintTitle, currentUrl))
+                view.applyHardwareDecodeMode(currentHwdecMode)
+                view.setMedia(
+                    url = currentUrl,
+                    headers = currentHeaders,
+                    startPositionMs = currentStartMs,
+                )
+                view.setPlaybackSpeed(currentSpeed)
+                view.applyVolumePercent(currentVolumePercent)
+                view.applyAudioLanguagePreferences(currentAudioLangs)
+                view.applySubtitleLanguagePreferences(currentSubLang)
+                view.applySubtitleStyle(currentSubStyle, currentStripSdh, force = true)
+                view.setAudioDelayMs(currentAudioDelayMs)
+                view.setSubtitleDelayMs(currentSubDelayMs)
+                view.applyAspectMode(currentAspectMode)
+                view.setPaused(userPaused)
+                startPolling(view, gen)
+            }.onFailure { err ->
+                if (gen == sessionGeneration) {
+                    _isBuffering.value = false
+                    _errorMessage.value = err.message ?: "libmpv failed to start"
+                }
+            }
         }
     }
 
-    private fun startOnView(view: MythosMpvSurfaceView) {
-        runCatching {
-            view.ensureInitialized()
-            view.applyHardwareDecodeMode(currentHwdecMode)
-            view.setMedia(
-                url = currentUrl,
-                headers = currentHeaders,
-                startPositionMs = currentStartMs,
-            )
-            view.setPlaybackSpeed(currentSpeed)
-            view.applyVolumePercent(currentVolumePercent)
-            view.applyAudioLanguagePreferences(currentAudioLangs)
-            view.applySubtitleLanguagePreferences(currentSubLang)
-            view.applySubtitleStyle(currentSubStyle, currentStripSdh)
-            view.setAudioDelayMs(currentAudioDelayMs)
-            view.setSubtitleDelayMs(currentSubDelayMs)
-            view.applyAspectMode(currentAspectMode)
-            view.setPaused(userPaused)
-            startPolling()
-        }.onFailure { err ->
-            _isBuffering.value = false
-            _errorMessage.value = err.message ?: "libmpv failed to start"
-        }
-    }
-
-    private fun startPolling() {
+    private fun startPolling(view: MythosMpvSurfaceView, gen: Long) {
         pollJob?.cancel()
         pollJob = scope.launch {
             var tickCount = 0
-            while (isActive) {
-                val view = mpvView ?: break
+            while (isActive && gen == sessionGeneration && mpvView === view) {
                 val failure = view.consumePlaybackFailure()
                 if (failure != null) {
                     _isBuffering.value = false
@@ -214,6 +234,7 @@ class MpvPlayerController @Inject constructor() {
                         }
                     }
                     _chapters.value = view.readChapters()
+                    refreshTracks(view)
                 }
 
                 if (!_firstFrameRendered.value && !userPaused) {
@@ -265,10 +286,11 @@ class MpvPlayerController @Inject constructor() {
                     break
                 }
 
-                if (view.hasStaleTracks() || tickCount % 4 == 0) {
+                // Refresh tracks only when stale or still empty; refresh telemetry every ~4s.
+                if (view.hasStaleTracks() || (tickCount % 6 == 0 && _audioTracks.value.isEmpty())) {
                     refreshTracks(view)
                 }
-                if (tickCount % 3 == 0 && _firstFrameRendered.value) {
+                if (_firstFrameRendered.value && tickCount % 8 == 0) {
                     view.readMediaInfo()?.let { info ->
                         val hwCurrent = info.hwdecCurrent.trim()
                         val isHw = hwCurrent.isNotBlank() && !hwCurrent.equals("no", ignoreCase = true)
@@ -336,86 +358,108 @@ class MpvPlayerController @Inject constructor() {
 
     fun play() {
         userPaused = false
-        mpvView?.setPaused(false)
         _isPlaying.value = true
+        val view = mpvView ?: return
+        scope.launch { view.setPaused(false) }
     }
 
     fun pause() {
         userPaused = true
-        mpvView?.setPaused(true)
         _isPlaying.value = false
+        val view = mpvView ?: return
+        scope.launch { view.setPaused(true) }
     }
 
     fun togglePlayPause() {
-        if (mpvView?.isPlayingNow() == true) pause() else play()
+        if (_isPlaying.value) pause() else play()
     }
 
     fun seekTo(positionMs: Long, exact: Boolean = false) {
         val target = positionMs.coerceAtLeast(0L)
         currentStartMs = target
         _positionMs.value = target
-        if (exact) {
-            mpvView?.seekToMsExact(target)
-        } else {
-            mpvView?.seekToMs(target)
+        val view = mpvView ?: return
+        scope.launch {
+            if (exact) view.seekToMsExact(target) else view.seekToMs(target)
         }
     }
 
     fun setSpeed(speed: Float) {
         currentSpeed = speed.coerceIn(0.25f, 4.0f)
         _selectedSpeed.value = currentSpeed
-        mpvView?.setPlaybackSpeed(currentSpeed)
+        val view = mpvView ?: return
+        scope.launch { view.setPlaybackSpeed(currentSpeed) }
     }
 
     fun setVolumeBoostPercent(percent: Int) {
         currentVolumePercent = percent.coerceIn(0, 400)
-        mpvView?.applyVolumePercent(currentVolumePercent)
+        val view = mpvView ?: return
+        scope.launch { view.applyVolumePercent(currentVolumePercent) }
     }
 
     fun setAudioDelayMs(delayMs: Int) {
         currentAudioDelayMs = delayMs
-        mpvView?.setAudioDelayMs(delayMs)
+        val view = mpvView ?: return
+        scope.launch { view.setAudioDelayMs(delayMs) }
     }
 
     fun setSubtitleDelayMs(delayMs: Int) {
         currentSubDelayMs = delayMs
-        mpvView?.setSubtitleDelayMs(delayMs)
+        val view = mpvView ?: return
+        scope.launch { view.setSubtitleDelayMs(delayMs) }
     }
 
     fun setSubtitlesVisible(visible: Boolean) {
-        mpvView?.setSubtitlesVisible(visible)
+        val view = mpvView ?: return
+        scope.launch { view.setSubtitlesVisible(visible) }
     }
 
     fun applySubtitleStyle(style: SubtitleStyleConfig, stripSdh: Boolean = currentStripSdh) {
         currentSubStyle = style
         currentStripSdh = stripSdh
-        mpvView?.applySubtitleStyle(style, stripSdh)
+        val view = mpvView ?: return
+        scope.launch { view.applySubtitleStyle(style, stripSdh) }
     }
 
     fun applyMedia3ResizeMode(resizeMode: Int) {
-        currentAspectMode = MpvAspectMode.fromMedia3ResizeMode(resizeMode)
-        mpvView?.applyAspectMode(currentAspectMode)
+        val mode = MpvAspectMode.fromMedia3ResizeMode(resizeMode)
+        if (currentAspectMode == mode) return
+        currentAspectMode = mode
+        mpvView?.applyAspectMode(mode)
     }
 
     fun setHardwareDecodeMode(mode: MpvHardwareDecodeMode) {
         currentHwdecMode = mode
-        mpvView?.applyHardwareDecodeMode(mode)
+        val view = mpvView ?: return
+        scope.launch { view.applyHardwareDecodeMode(mode) }
     }
 
     fun selectAudioTrack(option: TrackOption) {
-        mpvView?.selectAudioTrackById(option.trackIndex)
+        val view = mpvView ?: return
+        scope.launch {
+            view.selectAudioTrackById(option.trackIndex)
+            refreshTracks(view)
+        }
     }
 
     fun selectSubtitleTrack(option: TrackOption) {
-        if (option.isOff) {
-            mpvView?.disableSubtitles()
-        } else {
-            mpvView?.selectSubtitleTrackById(option.trackIndex)
+        val view = mpvView ?: return
+        scope.launch {
+            if (option.isOff) {
+                view.disableSubtitles()
+            } else {
+                view.selectSubtitleTrackById(option.trackIndex)
+            }
+            refreshTracks(view)
         }
     }
 
     fun addExternalSubtitle(sub: ExternalSubtitleInput) {
-        mpvView?.addAndSelectExternalSubtitle(sub.url, sub.label, sub.language)
+        val view = mpvView ?: return
+        scope.launch {
+            view.addAndSelectExternalSubtitle(sub.url, sub.label, sub.language)
+            refreshTracks(view)
+        }
     }
 
     private fun stopPolling() {
@@ -423,12 +467,20 @@ class MpvPlayerController @Inject constructor() {
         pollJob = null
     }
 
+    /** Instant & non-blocking on Main: destroys libmpv cleanly on `mpvDispatcher`. */
     fun stopAndRelease() {
+        sessionGeneration++
         stopPolling()
-        mpvView?.releasePlayer()
+        startJob?.cancel()
+        val view = mpvView
+        mpvView = null
         currentUrl = ""
         _isPlaying.value = false
         _isBuffering.value = false
         _firstFrameRendered.value = false
+        if (view != null) {
+            view.markClosing()
+            scope.launch { view.releasePlayer() }
+        }
     }
 }

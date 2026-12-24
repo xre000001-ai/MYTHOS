@@ -841,6 +841,9 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
+                        appendLine("• FIXED MPV Freeze / Full-App Lag (v1.9.2): moved ALL libmpv work (asset copy, init, loadfile, polling, track scans, subtitle styling & close) off the Android Main thread onto a dedicated single-thread worker dispatcher; removed the AndroidView.update recomposition JNI storm (aspect/subtitle updates now run only when changed via LaunchedEffect); removed unused sub-text observer; prevented ExoPlayer listener from clobbering MPV isPlaying state")
+                        appendLine("• TUNED MPV for 3–4 GB RAM Phones (vivo 1904 / Helio P22 / PowerVR): adaptive 24 MB/12 MB demuxer cache (vs 128 MB), framedrop=vo, video-sync=audio, bilinear scaling, dither=no, vd-lavc-fast & skiploopfilter=nonref, plus cached video aspect & ApplicationContext-safe MPV lifecycle")
+                        appendLine("• CLEANED GitHub Repo & CI: tightened dependabot.yml (monthly grouped minor/patch only, ignoring breaking major bumps like Kotlin 2.5 / Gradle 9), added Release APK concurrency control, closed stale failing Dependabot PRs & cleaned old failed runs")
                         appendLine("• FIXED Stream-Tap Crash on v1.9.0 (v1.9.1): restored android.permission.WAKE_LOCK + added ACCESS_WIFI_STATE in AndroidManifest.xml (dropped when migrating from Maven media3-exoplayer to NuvioTV's local lib-exoplayer-release.aar) and guarded setWakeMode() against missing WAKE_LOCK on ExoPlayer:Playback")
                         appendLine("• PORTED NuvioTV PlaybackSocketFactory + NoDelaySocketFactory (TCP_NODELAY + kernel-checked 8 MB SO_RCVBUF receive window) for faster HLS/MP4 startup and smoother high-bitrate streaming")
                         appendLine("• FIXED MPV Hold-to-2x Speed Restore, Fallback Language Sync & Lint (@OptIn(UnstableApi::class) on MpvPlayerController & MythosMpvSurfaceView)")
