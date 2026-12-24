@@ -64,6 +64,7 @@ class PlayerViewModel @Inject constructor(
     val activeEngine: StateFlow<InternalPlayerEngine> = _activeEngine.asStateFlow()
 
     private var triedOtherEngineForStream: Boolean = false
+    private var preBoostMpvSpeed: Float? = null
     private var lastPreferredAudioLang: String = "en"
     private var lastSecondaryAudioLang: String = ""
     private var lastPreferredSubLang: String = "en"
