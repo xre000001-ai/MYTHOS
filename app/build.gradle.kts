@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 243
-        versionName = "1.8.63"
+        versionCode = 244
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -77,7 +77,31 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
+        // Exact NuvioTV jniLibs packaging for dual ExoPlayer (static FFmpeg/AV1/IAMF/MPEG-H/libass) + MPV (libmpv 0.2.2)
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += listOf(
+                "**/libc++_shared.so",
+                "**/libavcodec.so",
+                "**/libavdevice.so",
+                "**/libavfilter.so",
+                "**/libavformat.so",
+                "**/libavutil.so",
+                "**/libswscale.so",
+                "**/libswresample.so",
+            )
+        }
     }
+}
+
+// Globally exclude stock media3 modules replaced by NuvioTV's local AARs in app/libs/
+configurations.all {
+    exclude(group = "androidx.media3", module = "media3-exoplayer")
+    exclude(group = "androidx.media3", module = "media3-common")
+    exclude(group = "androidx.media3", module = "media3-datasource")
+    exclude(group = "androidx.media3", module = "media3-datasource-okhttp")
+    exclude(group = "androidx.media3", module = "media3-exoplayer-hls")
+    exclude(group = "androidx.media3", module = "media3-extractor")
 }
 
 kotlin {
@@ -87,6 +111,21 @@ kotlin {
 }
 
 dependencies {
+    // Exact NuvioTV Media3 1.8.0 fork + static decoder/libass AARs (zero .so collision with mpv-android-lib:0.2.2)
+    implementation(files(
+        "libs/lib-common-release.aar",
+        "libs/lib-datasource-release.aar",
+        "libs/lib-datasource-okhttp-release.aar",
+        "libs/lib-exoplayer-release.aar",
+        "libs/lib-exoplayer-hls-release.aar",
+        "libs/lib-extractor-release.aar",
+        "libs/lib-decoder-ffmpeg-release.aar",
+        "libs/lib-decoder-av1-release.aar",
+        "libs/lib-decoder-iamf-release.aar",
+        "libs/lib-decoder-mpegh-release.aar",
+        "libs/nuvio-libass-release.aar",
+    ))
+
     implementation(project(":core:model"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:preferences"))

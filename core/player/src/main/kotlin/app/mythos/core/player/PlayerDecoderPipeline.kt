@@ -22,7 +22,6 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DownmixChannels
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 
 /**
  * Immutable snapshot of decoder, audio output, caching, and GPU shader settings
@@ -58,15 +57,18 @@ internal data class DecoderPipelineConfig(
 }
 
 /**
- * Organized decoder & audio/video renderer pipeline for Media3 1.12.0-rc02 + NextLib 0.20.0.
+ * Organized decoder & audio/video renderer pipeline for NuvioTV's Media3 1.8.0 fork +
+ * static native extension AARs (FFmpeg audio `libffmpegJNI.so`, Google AV1 `libgav1JNI.so`,
+ * IAMF 3D `libiamf.so`, MPEG-H 3D `libmpeghJNI.so`, Atlas `nuvio-libass` `libasskt.so`).
  *
  * Responsibilities:
  * - Single shared AudioSink builder (passthrough AudioCapabilities, safe ChannelMixing downmix fallback)
  * - Dolby Vision Profile 7 -> HEVC base-layer fallback selector (appends HEVC decoders even when
- *   devices advertise a partial/buggy DV decoder; NextLib 0.20.0 also supports DV7 in HW+ and SW)
- * - Unified NextRenderersFactory (FFmpeg + DV7 + legacy MPEG/Xvid/WMV/DVD PCM + dav1d + libass 0.17.5)
- *   vs DefaultRenderersFactory construction with SDH text cue filtering and decoder fallback enabled
- * - GPU AnimeShader effect assembly (skipped cleanly on software FFmpeg video decode)
+ *   devices advertise a partial/buggy DV decoder)
+ * - Unified DefaultRenderersFactory with EXTENSION_RENDERER_MODE_ON/PREFER automatically discovering
+ *   FfmpegAudioRenderer, Libgav1VideoRenderer, LibiamfAudioRenderer, and MpeghAudioRenderer via reflection
+ *   (zero `libav*.so` collision with `mpv-android-lib:0.2.2`)
+ * - SDH text cue filtering, decoder fallback, and GPU AnimeShader effect assembly
  */
 @OptIn(UnstableApi::class)
 internal object PlayerDecoderPipeline {
@@ -137,7 +139,7 @@ internal object PlayerDecoderPipeline {
             { useCapabilities, useDownmix ->
                 val builder = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParameters)
                 if (useCapabilities) {
                     builder.setAudioCapabilities(AudioCapabilities.getCapabilities(context))
                 }
@@ -157,7 +159,7 @@ internal object PlayerDecoderPipeline {
             buildWithOptions(false, false)
         }.getOrElse {
             DefaultAudioSink.Builder(context)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParameters)
                 .build()
         }
     }
@@ -176,61 +178,31 @@ internal object PlayerDecoderPipeline {
             StreamPlaybackPolicy.resolveExtensionRendererMode(mode.name, ffmpegAvailable)
         }
         val codecSelector = buildCodecSelector(config.dv7ToHevcFallback)
-        val useNextLib = ffmpegAvailable && (preferFfmpegRenderers || mode != DecoderMode.HARDWARE)
-        val factory: DefaultRenderersFactory = if (useNextLib) {
-            object : NextRenderersFactory(context) {
-                override fun createRenderers(
-                    eventHandler: Handler,
-                    videoRendererEventListener: VideoRendererEventListener,
-                    audioRendererEventListener: AudioRendererEventListener,
-                    textRendererOutput: TextOutput,
-                    metadataRendererOutput: MetadataOutput,
-                ): Array<Renderer> = super.createRenderers(
-                    eventHandler,
-                    videoRendererEventListener,
-                    audioRendererEventListener,
-                    SdhFilteringTextOutput(textRendererOutput, sdhEnabledProvider),
-                    metadataRendererOutput,
-                )
+        val factory: DefaultRenderersFactory = object : DefaultRenderersFactory(context) {
+            override fun createRenderers(
+                eventHandler: Handler,
+                videoRendererEventListener: VideoRendererEventListener,
+                audioRendererEventListener: AudioRendererEventListener,
+                textRendererOutput: TextOutput,
+                metadataRendererOutput: MetadataOutput,
+            ): Array<Renderer> = super.createRenderers(
+                eventHandler,
+                videoRendererEventListener,
+                audioRendererEventListener,
+                SdhFilteringTextOutput(textRendererOutput, sdhEnabledProvider),
+                metadataRendererOutput,
+            )
 
-                override fun buildAudioSink(
-                    ctx: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink = PlayerDecoderPipeline.buildAudioSink(
-                    context = ctx,
-                    enableFloatOutput = enableFloatOutput,
-                    enableAudioOutputPlaybackParameters = enableAudioTrackPlaybackParams,
-                    config = config,
-                )
-            }
-        } else {
-            object : DefaultRenderersFactory(context) {
-                override fun createRenderers(
-                    eventHandler: Handler,
-                    videoRendererEventListener: VideoRendererEventListener,
-                    audioRendererEventListener: AudioRendererEventListener,
-                    textRendererOutput: TextOutput,
-                    metadataRendererOutput: MetadataOutput,
-                ): Array<Renderer> = super.createRenderers(
-                    eventHandler,
-                    videoRendererEventListener,
-                    audioRendererEventListener,
-                    SdhFilteringTextOutput(textRendererOutput, sdhEnabledProvider),
-                    metadataRendererOutput,
-                )
-
-                override fun buildAudioSink(
-                    ctx: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink = PlayerDecoderPipeline.buildAudioSink(
-                    context = ctx,
-                    enableFloatOutput = enableFloatOutput,
-                    enableAudioOutputPlaybackParameters = enableAudioTrackPlaybackParams,
-                    config = config,
-                )
-            }
+            override fun buildAudioSink(
+                ctx: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = PlayerDecoderPipeline.buildAudioSink(
+                context = ctx,
+                enableFloatOutput = enableFloatOutput,
+                enableAudioOutputPlaybackParameters = enableAudioTrackPlaybackParams,
+                config = config,
+            )
         }
         return factory
             .setEnableDecoderFallback(true)

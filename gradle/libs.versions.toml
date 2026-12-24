@@ -1,9 +1,9 @@
 [versions]
-# Build toolchain
-agp = "8.9.2"
-kotlin = "2.2.10"
-ksp = "2.2.10-2.0.2"
-compileSdk = "37"
+# Build toolchain (aligned with NuvioTV for mpv-android-lib:0.2.2 Kotlin 2.3 metadata & local AARs)
+agp = "8.13.2"
+kotlin = "2.3.0"
+ksp = "2.3.0"
+compileSdk = "36"
 minSdk = "26"
 targetSdk = "35"
 
@@ -15,15 +15,17 @@ composeBom = "2025.02.00"
 navigationCompose = "2.8.5"
 splashscreen = "1.0.1"
 datastore = "1.1.2"
-room = "2.7.2"
+room = "2.8.4"
 
 # DI
-hilt = "2.57.2"
+hilt = "2.58"
 hiltNavigationCompose = "1.2.0"
 
-# Media3 / ExoPlayer + NextLib 0.20.0 (FFmpeg / libavformat / DV7 HW+SW / dav1d / libass 0.17.5)
-media3 = "1.12.0-rc02"
-nextlib = "1.12.0-rc01-0.20.0"
+# Media3 / ExoPlayer (exact NuvioTV 1.8.0 fork + local FFmpeg/AV1/IAMF/MPEG-H/libass AARs) + MPV (libmpv 0.2.2)
+media3 = "1.8.0"
+mpvAndroidLib = "0.2.2"
+guava = "33.3.1-android"
+annotationExperimental = "1.3.1"
 
 # Networking & Serialization
 ktor = "3.0.3"
@@ -83,21 +85,21 @@ hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt"
 hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
 hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
 
-# Media3 / ExoPlayer
-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
-media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
+# Media3 / ExoPlayer (non-forked Maven modules paired with NuvioTV local AARs in app/libs/)
 media3-exoplayer-dash = { module = "androidx.media3:media3-exoplayer-dash", version.ref = "media3" }
 media3-exoplayer-rtsp = { module = "androidx.media3:media3-exoplayer-rtsp", version.ref = "media3" }
 media3-exoplayer-smoothstreaming = { module = "androidx.media3:media3-exoplayer-smoothstreaming", version.ref = "media3" }
-media3-extractor = { module = "androidx.media3:media3-extractor", version.ref = "media3" }
+media3-decoder = { module = "androidx.media3:media3-decoder", version.ref = "media3" }
+media3-container = { module = "androidx.media3:media3-container", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
-media3-datasource = { module = "androidx.media3:media3-datasource", version.ref = "media3" }
 media3-database = { module = "androidx.media3:media3-database", version.ref = "media3" }
-media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
 media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }
-nextlib-media3ext = { module = "io.github.anilbeesetti:nextlib-media3ext", version.ref = "nextlib" }
+# Transitive dependencies required by NuvioTV forked local AARs (not bundled inside AARs)
+guava-android = { module = "com.google.guava:guava", version.ref = "guava" }
+androidx-annotation-experimental = { module = "androidx.annotation:annotation-experimental", version.ref = "annotationExperimental" }
+# Exact NuvioTV / NuvioMobile MPV player engine (zero .so collision with NuvioTV static decoder AARs)
+mpv-android-lib = { module = "io.github.abdallahmehiz:mpv-android-lib", version.ref = "mpvAndroidLib" }
 
 # Networking
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
@@ -137,20 +139,18 @@ compose = [
     "androidx-compose-foundation",
 ]
 media3 = [
-    "media3-exoplayer",
-    "media3-exoplayer-hls",
     "media3-exoplayer-dash",
     "media3-exoplayer-rtsp",
     "media3-exoplayer-smoothstreaming",
-    "media3-extractor",
+    "media3-decoder",
+    "media3-container",
     "media3-ui",
     "media3-session",
-    "media3-datasource-okhttp",
-    "media3-datasource",
     "media3-database",
-    "media3-common",
     "media3-effect",
-    "nextlib-media3ext",
+    "guava-android",
+    "androidx-annotation-experimental",
+    "mpv-android-lib",
 ]
 ktor = [
     "ktor-client-core",

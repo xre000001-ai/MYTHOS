@@ -6,6 +6,8 @@ import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
+import app.mythos.core.model.InternalPlayerEngine
+import app.mythos.core.model.MpvHardwareDecodeMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.model.PlayerBarAlignment
@@ -19,6 +21,7 @@ import app.mythos.core.player.ExternalSubtitleInput
 import app.mythos.core.player.MythosPlayerController
 import app.mythos.core.player.QualityOption
 import app.mythos.core.player.TrackOption
+import app.mythos.core.player.mpv.MpvPlayerController
 import app.mythos.core.preferences.MythosPreferencesRepository
 import app.mythos.core.sources.remote.SkipSegmentsClient
 import app.mythos.data.ActivePlaybackSession
@@ -29,15 +32,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     val controller: MythosPlayerController,
+    val mpvController: MpvPlayerController,
     private val sessionStore: PlaybackSessionStore,
     private val watchProgressDao: WatchProgressDao,
     private val prefsRepo: MythosPreferencesRepository,
@@ -49,6 +56,20 @@ class PlayerViewModel @Inject constructor(
     private val _skipIntervals = MutableStateFlow<List<SkipInterval>>(emptyList())
     val skipIntervals: StateFlow<List<SkipInterval>> = _skipIntervals.asStateFlow()
     private var lastSkipFetchKey: String = ""
+
+    private val _enginePreference = MutableStateFlow(InternalPlayerEngine.AUTO)
+    val enginePreference: StateFlow<InternalPlayerEngine> = _enginePreference.asStateFlow()
+
+    private val _activeEngine = MutableStateFlow(InternalPlayerEngine.EXOPLAYER)
+    val activeEngine: StateFlow<InternalPlayerEngine> = _activeEngine.asStateFlow()
+
+    private var triedOtherEngineForStream: Boolean = false
+    private var lastPreferredAudioLang: String = "en"
+    private var lastSecondaryAudioLang: String = ""
+    private var lastPreferredSubLang: String = "en"
+    private var lastMpvHwdecMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY
+    private var lastVolumeBoostPercent: Int = 100
+    private var lastSubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig()
 
     val session: ActivePlaybackSession? get() = sessionStore.current
 
@@ -63,17 +84,67 @@ class PlayerViewModel @Inject constructor(
     val ffmpegAvailable: Boolean get() = controller.ffmpegAvailable
     val ffmpegVersion: String get() = controller.ffmpegVersion
 
-    val playbackInfo: StateFlow<PlaybackInfoSnapshot> = controller.playbackInfo
+    val playbackInfo: StateFlow<PlaybackInfoSnapshot> = combine(
+        _activeEngine,
+        controller.playbackInfo,
+        mpvController.playbackInfo,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PlaybackInfoSnapshot())
+
     val availableQualities: StateFlow<List<QualityOption>> = controller.availableQualities
-    val audioTracks: StateFlow<List<TrackOption>> = controller.audioTracks
-    val subtitleTracks: StateFlow<List<TrackOption>> = controller.subtitleTracks
-    val isBuffering: StateFlow<Boolean> = controller.isBuffering
-    val firstFrameRendered: StateFlow<Boolean> = controller.firstFrameRendered
-    val errorMessage: StateFlow<String?> = controller.errorMessage
-    val endedNaturally: StateFlow<Boolean> = controller.endedNaturally
-    val selectedSpeed: StateFlow<Float> = controller.selectedSpeed
+
+    val audioTracks: StateFlow<List<TrackOption>> = combine(
+        _activeEngine,
+        controller.audioTracks,
+        mpvController.audioTracks,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val subtitleTracks: StateFlow<List<TrackOption>> = combine(
+        _activeEngine,
+        controller.subtitleTracks,
+        mpvController.subtitleTracks,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val isBuffering: StateFlow<Boolean> = combine(
+        _activeEngine,
+        controller.isBuffering,
+        mpvController.isBuffering,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val firstFrameRendered: StateFlow<Boolean> = combine(
+        _activeEngine,
+        controller.firstFrameRendered,
+        mpvController.firstFrameRendered,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val errorMessage: StateFlow<String?> = combine(
+        _activeEngine,
+        controller.errorMessage,
+        mpvController.errorMessage,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val endedNaturally: StateFlow<Boolean> = combine(
+        _activeEngine,
+        controller.endedNaturally,
+        mpvController.endedNaturally,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val selectedSpeed: StateFlow<Float> = combine(
+        _activeEngine,
+        controller.selectedSpeed,
+        mpvController.selectedSpeed,
+    ) { engine, exo, mpv -> if (engine == InternalPlayerEngine.MPV) mpv else exo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 1.0f)
 
     private var lastEngineOptions: MythosPlayerController.EngineOptions = MythosPlayerController.EngineOptions()
+
+    fun isUsingMpv(): Boolean = _activeEngine.value == InternalPlayerEngine.MPV
 
     fun startActiveSession(
         initialSpeed: Float,
@@ -86,40 +157,162 @@ class PlayerViewModel @Inject constructor(
         transportMode: TransportMode,
         skipSilence: Boolean,
         engineOptions: MythosPlayerController.EngineOptions = MythosPlayerController.EngineOptions(),
+        internalPlayerEngine: InternalPlayerEngine = InternalPlayerEngine.AUTO,
+        mpvHardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY,
+        volumeBoostPercent: Int = 100,
+        subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     ) {
         val s = sessionStore.current ?: return
         lastEngineOptions = engineOptions
-        controller.loadStream(
-            url = s.streamUrl,
+        lastPreferredAudioLang = preferredAudioLanguage
+        lastSecondaryAudioLang = secondaryAudioLanguage
+        lastPreferredSubLang = preferredSubtitleLanguage
+        lastMpvHwdecMode = mpvHardwareDecodeMode
+        lastVolumeBoostPercent = volumeBoostPercent
+        lastSubtitleStyle = subtitleStyle
+        _enginePreference.value = internalPlayerEngine
+        triedOtherEngineForStream = false
+
+        val resolved = if (internalPlayerEngine == InternalPlayerEngine.MPV) {
+            InternalPlayerEngine.MPV
+        } else {
+            InternalPlayerEngine.EXOPLAYER
+        }
+        launchStreamOnEngine(
+            engine = resolved,
+            session = s,
             startPositionMs = s.startPositionMs,
-            headers = s.headers,
-            subtitles = s.subtitles,
             initialSpeed = initialSpeed,
-            preferredAudioLanguage = preferredAudioLanguage,
-            secondaryAudioLanguage = secondaryAudioLanguage,
-            preferredSubtitleLanguage = preferredSubtitleLanguage,
             decoderMode = decoderMode,
             seekPrecision = seekPrecision,
             bufferProfile = bufferProfile,
             transportMode = transportMode,
             skipSilence = skipSilence,
-            engineOptions = engineOptions,
+        )
+    }
+
+    private fun launchStreamOnEngine(
+        engine: InternalPlayerEngine,
+        session: ActivePlaybackSession,
+        startPositionMs: Long,
+        initialSpeed: Float,
+        decoderMode: DecoderMode,
+        seekPrecision: SeekPrecision,
+        bufferProfile: BufferProfile,
+        transportMode: TransportMode,
+        skipSilence: Boolean,
+    ) {
+        val actual = if (engine == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER
+        _activeEngine.value = actual
+        if (actual == InternalPlayerEngine.MPV) {
+            controller.stopPlayback()
+            mpvController.loadStream(
+                url = session.streamUrl,
+                headers = session.headers,
+                startPositionMs = startPositionMs,
+                subtitles = session.subtitles,
+                initialSpeed = initialSpeed,
+                preferredAudioLanguage = lastPreferredAudioLang,
+                secondaryAudioLanguage = lastSecondaryAudioLang,
+                preferredSubtitleLanguage = lastPreferredSubLang,
+                hwdecMode = lastMpvHwdecMode,
+                streamHintTitle = session.streamLabel,
+                volumeBoostPercent = lastVolumeBoostPercent,
+                subtitleStyle = lastSubtitleStyle,
+                audioDelayMs = lastEngineOptions.audioDelayMs.toInt(),
+                stripSdh = lastEngineOptions.subtitleStripSdh,
+            )
+        } else {
+            mpvController.stopAndRelease()
+            controller.loadStream(
+                url = session.streamUrl,
+                startPositionMs = startPositionMs,
+                headers = session.headers,
+                subtitles = session.subtitles,
+                initialSpeed = initialSpeed,
+                preferredAudioLanguage = lastPreferredAudioLang,
+                secondaryAudioLanguage = lastSecondaryAudioLang,
+                preferredSubtitleLanguage = lastPreferredSubLang,
+                decoderMode = decoderMode,
+                seekPrecision = seekPrecision,
+                bufferProfile = bufferProfile,
+                transportMode = transportMode,
+                skipSilence = skipSilence,
+                engineOptions = lastEngineOptions,
+            )
+        }
+    }
+
+    /**
+     * Exact NuvioTV dual-engine startup/runtime failover (`maybeAutoSwitchInternalPlayerOnStartupError`):
+     * switches `ExoPlayer` <-> `MPV` once per stream at the exact current timestamp before falling
+     * through to the next ranked mirror.
+     */
+    fun tryAutoFailoverEngine(resumePositionMs: Long): Boolean {
+        val s = sessionStore.current ?: return false
+        if (triedOtherEngineForStream) return false
+        if (_enginePreference.value == InternalPlayerEngine.EXOPLAYER && !lastEngineOptions.autoSwitchEngineOnError) {
+            return false
+        }
+        triedOtherEngineForStream = true
+        val target = if (_activeEngine.value == InternalPlayerEngine.MPV) {
+            InternalPlayerEngine.EXOPLAYER
+        } else {
+            InternalPlayerEngine.MPV
+        }
+        launchStreamOnEngine(
+            engine = target,
+            session = s,
+            startPositionMs = resumePositionMs.coerceAtLeast(0L),
+            initialSpeed = selectedSpeed.value,
+            decoderMode = controller.decoderMode.value,
+            seekPrecision = controller.seekPrecision.value,
+            bufferProfile = controller.bufferProfile.value,
+            transportMode = controller.transportMode.value,
+            skipSilence = controller.skipSilence.value,
+        )
+        return true
+    }
+
+    fun switchInternalPlayerEngine(
+        engine: InternalPlayerEngine,
+        resumePositionMs: Long,
+        persist: Boolean = true,
+    ) {
+        val s = sessionStore.current ?: return
+        _enginePreference.value = engine
+        if (persist) viewModelScope.launch { prefsRepo.setInternalPlayerEngine(engine) }
+        val target = if (engine == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER
+        if (target == _activeEngine.value) return
+        triedOtherEngineForStream = false
+        launchStreamOnEngine(
+            engine = target,
+            session = s,
+            startPositionMs = resumePositionMs.coerceAtLeast(0L),
+            initialSpeed = selectedSpeed.value,
+            decoderMode = controller.decoderMode.value,
+            seekPrecision = controller.seekPrecision.value,
+            bufferProfile = controller.bufferProfile.value,
+            transportMode = controller.transportMode.value,
+            skipSilence = controller.skipSilence.value,
         )
     }
 
     fun setAudioDelayMs(delayMs: Long) {
         lastEngineOptions = lastEngineOptions.copy(audioDelayMs = delayMs)
-        controller.setAudioDelayMs(delayMs)
+        if (isUsingMpv()) mpvController.setAudioDelayMs(delayMs.toInt()) else controller.setAudioDelayMs(delayMs)
     }
 
-    fun getAudioDelayMs(): Long = controller.getAudioDelayMs()
+    fun getAudioDelayMs(): Long = lastEngineOptions.audioDelayMs
 
     fun setStripSdhEnabled(enabled: Boolean) {
         lastEngineOptions = lastEngineOptions.copy(subtitleStripSdh = enabled)
-        controller.setStripSdhEnabled(enabled)
+        if (isUsingMpv()) mpvController.applySubtitleStyle(lastSubtitleStyle, enabled) else controller.setStripSdhEnabled(enabled)
     }
 
-    fun setTemporarySubtitlesVisible(visible: Boolean) = controller.setTemporarySubtitlesVisible(visible)
+    fun setTemporarySubtitlesVisible(visible: Boolean) {
+        if (isUsingMpv()) mpvController.setSubtitlesVisible(visible) else controller.setTemporarySubtitlesVisible(visible)
+    }
 
     fun recordAutoPlayedEpisode() {
         sessionStore.consecutiveAutoPlayCount++
@@ -178,14 +371,36 @@ class PlayerViewModel @Inject constructor(
 
     fun clearDecoderNotice() = controller.clearDecoderNotice()
 
-    fun retry() = controller.retry()
-    fun refreshInfo() = controller.refreshPlaybackInfo()
-    fun setVolumeBoost(percent: Int) = controller.setVolumeBoost(percent)
+    fun retry() {
+        if (isUsingMpv()) {
+            val s = sessionStore.current ?: return
+            launchStreamOnEngine(
+                engine = InternalPlayerEngine.MPV,
+                session = s,
+                startPositionMs = mpvController.positionMs.value,
+                initialSpeed = selectedSpeed.value,
+                decoderMode = controller.decoderMode.value,
+                seekPrecision = controller.seekPrecision.value,
+                bufferProfile = controller.bufferProfile.value,
+                transportMode = controller.transportMode.value,
+                skipSilence = controller.skipSilence.value,
+            )
+        } else {
+            controller.retry()
+        }
+    }
+    fun refreshInfo() { if (!isUsingMpv()) controller.refreshPlaybackInfo() }
+    fun setVolumeBoost(percent: Int) {
+        lastVolumeBoostPercent = percent
+        if (isUsingMpv()) mpvController.setVolumeBoostPercent(percent) else controller.setVolumeBoost(percent)
+    }
     fun setNightMode(level: NightModeLevel, persist: Boolean = false) {
         controller.setNightMode(level)
         if (persist) viewModelScope.launch { prefsRepo.setNightMode(level) }
     }
     fun saveSubtitleStyle(config: SubtitleStyleConfig) {
+        lastSubtitleStyle = config
+        if (isUsingMpv()) mpvController.applySubtitleStyle(config, lastEngineOptions.subtitleStripSdh)
         viewModelScope.launch { prefsRepo.updateSubtitleStyle(config) }
     }
     fun setToolbarAlignment(alignment: PlayerBarAlignment) {
@@ -346,21 +561,17 @@ class PlayerViewModel @Inject constructor(
             allSources = pool,
         )
         sessionStore.current = updated
-        controller.loadStream(
-            url = updated.streamUrl,
+        triedOtherEngineForStream = false
+        launchStreamOnEngine(
+            engine = _enginePreference.value.let { if (it == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER },
+            session = updated,
             startPositionMs = updated.startPositionMs,
-            headers = updated.headers,
-            subtitles = updated.subtitles,
-            initialSpeed = controller.selectedSpeed.value,
-            preferredAudioLanguage = preferredAudioLanguage,
-            secondaryAudioLanguage = secondaryAudioLanguage,
-            preferredSubtitleLanguage = preferredSubtitleLanguage,
+            initialSpeed = selectedSpeed.value,
             decoderMode = controller.decoderMode.value,
             seekPrecision = controller.seekPrecision.value,
             bufferProfile = controller.bufferProfile.value,
             transportMode = controller.transportMode.value,
             skipSilence = controller.skipSilence.value,
-            engineOptions = lastEngineOptions,
         )
     }
     fun switchToNextFallbackSource(
@@ -394,36 +605,47 @@ class PlayerViewModel @Inject constructor(
             allSources = pool,
         )
         sessionStore.current = updated
-        controller.loadStream(
-            url = updated.streamUrl,
+        triedOtherEngineForStream = false
+        launchStreamOnEngine(
+            engine = _enginePreference.value.let { if (it == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER },
+            session = updated,
             startPositionMs = updated.startPositionMs,
-            headers = updated.headers,
-            subtitles = updated.subtitles,
-            initialSpeed = controller.selectedSpeed.value,
-            preferredAudioLanguage = preferredAudioLanguage,
-            secondaryAudioLanguage = secondaryAudioLanguage,
-            preferredSubtitleLanguage = preferredSubtitleLanguage,
+            initialSpeed = selectedSpeed.value,
             decoderMode = controller.decoderMode.value,
             seekPrecision = controller.seekPrecision.value,
             bufferProfile = controller.bufferProfile.value,
             transportMode = controller.transportMode.value,
             skipSilence = controller.skipSilence.value,
-            engineOptions = lastEngineOptions,
         )
         return next
     }
     fun selectQuality(option: QualityOption) = controller.selectQuality(option)
-    fun selectAudio(option: TrackOption) = controller.selectAudioTrack(option)
-    fun selectSubtitle(option: TrackOption) = controller.selectSubtitleTrack(option)
-    fun setSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
-    fun setTemporaryBoostSpeed(boostSpeed: Float?) = controller.setTemporaryBoostSpeed(boostSpeed)
+    fun selectAudio(option: TrackOption) {
+        if (isUsingMpv()) mpvController.selectAudioTrack(option) else controller.selectAudioTrack(option)
+    }
+    fun selectSubtitle(option: TrackOption) {
+        if (isUsingMpv()) mpvController.selectSubtitleTrack(option) else controller.selectSubtitleTrack(option)
+    }
+    fun setSpeed(speed: Float) {
+        if (isUsingMpv()) mpvController.setSpeed(speed) else controller.setPlaybackSpeed(speed)
+    }
+    fun setTemporaryBoostSpeed(boostSpeed: Float?) {
+        if (isUsingMpv()) {
+            mpvController.setSpeed(boostSpeed ?: selectedSpeed.value)
+        } else {
+            controller.setTemporaryBoostSpeed(boostSpeed)
+        }
+    }
 
     fun addExternalSubtitle(url: String, label: String = "External") {
         val clean = url.trim()
         if (clean.isBlank()) return
-        controller.addExternalSubtitleAtRuntime(
-            ExternalSubtitleInput(url = clean, language = "und", label = label.ifBlank { "External" }),
-        )
+        val input = ExternalSubtitleInput(url = clean, language = "und", label = label.ifBlank { "External" })
+        if (isUsingMpv()) {
+            mpvController.addExternalSubtitle(input)
+        } else {
+            controller.addExternalSubtitleAtRuntime(input)
+        }
     }
 
     fun applySubtitleOffset(offsetMs: Long, onResult: (Int) -> Unit) {
@@ -514,5 +736,6 @@ class PlayerViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         controller.stopPlayback()
+        mpvController.stopAndRelease()
     }
 }

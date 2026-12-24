@@ -49,7 +49,10 @@ import app.mythos.core.model.PlaybackInfoSnapshot
 import app.mythos.core.model.SeekPrecision
 import app.mythos.core.model.TransportMode
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
+import androidx.media3.decoder.av1.Gav1Library
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
+import androidx.media3.decoder.iamf.IamfLibrary
+import androidx.media3.decoder.mpegh.MpeghLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +68,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.net.SocketTimeoutException
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.LinkedHashMap
 import java.util.Locale
@@ -72,6 +77,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 data class QualityOption(
     val id: String,
@@ -133,6 +143,9 @@ class MythosPlayerController @Inject constructor(
     val ffmpegVersion: String = runCatching {
         if (ffmpegAvailable) FfmpegLibrary.getVersion().orEmpty() else ""
     }.getOrDefault("")
+    val gav1Available: Boolean = runCatching { Gav1Library.isAvailable() }.getOrDefault(false)
+    val iamfAvailable: Boolean = runCatching { IamfLibrary.isAvailable() }.getOrDefault(false)
+    val mpeghAvailable: Boolean = runCatching { MpeghLibrary.isAvailable() }.getOrDefault(false)
 
     private var trackSelector = DefaultTrackSelector(context)
 
@@ -292,21 +305,59 @@ class MythosPlayerController @Inject constructor(
         }
     }
 
-    // Streaming-tuned OkHttpClient (shares DynamicDohResolver & TLS):
-    // - cache(null) prevents poisoning the 50MB API disk cache with 200 OK .m3u8 / segment / png2webp bodies.
-    // - HTTP/1.1 default avoids RST_STREAM seek drops on legacy Debrid/IPTV hosts, while streamingNetworkInterceptor
-    //   transparently retries HTTPS 403/426 over HTTP/2 via streamingHttp2Client.
+    // Exact NuvioTV trust-all fallback client for self-signed local media servers (WebDAV/Jellyfin/Plex)
+    private val trustAllManager = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+    private val trustAllSslContext: SSLContext by lazy {
+        SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustAllManager), SecureRandom())
+        }
+    }
+    private val trustAllStreamingClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .cache(null)
+            .dns(IPv4FirstDns(okHttpClient.dns))
+            .sslSocketFactory(trustAllSslContext.socketFactory, trustAllManager)
+            .hostnameVerifier(HostnameVerifier { _, _ -> true })
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .build()
+    }
+
+    // Streaming-tuned OkHttpClient (exact NuvioTV PlayerPlaybackNetworking + MYTHOS DoH):
+    // - IPv4FirstDns avoids 60s IPv6 black-hole stalls
+    // - cache(null) prevents poisoning API disk cache with .m3u8 / segment bodies
+    // - HTTP/1.1 default with automatic HTTPS 403/426 HTTP/2 retry
+    // - Automatic SSLException fallback to trustAllStreamingClient for self-signed LAN servers
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
         .cache(null)
+        .dns(IPv4FirstDns(okHttpClient.dns))
         .protocols(listOf(Protocol.HTTP_1_1))
         .addInterceptor(streamingNetworkInterceptor)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            try {
+                chain.proceed(request)
+            } catch (_: SSLException) {
+                trustAllStreamingClient.newCall(request).execute()
+            }
+        }
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(32, 3, TimeUnit.MINUTES))
         .build()
 
     private val subtitleParserFactory = DefaultSubtitleParserFactory()
@@ -393,7 +444,7 @@ class MythosPlayerController @Inject constructor(
     private var triedTolerantExtractorsForStream: Boolean = false
     private var useTolerantExtractors: Boolean = false
     private var triedFfmpegDemuxerForStream: Boolean = false
-    private var useFfmpegDemuxer: Boolean = false
+    private var useFfmpegDemuxer: Boolean = false // when true, forces EXTENSION_RENDERER_MODE_PREFER (NuvioTV FFmpeg/AV1/IAMF/MPEG-H)
     private var useChunklessHls: Boolean = true
     private var triedWithoutExternalSubsForStream: Boolean = false
     private var skipExternalSubsForStream: Boolean = false
@@ -1313,7 +1364,7 @@ class MythosPlayerController @Inject constructor(
                         if (exoPlayer !== player || lastUrl.isBlank()) return@Runnable
                         _isBuffering.value = true
                         _errorMessage.value = null
-                        _decoderNotice.value = "Switched to FFmpeg Demuxer (libavformat + libass)"
+                        _decoderNotice.value = "Switched to FFmpeg/AV1 Extension Decoders"
                         rebuildAndResume(builtForMode, resumePos, wasPlaying = wasPlaying, persistMode = false)
                     }
                     pendingFallbackRunnable = runnable

@@ -412,7 +412,7 @@ internal enum class SettingsCategory(
         description = "Version, updates, what's new, privacy and licenses.",
         icon = Icons.Rounded.Info,
         group = SettingsGroup.SYSTEM,
-        searchKeywords = "about version update channel check updates changelog what's new privacy policy licenses attribution media3 nextlib ffmpeg mit gpl",
+        searchKeywords = "about version update channel check updates changelog what's new privacy policy licenses attribution media3 nuvio mpv libmpv ffmpeg mit gpl",
         rootOrder = 11,
     );
 

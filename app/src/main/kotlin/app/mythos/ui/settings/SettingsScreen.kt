@@ -133,6 +133,8 @@ import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CustomCatalogKind
 import app.mythos.core.model.CustomCatalogSpec
 import app.mythos.core.model.DecoderMode
+import app.mythos.core.model.InternalPlayerEngine
+import app.mythos.core.model.MpvHardwareDecodeMode
 import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.DownloadResolutionOption
@@ -316,6 +318,8 @@ class SettingsViewModel @Inject constructor(
     fun saveCustomEpgUrl(url: String) = viewModelScope.launch { repo.setCustomEpgUrl(url) }
 
     // Player & Controls
+    fun setInternalPlayerEngine(e: InternalPlayerEngine) = viewModelScope.launch { repo.setInternalPlayerEngine(e) }
+    fun setMpvHardwareDecodeMode(m: MpvHardwareDecodeMode) = viewModelScope.launch { repo.setMpvHardwareDecodeMode(m) }
     fun setDecoderMode(m: DecoderMode) = viewModelScope.launch { repo.setDecoderMode(m) }
     fun setSeekPrecision(p: SeekPrecision) = viewModelScope.launch { repo.setSeekPrecision(p) }
     fun setBufferProfile(p: BufferProfile) = viewModelScope.launch { repo.setBufferProfile(p) }
@@ -1916,7 +1920,9 @@ fun SettingsScreen(
                         NuvioSettingsSection(title = "Decoder & Playback", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
-                                    SegmentedSettingBlock("Decoder Engine", DecoderMode.entries, prefs.player.decoderMode, { it.shortLabel }) { viewModel.setDecoderMode(it) }
+                                    SegmentedSettingBlock("Player Engine (Nuvio Dual)", InternalPlayerEngine.entries, prefs.player.internalPlayerEngine, { it.shortLabel }) { viewModel.setInternalPlayerEngine(it) }
+                                    SegmentedSettingBlock("MPV HW Decode", MpvHardwareDecodeMode.entries, prefs.player.mpvHardwareDecodeMode, { it.shortLabel }) { viewModel.setMpvHardwareDecodeMode(it) }
+                                    SegmentedSettingBlock("Exo Decoder Mode", DecoderMode.entries, prefs.player.decoderMode, { it.shortLabel }) { viewModel.setDecoderMode(it) }
                                     SegmentedSettingBlock("Seek Precision", SeekPrecision.entries, prefs.player.seekPrecision, { it.shortLabel }) { viewModel.setSeekPrecision(it) }
                                     SegmentedSettingBlock("Default Speed", listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f), prefs.defaultPlaybackSpeed, { "${it}×" }) { viewModel.setDefaultSpeed(it) }
                                     SegmentedSettingBlock("Default Aspect / Resize", listOf(0, 1, 2), prefs.defaultResizeMode, { when (it) { 1 -> "Crop"; 2 -> "Fill"; else -> "Fit" } }, showDivider = false) { viewModel.setResizeMode(it) }

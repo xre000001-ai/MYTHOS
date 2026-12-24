@@ -135,6 +135,8 @@ import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DecoderPriorityMode
+import app.mythos.core.model.InternalPlayerEngine
+import app.mythos.core.model.MpvHardwareDecodeMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerToolbarButton
 import app.mythos.core.model.PlayerToolbarLayout
@@ -149,6 +151,7 @@ import app.mythos.core.model.TransportMode
 import app.mythos.core.player.AudioOutputRouteKey
 import app.mythos.core.player.MythosPlayerController
 import app.mythos.core.player.StreamPlaybackPolicy
+import app.mythos.core.player.mpv.MythosMpvSurfaceView
 import app.mythos.core.preferences.MythosAppPreferences
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -199,6 +202,10 @@ fun PlayerScreen(
     val errorMsg by viewModel.errorMessage.collectAsStateWithLifecycle()
     val endedNaturally by viewModel.endedNaturally.collectAsStateWithLifecycle()
     val selectedSpeed by viewModel.selectedSpeed.collectAsStateWithLifecycle()
+    val enginePreference by viewModel.enginePreference.collectAsStateWithLifecycle()
+    val activeEngine by viewModel.activeEngine.collectAsStateWithLifecycle()
+    val isMpvActive = activeEngine == InternalPlayerEngine.MPV
+    val latestIsMpv by rememberUpdatedState(isMpvActive)
     val decoderMode by viewModel.decoderMode.collectAsStateWithLifecycle()
     val seekPrecision by viewModel.seekPrecision.collectAsStateWithLifecycle()
     val bufferProfile by viewModel.bufferProfile.collectAsStateWithLifecycle()
@@ -514,9 +521,16 @@ fun PlayerScreen(
 
         onDispose {
             viewModel.setTemporaryBoostSpeed(null)
-            val p = latestPlayer
-            val curPos = runCatching { p.currentPosition }.getOrDefault(0L)
-            val curDur = runCatching { p.duration }.getOrDefault(0L)
+            val curPos = if (latestIsMpv) {
+                viewModel.mpvController.positionMs.value
+            } else {
+                runCatching { latestPlayer.currentPosition }.getOrDefault(0L)
+            }
+            val curDur = if (latestIsMpv) {
+                viewModel.mpvController.durationMs.value
+            } else {
+                runCatching { latestPlayer.duration }.getOrDefault(0L)
+            }
             if (latestError == null && (curPos > 1_000L || latestEnded)) {
                 viewModel.saveProgress(
                     profileId = latestPrefs.activeProfileId,
@@ -531,7 +545,11 @@ fun PlayerScreen(
                     appContext = context.applicationContext,
                 )
             }
-            runCatching { p.pause() }
+            if (latestIsMpv) {
+                viewModel.mpvController.pause()
+            } else {
+                runCatching { latestPlayer.pause() }
+            }
             activity?.window?.attributes = activity?.window?.attributes?.apply {
                 screenBrightness = prevBrightness
             }
@@ -579,15 +597,19 @@ fun PlayerScreen(
             if (isLocked || activeSheet != PlayerSheet.NONE) return@collect
             when (cmd) {
                 PlayerKeyCommand.TogglePlayPause -> {
-                    val p = latestPlayer
-                    if (p.isPlaying) p.pause() else p.play()
+                    if (latestIsMpv) {
+                        viewModel.mpvController.togglePlayPause()
+                    } else {
+                        val p = latestPlayer
+                        if (p.isPlaying) p.pause() else p.play()
+                    }
                     interactionTick++
                 }
                 is PlayerKeyCommand.SeekDelta -> {
-                    val p = latestPlayer
-                    val isLive = session?.mediaType == "live" || p.isCurrentMediaItemLive
-                    val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + cmd.deltaMs, latestDurationMs, isLive)
-                    p.seekTo(target)
+                    val curPos = if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition
+                    val isLive = session?.mediaType == "live" || (!latestIsMpv && latestPlayer.isCurrentMediaItemLive)
+                    val target = StreamPlaybackPolicy.clampSeekPosition(curPos + cmd.deltaMs, latestDurationMs, isLive)
+                    if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                     positionMs = target
                     triggerSeekFeedback(cmd.deltaMs)
                     interactionTick++
@@ -640,26 +662,42 @@ fun PlayerScreen(
     )
 
     // 5. Live telemetry + A-B loop + Sleep Timer + periodic Room save
-    LaunchedEffect(exoPlayer) {
+    LaunchedEffect(exoPlayer, isMpvActive) {
         var tick = 0
         while (true) {
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val rawDur = exoPlayer.duration
-            val live = session?.mediaType == "live" || exoPlayer.isCurrentMediaItemLive
-            isLiveStream = live
-            durationMs = if (rawDur > 0L) rawDur else 0L
-            isSeekable = !live && exoPlayer.isCurrentMediaItemSeekable && rawDur > 0L
-            bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            isPlaying = exoPlayer.isPlaying
-            if (showInfoHud || !initialLoadCompleted) {
-                viewModel.refreshInfo()
+            if (isMpvActive) {
+                positionMs = viewModel.mpvController.positionMs.value.coerceAtLeast(0L)
+                val rawDur = viewModel.mpvController.durationMs.value
+                val live = session?.mediaType == "live"
+                isLiveStream = live
+                durationMs = if (rawDur > 0L) rawDur else 0L
+                isSeekable = !live && rawDur > 0L
+                bufferedMs = viewModel.mpvController.bufferedMs.value.coerceAtLeast(0L)
+                isPlaying = viewModel.mpvController.isPlaying.value
+            } else {
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val rawDur = exoPlayer.duration
+                val live = session?.mediaType == "live" || exoPlayer.isCurrentMediaItemLive
+                isLiveStream = live
+                durationMs = if (rawDur > 0L) rawDur else 0L
+                isSeekable = !live && exoPlayer.isCurrentMediaItemSeekable && rawDur > 0L
+                bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                isPlaying = exoPlayer.isPlaying
+                if (showInfoHud || !initialLoadCompleted) {
+                    viewModel.refreshInfo()
+                }
             }
 
             val a = latestAbStartMs
             val b = latestAbEndMs
             if (a != null && b != null && b > a + 500L && (isPlaying || latestEnded) && positionMs >= b) {
-                exoPlayer.seekTo(a)
-                if (latestEnded) exoPlayer.play()
+                if (isMpvActive) {
+                    viewModel.mpvController.seekTo(a)
+                    if (latestEnded) viewModel.mpvController.play()
+                } else {
+                    exoPlayer.seekTo(a)
+                    if (latestEnded) exoPlayer.play()
+                }
                 positionMs = a
             }
 
@@ -668,7 +706,7 @@ fun PlayerScreen(
                 val rem = (sleepAt - System.currentTimeMillis()).coerceAtLeast(0L)
                 sleepRemainingMs = rem
                 if (rem == 0L) {
-                    exoPlayer.pause()
+                    if (isMpvActive) viewModel.mpvController.pause() else exoPlayer.pause()
                     sleepTargetEpochMs = null
                     sleepSelectedMinutes = 0
                     gestureHud = "Sleep Timer: Paused"
@@ -710,9 +748,17 @@ fun PlayerScreen(
         }
     }
 
-    // 7. Auto-fallback to the next ranked source on playback failure or startup timeout
+    // 7. Exact NuvioTV dual-engine auto-failover (ExoPlayer <-> MPV) first, then next ranked mirror
     val maxFallbackAttempts = prefs.extended.fallbackMaxSources.coerceIn(1, 10)
-    LaunchedEffect(errorMsg, prefs.fallbackToNextSource, prefs.extended.autoPlayNextFallback, maxFallbackAttempts, fallbackRevision) {
+    LaunchedEffect(errorMsg, activeEngine, prefs.fallbackToNextSource, prefs.extended.autoPlayNextFallback, maxFallbackAttempts, fallbackRevision) {
+        if (errorMsg != null) {
+            if (viewModel.tryAutoFailoverEngine(positionMs)) {
+                val nextEngineLabel = if (viewModel.isUsingMpv()) "MPV (libmpv)" else "ExoPlayer"
+                gestureHud = "Switching to $nextEngineLabel..."
+                initialLoadCompleted = false
+                return@LaunchedEffect
+            }
+        }
         if (
             errorMsg != null &&
             prefs.fallbackToNextSource &&
@@ -891,7 +937,7 @@ fun PlayerScreen(
                             !latestTouchingTimeline &&
                             latestError == null &&
                             scrubPreviewMs == null &&
-                            latestPlayer.playWhenReady
+                            (if (latestIsMpv) viewModel.mpvController.isPlaying.value else latestPlayer.playWhenReady)
                         ) {
                             val configuredBoost = prefs.extended.holdSpeedMultiplier.coerceIn(1.25f, 3.0f)
                             val boostTarget = if (latestSelectedSpeed >= configuredBoost) (configuredBoost + 0.5f).coerceAtMost(3.5f) else configuredBoost
@@ -932,21 +978,21 @@ fun PlayerScreen(
                     onTap = { offset ->
                         if (latestActiveSheet != PlayerSheet.NONE || latestSpeedPopup || latestInfoHud || latestTouchingTimeline) return@detectTapGestures
                         val activeSide = seekRippleSide
-                        val p = latestPlayer
-                        val isLive = session?.mediaType == "live" || p.isCurrentMediaItemLive
+                        val curPos = if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition
+                        val isLive = session?.mediaType == "live" || (!latestIsMpv && latestPlayer.isCurrentMediaItemLive)
                         if (!isLocked && prefs.player.doubleTapSeekEnabled && activeSide != null) {
                             when {
                                 activeSide == SeekRippleSide.LEFT && offset.x < size.width * 0.34f -> {
-                                    val target = (p.currentPosition - skipStepMs).coerceAtLeast(0L)
-                                    p.seekTo(target)
+                                    val target = (curPos - skipStepMs).coerceAtLeast(0L)
+                                    if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                     positionMs = target
                                     triggerSeekFeedback(-skipStepMs)
                                     interactionTick++
                                     return@detectTapGestures
                                 }
                                 activeSide == SeekRippleSide.RIGHT && offset.x > size.width * 0.66f -> {
-                                    val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + skipStepMs, latestDurationMs, isLive)
-                                    p.seekTo(target)
+                                    val target = StreamPlaybackPolicy.clampSeekPosition(curPos + skipStepMs, latestDurationMs, isLive)
+                                    if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                     positionMs = target
                                     triggerSeekFeedback(skipStepMs)
                                     interactionTick++
@@ -959,30 +1005,38 @@ fun PlayerScreen(
                     },
                     onDoubleTap = { offset ->
                         if (isLocked || latestActiveSheet != PlayerSheet.NONE || latestSpeedPopup || latestInfoHud || latestTouchingTimeline) return@detectTapGestures
-                        val p = latestPlayer
-                        val isLive = session?.mediaType == "live" || p.isCurrentMediaItemLive
+                        val curPos = if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition
+                        val isLive = session?.mediaType == "live" || (!latestIsMpv && latestPlayer.isCurrentMediaItemLive)
                         when {
                             prefs.player.doubleTapSeekEnabled && offset.x < size.width * 0.34f -> {
-                                val target = (p.currentPosition - skipStepMs).coerceAtLeast(0L)
-                                p.seekTo(target)
+                                val target = (curPos - skipStepMs).coerceAtLeast(0L)
+                                if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                 positionMs = target
                                 triggerSeekFeedback(-skipStepMs)
                             }
                             prefs.player.doubleTapSeekEnabled && offset.x > size.width * 0.66f -> {
-                                val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + skipStepMs, latestDurationMs, isLive)
-                                p.seekTo(target)
+                                val target = StreamPlaybackPolicy.clampSeekPosition(curPos + skipStepMs, latestDurationMs, isLive)
+                                if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                 positionMs = target
                                 triggerSeekFeedback(skipStepMs)
                             }
                             else -> {
-                                if (p.isPlaying) {
-                                    p.pause()
-                                    isPlaying = false
-                                    gestureHud = "Paused"
+                                if (latestIsMpv) {
+                                    viewModel.mpvController.togglePlayPause()
+                                    val nowPlaying = viewModel.mpvController.isPlaying.value
+                                    isPlaying = nowPlaying
+                                    gestureHud = if (nowPlaying) "Playing" else "Paused"
                                 } else {
-                                    p.play()
-                                    isPlaying = true
-                                    gestureHud = "Playing"
+                                    val p = latestPlayer
+                                    if (p.isPlaying) {
+                                        p.pause()
+                                        isPlaying = false
+                                        gestureHud = "Paused"
+                                    } else {
+                                        p.play()
+                                        isPlaying = true
+                                        gestureHud = "Playing"
+                                    }
                                 }
                             }
                         }
@@ -1035,7 +1089,7 @@ fun PlayerScreen(
                                 if (kotlin.math.abs(dx) < slop && kotlin.math.abs(dy) < slop) continue
                                 mode = when {
                                     prefs.player.swipeToSeek && isSeekable && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f -> {
-                                        dragStartPos = latestPlayer.currentPosition.coerceAtLeast(0L)
+                                        dragStartPos = (if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition).coerceAtLeast(0L)
                                         totalHorizPx = 0f
                                         UnifiedDragMode.HORIZONTAL_SEEK
                                     }
@@ -1106,7 +1160,7 @@ fun PlayerScreen(
                     } finally {
                         if (mode == UnifiedDragMode.HORIZONTAL_SEEK) {
                             scrubPreviewMs?.let { target ->
-                                latestPlayer.seekTo(target)
+                                if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                 positionMs = target
                             }
                             scrubPreviewMs = null
@@ -1119,9 +1173,31 @@ fun PlayerScreen(
                 }
             },
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
+        if (isMpvActive) {
+            DisposableEffect(Unit) {
+                onDispose { viewModel.mpvController.attachView(null) }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    MythosMpvSurfaceView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        viewModel.mpvController.attachView(this)
+                    }
+                },
+                update = { mpvView ->
+                    viewModel.mpvController.attachView(mpvView)
+                    viewModel.mpvController.applyMedia3ResizeMode(resizeMode)
+                    viewModel.mpvController.applySubtitleStyle(prefs.subtitles, prefs.extended.subtitleStripSdh)
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -1213,6 +1289,7 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        }
 
         // Exact NuvioMobile-Enhanced OpeningOverlay (backdrop + pulsing logo + status + speed)
         if (!isInPipMode) {
@@ -1308,7 +1385,7 @@ fun PlayerScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Switch HTTP")
                         }
-                        if (viewModel.ffmpegAvailable && decoderMode != DecoderMode.SOFTWARE) {
+                        if (viewModel.ffmpegAvailable && decoderMode != DecoderMode.SOFTWARE && !isMpvActive) {
                             Button(
                                 onClick = { viewModel.switchDecoderMode(DecoderMode.SOFTWARE, persist = false) },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB), contentColor = Color.White),
@@ -1317,6 +1394,18 @@ fun PlayerScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Try SW+")
                             }
+                        }
+                        Button(
+                            onClick = {
+                                val nextEngine = if (isMpvActive) InternalPlayerEngine.EXOPLAYER else InternalPlayerEngine.MPV
+                                viewModel.switchInternalPlayerEngine(nextEngine, positionMs, persist = false)
+                                gestureHud = "Switched to ${nextEngine.shortLabel}"
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6E40C9), contentColor = Color.White),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isMpvActive) "Try EXO" else "Try MPV")
                         }
                         Button(onClick = { openExternalPlayer() }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White)) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1595,7 +1684,7 @@ fun PlayerScreen(
                 autoSkippedKeys = autoSkippedKeys + prompt.key
                 dismissedSkipKeys = dismissedSkipKeys + prompt.key
                 val target = StreamPlaybackPolicy.clampSeekPosition(prompt.targetMs, latestDurationMs, latestIsLive)
-                latestPlayer.seekTo(target)
+                if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                 positionMs = target
                 gestureHud = "Auto-${prompt.label.replaceFirstChar { it.lowercase() }}"
             }
@@ -1663,7 +1752,7 @@ fun PlayerScreen(
             if (!nextEpisodeDismissed && !nextEpisodeTriggered) {
                 val threshold = prefs.extended.stillWatchingThreshold.coerceIn(1, 20)
                 if (prefs.extended.stillWatchingEnabled && viewModel.getAutoPlayCount() >= threshold) {
-                    latestPlayer.pause()
+                    if (latestIsMpv) viewModel.mpvController.pause() else latestPlayer.pause()
                     showStillWatchingPrompt = true
                 } else {
                     nextEpisodeTriggered = true
@@ -1769,13 +1858,12 @@ fun PlayerScreen(
                 controlsVisible = controlsVisible,
                 accent = tokens.accent,
                 onSkip = {
-                    val p = latestPlayer
                     val target = StreamPlaybackPolicy.clampSeekPosition(
                         activeSkipPrompt.targetMs,
                         latestDurationMs,
                         latestIsLive,
                     )
-                    p.seekTo(target)
+                    if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                     positionMs = target
                     dismissedSkipKeys = dismissedSkipKeys + activeSkipPrompt.key
                     interactionTick++
@@ -1992,9 +2080,9 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .nuvioPlayerGlass(CircleShape, enabled = glassControls)
                                         .clickable {
-                                            val p = latestPlayer
-                                            val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition - skipStepMs, latestDurationMs, latestIsLive)
-                                            p.seekTo(target)
+                                            val curPos = if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition
+                                            val target = StreamPlaybackPolicy.clampSeekPosition(curPos - skipStepMs, latestDurationMs, latestIsLive)
+                                            if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                             positionMs = target
                                             triggerSeekFeedback(-skipStepMs)
                                             interactionTick++
@@ -2009,13 +2097,18 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .nuvioPlayerGlass(CircleShape, enabled = glassControls)
                                     .clickable {
-                                        val p = latestPlayer
-                                        if (p.isPlaying) {
-                                            p.pause()
-                                            isPlaying = false
+                                        if (latestIsMpv) {
+                                            viewModel.mpvController.togglePlayPause()
+                                            isPlaying = viewModel.mpvController.isPlaying.value
                                         } else {
-                                            p.play()
-                                            isPlaying = true
+                                            val p = latestPlayer
+                                            if (p.isPlaying) {
+                                                p.pause()
+                                                isPlaying = false
+                                            } else {
+                                                p.play()
+                                                isPlaying = true
+                                            }
                                         }
                                         interactionTick++
                                     }
@@ -2042,9 +2135,9 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .nuvioPlayerGlass(CircleShape, enabled = glassControls)
                                         .clickable {
-                                            val p = latestPlayer
-                                            val target = StreamPlaybackPolicy.clampSeekPosition(p.currentPosition + skipStepMs, latestDurationMs, latestIsLive)
-                                            p.seekTo(target)
+                                            val curPos = if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition
+                                            val target = StreamPlaybackPolicy.clampSeekPosition(curPos + skipStepMs, latestDurationMs, latestIsLive)
+                                            if (latestIsMpv) viewModel.mpvController.seekTo(target) else latestPlayer.seekTo(target)
                                             positionMs = target
                                             triggerSeekFeedback(skipStepMs)
                                             interactionTick++
@@ -2184,7 +2277,7 @@ fun PlayerScreen(
                             interactionTick++
                         }
                         this[PlayerToolbarButton.LOOP] = Triple("A-B Loop", Icons.Rounded.Repeat) {
-                            val now = latestPlayer.currentPosition.coerceAtLeast(0L)
+                            val now = (if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition).coerceAtLeast(0L)
                             when {
                                 abStartMs == null -> {
                                     abStartMs = now
@@ -2370,7 +2463,7 @@ fun PlayerScreen(
                             },
                             onScrubFinished = { target ->
                                 val clamped = StreamPlaybackPolicy.clampSeekPosition(target, latestDurationMs, latestIsLive)
-                                latestPlayer.seekTo(clamped)
+                                if (latestIsMpv) viewModel.mpvController.seekTo(clamped) else latestPlayer.seekTo(clamped)
                                 positionMs = clamped
                                 scrubPreviewMs = null
                                 interactionTick++
@@ -3126,6 +3219,23 @@ fun PlayerScreen(
                         }
                     }
                     PanelGroupCard {
+                        PanelSectionLabel("Player Engine (Nuvio Dual)", trailing = activeEngine.shortLabel)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InternalPlayerEngine.entries.forEach { eng ->
+                                NuvioPanelButton(
+                                    label = eng.shortLabel,
+                                    highlighted = enginePreference == eng,
+                                    accent = tokens.accent,
+                                    onClick = {
+                                        viewModel.switchInternalPlayerEngine(eng, positionMs, persist = true)
+                                        gestureHud = "Engine: ${eng.label}"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                    PanelGroupCard {
                         PanelSectionLabel("Decoder", trailing = decoderBadge)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DecoderMode.entries.forEach { dm ->
@@ -3232,7 +3342,7 @@ fun PlayerScreen(
                                 highlighted = abStartMs != null,
                                 accent = tokens.accent,
                                 onClick = {
-                                    val now = latestPlayer.currentPosition.coerceAtLeast(0L)
+                                    val now = (if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition).coerceAtLeast(0L)
                                     abStartMs = now
                                     val existingEnd = abEndMs
                                     if (existingEnd != null && existingEnd <= now) abEndMs = null
@@ -3246,7 +3356,7 @@ fun PlayerScreen(
                                 accent = tokens.accent,
                                 onClick = {
                                     val start = abStartMs ?: 0L
-                                    val now = latestPlayer.currentPosition.coerceAtLeast(0L)
+                                    val now = (if (latestIsMpv) viewModel.mpvController.positionMs.value else latestPlayer.currentPosition).coerceAtLeast(0L)
                                     if (now > start + 1_000L) {
                                         abStartMs = start
                                         abEndMs = now
@@ -3483,6 +3593,10 @@ private fun PlayerSessionStartEffect(
                     animeUpscaleEnabled = prefs.extended.animeUpscaleEnabled,
                     animeLineSharpenEnabled = prefs.extended.animeLineSharpenEnabled,
                 ),
+                internalPlayerEngine = prefs.player.internalPlayerEngine,
+                mpvHardwareDecodeMode = prefs.player.mpvHardwareDecodeMode,
+                volumeBoostPercent = prefs.player.volumeBoostPercent,
+                subtitleStyle = prefs.subtitles,
             )
             viewModel.setNightMode(nightMode)
             if (prefs.player.volumeBoostPercent > 100) {

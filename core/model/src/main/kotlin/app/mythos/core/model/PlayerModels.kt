@@ -226,6 +226,22 @@ data class SubtitleStyleConfig(
 )
 
 @Serializable
+enum class InternalPlayerEngine(val label: String, val shortLabel: String) {
+    AUTO("Auto (ExoPlayer → MPV)", "AUTO"),
+    EXOPLAYER("ExoPlayer (Nuvio Media3)", "EXO"),
+    MPV("MPV (libmpv)", "MPV"),
+}
+
+@Serializable
+enum class MpvHardwareDecodeMode(val label: String, val shortLabel: String) {
+    LEGACY_DIRECT_COPY("HW Direct + Copy", "AUTO"),
+    AUTO_SAFE("Auto Safe", "SAFE"),
+    HARDWARE_COPY("HW Copy", "COPY"),
+    HARDWARE_DIRECT("HW Direct", "HW"),
+    DISABLED("Software Only", "SW"),
+}
+
+@Serializable
 enum class DecoderMode(val label: String, val shortLabel: String) {
     AUTO("Auto (HW + FFmpeg)", "AUTO"),
     SOFTWARE("Software First (FFmpeg)", "SW+"),
@@ -287,6 +303,8 @@ data class PlayerControlConfig(
     val nightMode: NightModeLevel = NightModeLevel.OFF,
     val volumeBoostPercent: Int = 100,
     val externalPlayerPackage: String? = null,
+    val internalPlayerEngine: InternalPlayerEngine = InternalPlayerEngine.AUTO,
+    val mpvHardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.LEGACY_DIRECT_COPY,
     val decoderMode: DecoderMode = DecoderMode.AUTO,
     val seekPrecision: SeekPrecision = SeekPrecision.FAST,
     val bufferProfile: BufferProfile = BufferProfile.BALANCED,

@@ -33,24 +33,20 @@ import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import app.mythos.core.model.CatalogOrganizer
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.SubtitleRenderingMode
 import okhttp3.OkHttpClient
 import java.util.Locale
 
 /**
  * Organized container/demuxer, subtitle transcoding, transport DataSource,
- * and HLS/DASH/SmoothStreaming/RTSP/Progressive/FFmpeg-libavformat MediaSource pipeline.
+ * and HLS/DASH/SmoothStreaming/RTSP/Progressive MediaSource pipeline (exact NuvioTV 1.8.0 fork).
  *
  * Key guarantees:
  * - Single shared MPEG-TS extractor flag mask (access units, non-IDR keyframes, HDMV DTS, splice ignore)
  * - Optional tolerant malformed-container extractor mode (ignore broken edit lists / TFDT / MKV cues,
  *   merge fragmented SIDX, multi-PMT TS, always-CBR seeking for corrupt headers)
- * - Native FFmpeg `libavformat` + `libass 0.17.5` (`SubtitleRenderingMode.FFMPEG`) fallback demuxer
- *   for malformed/exotic progressive containers (AVI, WMV, ASF, FLV, RMVB, MPEG-PS/TS, broken MKV/MP4)
- * - Sidecar subtitles transcoded via SubtitleExtractor for Media3 1.11+/1.12+ (avoids legacy TextRenderer crash)
- * - Host-aware subtitle HTTP headers (video Referer/Origin/Cookie sent ONLY to same-host sidecars)
- * - Transparent PngTsUnwrapDataSource wrapper for disguised HLS segments (`tsDa`, post-`IEND`, etc.)
+ * - Dual HLS wrapper: NuvioTV's HlsParameterSetInitDataSource (SPS/PPS init injection on seek/resume)
+ *   layered over PngTsUnwrapDataSource (disguised HLS segment unwrap)
+ * - Sidecar subtitles transcoded via SubtitleExtractor with host-aware HTTP headers
  */
 @OptIn(UnstableApi::class)
 internal object PlayerMediaSourcePipeline {
@@ -221,41 +217,9 @@ internal object PlayerMediaSourcePipeline {
         val mimeLower = local?.mimeType?.lowercase(Locale.ROOT).orEmpty()
         val isHls = mimeLower == MimeTypes.APPLICATION_M3U8.lowercase(Locale.ROOT) ||
             mimeLower == "application/vnd.apple.mpegurl"
-        val isDash = mimeLower == MimeTypes.APPLICATION_MPD.lowercase(Locale.ROOT)
-        val isSs = mimeLower == MimeTypes.APPLICATION_SS.lowercase(Locale.ROOT)
         if (!isHls || local == null) {
-            // Native FFmpeg libavformat + libass 0.17.5 demuxer for malformed/exotic progressive containers.
-            // Strip subtitleConfigurations before calling FfmpegMediaSourceFactory so cross-host sidecar
-            // subtitles (OpenSubtitles/SubDL) never inherit video Referer/Origin/Cookie headers.
-            if (useFfmpegDemuxer && local != null && !isDash && !isSs && local.drmConfiguration == null) {
-                val rawVideoDataSourceFactory = buildDataSourceFactory(
-                    context = context,
-                    requestUrl = videoUrl,
-                    userAgent = videoUa,
-                    headers = sanitized.headers,
-                    useFallbackHttp = useFallbackHttp,
-                    okHttpClient = okHttpClient,
-                    cache = null,
-                )
-                val primaryItem = if (local.subtitleConfigurations.isEmpty()) {
-                    mediaItem
-                } else {
-                    mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
-                }
-                val ffSource = FfmpegMediaSourceFactory(rawVideoDataSourceFactory)
-                    .createMediaSource(primaryItem, SubtitleRenderingMode.FFMPEG)
-                return mergeExternalSubtitles(
-                    context = context,
-                    primarySource = ffSource,
-                    subtitleConfigs = local.subtitleConfigurations,
-                    videoUrl = videoUrl,
-                    rawVideoDataSourceFactory = rawVideoDataSourceFactory,
-                    useFallbackHttp = useFallbackHttp,
-                    okHttpClient = okHttpClient,
-                    subtitleParserFactory = subtitleParserFactory,
-                    loadErrorHandlingPolicy = loadErrorHandlingPolicy,
-                )
-            }
+            // Note: exotic/malformed progressive container rescue now escalates cleanly to NuvioTV's
+            // real `libmpv` (`mpv-android-lib:0.2.2`) engine via AUTO failover rather than nextlib.
             val dataSourceFactory = buildDataSourceFactory(
                 context = context,
                 requestUrl = videoUrl,
@@ -282,7 +246,11 @@ internal object PlayerMediaSourcePipeline {
             okHttpClient = okHttpClient,
             cache = null,
         )
-        val hlsDataSourceFactory = PngTsUnwrapDataSource.Factory(rawVideoDataSourceFactory)
+        // Layer NuvioTV's HlsParameterSetInitDataSource (SPS/PPS init segment injection for mid-stream seek/resume)
+        // over PngTsUnwrapDataSource so both quirks work transparently on HLS streams.
+        val hlsDataSourceFactory = HlsParameterSetInitDataSource.Factory(
+            PngTsUnwrapDataSource.Factory(rawVideoDataSourceFactory),
+        )
         val hlsMediaItem = if (local.subtitleConfigurations.isEmpty()) {
             mediaItem
         } else {

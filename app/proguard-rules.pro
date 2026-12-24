@@ -34,9 +34,27 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep Media3 / ExoPlayer & NextLib FFmpeg native decoders (R8 full mode safe)
+# Keep Media3 / ExoPlayer, NuvioTV native decoders (FFmpeg/AV1/IAMF/MPEG-H/libass), and MPV (libmpv 0.2.2)
+-dontwarn androidx.media3.**
 -keep class androidx.media3.** { *; }
--keep class io.github.anilbeesetti.nextlib.** { *; }
+-keep interface androidx.media3.** { *; }
+-keep class androidx.media.** { *; }
+-keep class androidx.media3.decoder.** { *; }
+-keep class androidx.media3.exoplayer.** { *; }
+-keep class androidx.media3.ui.** { *; }
+-keep class com.nuvio.tv.libass.** { *; }
+-keep class is.xyz.mpv.** { *; }
+-dontwarn is.xyz.mpv.**
+-keep class androidx.media3.exoplayer.upstream.DefaultAllocatorNative {
+    native <methods>;
+}
+-keep class androidx.media3.exoplayer.source.SampleDataQueueNative {
+    native <methods>;
+}
+-keep class androidx.media3.exoplayer.upstream.Allocation {
+    <init>(java.nio.ByteBuffer, int, long);
+    public long nativeHandle;
+}
 -keepclasseswithmembernames class * {
     native <methods>;
 }

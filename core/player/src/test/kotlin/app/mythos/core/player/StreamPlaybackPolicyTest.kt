@@ -187,7 +187,7 @@ class StreamPlaybackPolicyTest {
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://sun2.warmsquare.top/hls/index.m3u8?t=1")).isFalse()
         assertThat(StreamPlaybackPolicy.looksLikeManifestRelayUrl("https://cdn.example/movie.mp4")).isFalse()
         assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
-            .matches("""MYTHOS/\d+\.\d+\.\d+ \(Android; Media3; FFmpeg\)""")
+            .matches("""MYTHOS/\d+\.\d+\.\d+ \(Android; Media3; MPV\)""")
 
         assertThat(StreamPlaybackPolicy.isManifestParsingError(3002, "Input does not start with the #EXTM3U header.")).isTrue()
         assertThat(StreamPlaybackPolicy.isManifestParsingError(2004, "HTTP 403")).isFalse()
@@ -255,7 +255,7 @@ class StreamPlaybackPolicyTest {
     @Test
     fun decoderPipelinePolicies_handleDv7FallbackExtensionModesAndSwitchTransitions() {
         assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
-            .isEqualTo("MYTHOS/1.8.63 (Android; Media3; FFmpeg)")
+            .isEqualTo("MYTHOS/1.9.0 (Android; Media3; MPV)")
         assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_DECODING_RESOURCES_RECLAIMED, null)).isTrue()
         assertThat(StreamPlaybackPolicy.isDecoderError(9999, "AudioSink initialization failed")).isTrue()
         assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_IO_NETWORK_FAILED, "AudioSink")).isFalse()

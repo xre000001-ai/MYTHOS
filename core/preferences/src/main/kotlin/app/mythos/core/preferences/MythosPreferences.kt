@@ -210,6 +210,8 @@ class MythosPreferencesRepository @Inject constructor(
         val EXT_PLAYER_PKG = stringPreferencesKey("external_player_pkg")
         val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
         val DEFAULT_RESIZE = intPreferencesKey("player_default_resize")
+        val INTERNAL_PLAYER_ENGINE = stringPreferencesKey("internal_player_engine")
+        val MPV_HWDEC_MODE = stringPreferencesKey("mpv_hwdec_mode")
         val DECODER_MODE = stringPreferencesKey("player_decoder_mode")
         val SEEK_PRECISION = stringPreferencesKey("player_seek_precision")
         val BUFFER_PROFILE = stringPreferencesKey("player_buffer_profile")
@@ -323,6 +325,8 @@ class MythosPreferencesRepository @Inject constructor(
                 nightMode = NightModeLevel.entries.firstOrNull { it.name == p[Keys.NIGHT_MODE] } ?: NightModeLevel.OFF,
                 volumeBoostPercent = (p[Keys.VOLUME_BOOST] ?: 100).coerceIn(100, 200),
                 externalPlayerPackage = p[Keys.EXT_PLAYER_PKG]?.takeIf { it.isNotBlank() },
+                internalPlayerEngine = InternalPlayerEngine.entries.firstOrNull { it.name == p[Keys.INTERNAL_PLAYER_ENGINE] } ?: InternalPlayerEngine.AUTO,
+                mpvHardwareDecodeMode = MpvHardwareDecodeMode.entries.firstOrNull { it.name == p[Keys.MPV_HWDEC_MODE] } ?: MpvHardwareDecodeMode.LEGACY_DIRECT_COPY,
                 decoderMode = DecoderMode.entries.firstOrNull { it.name == p[Keys.DECODER_MODE] } ?: DecoderMode.AUTO,
                 seekPrecision = SeekPrecision.entries.firstOrNull { it.name == p[Keys.SEEK_PRECISION] } ?: SeekPrecision.FAST,
                 bufferProfile = BufferProfile.entries.firstOrNull { it.name == p[Keys.BUFFER_PROFILE] } ?: BufferProfile.BALANCED,
@@ -502,6 +506,8 @@ class MythosPreferencesRepository @Inject constructor(
             p[Keys.NIGHT_MODE] = pl.nightMode.name
             p[Keys.VOLUME_BOOST] = pl.volumeBoostPercent.coerceIn(100, 200)
             p[Keys.EXT_PLAYER_PKG] = pl.externalPlayerPackage?.trim().orEmpty()
+            p[Keys.INTERNAL_PLAYER_ENGINE] = pl.internalPlayerEngine.name
+            p[Keys.MPV_HWDEC_MODE] = pl.mpvHardwareDecodeMode.name
             p[Keys.DECODER_MODE] = pl.decoderMode.name
             p[Keys.SEEK_PRECISION] = pl.seekPrecision.name
             p[Keys.BUFFER_PROFILE] = pl.bufferProfile.name
@@ -675,6 +681,8 @@ class MythosPreferencesRepository @Inject constructor(
     suspend fun setExternalPlayerPackage(pkg: String?) { context.mythosDataStore.edit { it[Keys.EXT_PLAYER_PKG] = pkg?.trim().orEmpty() } }
     suspend fun setDefaultSpeed(speed: Float) { context.mythosDataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.25f, 3.0f) } }
     suspend fun setDefaultResizeMode(mode: Int) { context.mythosDataStore.edit { it[Keys.DEFAULT_RESIZE] = mode.coerceIn(0, 2) } }
+    suspend fun setInternalPlayerEngine(engine: InternalPlayerEngine) { context.mythosDataStore.edit { it[Keys.INTERNAL_PLAYER_ENGINE] = engine.name } }
+    suspend fun setMpvHardwareDecodeMode(mode: MpvHardwareDecodeMode) { context.mythosDataStore.edit { it[Keys.MPV_HWDEC_MODE] = mode.name } }
     suspend fun setDecoderMode(mode: DecoderMode) { context.mythosDataStore.edit { it[Keys.DECODER_MODE] = mode.name } }
     suspend fun setSeekPrecision(precision: SeekPrecision) { context.mythosDataStore.edit { it[Keys.SEEK_PRECISION] = precision.name } }
     suspend fun setBufferProfile(profile: BufferProfile) { context.mythosDataStore.edit { it[Keys.BUFFER_PROFILE] = profile.name } }
