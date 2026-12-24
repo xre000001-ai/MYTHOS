@@ -247,17 +247,29 @@ class PlayerViewModel @Inject constructor(
 
     /**
      * Exact NuvioTV dual-engine startup/runtime failover (`maybeAutoSwitchInternalPlayerOnStartupError`):
-     * switches `ExoPlayer` <-> `MPV` once per stream at the exact current timestamp before falling
-     * through to the next ranked mirror.
+     * - Respects explicit `EXOPLAYER` selection (never hijacks into MPV).
+     * - Switches `ExoPlayer` -> `MPV` only on genuine codec/container/demuxer/format compatibility errors
+     *   (never on HTTP 4xx/5xx, dead hosts, or corrupted png2webp segments where MPV cannot help).
+     * - Switches `MPV` -> `ExoPlayer` on any MPV error so ExoPlayer's Fake-Image TS unwrapper, HTTP/2 fallback,
+     *   and UA-challenge retries always get a chance.
      */
-    fun tryAutoFailoverEngine(resumePositionMs: Long): Boolean {
+    fun tryAutoFailoverEngine(resumePositionMs: Long, errorMessage: String? = null): Boolean {
         val s = sessionStore.current ?: return false
         if (triedOtherEngineForStream) return false
-        if (_enginePreference.value == InternalPlayerEngine.EXOPLAYER && !lastEngineOptions.autoSwitchEngineOnError) {
+        val pref = _enginePreference.value
+        val currentlyMpv = _activeEngine.value == InternalPlayerEngine.MPV
+        if (!currentlyMpv) {
+            if (pref == InternalPlayerEngine.EXOPLAYER || !lastEngineOptions.autoSwitchEngineOnError) {
+                return false
+            }
+            if (!app.mythos.core.player.StreamPlaybackPolicy.shouldAutoFailoverExoToMpv(errorMessage)) {
+                return false
+            }
+        } else if (pref == InternalPlayerEngine.MPV && !lastEngineOptions.autoSwitchEngineOnError) {
             return false
         }
         triedOtherEngineForStream = true
-        val target = if (_activeEngine.value == InternalPlayerEngine.MPV) {
+        val target = if (currentlyMpv) {
             InternalPlayerEngine.EXOPLAYER
         } else {
             InternalPlayerEngine.MPV
@@ -279,7 +291,7 @@ class PlayerViewModel @Inject constructor(
     fun switchInternalPlayerEngine(
         engine: InternalPlayerEngine,
         resumePositionMs: Long,
-        persist: Boolean = true,
+        persist: Boolean = false,
     ) {
         val s = sessionStore.current ?: return
         _enginePreference.value = engine
@@ -326,27 +338,27 @@ class PlayerViewModel @Inject constructor(
 
     fun getAutoPlayCount(): Int = sessionStore.consecutiveAutoPlayCount
 
-    fun switchDecoderMode(mode: DecoderMode, persist: Boolean = true) {
+    fun switchDecoderMode(mode: DecoderMode, persist: Boolean = false) {
         controller.switchDecoderMode(mode)
         if (persist) viewModelScope.launch { prefsRepo.setDecoderMode(mode) }
     }
 
-    fun setSeekPrecision(precision: SeekPrecision, persist: Boolean = true) {
+    fun setSeekPrecision(precision: SeekPrecision, persist: Boolean = false) {
         controller.setSeekPrecision(precision)
         if (persist) viewModelScope.launch { prefsRepo.setSeekPrecision(precision) }
     }
 
-    fun setBufferProfile(profile: BufferProfile, persist: Boolean = true) {
+    fun setBufferProfile(profile: BufferProfile, persist: Boolean = false) {
         controller.setBufferProfile(profile)
         if (persist) viewModelScope.launch { prefsRepo.setBufferProfile(profile) }
     }
 
-    fun setTransportMode(mode: TransportMode, persist: Boolean = true) {
+    fun setTransportMode(mode: TransportMode, persist: Boolean = false) {
         controller.setTransportMode(mode)
         if (persist) viewModelScope.launch { prefsRepo.setTransportMode(mode) }
     }
 
-    fun setSkipSilence(enabled: Boolean, persist: Boolean = true) {
+    fun setSkipSilence(enabled: Boolean, persist: Boolean = false) {
         controller.setSkipSilence(enabled)
         if (persist) viewModelScope.launch { prefsRepo.setSkipSilence(enabled) }
     }

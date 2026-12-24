@@ -110,6 +110,7 @@ import app.mythos.core.model.Episode
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.routeMediaType
 import app.mythos.core.model.MetaBackgroundMode
 import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.preferences.MythosAppPreferences
@@ -1390,12 +1391,7 @@ fun DetailsScreen(
                         showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
                         customPosterTemplate = if (prefs.extended.customPosterOnHome) prefs.extended.customPosterSourceUrl else "",
                         onItemClick = { rec ->
-                            val nextType = when (rec.kind) {
-                                MediaKind.ANIME -> "anime"
-                                MediaKind.SERIES -> "series"
-                                else -> "movie"
-                            }
-                            onOpenDetails(nextType, rec.id)
+                            onOpenDetails(rec.routeMediaType(), rec.id)
                         },
                     )
                 }
@@ -1422,12 +1418,7 @@ fun DetailsScreen(
                         showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
                         customPosterTemplate = if (prefs.extended.customPosterOnHome) prefs.extended.customPosterSourceUrl else "",
                         onItemClick = { rec ->
-                            val nextType = when (rec.kind) {
-                                MediaKind.ANIME -> "anime"
-                                MediaKind.SERIES -> "series"
-                                else -> "movie"
-                            }
-                            onOpenDetails(nextType, rec.id)
+                            onOpenDetails(rec.routeMediaType(), rec.id)
                         },
                     )
                 }

@@ -192,36 +192,29 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         }
         val validSurface = holder.surface?.takeIf { it.isValid }
         if (startOption != null && validSurface != null) {
-            attachSurfaceSafely(validSurface, width, height)
-            loadFileWithOptions(instance, url, startOption)
-            hasQueuedInitialMedia = true
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
             deferredLoadUntilSurface = false
+            attachSurfaceSafely(validSurface, width, height)
+            loadFileWithOptions(instance, url, startOption)
+            hasQueuedInitialMedia = true
         } else if (startOption != null) {
             pendingInitialMediaUrl = url
             pendingInitialStartOption = startOption
             deferredLoadUntilSurface = true
             hasQueuedInitialMedia = true
-        } else if (hasQueuedInitialMedia) {
+        } else if (validSurface != null) {
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
-            if (validSurface != null) {
-                attachSurfaceSafely(validSurface, width, height)
-                instance.command("loadfile", url, "replace")
-                deferredLoadUntilSurface = false
-            } else {
-                playFile(url)
-                deferredLoadUntilSurface = true
-            }
+            deferredLoadUntilSurface = false
+            attachSurfaceSafely(validSurface, width, height)
+            runCatching { instance.command("loadfile", url, "replace") }
+            hasQueuedInitialMedia = true
         } else {
-            pendingInitialMediaUrl = null
+            // No valid Surface yet: defer load until `onSurfaceAttachedAsync` fires.
+            pendingInitialMediaUrl = url
             pendingInitialStartOption = null
-            playFile(url)
-            if (validSurface != null) {
-                attachSurfaceSafely(validSurface, width, height)
-            }
-            deferredLoadUntilSurface = validSurface == null
+            deferredLoadUntilSurface = true
             hasQueuedInitialMedia = true
         }
         lastMediaRequestKey = requestKey
@@ -397,7 +390,9 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         if (appliedHi10pGnextSoftwareFallback == active) return
         val instance = activeMpvOrNull() ?: return
         runCatching {
-            val videoOutput = if (active) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU
+            // `gpu-next` often black-screens on budget OpenGL ES GPUs (e.g. PowerVR/MediaTek),
+            // so keep `vo=gpu` + software decoding (`hwdec=no`) on low-RAM devices.
+            val videoOutput = if (active && !isLowRamDevice) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU
             val hardwareDecoder = if (active) MPV_HWDEC_DISABLED else hardwareDecodeMode.toMpvHwdecValue()
             setVo(videoOutput)
             instance.setPropertyString("vo", videoOutput)
@@ -716,7 +711,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         val instance = mpv
         instance.command("apply-profile", "fast")
         instance.setOptionString("msg-level", "ffmpeg=warn,vd=warn,ad=warn,vo=warn,ao=warn,demux=warn,lavf=warn,cplayer=warn")
-        setVo(if (hi10pGnextSoftwareFallbackActive) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU)
+        setVo(if (hi10pGnextSoftwareFallbackActive && !isLowRamDevice) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU)
         instance.setOptionString("gpu-context", "android")
         instance.setOptionString("opengl-es", "yes")
         instance.setOptionString("framedrop", "vo")
@@ -807,7 +802,9 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     }
 
     private fun MpvHardwareDecodeMode.toMpvHwdecValue(): String = when (this) {
-        MpvHardwareDecodeMode.LEGACY_DIRECT_COPY -> "mediacodec,mediacodec-copy"
+        // Direct MediaCodec surface output frequently black-screens on budget PowerVR/MediaTek GPUs;
+        // prefer `mediacodec-copy` on low-RAM devices while keeping direct+copy on higher-end devices.
+        MpvHardwareDecodeMode.LEGACY_DIRECT_COPY -> if (isLowRamDevice) "mediacodec-copy" else "mediacodec,mediacodec-copy"
         MpvHardwareDecodeMode.AUTO_SAFE -> "auto-safe"
         MpvHardwareDecodeMode.HARDWARE_COPY -> "mediacodec-copy"
         MpvHardwareDecodeMode.HARDWARE_DIRECT -> "mediacodec"
@@ -931,17 +928,10 @@ internal fun clearKeyLavfOptions(clearKeys: String): String {
 internal fun extractMpvUserAgentAndHeaders(
     headers: Map<String, String>,
 ): Pair<String, Map<String, String>> {
-    var userAgent: String? = null
-    val otherHeaders = LinkedHashMap<String, String>(headers.size)
-    headers.forEach { (rawKey, rawValue) ->
-        val key = rawKey.trim()
-        val value = rawValue.trim()
-        if (key.isEmpty() || value.isEmpty()) return@forEach
-        if (key.equals("User-Agent", ignoreCase = true)) {
-            userAgent = value
-        } else {
-            otherHeaders[key] = value
-        }
+    val sanitized = StreamPlaybackPolicy.sanitizeHeaders(headers)
+    val hasExplicitUa = headers.entries.any { (k, v) ->
+        k.trim().equals("User-Agent", ignoreCase = true) && v.trim().isNotEmpty()
     }
-    return (userAgent ?: StreamPlaybackPolicy.DEFAULT_USER_AGENT) to otherHeaders
+    val userAgent = if (hasExplicitUa) sanitized.userAgent else StreamPlaybackPolicy.DEFAULT_USER_AGENT
+    return userAgent to sanitized.headers
 }

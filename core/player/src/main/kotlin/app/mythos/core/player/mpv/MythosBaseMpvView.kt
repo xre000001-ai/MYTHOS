@@ -140,6 +140,14 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
                 if (w > 0 && h > 0) {
                     runCatching { instance.setPropertyString("android-surface-size", "${w}x$h") }
                 }
+                val pendingFile = consumePendingFilePath()
+                if (pendingFile != null) {
+                    runCatching {
+                        instance.setPropertyString("force-window", "yes")
+                        instance.setPropertyString("vo", voInUse)
+                        instance.command("loadfile", pendingFile, "replace")
+                    }
+                }
                 return
             }
             Log.w(TAG, "attaching surface (${w}x$h)")
@@ -147,15 +155,14 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
                 instance.attachSurface(surface)
                 surfaceAttached = true
                 attachedSurface = surface
-                instance.setOptionString("force-window", "yes")
+                instance.setPropertyString("force-window", "yes")
                 if (w > 0 && h > 0) {
                     instance.setPropertyString("android-surface-size", "${w}x$h")
                 }
+                instance.setPropertyString("vo", voInUse)
                 val pendingFile = consumePendingFilePath()
                 if (pendingFile != null) {
-                    instance.command("loadfile", pendingFile)
-                } else {
-                    instance.setPropertyString("vo", voInUse)
+                    instance.command("loadfile", pendingFile, "replace")
                 }
             }
         }

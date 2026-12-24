@@ -1,6 +1,7 @@
 package app.mythos.core.player.mpv
 
 import app.mythos.core.player.ReceiveWindow
+import app.mythos.core.player.StreamPlaybackPolicy
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -114,5 +115,38 @@ class NuvioMpvPortHelpersTest {
         assertThat(ReceiveWindow.shouldAsk(grantedBytes = 6 * 1024 * 1024, tuningCeilingBytes = 6 * 1024 * 1024)).isFalse()
         assertThat(ReceiveWindow.shouldAsk(grantedBytes = ReceiveWindow.UNKNOWN_CEILING_MIN_GRANT, tuningCeilingBytes = null)).isTrue()
         assertThat(ReceiveWindow.shouldAsk(grantedBytes = ReceiveWindow.REQUEST_BYTES, tuningCeilingBytes = null)).isFalse()
+    }
+
+    @Test
+    fun extractUserAgentAndHeaders_stripsUnsafeAndHopByHopHeaders() {
+        val (ua, others) = extractMpvUserAgentAndHeaders(
+            mapOf(
+                "Host" to "bad.example",
+                "Range" to "bytes=0-100",
+                "Connection" to "keep-alive",
+                "Content-Length" to "512",
+                "Accept-Encoding" to "gzip",
+                "Referer" to "https://cdn.example/",
+                "X-Bad" to "v\r\ninjected",
+            ),
+        )
+        assertThat(ua).isEqualTo(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+        assertThat(others).containsExactly("Referer", "https://cdn.example/")
+    }
+
+    @Test
+    fun exoToMpvFailoverAndAutoToSoftwareGuards_skipNonEngineAndVideoOnlyFailures() {
+        assertThat(StreamPlaybackPolicy.shouldAutoFailoverExoToMpv("ERROR_CODE_IO_BAD_HTTP_STATUS: HTTP 404")).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldAutoFailoverExoToMpv("Upstream CDN error: png2webp")).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldAutoFailoverExoToMpv("ERROR_CODE_IO_NETWORK_FAILED: Unable to resolve host")).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldAutoFailoverExoToMpv("ERROR_CODE_IO_BAD_HTTP_STATUS: response code: 502")).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldAutoFailoverExoToMpv("ERROR_CODE_DECODING_FAILED: MediaCodecVideoRenderer")).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldAutoFailoverExoToMpv("ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED")).isTrue()
+
+        assertThat(StreamPlaybackPolicy.shouldEscalateAutoToSoftwareDecoder(1004, "runtime check failed")).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldEscalateAutoToSoftwareDecoder(4003, "c2.qti.avc.decoder failed")).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldEscalateAutoToSoftwareDecoder(5001, "AudioSink init failed")).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldEscalateAutoToSoftwareDecoder(4001, "video/av01 decoder failed")).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldEscalateAutoToSoftwareDecoder(4001, "audio/eac3 unsupported")).isTrue()
     }
 }

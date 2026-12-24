@@ -1234,6 +1234,7 @@ class AddonManifestClient(
                     isSeries -> MediaKind.SERIES
                     else -> MediaKind.MOVIE
                 },
+                rawAddonType = type.trim().lowercase(Locale.ROOT),
                 year = parsedYear,
                 runtimeMinutes = parsedRuntime,
                 rating = parsedRating,
@@ -1451,6 +1452,7 @@ class AddonManifestClient(
                     isSeries -> MediaKind.SERIES
                     else -> MediaKind.MOVIE
                 },
+                rawAddonType = dto.type.trim().lowercase(Locale.ROOT),
                 year = parsedYear,
                 runtimeMinutes = parsedRuntime,
                 rating = parsedRating,

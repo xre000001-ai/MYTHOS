@@ -102,6 +102,7 @@ import app.mythos.core.model.MediaItem
 import app.mythos.core.model.NuvioCollectionCodec
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.routeMediaType
 import app.mythos.core.model.PosterShape
 import app.mythos.core.model.SearchGroupingMode
 import app.mythos.core.preferences.MythosAppPreferences
@@ -762,11 +763,7 @@ fun DiscoverScreen(
         if (isSearchMode && prefs.recentSearchesEnabled) {
             viewModel.recordRecentSearch(trimmedQuery)
         }
-        val type = when (item.kind) {
-            MediaKind.ANIME -> "anime"
-            MediaKind.SERIES -> "series"
-            else -> "movie"
-        }
+        val type = item.routeMediaType()
         onOpenDetails(type, item.id, item.sourceId)
     }
 

@@ -668,4 +668,83 @@ object StreamPlaybackPolicy {
 
         return chips
     }
+
+    /**
+     * Prevents blind ExoPlayer -> MPV auto-failover on errors that libmpv cannot possibly solve
+     * (HTTP 4xx/5xx, dead/unreachable hosts, png2webp corrupted image segments).
+     * Only codec, container, demuxer, audio-sink, and format compatibility failures escalate to MPV.
+     */
+    fun shouldAutoFailoverExoToMpv(errorMessage: String?): Boolean {
+        val msg = errorMessage?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (msg.isEmpty()) return false
+        val nonEngineMarkers = listOf(
+            "png2webp",
+            "replaced with an image",
+            "http 400",
+            "http 401",
+            "http 403",
+            "http 404",
+            "http 410",
+            "http 426",
+            "http 428",
+            "http 429",
+            "http 451",
+            "http 500",
+            "http 502",
+            "http 503",
+            "http 504",
+            "response code: 40",
+            "response code: 410",
+            "response code: 429",
+            "response code: 50",
+            "bad_http_status",
+            "unknownhost",
+            "unable to resolve host",
+            "connection refused",
+            "connectexception",
+            "network_failed",
+            "network_timeout",
+            "network_connection",
+            "sockettimeoutexception",
+            "io_network",
+            "io_file_not_found",
+            "cleartext",
+        )
+        if (nonEngineMarkers.any { msg.contains(it) }) return false
+        return true
+    }
+
+    /**
+     * In MYTHOS, bundled Media3 extension decoders cover audio (FFmpeg) and AV1 (libgav1) — not H.264/HEVC video.
+     * Avoid tearing down and rebuilding ExoPlayer as SOFTWARE on pure video/runtime failures where FFmpeg
+     * cannot replace MediaCodec, preventing needless AUTO -> SOFTWARE -> HARDWARE -> MPV bouncing.
+     */
+    fun shouldEscalateAutoToSoftwareDecoder(errorCode: Int, causeMessage: String?): Boolean {
+        if (errorCode == 1004) return false // ERROR_CODE_FAILED_RUNTIME_CHECK (often subtitle/surface/UI)
+        if (errorCode in 5000..5999) return true // AudioTrack / AudioSink / AudioOffload failures
+        val msg = causeMessage.orEmpty().lowercase(Locale.ROOT)
+        val audioOrAv1Hints = listOf(
+            "audio",
+            "aac",
+            "ac3",
+            "ac-3",
+            "eac3",
+            "ec-3",
+            "dts",
+            "dca",
+            "truehd",
+            "mlp",
+            "flac",
+            "opus",
+            "vorbis",
+            "pcm",
+            "iamf",
+            "mpegh",
+            "mpegh3da",
+            "av01",
+            "av1",
+            "ffmpeg",
+        )
+        return audioOrAv1Hints.any { msg.contains(it) }
+    }
 }

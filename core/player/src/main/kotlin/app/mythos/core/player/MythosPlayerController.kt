@@ -380,11 +380,12 @@ class MythosPlayerController @Inject constructor(
             val responseCode = findCause<HttpDataSource.InvalidResponseCodeException>(loadErrorInfo.exception)?.responseCode
             val deepMsg = findDeepCauseMessage(loadErrorInfo.exception)
             val isUnrecoverableRendition = PngTsChunkStream.isUnrecoverableImageSegmentError(deepMsg)
-            // A media-segment 404 or stripped png2webp segment belongs to the selected HLS rendition —
-            // exclude it first if another rendition exists in a master playlist instead of failing playback.
+            // A media-segment or variant-playlist 404/502/503/504 or stripped png2webp segment belongs to the
+            // selected HLS rendition — exclude it first if another rendition exists in a master playlist instead of failing playback.
+            val isGatewayFailure = responseCode == 502 || responseCode == 503 || responseCode == 504
             if (
-                (responseCode == 404 || isUnrecoverableRendition) &&
-                loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MEDIA &&
+                (responseCode == 404 || isGatewayFailure || isUnrecoverableRendition) &&
+                (loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MEDIA || loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST) &&
                 fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK)
             ) {
                 return LoadErrorHandlingPolicy.FallbackSelection(
@@ -1435,12 +1436,16 @@ class MythosPlayerController @Inject constructor(
                 }
 
                 // Automatic runtime decoder fallback on codec/audio-sink failures (never triggers on IO/parsing!):
-                // - AUTO -> SOFTWARE (bundled FFmpeg extension renderers) once
-                // - SOFTWARE -> HARDWARE (platform MediaCodec) once if FFmpeg init/decode fails
-                val nextModeName = if (
-                    lastUrl.isNotBlank() &&
-                    StreamPlaybackPolicy.isDecoderError(error.errorCode, deepCauseMsg)
-                ) {
+                // - AUTO -> SOFTWARE (bundled FFmpeg audio / libgav1 AV1 renderers) only when audio or AV1 fails
+                //   (avoids pointless rebuild bouncing for H.264/HEVC video errors where no SW video decoder exists)
+                // - SOFTWARE -> HARDWARE (platform MediaCodec) once if software decode fails
+                val canTryDecoderFallback = lastUrl.isNotBlank() &&
+                    StreamPlaybackPolicy.isDecoderError(error.errorCode, deepCauseMsg) &&
+                    (
+                        builtForMode != DecoderMode.AUTO ||
+                            StreamPlaybackPolicy.shouldEscalateAutoToSoftwareDecoder(error.errorCode, deepCauseMsg)
+                        )
+                val nextModeName = if (canTryDecoderFallback) {
                     StreamPlaybackPolicy.nextDecoderFallbackMode(
                         builtModeName = builtForMode.name,
                         ffmpegAvailable = ffmpegAvailable,

@@ -754,7 +754,7 @@ fun PlayerScreen(
     val maxFallbackAttempts = prefs.extended.fallbackMaxSources.coerceIn(1, 10)
     LaunchedEffect(errorMsg, activeEngine, prefs.fallbackToNextSource, prefs.extended.autoPlayNextFallback, maxFallbackAttempts, fallbackRevision) {
         if (errorMsg != null) {
-            if (viewModel.tryAutoFailoverEngine(positionMs)) {
+            if (viewModel.tryAutoFailoverEngine(positionMs, errorMsg)) {
                 val nextEngineLabel = if (viewModel.isUsingMpv()) "MPV (libmpv)" else "ExoPlayer"
                 gestureHud = "Switching to $nextEngineLabel..."
                 initialLoadCompleted = false
@@ -1411,13 +1411,15 @@ fun PlayerScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Retry")
                         }
-                        Button(
-                            onClick = { viewModel.switchHttpTransportFallback() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D333B), contentColor = Color.White),
-                        ) {
-                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Switch HTTP")
+                        if (!isMpvActive) {
+                            Button(
+                                onClick = { viewModel.switchHttpTransportFallback() },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D333B), contentColor = Color.White),
+                            ) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Switch HTTP")
+                            }
                         }
                         if (viewModel.ffmpegAvailable && decoderMode != DecoderMode.SOFTWARE && !isMpvActive) {
                             Button(
@@ -2784,7 +2786,7 @@ fun PlayerScreen(
                                     accent = tokens.accent,
                                     onClick = {
                                         nightMode = lvl
-                                        viewModel.setNightMode(lvl, persist = true)
+                                        viewModel.setNightMode(lvl, persist = false)
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -2832,7 +2834,7 @@ fun PlayerScreen(
                             label = if (skipSilence) "On" else "Off",
                             highlighted = skipSilence,
                             accent = tokens.accent,
-                            onClick = { viewModel.setSkipSilence(!skipSilence, persist = true) },
+                            onClick = { viewModel.setSkipSilence(!skipSilence, persist = false) },
                         )
                     }
                 }
@@ -3232,7 +3234,7 @@ fun PlayerScreen(
                                     viewModel.setAnimeShaders(
                                         upscale = !animeUpscale,
                                         lineSharpen = animeSharpen,
-                                        persist = true,
+                                        persist = false,
                                     )
                                 },
                                 modifier = Modifier.weight(1f),
@@ -3245,7 +3247,7 @@ fun PlayerScreen(
                                     viewModel.setAnimeShaders(
                                         upscale = animeUpscale,
                                         lineSharpen = !animeSharpen,
-                                        persist = true,
+                                        persist = false,
                                     )
                                 },
                                 modifier = Modifier.weight(1f),
@@ -3253,7 +3255,7 @@ fun PlayerScreen(
                         }
                     }
                     PanelGroupCard {
-                        PanelSectionLabel("Player Engine (Nuvio Dual)", trailing = activeEngine.shortLabel)
+                        PanelSectionLabel("Player Engine (This Session)", trailing = activeEngine.shortLabel)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             InternalPlayerEngine.entries.forEach { eng ->
                                 NuvioPanelButton(
@@ -3261,13 +3263,18 @@ fun PlayerScreen(
                                     highlighted = enginePreference == eng,
                                     accent = tokens.accent,
                                     onClick = {
-                                        viewModel.switchInternalPlayerEngine(eng, positionMs, persist = true)
-                                        gestureHud = "Engine: ${eng.label}"
+                                        viewModel.switchInternalPlayerEngine(eng, positionMs, persist = false)
+                                        gestureHud = "Engine (this video): ${eng.label}"
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
                         }
+                        Text(
+                            "Changes here apply to this video only. Set defaults in Settings → Player.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.44f),
+                        )
                     }
                     PanelGroupCard {
                         PanelSectionLabel("Decoder", trailing = decoderBadge)
@@ -3277,7 +3284,7 @@ fun PlayerScreen(
                                     label = dm.shortLabel,
                                     highlighted = decoderMode == dm,
                                     accent = tokens.accent,
-                                    onClick = { viewModel.switchDecoderMode(dm, persist = true) },
+                                    onClick = { viewModel.switchDecoderMode(dm, persist = false) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -3291,7 +3298,7 @@ fun PlayerScreen(
                                     label = bp.shortLabel,
                                     highlighted = bufferProfile == bp,
                                     accent = tokens.accent,
-                                    onClick = { viewModel.setBufferProfile(bp, persist = true) },
+                                    onClick = { viewModel.setBufferProfile(bp, persist = false) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -3305,7 +3312,7 @@ fun PlayerScreen(
                                     label = tm.shortLabel,
                                     highlighted = transportMode == tm,
                                     accent = tokens.accent,
-                                    onClick = { viewModel.setTransportMode(tm, persist = true) },
+                                    onClick = { viewModel.setTransportMode(tm, persist = false) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -3319,7 +3326,7 @@ fun PlayerScreen(
                                     label = sp.shortLabel,
                                     highlighted = seekPrecision == sp,
                                     accent = tokens.accent,
-                                    onClick = { viewModel.setSeekPrecision(sp, persist = true) },
+                                    onClick = { viewModel.setSeekPrecision(sp, persist = false) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }

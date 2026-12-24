@@ -481,9 +481,11 @@ class DetailsViewModel @Inject constructor(
 
             val currentBgMissing = !ArtworkPolicy.hasRealBackdrop(resolvedMeta.backdropUrl, resolvedMeta.posterUrl)
             val isSeriesLikeResolved = resolvedMeta.kind == MediaKind.SERIES || resolvedMeta.kind == MediaKind.ANIME ||
-                mediaType.equals("series", true) || mediaType.equals("anime", true)
+                mediaType.equals("series", true) || mediaType.equals("anime", true) || mediaType.equals("tv", true)
+            val isTvWithDefaultVideo = (mediaType.equals("tv", true) || resolvedMeta.rawAddonType.equals("tv", true)) &&
+                !resolvedMeta.defaultVideoId.isNullOrBlank()
             val currentEpisodesMissing = isSeriesLikeResolved && resolvedMeta.kind != MediaKind.MOVIE &&
-                resolvedMeta.seasons.none { it.episodes.isNotEmpty() }
+                !isTvWithDefaultVideo && resolvedMeta.seasons.none { it.episodes.isNotEmpty() }
             val errorsSnapshot = synchronized(metaAddonErrors) { metaAddonErrors.toList() }
             _state.update { cur ->
                 cur.copy(
@@ -643,9 +645,9 @@ class DetailsViewModel @Inject constructor(
     }
 
     private fun resolveEffectiveType(mediaType: String, item: MediaItem?): String = when {
+        item?.rawAddonType?.equals("tv", true) == true || mediaType.equals("tv", true) -> "tv"
         item?.kind == MediaKind.MOVIE -> "movie"
         item?.kind == MediaKind.SERIES -> "series"
-        mediaType.equals("tv", true) -> "series"
         else -> mediaType
     }
 

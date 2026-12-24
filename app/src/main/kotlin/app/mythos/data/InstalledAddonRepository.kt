@@ -179,9 +179,11 @@ class InstalledAddonRepository @Inject constructor(
     private data class MetaFetchOutcome(val item: MediaItem?, val errors: List<String>)
 
     private fun isMetaIncomplete(type: String, item: MediaItem): Boolean {
+        val isTvWithDefaultVideo = (type.equals("tv", true) || item.rawAddonType.equals("tv", true)) &&
+            !item.defaultVideoId.isNullOrBlank()
         val isSeriesLike = type.equals("series", true) || type.equals("anime", true) || type.equals("tv", true)
         val hasDistinctBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-        val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+        val hasEps = !isSeriesLike || item.kind == MediaKind.MOVIE || isTvWithDefaultVideo || item.seasons.any { it.episodes.isNotEmpty() }
         return !hasDistinctBg || !hasEps
     }
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1336,27 +1338,28 @@ class InstalledAddonRepository @Inject constructor(
         queryId: String,
         effectivePreferredAddonId: String?,
     ): List<Triple<InstalledAddon, String, Boolean>> {
-        val normalizedSeriesType = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val fallbackTypes = when {
+            type.equals("anime", true) || type.equals("tv", true) -> listOf("series")
+            type.equals("series", true) -> listOf("tv")
+            else -> emptyList()
+        }
         val directTargets = addons
             .filter { it.manifest.supportsResource("meta", type, queryId) }
             .map { Triple(it, type, true) }
         val directAddonIds = directTargets.mapTo(HashSet()) { it.first.id }
-        val seriesFallbackTargets = if (normalizedSeriesType != null) {
+        val seriesFallbackTargets = fallbackTypes.flatMap { fallbackType ->
             addons
-                .filter { it.id !in directAddonIds && it.manifest.supportsResource("meta", normalizedSeriesType, queryId) }
-                .map { Triple(it, normalizedSeriesType, false) }
-        } else {
-            emptyList()
-        }
+                .filter { it.id !in directAddonIds && it.manifest.supportsResource("meta", fallbackType, queryId) }
+                .map { Triple(it, fallbackType, false) }
+        }.distinctBy { it.first.id }
         val unsortedTargets = (directTargets + seriesFallbackTargets).ifEmpty {
             // Fallback for catalog addons that expose `meta` without declaring matching `idPrefixes`
             addons.filter { it.id == effectivePreferredAddonId && it.manifest.supportsResource("meta") }
                 .map { addon ->
-                    val fallbackType = when {
-                        normalizedSeriesType != null && !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", normalizedSeriesType) ->
-                            normalizedSeriesType
-                        else -> type
+                    val matchedFallback = fallbackTypes.firstOrNull { fb ->
+                        !addon.manifest.supportsResource("meta", type) && addon.manifest.supportsResource("meta", fb)
                     }
+                    val fallbackType = matchedFallback ?: type
                     Triple(addon, fallbackType, fallbackType == type)
                 }
         }
@@ -1403,14 +1406,20 @@ class InstalledAddonRepository @Inject constructor(
         }
         val err = primaryRes.exceptionOrNull()
         if (err is CancellationException) throw err
-        // Common Stremio addon quirk: manifest advertises `anime` but /meta/ serves `series` (returns 404 or 400).
-        val isAnimeNotFound = (effectiveType.equals("anime", true) || effectiveType.equals("tv", true)) &&
-            ((err is AddonHttpException && (err.statusCode == 404 || err.statusCode == 400)) || err?.message?.startsWith("No metadata returned") == true) &&
-            addon.manifest.supportsResource("meta", "series", queryId)
-        if (isAnimeNotFound) {
+        // Common Stremio addon quirks:
+        // - Manifest advertises `anime` or `tv` while `/meta/` serves `series` (returns 404/400/null).
+        // - Stale cache/library routes a live-TV item as `series` while `/meta/` only serves `tv` (returns 404/400/null).
+        val retryType = when {
+            effectiveType.equals("anime", true) || effectiveType.equals("tv", true) -> "series"
+            effectiveType.equals("series", true) -> "tv"
+            else -> null
+        }
+        val isNotFoundOrEmpty = (err is AddonHttpException && (err.statusCode == 404 || err.statusCode == 400)) ||
+            err?.message?.startsWith("No metadata returned") == true
+        if (retryType != null && isNotFoundOrEmpty && addon.manifest.supportsResource("meta", retryType, queryId)) {
             var retryCacheControl: String? = null
             val retryRes = client.fetchMeta(
-                type = "series",
+                type = retryType,
                 id = queryId,
                 sourceId = addon.id,
                 sourceName = addon.manifest.name,
@@ -1458,7 +1467,10 @@ class InstalledAddonRepository @Inject constructor(
         val allErrors = mutableListOf<String>()
 
         fun hasRequiredEpisodes(item: MediaItem): Boolean =
-            !isSeriesLike || item.kind == MediaKind.MOVIE || item.seasons.any { it.episodes.isNotEmpty() }
+            !isSeriesLike ||
+                item.kind == MediaKind.MOVIE ||
+                ((type.equals("tv", true) || item.rawAddonType.equals("tv", true)) && !item.defaultVideoId.isNullOrBlank()) ||
+                item.seasons.any { it.episodes.isNotEmpty() }
 
         fun isMetaComplete(item: MediaItem): Boolean {
             val hasBg = ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
@@ -1623,7 +1635,11 @@ class InstalledAddonRepository @Inject constructor(
     ): List<AddonQueryTarget> {
         val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (cleanIds.isEmpty()) return emptyList()
-        val seriesFallback = if (type.equals("anime", true) || type.equals("tv", true)) "series" else null
+        val seriesFallback = when {
+            type.equals("anime", true) || type.equals("tv", true) -> "series"
+            type.equals("series", true) -> "tv"
+            else -> null
+        }
         val seenAddonIds = HashSet<String>()
         val targets = mutableListOf<AddonQueryTarget>()
         for (candidateId in cleanIds) {

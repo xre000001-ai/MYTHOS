@@ -115,6 +115,7 @@ import app.mythos.ui.components.HeroTrailerMuteChip
 import app.mythos.core.model.HeroStyle
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
+import app.mythos.core.model.routeMediaType
 import app.mythos.core.model.MythosCollectionFolder
 import app.mythos.core.model.MythosCollectionSpec
 import app.mythos.core.model.NuvioCollectionCodec
@@ -408,11 +409,7 @@ fun HomeScreen(
                     val pagerState = rememberPagerState(pageCount = { heroItems.size })
                     val active = heroItems[pagerState.currentPage.coerceIn(heroItems.indices)]
                     LaunchedEffect(active.id) { activeHeroId = active.id }
-                    val activeType = when (active.kind) {
-                        MediaKind.ANIME -> "anime"
-                        MediaKind.SERIES -> "series"
-                        else -> "movie"
-                    }
+                    val activeType = active.routeMediaType()
                     val isWide = layout.isWideBillboard
                     val roundedHero = !isWide && prefs.heroStyle == HeroStyle.ROUNDED_CARD
                     val heroHeight = if (roundedHero) layout.heroHeight * 0.90f else layout.heroHeight
@@ -1066,12 +1063,7 @@ fun HomeScreen(
                         rail.items.size >= 10,
                     onLoadMore = { viewModel.loadMoreForRail(rail.id) },
                     onItemClick = { item ->
-                        val t = when (item.kind) {
-                            MediaKind.ANIME -> "anime"
-                            MediaKind.SERIES -> "series"
-                            else -> "movie"
-                        }
-                        onOpenDetails(t, item.id, false, item.sourceId)
+                        onOpenDetails(item.routeMediaType(), item.id, false, item.sourceId)
                     },
                 )
             }

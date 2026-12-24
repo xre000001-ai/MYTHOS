@@ -67,7 +67,19 @@ data class MediaItem(
     val nextUpLabel: String? = null,
     val isInLibrary: Boolean = false,
     val userRating: Int? = null,
+    val rawAddonType: String = "",
 )
+
+/**
+ * Preserves the Stremio addon's original `type` when it is `"tv"` so live-TV / sports addons
+ * (which return `{"meta":null}` for `/meta/series/...`) receive `/meta/tv/...` and `/stream/tv/...`.
+ */
+fun MediaItem.routeMediaType(): String = when {
+    rawAddonType.equals("tv", ignoreCase = true) -> "tv"
+    kind == MediaKind.ANIME -> "anime"
+    kind == MediaKind.SERIES -> "series"
+    else -> "movie"
+}
 
 @Serializable
 data class CastMember(

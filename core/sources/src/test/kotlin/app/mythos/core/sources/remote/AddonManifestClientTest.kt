@@ -1,5 +1,7 @@
 package app.mythos.core.sources.remote
 
+import app.mythos.core.model.MediaKind
+import app.mythos.core.model.routeMediaType
 import com.google.common.truth.Truth.assertThat
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -925,5 +927,28 @@ class AddonManifestClientTest {
         """.trimIndent()
         val parsedPosterDup = AddonManifestClient.parseMetaEnvelopeJson(rawPosterDup, "srv", "Srv", json)
         assertThat(parsedPosterDup?.backdropUrl).isNull()
+    }
+
+    @Test
+    fun parseMetaEnvelopeJson_preservesRawTvAddonTypeForRouteMediaType() {
+        val rawLiveTv = """
+            {"meta":{"id":"live:match~abc123","type":"tv","name":"Live Cricket Match","poster":"https://cdn.example.com/live/poster.jpg","posterShape":"landscape","behaviorHints":{"defaultVideoId":"live:match~abc123"},"description":"Cricket live"}}
+        """.trimIndent()
+        val tvItem = AddonManifestClient.parseMetaEnvelopeJson(rawLiveTv, "livetv", "LiveTV", json)
+        assertThat(tvItem).isNotNull()
+        assertThat(tvItem?.rawAddonType).isEqualTo("tv")
+        assertThat(tvItem?.defaultVideoId).isEqualTo("live:match~abc123")
+        assertThat(tvItem?.kind).isEqualTo(MediaKind.SERIES)
+        assertThat(tvItem?.routeMediaType()).isEqualTo("tv")
+
+        val rawSeries = """{"meta":{"id":"tt0903747","type":"series","name":"Breaking Bad"}}"""
+        val seriesItem = AddonManifestClient.parseMetaEnvelopeJson(rawSeries, "cinemeta", "Cinemeta", json)
+        assertThat(seriesItem?.rawAddonType).isEqualTo("series")
+        assertThat(seriesItem?.routeMediaType()).isEqualTo("series")
+
+        val rawMovie = """{"meta":{"id":"tt0133093","type":"movie","name":"The Matrix"}}"""
+        val movieItem = AddonManifestClient.parseMetaEnvelopeJson(rawMovie, "cinemeta", "Cinemeta", json)
+        assertThat(movieItem?.rawAddonType).isEqualTo("movie")
+        assertThat(movieItem?.routeMediaType()).isEqualTo("movie")
     }
 }

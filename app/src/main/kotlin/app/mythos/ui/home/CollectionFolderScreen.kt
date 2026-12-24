@@ -409,10 +409,10 @@ class CollectionFolderViewModel @Inject constructor(
     }
 }
 
-private fun kindRoute(kind: MediaKind): String = when (kind) {
-    MediaKind.SERIES -> "series"
-    MediaKind.ANIME -> "series"
-    MediaKind.MOVIE, MediaKind.DOCUMENTARY, MediaKind.LOCAL_FILE -> "movie"
+private fun kindRoute(item: MediaItem): String = when {
+    item.rawAddonType.equals("tv", ignoreCase = true) -> "tv"
+    item.kind == MediaKind.SERIES || item.kind == MediaKind.ANIME -> "series"
+    else -> "movie"
 }
 
 @Composable
@@ -730,7 +730,7 @@ fun CollectionFolderScreen(
                                                 landscape = itemLand,
                                                 aspectRatioOverride = if (itemSq) 1f else null,
                                                 rating = item.rating,
-                                                onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
+                                                onClick = { onOpenDetails(kindRoute(item), item.id, item.sourceId) },
                                                 modifier = Modifier.width(if (itemLand) (ext.posterWidthDp * 1.45f).dp else if (itemSq) (ext.posterWidthDp * 1.10f).dp else ext.posterWidthDp.dp),
                                                 cornerRadiusDp = ext.posterCornerRadiusDp,
                                                 cardDepthEnabled = ext.cardDepthEnabled,
@@ -874,7 +874,7 @@ fun CollectionFolderScreen(
                                         landscape = useLandscape,
                                         aspectRatioOverride = if (useSquare) 1f else null,
                                         rating = item.rating,
-                                        onClick = { onOpenDetails(kindRoute(item.kind), item.id, item.sourceId) },
+                                        onClick = { onOpenDetails(kindRoute(item), item.id, item.sourceId) },
                                         cornerRadiusDp = ext.posterCornerRadiusDp,
                                         cardDepthEnabled = ext.cardDepthEnabled,
                                         cardDepthEdge = ext.cardDepthEdge,
