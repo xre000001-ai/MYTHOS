@@ -1,6 +1,6 @@
 [versions]
 # Build toolchain (aligned with NuvioTV for mpv-android-lib:0.2.2 Kotlin 2.3 metadata & local AARs)
-agp = "8.13.2"
+agp = "9.5.3"
 kotlin = "2.3.0"
 ksp = "2.3.0"
 compileSdk = "36"
