@@ -344,6 +344,7 @@ class MythosPlayerController @Inject constructor(
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
         .cache(null)
         .dns(IPv4FirstDns(okHttpClient.dns))
+        .socketFactory(PlaybackSocketFactory)
         .protocols(listOf(Protocol.HTTP_1_1))
         .addInterceptor(streamingNetworkInterceptor)
         .addInterceptor { chain ->
