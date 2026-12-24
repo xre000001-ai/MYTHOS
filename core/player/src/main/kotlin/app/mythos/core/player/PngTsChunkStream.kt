@@ -58,7 +58,7 @@ class PngTsChunkStream(
         private set
 
     /**
-     * Real MIME type sniffed from a clean passthrough payload served under a disguised `image/*`
+     * Real MIME type sniffed from a clean passthrough payload served under a disguised image
      * Content-Type (or `imagex-fmt` header), without altering byte length (e.g. `playlist.jpg`
      * holding `#EXTM3U` or `playlist_000.jpg`/`.png`/`.jpeg` holding fMP4 `styp`/`moof` boxes).
      */
