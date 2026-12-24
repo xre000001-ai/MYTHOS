@@ -103,6 +103,13 @@ class MainActivity : ComponentActivity() {
                     java.util.Locale.setDefault(java.util.Locale.forLanguageTag(prefs.extended.appLanguage.code))
                 }
             }
+            // Warm cached custom stream badge packs + compiled regexes off the Main thread on app launch
+            // so StreamsScreen renders custom badges on frame #0 with zero delay.
+            LaunchedEffect(prefs.extended.streamBadgeRuleUrl, prefs.extended.streamBadgeRuleUrls) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    app.mythos.data.BadgePackCache.warmAllCached(this@MainActivity.applicationContext, prefs.extended)
+                }
+            }
             MythosTheme(
                 accentTheme = prefs.accentTheme,
                 backgroundMode = prefs.backgroundMode,

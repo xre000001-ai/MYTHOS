@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -86,8 +88,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -135,6 +139,7 @@ import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.ui.details.DetailsUiState
 import app.mythos.ui.details.DetailsViewModel
 import app.mythos.ui.player.ExternalPlayerLauncher
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -317,7 +322,13 @@ fun StreamsScreen(
             prefs.extended.streamBadgeRuleUrls,
         )
     }
-    var remoteCustomRules by remember { mutableStateOf<List<app.mythos.core.sources.remote.StreamBadgeRule>>(emptyList()) }
+    // Frame-0 RAM lookup so cached/pre-warmed badge packs render immediately without waiting for IO.
+    var remoteCustomRules by remember(badgePackUrls) {
+        mutableStateOf(
+            if (badgePackUrls.isEmpty()) emptyList()
+            else app.mythos.data.BadgePackCache.peekMemoryCachedRules(badgePackUrls),
+        )
+    }
     LaunchedEffect(badgePackUrls) {
         if (badgePackUrls.isEmpty()) {
             remoteCustomRules = emptyList()
@@ -330,8 +341,10 @@ fun StreamsScreen(
         }
         val collected = ArrayList<app.mythos.core.sources.remote.StreamBadgeRule>()
         cachedEntries.forEach { (_, entry) -> if (entry != null) collected.addAll(entry.pack.rules) }
-        // Show cached badges immediately (Nuvio PR #2992 style), then refresh stale packs in background.
-        remoteCustomRules = collected.toList()
+        // Only emit if RAM peek wasn't already holding the exact same rule count / content.
+        if (collected.size != remoteCustomRules.size || collected != remoteCustomRules) {
+            remoteCustomRules = collected.toList()
+        }
         var refreshedAny = false
         val updatedCollected = ArrayList<app.mythos.core.sources.remote.StreamBadgeRule>()
         for ((url, entry) in cachedEntries) {
@@ -361,40 +374,79 @@ fun StreamsScreen(
             disabledRemoteBadgeIds,
         )
     }
+    val compiledBadgePack = remember(customBadgeRules) {
+        app.mythos.core.sources.remote.CustomStreamBadgeRules.precompileRules(customBadgeRules)
+    }
     val badgeMatchConfig = remember(prefs.extended.streamBadgeExclusiveGroups, prefs.extended.streamBadgeMaxPerStream) {
         BadgeMatchConfig(
             exclusiveGroups = prefs.extended.streamBadgeExclusiveGroups,
             maxBadges = prefs.extended.streamBadgeMaxPerStream.coerceIn(1, 24),
         )
     }
-    // Precompute ALL stream badges off the Main UI thread (Dispatchers.Default) incrementally so
-    // LazyColumn scrolling performs only an O(1) map lookup per card (zero regex jank at 120 Hz).
-    var precomputedBadges by remember(customBadgeRules, badgeMatchConfig) {
+    val density = LocalDensity.current
+    val badgeDecodeWidth = remember(density) { with(density) { 92.dp.roundToPx() } * 2 }
+    val badgeDecodeHeight = remember(density) { with(density) { 16.dp.roundToPx() } * 2 }
+    val prefetchedBadgeUrls = remember(badgeDecodeWidth, badgeDecodeHeight) { HashSet<String>() }
+    val latestRankedStreams by rememberUpdatedState(ui.rankedStreams)
+    val latestCompiledPack by rememberUpdatedState(compiledBadgePack)
+    val latestBadgeConfig by rememberUpdatedState(badgeMatchConfig)
+    // Non-cancelling progressive off-main badge matcher:
+    // - Previously LaunchedEffect(ui.rankedStreams, ...) cancelled in-flight regex work on every
+    //   arriving addon response, delaying badges 2–5 seconds and dumping them all at once.
+    // - Now commits the first 8 visible cards immediately (~10 ms), then batches of 16, never
+    //   cancelling in-flight chunks and prefetching matched icon URLs into Coil MemoryCache.
+    var precomputedBadges by remember(compiledBadgePack, badgeMatchConfig) {
         mutableStateOf<Map<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>>(emptyMap())
     }
-    LaunchedEffect(ui.rankedStreams, customBadgeRules, badgeMatchConfig) {
-        if (customBadgeRules.isEmpty() || ui.rankedStreams.isEmpty()) {
+    LaunchedEffect(compiledBadgePack, badgeMatchConfig) {
+        val pack = latestCompiledPack
+        if (pack.rules.isEmpty()) {
             if (precomputedBadges.isNotEmpty()) precomputedBadges = emptyMap()
             return@LaunchedEffect
         }
-        val existing = precomputedBadges
-        val missing = ui.rankedStreams.filter { streamBadgeKey(it.candidate) !in existing }
-        if (missing.isEmpty()) return@LaunchedEffect
-        val computed = withContext(Dispatchers.Default) {
-            val next = HashMap<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>(existing.size + missing.size)
-            next.putAll(existing)
-            for (ranked in missing) {
-                val s = ranked.candidate
-                next[streamBadgeKey(s)] = app.mythos.core.sources.remote.CustomStreamBadgeRules.matchRulesFields(
-                    fields = listOf(s.filename, s.bingeGroup, s.addonDisplayName, s.title, s.rawDescription, s.providerName),
-                    rules = customBadgeRules,
-                    maxMatches = badgeMatchConfig.maxBadges,
-                    exclusiveGroups = badgeMatchConfig.exclusiveGroups,
-                )
+        val imageLoader = SingletonImageLoader.get(context)
+        val appContext = context.applicationContext
+        val cfg = latestBadgeConfig
+        val working = HashMap<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>()
+        snapshotFlow { latestRankedStreams }.collect { streamsSnapshot ->
+            if (streamsSnapshot.isEmpty()) return@collect
+            val missing = streamsSnapshot.filter { streamBadgeKey(it.candidate) !in working }
+            if (missing.isEmpty()) return@collect
+            var offset = 0
+            while (offset < missing.size) {
+                val batchSize = if (working.isEmpty()) 8 else 16
+                val end = (offset + batchSize).coerceAtMost(missing.size)
+                val slice = missing.subList(offset, end)
+                val (batchMap, newImageUrls) = withContext(Dispatchers.Default) {
+                    val map = HashMap<String, List<app.mythos.core.sources.remote.StreamBadgeRule>>(slice.size)
+                    val urls = ArrayList<String>()
+                    for (ranked in slice) {
+                        val s = ranked.candidate
+                        val matched = app.mythos.core.sources.remote.CustomStreamBadgeRules.matchCompiledFields(
+                            fields = listOf(s.filename, s.bingeGroup, s.addonDisplayName, s.title, s.rawDescription, s.providerName),
+                            pack = pack,
+                            maxMatches = cfg.maxBadges,
+                            exclusiveGroups = cfg.exclusiveGroups,
+                        )
+                        map[streamBadgeKey(s)] = matched
+                        for (rule in matched) {
+                            val imgUrl = rule.imageUrl
+                            if (imgUrl.isNotBlank()) urls.add(imgUrl)
+                        }
+                    }
+                    map to urls
+                }
+                working.putAll(batchMap)
+                precomputedBadges = HashMap(working)
+                for (imgUrl in newImageUrls) {
+                    if (prefetchedBadgeUrls.add(imgUrl)) {
+                        val req = obtainBadgeImageRequest(appContext, imgUrl, badgeDecodeWidth, badgeDecodeHeight)
+                        imageLoader.enqueue(req)
+                    }
+                }
+                offset = end
             }
-            next
         }
-        precomputedBadges = computed
     }
 
     fun rememberChosenStream(safeMediaId: String, candidate: StreamCandidate) {
@@ -646,9 +698,11 @@ fun StreamsScreen(
             )
         }
         targetUrl?.let { url ->
+            // Heavily blurred (24.dp) + darkened (80-88%) scrim backdrop — decoding 640x360 cuts memory
+            // ~9x and avoids stalling mid-range GPUs during 120 Hz LazyColumn scrolling.
             ImageRequest.Builder(context)
                 .data(url)
-                .size(1920, 1080)
+                .size(640, 360)
                 .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .build()
@@ -777,6 +831,7 @@ fun StreamsScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { }
                     .blur(24.dp),
             )
             Box(
@@ -1882,7 +1937,7 @@ private fun StreamSectionHeader(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NuvioStreamCard(
     ranked: RankedStream,
@@ -1937,10 +1992,12 @@ private fun NuvioStreamCard(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             if (badgePosition == StreamBadgePosition.TOP && (matchedBadges.isNotEmpty() || sizeBytes != null)) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                // FlowRow avoids nested horizontalScroll gesture interception / touch-slop hitching
+                // when dragging vertically directly over the custom badge row inside LazyColumn.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     matchedBadges.forEach { rule ->
                         CustomStreamBadgeChip(rule = rule)
@@ -1986,10 +2043,12 @@ private fun NuvioStreamCard(
 
             if (badgePosition == StreamBadgePosition.BOTTOM && (matchedBadges.isNotEmpty() || sizeBytes != null)) {
                 Spacer(Modifier.height(7.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                // FlowRow avoids nested horizontalScroll gesture interception / touch-slop hitching
+                // when dragging vertically directly over the custom badge row inside LazyColumn.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     matchedBadges.forEach { rule ->
                         CustomStreamBadgeChip(rule = rule)
@@ -2043,11 +2102,50 @@ private fun NuvioStreamCard(
     }
 }
 
-// Exact NuvioTV StreamBadgeChips geometry & request cache (20dp chip, 16dp image, 34..92dp width, 6dp radius).
+// Exact NuvioTV StreamBadgeChips geometry & shared request/style caches (20dp chip, 16dp image, 34..92dp width, 6dp radius).
 private val NuvioBadgeChipShape = RoundedCornerShape(6.dp)
 private val NuvioBadgeDefaultBg = Color(0xFF0A0C0C)
-private val nuvioBadgeRequestCache = object : LinkedHashMap<String, ImageRequest>(64, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageRequest>?): Boolean = size > 128
+private val nuvioBadgeRequestCache = object : LinkedHashMap<String, ImageRequest>(128, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageRequest>?): Boolean = size > 256
+}
+private val nuvioBadgeStyleCache = object : LinkedHashMap<String, BadgeVisualStyle>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BadgeVisualStyle>?): Boolean = size > 128
+}
+
+private fun obtainBadgeImageRequest(
+    appContext: android.content.Context,
+    imageUrl: String,
+    decodeWidth: Int,
+    decodeHeight: Int,
+): ImageRequest {
+    val cacheKey = "${imageUrl}_${decodeWidth}x${decodeHeight}"
+    return synchronized(nuvioBadgeRequestCache) {
+        nuvioBadgeRequestCache.getOrPut(cacheKey) {
+            ImageRequest.Builder(appContext)
+                .data(imageUrl)
+                .size(width = decodeWidth, height = decodeHeight)
+                .precision(Precision.INEXACT)
+                .memoryCacheKey(cacheKey)
+                .diskCacheKey(imageUrl)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
+                .build()
+        }
+    }
+}
+
+private fun obtainBadgeVisualStyle(rule: app.mythos.core.sources.remote.StreamBadgeRule): BadgeVisualStyle {
+    val key = "${rule.tagStyle}|${rule.colorHex}|${rule.borderColorHex}|${rule.textColorHex}"
+    return synchronized(nuvioBadgeStyleCache) {
+        nuvioBadgeStyleCache.getOrPut(key) {
+            val st = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle)
+            val fp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
+            val bp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
+            val tp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
+            BadgeVisualStyle(st, fp, bp, tp)
+        }
+    }
 }
 
 @Composable
@@ -2065,7 +2163,6 @@ private fun StreamFileSizeBadge(bytes: Long) {
     Box(
         modifier = Modifier
             .height(20.dp)
-            .clip(NuvioBadgeChipShape)
             .background(NuvioBadgeDefaultBg, NuvioBadgeChipShape)
             .border(0.5.dp, NuvioBadgeDefaultBg, NuvioBadgeChipShape)
             .padding(horizontal = 6.dp),
@@ -2094,11 +2191,7 @@ private fun CustomStreamBadgeChip(
         rule.borderColorHex,
         rule.textColorHex,
     ) {
-        val st = app.mythos.core.sources.remote.CustomStreamBadgeRules.normalizeTagStyle(rule.tagStyle)
-        val fp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.colorHex)
-        val bp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.borderColorHex)
-        val tp = app.mythos.core.sources.remote.CustomStreamBadgeRules.parseArgb(rule.textColorHex)
-        BadgeVisualStyle(st, fp, bp, tp)
+        obtainBadgeVisualStyle(rule)
     }
     val wantsFill = style == "filled" || style == "filled and bordered"
     val backgroundColor = fillParsed?.takeIf { wantsFill }?.let { Color(it.first) }
@@ -2111,28 +2204,15 @@ private fun CustomStreamBadgeChip(
         if (!imgFailed) {
             val decodeHeight = remember(density) { with(density) { 16.dp.roundToPx() } * 2 }
             val decodeWidth = remember(density) { with(density) { 92.dp.roundToPx() } * 2 }
-            val cacheKey = "${rule.imageUrl}_${decodeWidth}x${decodeHeight}"
-            val req = remember(cacheKey) {
-                synchronized(nuvioBadgeRequestCache) {
-                    nuvioBadgeRequestCache.getOrPut(cacheKey) {
-                        ImageRequest.Builder(context.applicationContext)
-                            .data(rule.imageUrl)
-                            .size(width = decodeWidth, height = decodeHeight)
-                            .precision(Precision.INEXACT)
-                            .memoryCacheKey(cacheKey)
-                            .diskCacheKey(rule.imageUrl)
-                            .memoryCachePolicy(CachePolicy.ENABLED)
-                            .diskCachePolicy(CachePolicy.ENABLED)
-                            .crossfade(false)
-                            .build()
-                    }
-                }
+            val req = remember(rule.imageUrl, decodeWidth, decodeHeight) {
+                obtainBadgeImageRequest(context.applicationContext, rule.imageUrl, decodeWidth, decodeHeight)
             }
+            val needsBoxClip = backgroundColor != null || outlineColor != null
             val chipModifier = Modifier
                 .height(20.dp)
                 .then(if (backgroundColor != null) Modifier.background(backgroundColor, NuvioBadgeChipShape) else Modifier)
                 .then(if (outlineColor != null) Modifier.border(0.5.dp, outlineColor, NuvioBadgeChipShape) else Modifier)
-                .padding(horizontal = 3.dp, vertical = 2.dp)
+                .then(if (needsBoxClip) Modifier.padding(horizontal = 3.dp, vertical = 2.dp) else Modifier.padding(vertical = 2.dp))
             Box(modifier = chipModifier, contentAlignment = Alignment.Center) {
                 AsyncImage(
                     model = req,
@@ -2141,8 +2221,7 @@ private fun CustomStreamBadgeChip(
                     onError = { imgFailed = true },
                     modifier = Modifier
                         .height(16.dp)
-                        .widthIn(min = 34.dp, max = 92.dp)
-                        .clip(NuvioBadgeChipShape),
+                        .widthIn(min = 34.dp, max = 92.dp),
                 )
             }
             return
@@ -2188,7 +2267,6 @@ private fun StreamTagPill(
     Box(
         modifier = Modifier
             .height(20.dp)
-            .clip(NuvioBadgeChipShape)
             .background(bg, NuvioBadgeChipShape)
             .then(if (!minimal && border != Color.Transparent) Modifier.border(0.5.dp, border, NuvioBadgeChipShape) else Modifier)
             .padding(horizontal = if (minimal) 2.dp else 6.dp),

@@ -255,7 +255,7 @@ class StreamPlaybackPolicyTest {
     @Test
     fun decoderPipelinePolicies_handleDv7FallbackExtensionModesAndSwitchTransitions() {
         assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
-            .isEqualTo("MYTHOS/1.8.61 (Android; Media3; FFmpeg)")
+            .isEqualTo("MYTHOS/1.8.62 (Android; Media3; FFmpeg)")
         assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_DECODING_RESOURCES_RECLAIMED, null)).isTrue()
         assertThat(StreamPlaybackPolicy.isDecoderError(9999, "AudioSink initialization failed")).isTrue()
         assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_IO_NETWORK_FAILED, "AudioSink")).isFalse()

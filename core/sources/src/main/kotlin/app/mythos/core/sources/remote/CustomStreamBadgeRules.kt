@@ -15,6 +15,7 @@ import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 data class StreamBadgeGroup(
@@ -116,15 +117,31 @@ object CustomStreamBadgeRules {
     private val catastrophicBacktrackRegex = Regex("""\((?!\?[=!<:])[^()]*[+*][^()]*\)\s*(?:[+*]|\{\d+,)""")
     private val githubBlobRegex = Regex("""^https://github\.com/([^/\s]+)/([^/\s]+)/blob/([^/\s]+)/(.+)$""", RegexOption.IGNORE_CASE)
 
-    private class CompiledRule(
+    internal class CompiledRule(
         val regex: Regex,
         val needsPerFieldCheck: Boolean,
     )
 
+    class CompiledBadgeEntry internal constructor(
+        val rule: StreamBadgeRule,
+        internal val compiled: CompiledRule?,
+        internal val groupKey: String,
+        internal val dedupKey: String,
+        internal val needsDeadline: Boolean,
+    )
+
+    class CompiledBadgePack internal constructor(
+        internal val packId: Long,
+        val rules: List<StreamBadgeRule>,
+        internal val entries: List<CompiledBadgeEntry>,
+    )
+
     private const val MAX_MATCH_CACHE = 2_048
 
+    private val nextPackId = AtomicLong(1L)
     private val compiledRegexCache = ConcurrentHashMap<String, CompiledRule>(256)
     private val matchResultCache = ConcurrentHashMap<String, List<StreamBadgeRule>>(256)
+    private val compiledPackCache = java.util.WeakHashMap<List<StreamBadgeRule>, CompiledBadgePack>()
 
     val PRESET_COLORS = listOf(
         "#E50914" to "Red",
@@ -499,21 +516,64 @@ object CustomStreamBadgeRules {
     }
 
     /**
-     * Full Nuvio-parity multi-field matcher:
-     * - Collapses newlines and excessive whitespace in every field
-     * - Tests each rule against every individual non-blank field AND the joined string
-     * - Caps every candidate string to [MAX_HAYSTACK_MATCH_LEN] chars and guards against StackOverflowError
-     * - Optional per-group exclusivity (`groupId`: first matching rule wins!)
-     * - Always deduplicates identical `imageUrl` values so the same badge image never appears twice
+     * Precompiles rules, regexes, group keys, and deduplication keys once so matching dozens of
+     * stream cards avoids hashing full rule lists or repeating regex cache lookups per card.
      */
-    fun matchRulesFields(
+    fun precompileRules(rules: List<StreamBadgeRule>): CompiledBadgePack {
+        if (rules.isEmpty()) {
+            return CompiledBadgePack(packId = 0L, rules = emptyList(), entries = emptyList())
+        }
+        synchronized(compiledPackCache) {
+            compiledPackCache[rules]?.let { cached ->
+                if (cached.rules === rules) return cached
+            }
+        }
+        val entries = ArrayList<CompiledBadgeEntry>(rules.size)
+        for (rule in rules) {
+            if (!rule.enabled) continue
+            val compiled = if (rule.isRegex) getCompiledRule(rule.regex, rule.caseSensitive) ?: continue else null
+            val groupKey = rule.groupId.trim().lowercase()
+            val imageKey = rule.imageUrl.trim().lowercase()
+            val dedupKey = if (imageKey.isNotEmpty()) "img:$imageKey" else "lbl:${rule.label.trim().lowercase()}"
+            val needsDeadline = rule.isRegex && (
+                rule.regex.length >= 64 ||
+                    rule.regex.contains(".*") ||
+                    rule.regex.contains(".+")
+                )
+            entries.add(
+                CompiledBadgeEntry(
+                    rule = rule,
+                    compiled = compiled,
+                    groupKey = groupKey,
+                    dedupKey = dedupKey,
+                    needsDeadline = needsDeadline,
+                ),
+            )
+        }
+        val pack = CompiledBadgePack(
+            packId = nextPackId.getAndIncrement(),
+            rules = rules,
+            entries = entries,
+        )
+        synchronized(compiledPackCache) {
+            if (compiledPackCache.size >= 32) compiledPackCache.clear()
+            compiledPackCache[rules] = pack
+        }
+        return pack
+    }
+
+    /**
+     * Fast-path multi-field matcher over a [CompiledBadgePack] using O(1) pack ID cache keys
+     * instead of hashing every rule and regex string per stream card.
+     */
+    fun matchCompiledFields(
         fields: List<String>,
-        rules: List<StreamBadgeRule>,
+        pack: CompiledBadgePack,
         maxMatches: Int = 12,
         exclusiveGroups: Boolean = true,
         disabledIds: Set<String> = emptySet(),
     ): List<StreamBadgeRule> {
-        if (fields.isEmpty() || rules.isEmpty()) return emptyList()
+        if (fields.isEmpty() || pack.entries.isEmpty()) return emptyList()
         val limit = maxMatches.coerceIn(1, 32)
         val cleanFields = ArrayList<String>(fields.size)
         val seenFields = HashSet<String>(fields.size)
@@ -529,7 +589,7 @@ object CustomStreamBadgeRules {
         else cleanFields.joinToString(" ").let {
             if (it.length > MAX_HAYSTACK_MATCH_LEN) it.substring(0, MAX_HAYSTACK_MATCH_LEN) else it
         }
-        val resultCacheKey = "${rules.size}|${rules.hashCode()}|$limit|$exclusiveGroups|${disabledIds.hashCode()}|$joined"
+        val resultCacheKey = "${pack.packId}|$limit|$exclusiveGroups|${disabledIds.hashCode()}|$joined"
         matchResultCache[resultCacheKey]?.let { return it }
 
         val fullCandidates = if (cleanFields.size == 1) {
@@ -547,26 +607,24 @@ object CustomStreamBadgeRules {
         val out = ArrayList<StreamBadgeRule>(limit)
         val usedGroups = if (exclusiveGroups) HashSet<String>() else null
         val usedKeys = HashSet<String>()
+        val hasDisabled = disabledIds.isNotEmpty()
 
-        for (rule in rules) {
-            if (!rule.enabled || rule.id in disabledIds) continue
-            val groupKey = rule.groupId.trim().lowercase()
-            if (usedGroups != null && groupKey.isNotEmpty() && groupKey in usedGroups) continue
-            val imageKey = rule.imageUrl.trim().lowercase()
-            val dedupKey = if (imageKey.isNotEmpty()) "img:$imageKey" else "lbl:${rule.label.trim().lowercase()}"
-            if (dedupKey in usedKeys) continue
+        for (entry in pack.entries) {
+            val rule = entry.rule
+            if (hasDisabled && rule.id in disabledIds) continue
+            if (usedGroups != null && entry.groupKey.isNotEmpty() && entry.groupKey in usedGroups) continue
+            if (entry.dedupKey in usedKeys) continue
 
-            val matched = if (rule.isRegex) {
-                val compiledRule = getCompiledRule(rule.regex, rule.caseSensitive) ?: continue
-                val candidates = if (compiledRule.needsPerFieldCheck) fullCandidates else joinedOnly
-                matchesCompiledRegex(compiledRule.regex, rule.regex, candidates)
+            val matched = if (entry.compiled != null) {
+                val candidates = if (entry.compiled.needsPerFieldCheck) fullCandidates else joinedOnly
+                matchesCompiledRegex(entry.compiled.regex, candidates, entry.needsDeadline)
             } else {
                 joined.contains(rule.regex, ignoreCase = !rule.caseSensitive)
             }
             if (matched) {
                 out.add(rule)
-                if (usedGroups != null && groupKey.isNotEmpty()) usedGroups.add(groupKey)
-                usedKeys.add(dedupKey)
+                if (usedGroups != null && entry.groupKey.isNotEmpty()) usedGroups.add(entry.groupKey)
+                usedKeys.add(entry.dedupKey)
                 if (out.size >= limit) break
             }
         }
@@ -577,12 +635,36 @@ object CustomStreamBadgeRules {
         return out
     }
 
+    /**
+     * Full Nuvio-parity multi-field matcher:
+     * - Collapses newlines and excessive whitespace in every field
+     * - Tests each rule against every individual non-blank field AND the joined string
+     * - Caps every candidate string to [MAX_HAYSTACK_MATCH_LEN] chars and guards against StackOverflowError
+     * - Optional per-group exclusivity (`groupId`: first matching rule wins!)
+     * - Always deduplicates identical `imageUrl` values so the same badge image never appears twice
+     */
+    fun matchRulesFields(
+        fields: List<String>,
+        rules: List<StreamBadgeRule>,
+        maxMatches: Int = 12,
+        exclusiveGroups: Boolean = true,
+        disabledIds: Set<String> = emptySet(),
+    ): List<StreamBadgeRule> {
+        if (fields.isEmpty() || rules.isEmpty()) return emptyList()
+        return matchCompiledFields(
+            fields = fields,
+            pack = precompileRules(rules),
+            maxMatches = maxMatches,
+            exclusiveGroups = exclusiveGroups,
+            disabledIds = disabledIds,
+        )
+    }
+
     private fun matchesCompiledRegex(
         compiled: Regex,
-        pattern: String,
         candidates: List<String>,
+        needsDeadline: Boolean,
     ): Boolean {
-        val needsDeadline = pattern.length >= 64 || pattern.contains(".*") || pattern.contains(".+")
         val deadlineNs = if (needsDeadline) System.nanoTime() + REGEX_MATCH_DEADLINE_NS else 0L
         for (text in candidates) {
             val hit = try {
@@ -628,7 +710,7 @@ object CustomStreamBadgeRules {
                     readTimeout = 8_000
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json, text/plain;q=0.8")
-                    setRequestProperty("User-Agent", "MYTHOS/1.8.57")
+                    setRequestProperty("User-Agent", "MYTHOS/1.8.62")
                 }
                 try {
                     val code = conn.responseCode
@@ -651,7 +733,7 @@ object CustomStreamBadgeRules {
                         while (reader.read(chunk).also { read = it } != -1) {
                             buf.append(chunk, 0, read)
                             if (buf.length > MAX_BYTES) {
-                                return@runCatching Triple(null, null, "Rules file exceeds 1 MB limit")
+                                return@runCatching Triple(null, null, "Rules file exceeds 2 MB limit")
                             }
                         }
                         buf.toString()

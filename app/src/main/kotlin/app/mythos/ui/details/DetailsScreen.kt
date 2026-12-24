@@ -792,7 +792,7 @@ fun DetailsScreen(
                         contentPadding = PaddingValues(horizontal = layout.edgePadding, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(tabs) { idx, label ->
+                        itemsIndexed(tabs, key = { _, label -> label }) { idx, label ->
                             val selected = metaSelectedTab == idx
                             Box(
                                 modifier = Modifier

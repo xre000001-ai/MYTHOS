@@ -13,18 +13,46 @@ data class CachedBadgePackEntry(
     val json: String,
     val timestampMs: Long,
     val pack: ParsedBadgePack,
+    val compiledPack: CustomStreamBadgeRules.CompiledBadgePack = CustomStreamBadgeRules.precompileRules(pack.rules),
 )
 
 /**
  * Shared multi-pack cache (`mythos_badge_rules`) supporting up to 3 independent Nuvio HTTPS badge packs
- * with backward compatibility for the legacy single-URL keys (`url`, `json`, `ts`) and an in-memory
- * parsed-pack cache so large community packs (~200 KB) are never re-parsed on every screen visit.
+ * with backward compatibility for the legacy single-URL keys (`url`, `json`, `ts`), in-memory parsed
+ * pack caching, and precompiled regex bundles so large community packs (~200 KB) render on frame #0
+ * with zero Main-thread jank.
  */
 object BadgePackCache {
     private const val PREFS_NAME = "mythos_badge_rules"
     private const val STALE_MS = 6L * 3_600_000L
 
     private val parsedMemCache = ConcurrentHashMap<String, CachedBadgePackEntry>()
+
+    /**
+     * Zero-I/O RAM lookup for already-parsed badge pack rules so Screens can display badges
+     * on frame #0 without waiting for a coroutine hop or SharedPreferences read.
+     */
+    fun peekMemoryCachedRules(rawUrls: List<String>): List<StreamBadgeRule> {
+        if (rawUrls.isEmpty()) return emptyList()
+        val out = ArrayList<StreamBadgeRule>()
+        for (rawUrl in rawUrls) {
+            val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
+            if (!CustomStreamBadgeRules.isSafeRuleUrl(url)) continue
+            val key = CustomStreamBadgeRules.packCacheKey(url)
+            parsedMemCache[key]?.takeIf { it.url == url }?.let { out.addAll(it.pack.rules) }
+        }
+        return out
+    }
+
+    /**
+     * Pre-loads and pre-compiles all configured badge packs off the Main thread (e.g. at app launch).
+     */
+    fun warmAllCached(context: Context, ext: NuvioExtendedSettings) {
+        val urls = CustomStreamBadgeRules.effectivePackUrls(ext.streamBadgeRuleUrl, ext.streamBadgeRuleUrls)
+        for (url in urls) {
+            loadCachedPack(context, url)
+        }
+    }
 
     fun loadCachedPack(context: Context, rawUrl: String): CachedBadgePackEntry? {
         val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
@@ -49,11 +77,13 @@ object BadgePackCache {
                 return cached
             }
         }
+        val parsed = CustomStreamBadgeRules.parsePack(storedJson)
         val entry = CachedBadgePackEntry(
             url = url,
             json = storedJson,
             timestampMs = storedTs,
-            pack = CustomStreamBadgeRules.parsePack(storedJson),
+            pack = parsed,
+            compiledPack = CustomStreamBadgeRules.precompileRules(parsed.rules),
         )
         parsedMemCache[key] = entry
         return entry
@@ -66,11 +96,13 @@ object BadgePackCache {
         val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
         if (!CustomStreamBadgeRules.isSafeRuleUrl(url) || rawJson.isBlank()) return
         val key = CustomStreamBadgeRules.packCacheKey(url)
+        val parsed = CustomStreamBadgeRules.parsePack(rawJson)
         val entry = CachedBadgePackEntry(
             url = url,
             json = rawJson,
             timestampMs = nowMs,
-            pack = CustomStreamBadgeRules.parsePack(rawJson),
+            pack = parsed,
+            compiledPack = CustomStreamBadgeRules.precompileRules(parsed.rules),
         )
         parsedMemCache[key] = entry
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
