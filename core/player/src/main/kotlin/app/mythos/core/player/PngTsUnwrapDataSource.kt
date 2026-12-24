@@ -75,12 +75,19 @@ internal class PngTsUnwrapDataSource(
         }
 
         chunkStream = stream
-        return if (stream.unwrappedAny) {
-            cachedHeaders = rewriteHeadersToMedia(headers, stream.detectedMimeType)
-            C.LENGTH_UNSET.toLong()
-        } else {
-            cachedHeaders = headers
-            upstreamLen
+        return when {
+            stream.unwrappedAny -> {
+                cachedHeaders = rewriteHeadersToMedia(headers, stream.detectedMimeType, dropContentLength = true)
+                C.LENGTH_UNSET.toLong()
+            }
+            stream.sniffedMediaMimeType != null -> {
+                cachedHeaders = rewriteHeadersToMedia(headers, stream.sniffedMediaMimeType!!, dropContentLength = false)
+                upstreamLen
+            }
+            else -> {
+                cachedHeaders = headers
+                upstreamLen
+            }
         }
     }
 
@@ -114,12 +121,16 @@ internal class PngTsUnwrapDataSource(
         return null
     }
 
-    private fun rewriteHeadersToMedia(headers: Map<String, List<String>>, mimeType: String): Map<String, List<String>> {
+    private fun rewriteHeadersToMedia(
+        headers: Map<String, List<String>>,
+        mimeType: String,
+        dropContentLength: Boolean,
+    ): Map<String, List<String>> {
         val updated = LinkedHashMap<String, List<String>>(headers.size + 1)
         for ((k, v) in headers) {
             when {
                 k.equals("content-type", ignoreCase = true) -> continue
-                k.equals("content-length", ignoreCase = true) -> continue
+                dropContentLength && k.equals("content-length", ignoreCase = true) -> continue
                 else -> updated[k] = v
             }
         }

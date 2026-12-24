@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 249
-        versionName = "1.9.5"
+        versionCode = 250
+        versionName = "1.9.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -32,10 +32,12 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
+                val storePass = System.getenv("MYTHOS_KEYSTORE_PASSWORD").orEmpty()
+                val keyPass = System.getenv("MYTHOS_KEY_PASSWORD").orEmpty().ifBlank { storePass }
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("MYTHOS_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("MYTHOS_KEY_ALIAS")
-                keyPassword = System.getenv("MYTHOS_KEY_PASSWORD")
+                storePassword = storePass
+                keyAlias = System.getenv("MYTHOS_KEY_ALIAS").orEmpty()
+                keyPassword = keyPass
             }
         }
     }

@@ -191,31 +191,32 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             }.joinToString(",")
         }
         val validSurface = holder.surface?.takeIf { it.isValid }
-        if (startOption != null && validSurface != null) {
-            pendingInitialMediaUrl = null
-            pendingInitialStartOption = null
-            deferredLoadUntilSurface = false
+        if (validSurface != null) {
             attachSurfaceSafely(validSurface, width, height)
-            loadFileWithOptions(instance, url, startOption)
-            hasQueuedInitialMedia = true
-        } else if (startOption != null) {
-            pendingInitialMediaUrl = url
-            pendingInitialStartOption = startOption
-            deferredLoadUntilSurface = true
-            hasQueuedInitialMedia = true
-        } else if (validSurface != null) {
-            pendingInitialMediaUrl = null
-            pendingInitialStartOption = null
-            deferredLoadUntilSurface = false
-            attachSurfaceSafely(validSurface, width, height)
-            runCatching { instance.command("loadfile", url, "replace") }
-            hasQueuedInitialMedia = true
-        } else {
-            // No valid Surface yet: defer load until `onSurfaceAttachedAsync` fires.
-            pendingInitialMediaUrl = url
-            pendingInitialStartOption = null
-            deferredLoadUntilSurface = true
-            hasQueuedInitialMedia = true
+        }
+        val loadImmediately = synchronized(mpvLock) {
+            val attached = attachedValidSurfaceLocked()
+            if (attached != null) {
+                pendingInitialMediaUrl = null
+                pendingInitialStartOption = null
+                deferredLoadUntilSurface = false
+                hasQueuedInitialMedia = true
+                true
+            } else {
+                // No attached Surface yet: defer load until `onSurfaceAttachedAsync` consumes it under mpvLock.
+                pendingInitialMediaUrl = url
+                pendingInitialStartOption = startOption
+                deferredLoadUntilSurface = true
+                hasQueuedInitialMedia = true
+                false
+            }
+        }
+        if (loadImmediately) {
+            if (startOption != null) {
+                loadFileWithOptions(instance, url, startOption)
+            } else {
+                runCatching { instance.command("loadfile", url, "replace") }
+            }
         }
         lastMediaRequestKey = requestKey
         trackRefreshGate.markStale()
@@ -224,12 +225,21 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     }
 
     override fun onSurfaceAttachedAsync(surface: Surface) {
-        deferredLoadUntilSurface = false
         val instance = activeMpvOrNull() ?: return
-        val url = pendingInitialMediaUrl ?: return
-        val startOption = pendingInitialStartOption
-        pendingInitialMediaUrl = null
-        pendingInitialStartOption = null
+        val pending: Pair<String, String?>? = synchronized(mpvLock) {
+            val url = pendingInitialMediaUrl
+            if (url == null) {
+                deferredLoadUntilSurface = false
+                null
+            } else {
+                val opt = pendingInitialStartOption
+                pendingInitialMediaUrl = null
+                pendingInitialStartOption = null
+                deferredLoadUntilSurface = false
+                url to opt
+            }
+        }
+        val (url, startOption) = pending ?: return
         if (startOption != null) {
             loadFileWithOptions(instance, url, startOption)
         } else {
@@ -717,6 +727,10 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         instance.setOptionString("framedrop", "vo")
         instance.setOptionString("video-sync", "audio")
         instance.setOptionString("user-agent", StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+        // FFmpeg 8 (mpv-android-lib 0.2.2) splits HLS allowlists into allowed_extensions (playlists)
+        // and allowed_segment_extensions (segments) with extension_picky=1 by default — allow disguised
+        // .jpg/.png/.jpeg/.webp/extensionless HLS playlists and segments.
+        instance.setOptionString("demuxer-lavf-o", buildMpvLavfOptions())
         instance.setOptionString("sub-ass-override", "no")
         instance.setOptionString("sub-codepage", "auto:utf-8")
         instance.setOptionString("sub-font", "Roboto")
@@ -731,7 +745,12 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         instance.setOptionString("ao", "audiotrack,opensles")
         instance.setOptionString("audio-set-media-role", "yes")
         instance.setOptionString("tls-verify", "yes")
-        instance.setOptionString("tls-ca-file", "${context.applicationContext.filesDir.path}/cacert.pem")
+        val caFile = File(context.applicationContext.filesDir, "cacert.pem")
+        if (caFile.exists() && caFile.length() > 0L) {
+            instance.setOptionString("tls-ca-file", caFile.path)
+        } else {
+            Log.w(TAG, "cacert.pem missing or empty; relying on system CA bundle for TLS")
+        }
         instance.setOptionString("input-default-bindings", "no")
         instance.setOptionString("cache", "yes")
         instance.setOptionString("cache-on-disk", "no")
@@ -772,7 +791,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
 
     fun applyClearKeys(clearKeys: String?) {
         ensureInitialized()
-        activeMpvOrNull()?.setPropertyString("demuxer-lavf-o", clearKeys?.let(::clearKeyLavfOptions).orEmpty())
+        activeMpvOrNull()?.setPropertyString("demuxer-lavf-o", buildMpvLavfOptions(clearKeys))
     }
 
     private fun applyHeaders(headers: Map<String, String>) {
@@ -920,9 +939,21 @@ internal fun mpvPlaybackPositionSec(
     return if (audioPtsSec - timePosSec > glitchMinSec) audioPtsSec else timePosSec
 }
 
+internal const val MPV_HLS_DISGUISED_EXT_LAVF_OPTIONS =
+    "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0"
+
 internal fun clearKeyLavfOptions(clearKeys: String): String {
     val keys = clearKeys.split(',').joinToString(":") { it.replace(':', '=') }
     return "cenc_decryption_keys=%${keys.length}%$keys,decryption_keys=%${keys.length}%$keys"
+}
+
+internal fun buildMpvLavfOptions(clearKeys: String? = null): String {
+    val clean = clearKeys?.trim()?.takeIf { it.isNotEmpty() }
+    return if (clean == null) {
+        MPV_HLS_DISGUISED_EXT_LAVF_OPTIONS
+    } else {
+        "$MPV_HLS_DISGUISED_EXT_LAVF_OPTIONS,${clearKeyLavfOptions(clean)}"
+    }
 }
 
 internal fun extractMpvUserAgentAndHeaders(

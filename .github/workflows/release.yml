@@ -50,21 +50,36 @@ jobs:
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mythos-release.jks"
+            if [ -z "$KEYSTORE_PASSWORD" ]; then
+              echo "::error::ANDROID_KEYSTORE_PASSWORD secret is missing."
+              exit 1
+            fi
+            if [ -z "$KEYSTORE_ALIAS" ]; then
+              echo "::error::ANDROID_KEYSTORE_ALIAS secret is missing."
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/mythos-release.jks"
+            if [ ! -s "$RUNNER_TEMP/mythos-release.jks" ]; then
+              echo "::error::Decoded mythos-release.jks is empty. Check ANDROID_KEYSTORE_BASE64."
+              exit 1
+            fi
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; assembling release APK signed with debug keystore fallback."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; assembling release APK signed with an ephemeral debug keystore (users must uninstall the previous build before installing)."
           fi
 
       - name: Build release APK & AAB
         env:
           MYTHOS_KEYSTORE_PATH: ${{ steps.signing.outputs.signed == 'true' && format('{0}/mythos-release.jks', runner.temp) || '' }}
           MYTHOS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          MYTHOS_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
-          MYTHOS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          MYTHOS_KEY_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          MYTHOS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           gradle :app:assembleRelease --no-daemon
           rm -rf app/build/intermediates/shrunk_resources_proto_format/release
@@ -95,6 +110,15 @@ jobs:
           for apk in dist/MYTHOS-*.apk; do
             "$APKSIGNER" verify --verbose "$apk"
           done
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "dist/MYTHOS-${TAG}-universal.apk" | grep -E 'Signer #1 certificate (DN|SHA-256)' || true)
+          echo "$CERT_INFO"
+          {
+            echo "### Signing Certificate (\`${TAG}\`)"
+            echo "- Permanent release keystore configured: \`${{ steps.signing.outputs.signed }}\`"
+            echo '```'
+            echo "$CERT_INFO"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"

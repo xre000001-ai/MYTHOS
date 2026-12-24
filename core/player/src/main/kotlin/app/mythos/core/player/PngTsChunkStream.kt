@@ -57,6 +57,14 @@ class PngTsChunkStream(
     var detectedMimeType: String = "video/mp2t"
         private set
 
+    /**
+     * Real MIME type sniffed from a clean passthrough payload served under a disguised `image/*`
+     * Content-Type (or `imagex-fmt` header), without altering byte length (e.g. `playlist.jpg`
+     * holding `#EXTM3U` or `playlist_000.jpg`/`.png`/`.jpeg` holding fMP4 `styp`/`moof` boxes).
+     */
+    var sniffedMediaMimeType: String? = null
+        private set
+
     private var pushback: ByteArray = ByteArray(0)
     private var pushbackPos: Int = 0
     private var pushbackEnd: Int = 0
@@ -144,7 +152,12 @@ class PngTsChunkStream(
 
         // 4. Known legitimate media/playlist/subtitle payloads pass through untouched at zero cost.
         if (peekLen == 0 || isKnownCleanHeader(peek, peekLen)) {
-            if (peekLen > 0) setPushback(peek, 0, peekLen)
+            if (peekLen > 0) {
+                if (ct.startsWith("image/") || fmt.isNotBlank()) {
+                    sniffedMediaMimeType = sniffDisguisedCleanMime(peek, peekLen)
+                }
+                setPushback(peek, 0, peekLen)
+            }
             mode = Mode.PASSTHROUGH
             return
         }
@@ -155,6 +168,8 @@ class PngTsChunkStream(
             return
         }
 
+        // Never drop peeked bytes when passing through an unrecognized payload.
+        if (peekLen > 0) setPushback(peek, 0, peekLen)
         mode = Mode.PASSTHROUGH
     }
 
@@ -534,6 +549,18 @@ class PngTsChunkStream(
                 ascii.startsWith("<MPD") ||
                 ascii.startsWith("<?xml") ||
                 ascii.startsWith("{")
+        }
+
+        private fun sniffDisguisedCleanMime(bytes: ByteArray, length: Int): String? {
+            if (length >= 8 && isIsoBoxTypeAt(bytes, 4)) {
+                return "video/mp4"
+            }
+            val ascii = String(bytes, 0, minOf(length, 16), Charsets.US_ASCII).trimStart()
+            return when {
+                ascii.startsWith("#EXTM3U") -> "application/vnd.apple.mpegurl"
+                ascii.startsWith("<MPD") -> "application/dash+xml"
+                else -> null
+            }
         }
 
         private fun isTsDaChunkType(bytes: ByteArray, offset: Int): Boolean {

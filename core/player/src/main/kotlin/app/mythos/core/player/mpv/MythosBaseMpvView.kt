@@ -131,11 +131,11 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
         activeMpvOrNull()?.setOptionString("vo", vo)
     }
 
-    protected fun attachSurfaceSafely(surface: Surface, w: Int, h: Int) {
-        if (isClosing || isDestroyed || !surface.isValid) return
+    protected fun attachSurfaceSafely(surface: Surface, w: Int, h: Int): Boolean {
+        if (isClosing || isDestroyed || !surface.isValid) return false
         synchronized(mpvLock) {
-            if (isClosing || isDestroyed || !surface.isValid) return
-            val instance = mpvInstance ?: return
+            if (isClosing || isDestroyed || !surface.isValid) return false
+            val instance = mpvInstance ?: return false
             if (surfaceAttached && attachedSurface === surface) {
                 if (w > 0 && h > 0) {
                     runCatching { instance.setPropertyString("android-surface-size", "${w}x$h") }
@@ -148,7 +148,7 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
                         instance.command("loadfile", pendingFile, "replace")
                     }
                 }
-                return
+                return true
             }
             Log.w(TAG, "attaching surface (${w}x$h)")
             runCatching {
@@ -165,8 +165,12 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
                     instance.command("loadfile", pendingFile, "replace")
                 }
             }
+            return surfaceAttached && attachedSurface === surface
         }
     }
+
+    protected fun attachedValidSurfaceLocked(): Surface? =
+        if (surfaceAttached) attachedSurface?.takeIf { it.isValid } else null
 
     protected open fun onSurfaceAttachedAsync(surface: Surface) = Unit
 

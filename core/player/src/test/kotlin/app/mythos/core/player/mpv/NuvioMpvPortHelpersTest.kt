@@ -31,6 +31,20 @@ class NuvioMpvPortHelpersTest {
     }
 
     @Test
+    fun buildMpvLavfOptions_alwaysAllowsDisguisedHlsExtensions() {
+        assertThat(buildMpvLavfOptions(null)).isEqualTo(
+            "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0",
+        )
+        assertThat(buildMpvLavfOptions("   ")).isEqualTo(
+            "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0",
+        )
+        assertThat(buildMpvLavfOptions("abcd:1234")).isEqualTo(
+            "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0," +
+                "cenc_decryption_keys=%9%abcd=1234,decryption_keys=%9%abcd=1234",
+        )
+    }
+
+    @Test
     fun mpvPlaybackPositionSec_usesAudioClockWhenVideoPtsGlitchesToZero() {
         assertThat(
             mpvPlaybackPositionSec(timePosSec = 0.0, audioPtsSec = 145.2, seeking = false, audioDelaySec = 0.0),

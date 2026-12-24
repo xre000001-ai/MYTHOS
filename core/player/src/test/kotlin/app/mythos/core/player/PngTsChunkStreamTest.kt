@@ -329,4 +329,75 @@ class PngTsChunkStreamTest {
         assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.m4s", "application/octet-stream", "png2png", 0L)).isTrue()
         assertThat(PngTsChunkStream.shouldInspectSegment("https://cdn.example/seg1.m4s", "video/mp4", null, 0L)).isFalse()
     }
+
+    @Test
+    fun sniffsDisguisedImageContentTypeForCleanHlsPlaylistAndFmp4Segment() {
+        val playlistBytes = (
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:8\n" +
+                "#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nplaylist_000.jpg\n#EXT-X-ENDLIST\n"
+            ).toByteArray(Charsets.UTF_8)
+        var plPos = 0
+        val plStream = PngTsChunkStream(
+            readUpstream = { buf, off, len ->
+                if (plPos >= playlistBytes.size) -1 else {
+                    val n = minOf(len, playlistBytes.size - plPos)
+                    System.arraycopy(playlistBytes, plPos, buf, off, n)
+                    plPos += n
+                    n
+                }
+            },
+            contentLength = playlistBytes.size.toLong(),
+            contentType = "image/jpeg",
+        )
+        plStream.open()
+        assertThat(plStream.unwrappedAny).isFalse()
+        assertThat(plStream.sniffedMediaMimeType).isEqualTo("application/vnd.apple.mpegurl")
+        val plOut = ByteArrayOutputStream()
+        val plBuf = ByteArray(64)
+        while (true) {
+            val n = plStream.read(plBuf, 0, plBuf.size)
+            if (n <= 0) break
+            plOut.write(plBuf, 0, n)
+        }
+        assertThat(plOut.toByteArray()).isEqualTo(playlistBytes)
+
+        val fmp4Seg = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            's'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'm'.code.toByte(), 's'.code.toByte(), 'd'.code.toByte(), 'h'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+        ) + ByteArray(64) { 0x55 }
+        var segPos = 0
+        val segStream = PngTsChunkStream(
+            readUpstream = { buf, off, len ->
+                if (segPos >= fmp4Seg.size) -1 else {
+                    val n = minOf(len, fmp4Seg.size - segPos)
+                    System.arraycopy(fmp4Seg, segPos, buf, off, n)
+                    segPos += n
+                    n
+                }
+            },
+            contentLength = fmp4Seg.size.toLong(),
+            contentType = "image/png",
+        )
+        segStream.open()
+        assertThat(segStream.unwrappedAny).isFalse()
+        assertThat(segStream.sniffedMediaMimeType).isEqualTo("video/mp4")
+        val segOut = ByteArrayOutputStream()
+        val segBuf = ByteArray(64)
+        while (true) {
+            val n = segStream.read(segBuf, 0, segBuf.size)
+            if (n <= 0) break
+            segOut.write(segBuf, 0, n)
+        }
+        assertThat(segOut.toByteArray()).isEqualTo(fmp4Seg)
+    }
+
+    @Test
+    fun preservesPeekedBytesWhenUnrecognizedPayloadPassesThrough() {
+        val raw = "CUSTOM_PAYLOAD_0123456789ABCDEF".toByteArray(Charsets.US_ASCII)
+        val (unwrapped, out) = drain(raw, contentType = "application/octet-stream")
+        assertThat(unwrapped).isFalse()
+        assertThat(out).isEqualTo(raw)
+    }
 }
