@@ -1,5 +1,6 @@
 package app.mythos.core.player.mpv
 
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import app.mythos.core.model.MpvHardwareDecodeMode
 import app.mythos.core.model.PlaybackInfoSnapshot
@@ -24,7 +25,7 @@ import javax.inject.Singleton
  * into MYTHOS's `PlayerViewModel` and `PlayerScreen` with identical API semantics to
  * `MythosPlayerController` (ExoPlayer).
  */
-@UnstableApi
+@OptIn(UnstableApi::class)
 @Singleton
 class MpvPlayerController @Inject constructor() {
 

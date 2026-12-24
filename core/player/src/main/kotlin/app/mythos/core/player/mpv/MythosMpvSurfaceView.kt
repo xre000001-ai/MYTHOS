@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.util.Log
 import android.view.SurfaceHolder
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import app.mythos.core.model.MpvHardwareDecodeMode
@@ -64,7 +65,7 @@ data class MpvMediaInfo(
  * Direct port of NuvioTV's NuvioMpvSurfaceView (GPL-3.0) backed by
  * `io.github.abdallahmehiz:mpv-android-lib:0.2.2` (`is.xyz.mpv.MPV`).
  */
-@UnstableApi
+@OptIn(UnstableApi::class)
 class MythosMpvSurfaceView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
