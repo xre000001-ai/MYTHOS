@@ -1456,7 +1456,9 @@ private fun AddonCard(
         addon.manifest.name.trim().split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "A" }
     }
     val hostLabel = remember(addon.manifestUrl) { extractHost(addon.manifestUrl) }
-    val hasStreams = remember(addon.manifest.resources) { "stream" in addon.manifest.resources }
+    val hasStreams = remember(addon.manifest.resources, addon.manifest.resourceSpecs) {
+        addon.manifest.supportsResource("stream")
+    }
     val hasCatalogs = remember(addon.manifest.catalogs) { addon.manifest.catalogs.isNotEmpty() }
     val hasSubs = remember(addon.manifest.resources) { "subtitles" in addon.manifest.resources }
     val cardShape = RoundedCornerShape(18.dp)

@@ -199,4 +199,17 @@ class AddonStreamRetryExecutorTest {
             AddonStreamRetryConfig(AddonStreamRetryMode.AFTER_FIRST_RESPONSE).badgeLabel(),
         ).isEqualTo("RETRY 1ST")
     }
+
+    @Test
+    fun configMapSerializesAndDeserializesWithJsonCodec() {
+        val json = Json { ignoreUnknownKeys = true }
+        val serializer = MapSerializer(serializer<String>(), AddonStreamRetryConfig.serializer())
+        val original = mapOf(
+            "phoenix" to AddonStreamRetryConfig(AddonStreamRetryMode.AFTER_DELAY, delaySeconds = 5),
+            "slow-addon" to AddonStreamRetryConfig(AddonStreamRetryMode.AFTER_FIRST_RESPONSE),
+        )
+        val encoded = json.encodeToString(serializer, original)
+        val decoded = json.decodeFromString(serializer, encoded)
+        assertThat(decoded).isEqualTo(original)
+    }
 }
