@@ -1,7 +1,9 @@
 package app.mythos.core.player
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
@@ -1046,6 +1048,11 @@ class MythosPlayerController @Inject constructor(
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        val wakeMode = if (context.checkSelfPermission(Manifest.permission.WAKE_LOCK) == PackageManager.PERMISSION_GRANTED) {
+            C.WAKE_MODE_NETWORK
+        } else {
+            C.WAKE_MODE_NONE
+        }
 
         val player = runCatching {
             ExoPlayer.Builder(context, buildRenderersFactory(mode))
@@ -1057,7 +1064,7 @@ class MythosPlayerController @Inject constructor(
                 .setSeekForwardIncrementMs(seekIncrementMs)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setWakeMode(wakeMode)
                 .build()
         }.getOrElse {
             builtForMode = DecoderMode.HARDWARE
@@ -1070,7 +1077,7 @@ class MythosPlayerController @Inject constructor(
                 .setSeekForwardIncrementMs(seekIncrementMs)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setWakeMode(wakeMode)
                 .build()
         }
 
