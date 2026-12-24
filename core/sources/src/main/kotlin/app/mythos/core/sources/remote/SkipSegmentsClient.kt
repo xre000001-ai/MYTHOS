@@ -228,15 +228,19 @@ class SkipSegmentsClient @Inject constructor(
         clientId: String,
     ): List<SkipInterval> = withTimeoutOrNull(3_500L) {
         val query = """{"query":"query{findShowsByExternalId(service:MYANIMELIST,serviceId:\"$malId\"){episodes{number timestamps{at type{name}}}}}"}"""
-        runCatching {
+        try {
             val resp = httpClient.post("https://api.anime-skip.com/graphql") {
                 header("X-Client-ID", clientId.trim())
                 contentType(ContentType.Application.Json)
                 setBody(query)
             }
-            if (!resp.status.isSuccess()) return@runCatching emptyList()
+            if (!resp.status.isSuccess()) return@withTimeoutOrNull emptyList()
             parseAnimeSkipGraphQl(resp.bodyAsText(), episode, json)
-        }.getOrDefault(emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }.orEmpty()
 
     suspend fun submitIntroDbSegment(

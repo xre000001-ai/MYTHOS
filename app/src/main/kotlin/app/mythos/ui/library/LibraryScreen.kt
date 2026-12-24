@@ -181,31 +181,33 @@ class LibraryViewModel @Inject constructor(
             val notes = mutableListOf<String>()
             _cloudLoading.value = true
             _cloudMessage.value = null
+            try {
+                if (CatalogOrganizer.isHttpUrl(prefs.webDavUrl)) {
+                    val dav = WebDavClient(okHttpClient, "webdav", prefs.webDavUrl, prefs.webDavUsername, prefs.webDavPassword)
+                    dav.listVideoFiles().fold(
+                        onSuccess = { found += it },
+                        onFailure = { notes += "WebDAV: ${it.message}" },
+                    )
+                }
+                if (CatalogOrganizer.isHttpUrl(prefs.jellyfinUrl) && prefs.jellyfinUserId.isNotBlank() && prefs.jellyfinAccessToken.isNotBlank()) {
+                    val jf = JellyfinClient(httpClient, "jellyfin", prefs.jellyfinUrl, prefs.jellyfinUserId, prefs.jellyfinAccessToken)
+                    jf.fetchLibrary().fold(
+                        onSuccess = { list -> found += list.map { jf.directStreamCandidate(it.id, it.title) } },
+                        onFailure = { notes += "Jellyfin: ${it.message}" },
+                    )
+                }
 
-            if (CatalogOrganizer.isHttpUrl(prefs.webDavUrl)) {
-                val dav = WebDavClient(okHttpClient, "webdav", prefs.webDavUrl, prefs.webDavUsername, prefs.webDavPassword)
-                dav.listVideoFiles().fold(
-                    onSuccess = { found += it },
-                    onFailure = { notes += "WebDAV: ${it.message}" },
-                )
+                _cloudStreams.value = found
+                _cloudMessage.value = notes.joinToString(" | ").ifBlank {
+                    if (found.isEmpty() && !CatalogOrganizer.isHttpUrl(prefs.webDavUrl) && !CatalogOrganizer.isHttpUrl(prefs.jellyfinUrl)) {
+                        "Configure WebDAV or Jellyfin in Settings → Self-Hosted Cloud."
+                    } else if (found.isEmpty()) {
+                        "No playable media files found."
+                    } else null
+                }
+            } finally {
+                _cloudLoading.value = false
             }
-            if (CatalogOrganizer.isHttpUrl(prefs.jellyfinUrl) && prefs.jellyfinUserId.isNotBlank() && prefs.jellyfinAccessToken.isNotBlank()) {
-                val jf = JellyfinClient(httpClient, "jellyfin", prefs.jellyfinUrl, prefs.jellyfinUserId, prefs.jellyfinAccessToken)
-                jf.fetchLibrary().fold(
-                    onSuccess = { list -> found += list.map { jf.directStreamCandidate(it.id, it.title) } },
-                    onFailure = { notes += "Jellyfin: ${it.message}" },
-                )
-            }
-
-            _cloudStreams.value = found
-            _cloudMessage.value = notes.joinToString(" | ").ifBlank {
-                if (found.isEmpty() && !CatalogOrganizer.isHttpUrl(prefs.webDavUrl) && !CatalogOrganizer.isHttpUrl(prefs.jellyfinUrl)) {
-                    "Configure WebDAV or Jellyfin in Settings → Self-Hosted Cloud."
-                } else if (found.isEmpty()) {
-                    "No playable media files found."
-                } else null
-            }
-            _cloudLoading.value = false
         }
     }
 }

@@ -77,7 +77,7 @@ object ReleaseUpdateChecker {
         currentVersion: String,
         includePrereleases: Boolean,
     ): Result<ReleaseUpdateInfo?> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 5_000
@@ -88,10 +88,14 @@ object ReleaseUpdateChecker {
             try {
                 check(conn.responseCode in 200..299) { "GitHub HTTP ${conn.responseCode}" }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                pickLatestRelease(body, currentVersion, includePrereleases)
+                Result.success(pickLatestRelease(body, currentVersion, includePrereleases))
             } finally {
                 conn.disconnect()
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 }

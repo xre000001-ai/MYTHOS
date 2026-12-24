@@ -68,21 +68,33 @@ jobs:
         run: |
           gradle :app:assembleRelease :app:bundleRelease --no-daemon
 
-      - name: Rename artifacts, verify APK signature, and compute SHA-256 checksums
+      - name: Rename artifacts, verify APK signatures, and compute SHA-256 checksums
         id: artifacts
         run: |
           TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
           mkdir -p dist
-          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n1)
-          cp "$APK_SRC" "dist/MYTHOS-${TAG}-universal.apk"
+          ls -la app/build/outputs/apk/release/
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            SRC=$(ls app/build/outputs/apk/release/*-"${abi}"-release.apk 2>/dev/null | head -n1 || true)
+            if [ -n "$SRC" ]; then
+              cp "$SRC" "dist/MYTHOS-${TAG}-${abi}.apk"
+            fi
+          done
+          if [ ! -f "dist/MYTHOS-${TAG}-universal.apk" ]; then
+            APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+            cp "$APK_SRC" "dist/MYTHOS-${TAG}-universal.apk"
+          fi
           cp app/build/outputs/bundle/release/*.aab "dist/MYTHOS-${TAG}.aab"
           if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
             cp app/build/outputs/mapping/release/mapping.txt "dist/mapping-${TAG}.txt"
           fi
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=$(ls "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | tail -n1)
-          "$APKSIGNER" verify --verbose "dist/MYTHOS-${TAG}-universal.apk"
+          for apk in dist/MYTHOS-*.apk; do
+            "$APKSIGNER" verify --verbose "$apk"
+          done
           (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release

@@ -309,7 +309,6 @@ fun MythosNavHost(
                         homeReselectTick = homeReselectTick,
                         onOpenDetails = { type, id, auto, sourceAddon -> openDetails(type, id, auto, sourceAddonId = sourceAddon) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
-                        onOpenSearch = { navigateTab(MythosRoutes.SEARCH) },
                         onOpenCollectionFolder = { colId, folId ->
                             navController.navigate("collection/${Uri.encode(colId)}/${Uri.encode(folId)}") {
                                 launchSingleTop = true

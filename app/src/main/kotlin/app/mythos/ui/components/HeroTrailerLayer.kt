@@ -168,7 +168,7 @@ private fun DirectTrailerPlayer(
     val context = LocalContext.current
     val player = remember(videoUrl) {
         runCatching {
-            ExoPlayer.Builder(context).build().apply {
+            ExoPlayer.Builder(context.applicationContext).build().apply {
                 repeatMode = Player.REPEAT_MODE_ALL
                 volume = if (muted) 0f else 1f
                 setMediaItem(ExoMediaItem.fromUri(videoUrl))
@@ -216,6 +216,7 @@ private fun YouTubeEmbedTrailer(
         onDispose {
             webViewRef?.let { wv ->
                 runCatching {
+                    wv.onPause()
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
                     wv.clearHistory()
@@ -235,18 +236,24 @@ private fun YouTubeEmbedTrailer(
                 runCatching { CookieManager.getInstance().setAcceptCookie(false) }
                 settings.apply {
                     javaScriptEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
                     mediaPlaybackRequiresUserGesture = false
                     domStorageEnabled = false
                     cacheMode = WebSettings.LOAD_NO_CACHE
                     loadWithOverviewMode = true
                     useWideViewPort = true
                 }
+                tag = embedUrl
                 loadUrl(embedUrl)
                 webViewRef = this
             }
         },
         update = { wv ->
-            if (wv.url != embedUrl) wv.loadUrl(embedUrl)
+            if (wv.tag != embedUrl) {
+                wv.tag = embedUrl
+                wv.loadUrl(embedUrl)
+            }
         },
         modifier = modifier,
     )

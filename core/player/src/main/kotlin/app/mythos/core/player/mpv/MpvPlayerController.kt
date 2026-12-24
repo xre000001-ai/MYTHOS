@@ -147,6 +147,7 @@ class MpvPlayerController @Inject constructor() {
         currentHwdecMode = hwdecMode
         currentSubStyle = subtitleStyle
         currentAudioDelayMs = audioDelayMs
+        currentSubDelayMs = 0
         currentStripSdh = stripSdh
         currentStreamHintTitle = streamHintTitle
         userPaused = false
@@ -274,7 +275,7 @@ class MpvPlayerController @Inject constructor() {
                 _positionMs.value = pos
                 _durationMs.value = dur
                 _bufferedMs.value = (pos + (cacheSec * 1000.0).toLong()).coerceAtLeast(pos)
-                _isPlaying.value = playing
+                _isPlaying.value = playing && !userPaused
                 _isBuffering.value = pausedForCache || (!_firstFrameRendered.value && !userPaused)
 
                 val eof = view.isEofReached()
@@ -475,9 +476,22 @@ class MpvPlayerController @Inject constructor() {
         val view = mpvView
         mpvView = null
         currentUrl = ""
+        currentSubDelayMs = 0
+        currentAudioDelayMs = 0
+        userPaused = false
+        eofSeenClear = false
+        _positionMs.value = 0L
+        _durationMs.value = 0L
+        _bufferedMs.value = 0L
         _isPlaying.value = false
         _isBuffering.value = false
         _firstFrameRendered.value = false
+        _errorMessage.value = null
+        _endedNaturally.value = false
+        _audioTracks.value = emptyList()
+        _subtitleTracks.value = emptyList()
+        _chapters.value = emptyList()
+        _playbackInfo.value = PlaybackInfoSnapshot(transportEngine = "MPV · libmpv")
         if (view != null) {
             view.markClosing()
             scope.launch { view.releasePlayer() }

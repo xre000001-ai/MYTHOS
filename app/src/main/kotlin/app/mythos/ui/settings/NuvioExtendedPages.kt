@@ -841,6 +841,9 @@ internal fun NuvioAboutContent(
             text = {
                 Text(
                     buildString {
+                        appendLine("• TRUE 4-ABI UNIVERSAL + COMPACT PER-ABI APKs (v1.9.3): keeps all 4 ABIs in MYTHOS-v1.9.3-universal.apk (~99 MiB) for full phone/tablet/Chromebook/emulator compatibility, and also publishes compact per-ABI splits (~30–33 MiB each for arm64-v8a, armeabi-v7a, x86_64, x86) while excluding redundant crypto-js docs & packaging metadata")
+                        appendLine("• CLEANED Large-Tablet Navigation Rail: removed the unclickable monogram badge sitting above Home on wide tablets (>= 840dp) and vertically centered the rail destinations cleanly")
+                        appendLine("• FULL-APP AUDIT & BUG FIXES: fixed Settings Clear Metadata Cache wrong folder path (http_cache -> mythos_http_cache + Home snapshots + lock-safe mythos_vod_cache clear + accurate cache size calc); fixed CollectionFolderScreen looping trailer playing in background & Activity context leak; fixed HeroTrailerLayer WebView reload/flicker loop & hardened file/content access + onPause teardown; replaced fragile R8 reflection in ArtworkFallbackInterceptor with typed coil3.network.HttpException; added OOM size caps to HlsParameterSetInitDataSource (4 MiB), subtitle delay shifter (8 MiB), & plugin manifest fetch (2 MiB); fixed MPV stale sub-delay carry-over, pause-button bounce & stale state on release; reset preBoostMpvSpeed on engine/source switch; synced PlayerScreen nightMode pref; fixed HomeViewModel skipping TMDB rails on fresh cache snapshot; fixed LiveTvScreen, DiscoverScreen & LibraryScreen stuck busy/loading states on cancellation; fixed PluginRuntime unsynchronized loadedDocIds & StaleWhileRevalidate disk snapshot close order; fixed CancellationException swallowing across 7 network/prefs/player/plugin clients; replaced deprecated Display access & unsafe system-service casts; eliminated all Kotlin !! force-unwraps in production code; removed unused HomeScreen callback; tracked Room v2 schema; updated About/Licenses/User-Agent strings & docs")
                         appendLine("• FIXED MPV Freeze / Full-App Lag (v1.9.2): moved ALL libmpv work (asset copy, init, loadfile, polling, track scans, subtitle styling & close) off the Android Main thread onto a dedicated single-thread worker dispatcher; removed the AndroidView.update recomposition JNI storm (aspect/subtitle updates now run only when changed via LaunchedEffect); removed unused sub-text observer; prevented ExoPlayer listener from clobbering MPV isPlaying state")
                         appendLine("• TUNED MPV for 3–4 GB RAM Phones (vivo 1904 / Helio P22 / PowerVR): adaptive 24 MB/12 MB demuxer cache (vs 128 MB), framedrop=vo, video-sync=audio, bilinear scaling, dither=no, vd-lavc-fast & skiploopfilter=nonref, plus cached video aspect & ApplicationContext-safe MPV lifecycle")
                         appendLine("• CLEANED GitHub Repo & CI: tightened dependabot.yml (monthly grouped minor/patch only, ignoring breaking major bumps like Kotlin 2.5 / Gradle 9), added Release APK concurrency control, closed stale failing Dependabot PRs & cleaned old failed runs")
@@ -899,8 +902,9 @@ internal fun NuvioAboutContent(
                 Text(
                     buildString {
                         appendLine("• MYTHOS App — MIT License")
-                        appendLine("• AndroidX Media3 1.11.1 — Apache 2.0")
-                        appendLine("• NextLib 0.19 (FFmpeg / AV1 / libass) — GPL-3.0")
+                        appendLine("• AndroidX Media3 1.8.0 (NuvioTV fork) — Apache 2.0")
+                        appendLine("• FFmpeg / AV1 / IAMF / MPEG-H / nuvio-libass — GPL-3.0")
+                        appendLine("• mpv-android-lib 0.2.2 (libmpv) — GPL-3.0")
                         appendLine("• Jetpack Compose & Material 3 — Apache 2.0")
                         appendLine("• Coil 3 — Apache 2.0")
                         appendLine("• Ktor & Kotlinx Serialization — Apache 2.0")
@@ -1013,11 +1017,11 @@ internal fun NuvioAboutContent(
                 NuvioGroupDivider(isTablet = isTablet)
                 NuvioNavigationRow(
                     title = "Playback Stack",
-                    description = "Media3 1.11.1 + NextLib 0.19 (FFmpeg, AV1, libass)",
+                    description = "NuvioTV Media3 1.8.0 (FFmpeg/AV1/IAMF/MPEG-H/libass) + MPV 0.2.2",
                     icon = Icons.Rounded.OpenInNew,
                     accent = accent,
                     isTablet = isTablet,
-                    onClick = { onNotice("MYTHOS v${BuildConfig.VERSION_NAME} · Media3 1.11.1 + NextLib 0.19") },
+                    onClick = { onNotice("MYTHOS v${BuildConfig.VERSION_NAME} · Media3 1.8.0 + MPV 0.2.2") },
                 )
             }
         }

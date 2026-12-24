@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 246
-        versionName = "1.9.2"
+        versionCode = 247
+        versionName = "1.9.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -74,10 +74,21 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "/META-INF/DEPENDENCIES",
+                "/META-INF/LICENSE",
+                "/META-INF/LICENSE.txt",
+                "/META-INF/NOTICE",
+                "/META-INF/NOTICE.txt",
+                "/META-INF/resources/webjars/crypto-js/4.2.0/docs/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
         }
-        // Exact NuvioTV jniLibs packaging for dual ExoPlayer (static FFmpeg/AV1/IAMF/MPEG-H/libass) + MPV (libmpv 0.2.2)
+        // Exact NuvioTV jniLibs packaging for dual ExoPlayer (static FFmpeg/AV1/IAMF/MPEG-H/libass) + MPV (libmpv 0.2.2).
+        // Keeps all 4 ABIs so the universal APK is truly universal; splits.abi below also emits compact ~30–33 MiB per-ABI APKs.
         jniLibs {
             useLegacyPackaging = true
             pickFirsts += listOf(
@@ -90,6 +101,16 @@ android {
                 "**/libswscale.so",
                 "**/libswresample.so",
             )
+        }
+    }
+
+    // Emit compact per-ABI APKs (~30–33 MiB each) plus a true 4-ABI universal APK (~99 MiB).
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = true
         }
     }
 }

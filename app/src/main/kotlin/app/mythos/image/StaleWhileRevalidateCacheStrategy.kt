@@ -150,7 +150,8 @@ class StaleWhileRevalidateCacheStrategy(
     private fun evictFromDiskCache(url: String) {
         runCatching {
             val diskCache = imageLoaderProvider().diskCache ?: return
-            diskCache.openSnapshot(url)?.use { diskCache.remove(url) }
+            val exists = diskCache.openSnapshot(url)?.use { true } == true
+            if (exists) diskCache.remove(url)
         }
     }
 }

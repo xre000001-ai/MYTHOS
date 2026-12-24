@@ -337,19 +337,20 @@ object PluginJsonParser {
         repoName: String,
         groupByRepository: Boolean,
     ): StreamCandidate {
+        val quality = result.quality?.takeIf { it.isNotBlank() }
         val displayTitle = buildString {
             append(result.title)
-            if (!result.quality.isNullOrBlank() && !result.title.contains(result.quality!!, ignoreCase = true)) {
+            if (quality != null && !result.title.contains(quality, ignoreCase = true)) {
                 append(" ")
-                append(result.quality)
+                append(quality)
             }
         }.trim()
 
         val displayName = buildString {
             append(result.name?.takeIf { it.isNotBlank() } ?: scraper.name)
-            if (!result.quality.isNullOrBlank() && !toString().contains(result.quality!!, ignoreCase = true)) {
+            if (quality != null && !toString().contains(quality, ignoreCase = true)) {
                 append(" · ")
-                append(result.quality)
+                append(quality)
             }
         }.trim()
 

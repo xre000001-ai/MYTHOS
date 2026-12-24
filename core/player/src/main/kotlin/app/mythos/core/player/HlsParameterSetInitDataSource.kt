@@ -108,6 +108,7 @@ internal class HlsParameterSetInitDataSource(
     private companion object {
         const val CHECK_TIMEOUT_MS = 3_000L
         const val SEGMENT_HEAD_STEP_BYTES = 4 * 1024
+        private const val MAX_PLAYLIST_BYTES = 4 * 1024 * 1024
 
         fun isPlaylist(uri: Uri, headers: Map<String, List<String>>): Boolean {
             val path = uri.path.orEmpty().lowercase()
@@ -123,6 +124,9 @@ internal class HlsParameterSetInitDataSource(
             while (true) {
                 val read = source.read(chunk, 0, chunk.size)
                 if (read == C.RESULT_END_OF_INPUT) break
+                if (out.size() + read > MAX_PLAYLIST_BYTES) {
+                    throw java.io.IOException("HLS playlist exceeded ${MAX_PLAYLIST_BYTES / (1024 * 1024)} MiB safety limit")
+                }
                 out.write(chunk, 0, read)
             }
             return out.toByteArray()

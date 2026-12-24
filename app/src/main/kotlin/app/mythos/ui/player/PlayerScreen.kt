@@ -181,14 +181,14 @@ fun PlayerScreen(
     val isCompactPlayerWidth = configuration.screenWidthDp < 600
     val view = LocalView.current
     val activity = context as? Activity
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxSystemVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    val maxSystemVol = remember(audioManager) { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1 }
     val tokens = LocalMythosTokens.current
 
     val session = viewModel.session
     val title = session?.title ?: "Video"
     val streamUrl = session?.streamUrl.orEmpty()
-    var lastAppliedSysVol by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    var lastAppliedSysVol by remember { mutableIntStateOf(audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) }
     var lastAppliedBoostPct by remember { mutableIntStateOf(100) }
     var autoFallbackAttempts by remember { mutableIntStateOf(0) }
     var fallbackRevision by remember { mutableIntStateOf(0) }
@@ -257,7 +257,7 @@ fun PlayerScreen(
     var scrubPreviewMs by remember { mutableStateOf<Long?>(null) }
 
     var volumePercent by remember {
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val current = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
         mutableFloatStateOf((current.toFloat() / maxSystemVol * 100f).coerceIn(0f, 100f))
     }
     val brightnessPrefs = remember(context) {
@@ -284,6 +284,7 @@ fun PlayerScreen(
     var nightMode by remember { mutableStateOf(prefs.player.nightMode) }
     var resizeModeIdx by remember { mutableIntStateOf(prefs.defaultResizeMode) }
     var isLandscapeLocked by remember { mutableStateOf(prefs.player.defaultLandscapeLock) }
+    LaunchedEffect(prefs.player.nightMode) { nightMode = prefs.player.nightMode }
     LaunchedEffect(prefs.defaultResizeMode) { resizeModeIdx = prefs.defaultResizeMode }
     LaunchedEffect(prefs.player.defaultLandscapeLock) { isLandscapeLocked = prefs.player.defaultLandscapeLock }
     var gestureHud by remember { mutableStateOf<String?>(null) }
@@ -576,7 +577,7 @@ fun PlayerScreen(
         val sysVol = (sysFrac * maxSystemVol).roundToInt()
         if (sysVol != lastAppliedSysVol) {
             lastAppliedSysVol = sysVol
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, sysVol, 0)
+            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, sysVol, 0)
         }
         val targetBoost = if (clamped > 100f) clamped.roundToInt() else 100
         if (targetBoost != lastAppliedBoostPct) {
@@ -1140,7 +1141,7 @@ fun PlayerScreen(
                                 UnifiedDragMode.VERTICAL_VOLUME -> {
                                     if (!sideSynced) {
                                         sideSynced = true
-                                        val curSys = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        val curSys = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
                                         if (curSys < maxSystemVol || volumePercent <= 100f) {
                                             volumePercent = (curSys.toFloat() / maxSystemVol * 100f).coerceIn(0f, 100f)
                                             lastAppliedSysVol = curSys
@@ -3549,7 +3550,7 @@ private fun PlayerSessionStartEffect(
     prefs: MythosAppPreferences,
     audioDelayPrefs: android.content.SharedPreferences,
     audioRouteKey: String,
-    audioManager: AudioManager,
+    audioManager: AudioManager?,
     maxSystemVol: Int,
     nightMode: NightModeLevel,
     viewModel: PlayerViewModel,
@@ -3606,7 +3607,7 @@ private fun PlayerSessionStartEffect(
             )
             viewModel.setNightMode(nightMode)
             if (prefs.player.volumeBoostPercent > 100) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVol, 0)
+                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVol, 0)
                 onVolumeBoostApplied(prefs.player.volumeBoostPercent)
                 viewModel.setVolumeBoost(prefs.player.volumeBoostPercent)
             }

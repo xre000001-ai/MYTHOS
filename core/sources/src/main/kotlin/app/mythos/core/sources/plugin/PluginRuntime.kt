@@ -61,7 +61,7 @@ private const val MAX_FETCH_RESPONSE_BYTES = 1 * 1024 * 1024 // 1 MB
 private const val MAX_FETCH_BODY_CHARS = 1 * 1024 * 1024 // 1 MB
 private const val MAX_ACTIVE_DOCUMENTS = 8
 internal const val PLUGIN_USER_AGENT =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Nuvio/1.0 MYTHOS/1.8.58"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Nuvio/1.0 MYTHOS/1.9.3"
 
 /**
  * Exact NuvioTV IPv4-preferred DNS to avoid broken IPv6 routes on mobile/residential ISPs.
@@ -256,16 +256,14 @@ class PluginRuntime @Inject constructor() {
                     val html = args.getOrNull(0)?.toString().orEmpty()
                     val docId = UUID.randomUUID().toString()
                     documentCache[docId] = Jsoup.parse(html)
-                    loadedDocIds.add(docId)
-                    if (loadedDocIds.size > MAX_ACTIVE_DOCUMENTS) {
-                        val evicted = synchronized(loadedDocIds) {
-                            if (loadedDocIds.size > MAX_ACTIVE_DOCUMENTS) loadedDocIds.removeAt(0) else null
-                        }
-                        if (evicted != null) {
-                            documentCache.remove(evicted)
-                            elementCache.keys.filter { it.startsWith("$evicted:") }.forEach {
-                                elementCache.remove(it)
-                            }
+                    val evicted = synchronized(loadedDocIds) {
+                        loadedDocIds.add(docId)
+                        if (loadedDocIds.size > MAX_ACTIVE_DOCUMENTS) loadedDocIds.removeAt(0) else null
+                    }
+                    if (evicted != null) {
+                        documentCache.remove(evicted)
+                        elementCache.keys.filter { it.startsWith("$evicted:") }.forEach {
+                            elementCache.remove(it)
                         }
                     }
                     docId

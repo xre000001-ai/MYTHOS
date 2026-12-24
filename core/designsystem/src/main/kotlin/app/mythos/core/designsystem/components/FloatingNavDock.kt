@@ -235,11 +235,8 @@ fun MythosSideRail(
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = if (compactVertical) 10.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = if (compactVertical) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
+            verticalArrangement = if (compactVertical) Arrangement.spacedBy(4.dp, Alignment.CenterVertically) else Arrangement.Center,
         ) {
-            MythosMonogram(size = if (compactVertical) 28.dp else 34.dp)
-            if (compactVertical) Spacer(Modifier.height(4.dp))
-
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compactVertical) 1.dp else 6.dp),
@@ -307,8 +304,6 @@ fun MythosSideRail(
                     }
                 }
             }
-
-            if (!compactVertical) Spacer(Modifier.height(12.dp))
         }
         Box(
             modifier = Modifier

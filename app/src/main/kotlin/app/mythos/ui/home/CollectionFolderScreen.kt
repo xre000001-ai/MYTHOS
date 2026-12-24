@@ -915,9 +915,10 @@ private fun LoopingHeroVideo(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val player = remember(videoUrl) {
         runCatching {
-            ExoPlayer.Builder(context).build().apply {
+            ExoPlayer.Builder(context.applicationContext).build().apply {
                 repeatMode = Player.REPEAT_MODE_ALL
                 volume = 0f
                 setMediaItem(ExoMediaItem.fromUri(videoUrl))
@@ -926,8 +927,19 @@ private fun LoopingHeroVideo(
             }
         }.getOrNull()
     }
-    DisposableEffect(player) {
+    DisposableEffect(player, lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP,
+                -> player?.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> player?.play()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             runCatching { player?.release() }
         }
     }

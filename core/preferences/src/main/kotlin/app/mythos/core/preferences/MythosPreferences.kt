@@ -440,7 +440,15 @@ class MythosPreferencesRepository @Inject constructor(
         return NuvioExtendedSettingsCodec.json.encodeToString(MythosSettingsBackup.serializer(), payload)
     }
 
-    suspend fun importBackupJson(rawJson: String): Result<Int> = runCatching {
+    suspend fun importBackupJson(rawJson: String): Result<Int> = try {
+        Result.success(importBackupJsonInternal(rawJson))
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
+    private suspend fun importBackupJsonInternal(rawJson: String): Int {
         val backup = NuvioExtendedSettingsCodec.json.decodeFromString(MythosSettingsBackup.serializer(), rawJson)
         var restored = 0
         context.mythosDataStore.edit { p ->
@@ -563,7 +571,7 @@ class MythosPreferencesRepository @Inject constructor(
             }
             restored += 40
         }
-        restored
+        return restored
     }
 
     suspend fun setAccentTheme(theme: AccentTheme) { context.mythosDataStore.edit { it[Keys.ACCENT] = theme.id } }

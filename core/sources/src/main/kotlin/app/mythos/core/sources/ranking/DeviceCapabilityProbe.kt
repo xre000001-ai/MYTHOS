@@ -75,10 +75,14 @@ class DeviceCapabilityProbe @Inject constructor(
         return !lower.startsWith("omx.google.") && !lower.startsWith("c2.android.")
     }
 
-    @Suppress("DEPRECATION")
     private fun detectHdrFormats(): Set<HdrFormat> {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val types = wm.defaultDisplay?.hdrCapabilities?.supportedHdrTypes ?: return emptySet()
+        val display = if (android.os.Build.VERSION.SDK_INT >= 30) {
+            runCatching { context.display }.getOrNull()
+        } else {
+            @Suppress("DEPRECATION")
+            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+        }
+        val types = display?.hdrCapabilities?.supportedHdrTypes ?: return emptySet()
 
         return buildSet {
             types.forEach { type ->
@@ -93,7 +97,8 @@ class DeviceCapabilityProbe @Inject constructor(
     }
 
     private fun detectNetworkType(): NetworkType {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return NetworkType.OFFLINE
         val active = cm.activeNetwork ?: return NetworkType.OFFLINE
         val caps = cm.getNetworkCapabilities(active) ?: return NetworkType.OFFLINE
         return when {

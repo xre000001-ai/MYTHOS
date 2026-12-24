@@ -445,11 +445,12 @@ internal fun CustomStreamBadgesEditor(
                         }
                     }
                 }
-                if (!packStatusMessage.isNullOrBlank()) {
+                val statusMsg = packStatusMessage
+                if (!statusMsg.isNullOrBlank()) {
                     Text(
-                        text = packStatusMessage.orEmpty(),
+                        text = statusMsg,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (packStatusMessage!!.startsWith("Loaded")) Color(0xFF4ADE80) else Color(0xFFF5C518),
+                        color = if (statusMsg.startsWith("Loaded")) Color(0xFF4ADE80) else Color(0xFFF5C518),
                     )
                 }
             }

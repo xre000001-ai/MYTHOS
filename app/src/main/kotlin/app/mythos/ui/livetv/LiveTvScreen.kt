@@ -138,7 +138,7 @@ class LiveTvViewModel @Inject constructor(
             }
             _busy.value = true
             _message.value = "Fetching playlist..."
-            runCatching {
+            try {
                 val resp = httpClient.get(clean)
                 check(resp.status.isSuccess()) { "Playlist HTTP ${resp.status.value}" }
                 val raw = resp.bodyAsText()
@@ -164,17 +164,16 @@ class LiveTvViewModel @Inject constructor(
                 if (autoDetectEpg && parsed.epgUrls.isNotEmpty()) {
                     loadEpgInternal(parsed.epgUrls.first())
                 }
-                parsed.channels.size to parsed.epgUrls.size
-            }.fold(
-                onSuccess = { (count, epgCount) ->
-                    _message.value = "Imported $count channels" + if (epgCount > 0 && autoDetectEpg) " + EPG auto-loaded." else "."
-                },
-                onFailure = { err ->
-                    if (err is CancellationException) throw err
-                    _message.value = err.message ?: "Playlist import failed."
-                },
-            )
-            _busy.value = false
+                val count = parsed.channels.size
+                val epgCount = parsed.epgUrls.size
+                _message.value = "Imported $count channels" + if (epgCount > 0 && autoDetectEpg) " + EPG auto-loaded." else "."
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _message.value = err.message ?: "Playlist import failed."
+            } finally {
+                _busy.value = false
+            }
         }
     }
 
@@ -188,29 +187,39 @@ class LiveTvViewModel @Inject constructor(
             }
             _busy.value = true
             _message.value = "Connecting Xtream server..."
-            val client = XtreamClient(httpClient)
-            val cfg = LiveSourceConfig.XtreamServer(
-                id = cleanServer,
-                label = cleanServer,
-                serverUrl = cleanServer,
-                username = user.trim(),
-                password = pass,
-            )
-            client.fetchLiveChannels(cfg).fold(
-                onSuccess = { list ->
-                    val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
-                    dao.deleteBySource(cleanServer)
-                    dao.upsertAll(
-                        list.map { ch ->
-                            LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, ch.id in favIds)
-                        },
-                    )
-                    if (autoDetectEpg) loadEpgInternal(client.xmltvUrl(cfg))
-                    _message.value = "Imported ${list.size} Xtream channels."
-                },
-                onFailure = { _message.value = it.message ?: "Xtream login failed." },
-            )
-            _busy.value = false
+            try {
+                val client = XtreamClient(httpClient)
+                val cfg = LiveSourceConfig.XtreamServer(
+                    id = cleanServer,
+                    label = cleanServer,
+                    serverUrl = cleanServer,
+                    username = user.trim(),
+                    password = pass,
+                )
+                client.fetchLiveChannels(cfg).fold(
+                    onSuccess = { list ->
+                        val favIds = dao.observeAll().first().filter { it.isFavorite }.map { it.id }.toSet()
+                        dao.deleteBySource(cleanServer)
+                        dao.upsertAll(
+                            list.map { ch ->
+                                LiveChannelEntity(ch.id, ch.sourceId, ch.name, ch.streamUrl, ch.logoUrl, ch.groupTitle, ch.tvgId, ch.number, ch.id in favIds)
+                            },
+                        )
+                        if (autoDetectEpg) loadEpgInternal(client.xmltvUrl(cfg))
+                        _message.value = "Imported ${list.size} Xtream channels."
+                    },
+                    onFailure = { err ->
+                        if (err is CancellationException) throw err
+                        _message.value = err.message ?: "Xtream login failed."
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _message.value = err.message ?: "Xtream login failed."
+            } finally {
+                _busy.value = false
+            }
         }
     }
 
@@ -224,15 +233,17 @@ class LiveTvViewModel @Inject constructor(
             }
             _busy.value = true
             _message.value = "Fetching TV guide..."
-            if (persist) prefsRepo.setCustomEpgUrl(clean)
-            runCatching { loadEpgInternal(clean) }.fold(
-                onSuccess = { n -> _message.value = "Loaded $n EPG programmes." },
-                onFailure = { err ->
-                    if (err is CancellationException) throw err
-                    _message.value = err.message ?: "EPG import failed."
-                },
-            )
-            _busy.value = false
+            try {
+                if (persist) prefsRepo.setCustomEpgUrl(clean)
+                val n = loadEpgInternal(clean)
+                _message.value = "Loaded $n EPG programmes."
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _message.value = err.message ?: "EPG import failed."
+            } finally {
+                _busy.value = false
+            }
         }
     }
 

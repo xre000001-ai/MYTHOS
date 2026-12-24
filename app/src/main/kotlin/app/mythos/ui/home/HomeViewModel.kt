@@ -286,6 +286,7 @@ class HomeViewModel @Inject constructor(
                     )
                     if (isFresh) {
                         scheduleHeroMetaRefresh(gen, snapHeroes)
+                        scheduleTmdbCatalogExtras(gen, f)
                         return@launch
                     }
                 }

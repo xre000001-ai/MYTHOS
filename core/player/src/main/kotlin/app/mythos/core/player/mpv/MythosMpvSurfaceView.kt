@@ -190,10 +190,9 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
                 if (hi10pGnextSoftwareFallbackActive) add("hr-seek=no")
             }.joinToString(",")
         }
-        val currentSurface = holder.surface
-        val surfaceReady = currentSurface?.isValid == true
-        if (startOption != null && surfaceReady) {
-            attachSurfaceSafely(currentSurface!!, width, height)
+        val validSurface = holder.surface?.takeIf { it.isValid }
+        if (startOption != null && validSurface != null) {
+            attachSurfaceSafely(validSurface, width, height)
             loadFileWithOptions(instance, url, startOption)
             hasQueuedInitialMedia = true
             pendingInitialMediaUrl = null
@@ -207,8 +206,8 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         } else if (hasQueuedInitialMedia) {
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
-            if (surfaceReady) {
-                attachSurfaceSafely(currentSurface!!, width, height)
+            if (validSurface != null) {
+                attachSurfaceSafely(validSurface, width, height)
                 instance.command("loadfile", url, "replace")
                 deferredLoadUntilSurface = false
             } else {
@@ -219,10 +218,10 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             pendingInitialMediaUrl = null
             pendingInitialStartOption = null
             playFile(url)
-            if (surfaceReady) {
-                attachSurfaceSafely(currentSurface!!, width, height)
+            if (validSurface != null) {
+                attachSurfaceSafely(validSurface, width, height)
             }
-            deferredLoadUntilSurface = !surfaceReady
+            deferredLoadUntilSurface = validSurface == null
             hasQueuedInitialMedia = true
         }
         lastMediaRequestKey = requestKey

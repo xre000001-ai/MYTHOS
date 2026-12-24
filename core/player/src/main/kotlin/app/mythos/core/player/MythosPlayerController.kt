@@ -117,11 +117,10 @@ data class ExternalSubtitleInput(
 )
 
 /**
- * Production Media3 1.11.1 + NextLib 0.19.0 (FFmpeg + dav1d + libass) ExoPlayer controller:
- * - Bundled software video decoders: H.264/Hi10P, HEVC/Main10, VP8, VP9, AV1 (dav1d w/ frame threading)
- * - Bundled software audio decoders: AC-3, E-AC-3/JOC, DTS/DTS-HD, TrueHD (with reset fix),
- *   FLAC, ALAC, Opus, Vorbis, AMR-NB/WB, MP3, AAC, PCM u-law/A-law
- * - Bundled native subtitle decoders: ASS/SSA (libass), PGS, VobSub, DVB
+ * Production NuvioTV Media3 1.8.0 fork + static FFmpeg/AV1/IAMF/MPEG-H/libass ExoPlayer controller
+ * (paired with [app.mythos.core.player.mpv.MpvPlayerController] for dual-engine playback):
+ * - Bundled software/extension decoders: FFmpeg audio, Google AV1 (libgav1), IAMF & MPEG-H 3D audio
+ * - Bundled native ASS/SSA subtitle renderer: Atlas nuvio-libass (libasskt)
  * - Zero-copy FFmpeg surface color fix, rotation metadata & interrupted download retries
  * - Dedicated HTTP/1.1 streaming OkHttpClient + Android DefaultHttpDataSource auto-fallback
  * - DefaultDataSource wrapper supporting HTTP(S), RTSP, SmoothStreaming, file://, content://
@@ -1346,8 +1345,8 @@ class MythosPlayerController @Inject constructor(
                     return
                 }
 
-                // 4) NextLib 0.20.0 native FFmpeg `libavformat` + `libass 0.17.5` demuxer rescue for
-                //    malformed/exotic progressive containers (AVI, WMV, ASF, FLV, RMVB, MPEG-PS/TS, broken MKV/MP4).
+                // 4) Switch to EXTENSION_RENDERER_MODE_PREFER (NuvioTV FFmpeg/AV1/IAMF/MPEG-H decoders +
+                //    software path) for exotic progressive containers (AVI, WMV, ASF, FLV, RMVB, MPEG-PS/TS, broken MKV/MP4).
                 if (
                     lastUrl.isNotBlank() &&
                     !isManifestSpecificError &&
@@ -1432,7 +1431,7 @@ class MythosPlayerController @Inject constructor(
                 }
 
                 // Automatic runtime decoder fallback on codec/audio-sink failures (never triggers on IO/parsing!):
-                // - AUTO -> SOFTWARE (NextLib FFmpeg) once
+                // - AUTO -> SOFTWARE (bundled FFmpeg extension renderers) once
                 // - SOFTWARE -> HARDWARE (platform MediaCodec) once if FFmpeg init/decode fails
                 val nextModeName = if (
                     lastUrl.isNotBlank() &&
@@ -1903,7 +1902,21 @@ class MythosPlayerController @Inject constructor(
                         .build()
                     val body = subClient.newCall(reqBuilder.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
-                        r.body?.string().orEmpty()
+                        val respBody = r.body ?: return@use ""
+                        val maxBytes = 8 * 1024 * 1024
+                        respBody.byteStream().use { input ->
+                            val outBuf = java.io.ByteArrayOutputStream()
+                            val chunk = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(chunk)
+                                if (read == -1) break
+                                total += read
+                                if (total > maxBytes) error("Subtitle file exceeds 8 MiB limit")
+                                outBuf.write(chunk, 0, read)
+                            }
+                            outBuf.toString(Charsets.UTF_8.name())
+                        }
                     }
                     val shifted = SubtitleOffsetHelper.shiftSubtitleText(body, offsetMs)
                     val isVttContent = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("WEBVTT", ignoreCase = true)
@@ -1912,7 +1925,10 @@ class MythosPlayerController @Inject constructor(
                     out.writeText(shifted)
                     shiftedCount++
                     sub.copy(url = Uri.fromFile(out).toString())
-                }.getOrElse { sub }
+                }.getOrElse { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    sub
+                }
                 updated += result
             }
             if (shiftedCount == 0) return@withContext 0

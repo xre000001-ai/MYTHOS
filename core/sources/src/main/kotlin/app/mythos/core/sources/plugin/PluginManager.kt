@@ -277,6 +277,8 @@ class PluginManager @Inject constructor(
                     tmdbApiKey = tmdbApiKey,
                 )
             }
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
         }
     }
 
@@ -520,7 +522,24 @@ class PluginManager @Inject constructor(
                     Log.w(TAG, "Manifest HTTP ${res.code} for $url")
                     return null
                 }
-                val body = res.body?.string().orEmpty()
+                val respBody = res.body ?: return null
+                val maxBytes = 2 * 1024 * 1024
+                val body = respBody.byteStream().use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        total += read
+                        if (total > maxBytes) {
+                            Log.w(TAG, "Manifest exceeded 2 MiB limit for $url")
+                            return null
+                        }
+                        out.write(chunk, 0, read)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                }
                 PluginJsonParser.parseManifest(body)
             }
         }.onFailure { e ->

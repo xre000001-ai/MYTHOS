@@ -445,42 +445,47 @@ class DiscoverViewModel @Inject constructor(
         val genreSnap = activeGenreForPaging
         _loadingMoreSectionIds.value = _loadingMoreSectionIds.value + id
         viewModelScope.launch {
-            val res = addonRepo.fetchCatalogPage(
-                addonId = section.addonId,
-                type = section.mediaType,
-                catalogId = section.catalogId,
-                skip = curOffset,
-                genre = if (querySnap.isNullOrBlank()) genreSnap else null,
-                searchQuery = querySnap,
-            )
-            if (gen != loadGeneration) return@launch
-            res.fold(
-                onSuccess = { page ->
-                    if (page.isEmpty()) {
-                        _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
-                    } else {
-                        val currentList = _sections.value
-                        val idx = currentList.indexOfFirst { it.id == id }
-                        if (idx >= 0) {
-                            val existing = currentList[idx]
-                            val merged = (existing.items + page).distinctBy { "${it.kind}_${it.id}" }
-                            if (merged.size <= existing.items.size) {
-                                _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
-                            } else {
-                                rawSectionOffsets[id] = curOffset + page.size
-                                val updated = currentList.toMutableList()
-                                updated[idx] = existing.copy(items = merged)
-                                _sections.value = updated
+            try {
+                val res = addonRepo.fetchCatalogPage(
+                    addonId = section.addonId,
+                    type = section.mediaType,
+                    catalogId = section.catalogId,
+                    skip = curOffset,
+                    genre = if (querySnap.isNullOrBlank()) genreSnap else null,
+                    searchQuery = querySnap,
+                )
+                if (gen != loadGeneration) return@launch
+                res.fold(
+                    onSuccess = { page ->
+                        if (page.isEmpty()) {
+                            _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                        } else {
+                            val currentList = _sections.value
+                            val idx = currentList.indexOfFirst { it.id == id }
+                            if (idx >= 0) {
+                                val existing = currentList[idx]
+                                val merged = (existing.items + page).distinctBy { "${it.kind}_${it.id}" }
+                                if (merged.size <= existing.items.size) {
+                                    _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                                } else {
+                                    rawSectionOffsets[id] = curOffset + page.size
+                                    val updated = currentList.toMutableList()
+                                    updated[idx] = existing.copy(items = merged)
+                                    _sections.value = updated
+                                }
                             }
                         }
-                    }
-                },
-                onFailure = { err ->
-                    if (err is kotlinx.coroutines.CancellationException) throw err
-                    _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
-                },
-            )
-            _loadingMoreSectionIds.value = _loadingMoreSectionIds.value - id
+                    },
+                    onFailure = { err ->
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                        _exhaustedSectionIds.value = _exhaustedSectionIds.value + id
+                    },
+                )
+            } finally {
+                if (gen == loadGeneration) {
+                    _loadingMoreSectionIds.value = _loadingMoreSectionIds.value - id
+                }
+            }
         }
     }
 

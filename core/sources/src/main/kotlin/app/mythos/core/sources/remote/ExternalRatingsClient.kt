@@ -45,14 +45,18 @@ class ExternalRatingsClient @Inject constructor(
         val key = "$cleanId:${cleanKey.hashCode()}"
         mdbCache[key]?.let { return it }
         val result = withTimeoutOrNull(5_000L) {
-            runCatching {
+            try {
                 val resp = httpClient.get("https://api.mdblist.com/") {
                     parameter("apikey", cleanKey)
                     parameter("i", cleanId)
                 }
-                if (!resp.status.isSuccess()) return@runCatching emptyList()
+                if (!resp.status.isSuccess()) return@withTimeoutOrNull emptyList()
                 parseMdbListRatings(resp.bodyAsText(), json)
-            }.getOrDefault(emptyList())
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
         }.orEmpty()
         if (result.isNotEmpty()) {
             if (mdbCache.size > 120) mdbCache.clear()
@@ -71,14 +75,18 @@ class ExternalRatingsClient @Inject constructor(
         val key = "$cleanId:${cleanKey.hashCode()}"
         omdbCache[key]?.let { return it }
         val result = withTimeoutOrNull(5_000L) {
-            runCatching {
+            try {
                 val resp = httpClient.get("https://www.omdbapi.com/") {
                     parameter("apikey", cleanKey)
                     parameter("i", cleanId)
                 }
-                if (!resp.status.isSuccess()) return@runCatching emptyList()
+                if (!resp.status.isSuccess()) return@withTimeoutOrNull emptyList()
                 parseOmdbRatings(resp.bodyAsText(), json)
-            }.getOrDefault(emptyList())
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
         }.orEmpty()
         if (result.isNotEmpty()) {
             if (omdbCache.size > 120) omdbCache.clear()

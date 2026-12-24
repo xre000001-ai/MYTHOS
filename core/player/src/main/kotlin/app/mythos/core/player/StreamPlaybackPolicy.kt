@@ -13,7 +13,7 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.9.2 (Android; Media3; MPV)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.9.3 (Android; Media3; MPV)"
     const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
@@ -288,7 +288,7 @@ object StreamPlaybackPolicy {
 
     /**
      * Decides the next decoder engine fallback on a codec error:
-     * - `AUTO` -> `SOFTWARE` (NextLib FFmpeg) once
+     * - `AUTO` -> `SOFTWARE` (bundled FFmpeg extension renderers) once
      * - `SOFTWARE` -> `HARDWARE` (platform MediaCodec) once if software decode crashes
      * - `HARDWARE` -> null (respects explicit device-only selection)
      */
@@ -415,8 +415,8 @@ object StreamPlaybackPolicy {
             isContainerParseOrFormatError(errorCode, causeMessage)
 
     /**
-     * Decides whether to escalate a progressive/exotic container failure to NextLib's
-     * native FFmpeg `libavformat` demuxer + `libass 0.17.5` subtitle renderer.
+     * Decides whether to escalate a progressive/exotic container failure to
+     * `EXTENSION_RENDERER_MODE_PREFER` (NuvioTV bundled FFmpeg/AV1/IAMF/MPEG-H decoders).
      * Adaptive manifests (HLS/DASH/SS) stay on Media3's adaptive pipelines.
      */
     fun shouldTryFfmpegDemuxer(

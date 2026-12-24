@@ -204,6 +204,7 @@ class PlayerViewModel @Inject constructor(
         skipSilence: Boolean,
     ) {
         val actual = if (engine == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER
+        preBoostMpvSpeed = null
         _activeEngine.value = actual
         if (actual == InternalPlayerEngine.MPV) {
             controller.stopPlayback()

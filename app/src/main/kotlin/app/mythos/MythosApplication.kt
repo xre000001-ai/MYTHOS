@@ -149,7 +149,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
 
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Dedicated Dispatcher on v1.8.15's proven okHttpClient so poster bursts never starve addon/meta JSON
+        // Dedicated Dispatcher on the shared okHttpClient so poster bursts never starve addon/meta JSON
         // while keeping the warm ConnectionPool, DynamicDohResolver, and SslHostRecoveryInterceptor.
         // Disable OkHttp disk cache here so Coil's 200MB DiskCache handles images and the 50MB HTTP
         // disk cache stays strictly reserved for addon manifest/catalog/meta/subtitle JSON.
@@ -209,7 +209,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    // Keep v1.8.15 OOM-safe 15% cap during Hero + Video playback.
+                    // Keep OOM-safe 15% memory cap during Hero + Video playback.
                     .maxSizePercent(context, 0.15)
                     .build()
             }
@@ -220,7 +220,7 @@ class MythosApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(200L * 1024L * 1024L)
                     .build()
             }
-            // Keep hardware bitmaps enabled (v1.8.15 OOM-safe baseline) and 32-bit ARGB_8888 quality.
+            // Keep hardware bitmaps enabled (OOM-safe baseline) and 32-bit ARGB_8888 quality.
             .allowHardware(true)
             .allowRgb565(false)
             // Disable global crossfade so rapid flinging across 60/90/120Hz LazyRows/Grids recycles frames cleanly.

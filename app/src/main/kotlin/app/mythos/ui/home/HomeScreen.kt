@@ -140,7 +140,6 @@ fun HomeScreen(
     homeReselectTick: Int = 0,
     onOpenDetails: (type: String, id: String, autoOpenSources: Boolean, sourceAddonId: String) -> Unit,
     onOpenAddons: () -> Unit,
-    onOpenSearch: () -> Unit,
     onOpenCollectionFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),

@@ -3,6 +3,7 @@ package app.mythos.image
 import android.util.Log
 import app.mythos.core.designsystem.components.MythosImageExtras
 import coil3.intercept.Interceptor
+import coil3.network.HttpException
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import java.net.ConnectException
@@ -86,17 +87,16 @@ class ArtworkFallbackInterceptor : Interceptor {
         private fun extractHttpStatusCode(t: Throwable): Int? {
             var cur: Throwable? = t
             repeat(4) {
-                if (cur == null) return null
-                runCatching {
-                    val responseObj = cur!!.javaClass.getMethod("getResponse").invoke(cur)
-                    val code = responseObj?.javaClass?.getMethod("getCode")?.invoke(responseObj) as? Int
-                    if (code != null && code in 100..599) return code
+                val node = cur ?: return null
+                if (node is HttpException) {
+                    val code = node.response.code
+                    if (code in 100..599) return code
                 }
-                val m = httpStatusRegex.find(cur!!.message.orEmpty())
+                val m = httpStatusRegex.find(node.message.orEmpty())
                 if (m != null) {
                     return m.groupValues[1].toIntOrNull()
                 }
-                cur = cur?.cause
+                cur = node.cause
             }
             return null
         }
@@ -108,13 +108,13 @@ class ArtworkFallbackInterceptor : Interceptor {
             }
             var cur: Throwable? = t
             repeat(4) {
-                if (cur == null) return false
-                val name = cur!!.javaClass.simpleName.lowercase()
-                val msg = cur!!.message.orEmpty().lowercase()
+                val node = cur ?: return false
+                val name = node.javaClass.simpleName.lowercase()
+                val msg = node.message.orEmpty().lowercase()
                 if ("decode" in name || "decode" in msg || "bitmap" in msg || "unrecognized" in msg) {
                     return true
                 }
-                cur = cur?.cause
+                cur = node.cause
             }
             return false
         }

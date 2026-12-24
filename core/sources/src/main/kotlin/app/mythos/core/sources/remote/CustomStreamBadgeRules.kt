@@ -703,14 +703,14 @@ object CustomStreamBadgeRules {
         }
         var lastError: String? = null
         repeat(MAX_REDIRECTS + 1) {
-            val res = runCatching {
+            val res = try {
                 val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8_000
                     readTimeout = 8_000
                     instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json, text/plain;q=0.8")
-                    setRequestProperty("User-Agent", "MYTHOS/1.9.2")
+                    setRequestProperty("User-Agent", "MYTHOS/1.9.3")
                 }
                 try {
                     val code = conn.responseCode
@@ -719,30 +719,36 @@ object CustomStreamBadgeRules {
                         val resolved = if (next.startsWith("http", ignoreCase = true)) next else URL(URL(currentUrl), next).toString()
                         val normalized = normalizePackUrl(resolved)
                         if (!isSafeRuleUrl(normalized)) {
-                            return@runCatching Triple(null, null, "Blocked non-HTTPS redirect")
+                            Triple(null, null, "Blocked non-HTTPS redirect")
+                        } else {
+                            Triple(null, normalized, null)
                         }
-                        return@runCatching Triple(null, normalized, null)
-                    }
-                    if (code !in 200..299) {
-                        return@runCatching Triple(null, null, "Server returned HTTP $code")
-                    }
-                    val body = conn.inputStream.bufferedReader().use { reader ->
-                        val buf = StringBuilder()
-                        val chunk = CharArray(4096)
-                        var read: Int
-                        while (reader.read(chunk).also { read = it } != -1) {
-                            buf.append(chunk, 0, read)
-                            if (buf.length > MAX_BYTES) {
-                                return@runCatching Triple(null, null, "Rules file exceeds 2 MB limit")
+                    } else if (code !in 200..299) {
+                        Triple(null, null, "Server returned HTTP $code")
+                    } else {
+                        var tooLarge = false
+                        val body = conn.inputStream.bufferedReader().use { reader ->
+                            val buf = StringBuilder()
+                            val chunk = CharArray(4096)
+                            var read: Int
+                            while (reader.read(chunk).also { read = it } != -1) {
+                                buf.append(chunk, 0, read)
+                                if (buf.length > MAX_BYTES) {
+                                    tooLarge = true
+                                    break
+                                }
                             }
+                            buf.toString()
                         }
-                        buf.toString()
+                        if (tooLarge) Triple(null, null, "Rules file exceeds 2 MB limit")
+                        else Triple(body, null, null)
                     }
-                    Triple(body, null, null)
                 } finally {
                     conn.disconnect()
                 }
-            }.getOrElse { err ->
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
                 return@withContext FetchBadgeRulesResult(
                     rules = emptyList(),
                     rawJson = null,

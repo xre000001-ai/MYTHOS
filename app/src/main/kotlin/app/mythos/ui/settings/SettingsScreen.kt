@@ -392,6 +392,7 @@ class SettingsViewModel @Inject constructor(
  * instant cross-page search, two-pane tablet sidebar, and local crash log viewer.
  */
 @OptIn(ExperimentalLayoutApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun SettingsScreen(
     prefs: MythosAppPreferences,
@@ -578,7 +579,7 @@ fun SettingsScreen(
         SettingsCategory.NOTIFICATIONS -> if (ext.episodeReleaseAlertsEnabled) "Alerts on" else "Alerts off"
         SettingsCategory.ADVANCED -> "Cache $cacheSizeLabel · ${if (crashLogText != null) "Crash log saved" else "No crashes"}"
         SettingsCategory.DEBUG_LOGS -> if (crashLogText != null) "Crash report available" else "No logs"
-        SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}) · Media3 + NextLib"
+        SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}) · Media3 + MPV"
     }
 
     // === Dialogs ===
@@ -2841,9 +2842,17 @@ fun SettingsScreen(
                                         ioScope.launch {
                                             val (freedMb, nextLabel) = withContext(Dispatchers.IO) {
                                                 val before = computeCacheSizeBytes(context)
-                                                val subDir = File(context.cacheDir, "mythos_subs")
                                                 runCatching {
-                                                    subDir.deleteRecursively()
+                                                    File(context.cacheDir, "mythos_subs").deleteRecursively()
+                                                    File(context.cacheDir, "mythos_http_cache").deleteRecursively()
+                                                    context.cacheDir.listFiles { f ->
+                                                        f.name.startsWith("mythos_home_snapshot") &&
+                                                            (f.name.endsWith(".json") || f.name.endsWith(".json.tmp"))
+                                                    }?.forEach { it.delete() }
+                                                    val vodDir = File(context.cacheDir, "mythos_vod_cache")
+                                                    if (vodDir.exists() && !androidx.media3.datasource.cache.SimpleCache.isCacheFolderLocked(vodDir)) {
+                                                        vodDir.deleteRecursively()
+                                                    }
                                                     val loader = SingletonImageLoader.get(context)
                                                     loader.memoryCache?.clear()
                                                     loader.diskCache?.clear()
@@ -2860,7 +2869,7 @@ fun SettingsScreen(
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
                                     title = "Clear Metadata Cache",
-                                    description = "Clears HTTP response cache and cached artwork.",
+                                    description = "Clears HTTP response cache, Home snapshots, and cached artwork.",
                                     icon = Icons.Rounded.DeleteSweep,
                                     accent = tokens.accent,
                                     isTablet = isTablet,
@@ -2869,7 +2878,11 @@ fun SettingsScreen(
                                             val (freedMb, nextLabel) = withContext(Dispatchers.IO) {
                                                 val before = computeCacheSizeBytes(context)
                                                 runCatching {
-                                                    File(context.cacheDir, "http_cache").deleteRecursively()
+                                                    File(context.cacheDir, "mythos_http_cache").deleteRecursively()
+                                                    context.cacheDir.listFiles { f ->
+                                                        f.name.startsWith("mythos_home_snapshot") &&
+                                                            (f.name.endsWith(".json") || f.name.endsWith(".json.tmp"))
+                                                    }?.forEach { it.delete() }
                                                     SingletonImageLoader.get(context).diskCache?.clear()
                                                 }
                                                 val after = computeCacheSizeBytes(context)
@@ -3337,9 +3350,20 @@ private fun SubtitleLivePreview(
 }
 
 private fun computeCacheSizeBytes(context: Context): Long = runCatching {
-    val dirs = listOf(File(context.cacheDir, "mythos_subs")) +
-        context.cacheDir.listFiles()?.filter { it.name.contains("image") }.orEmpty()
-    dirs.sumOf { d -> if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L }
+    val entries = context.cacheDir.listFiles { f ->
+        f.name == "mythos_subs" ||
+            f.name == "mythos_http_cache" ||
+            f.name == "mythos_vod_cache" ||
+            f.name.contains("image") ||
+            (f.name.startsWith("mythos_home_snapshot") && (f.name.endsWith(".json") || f.name.endsWith(".json.tmp")))
+    }.orEmpty()
+    entries.sumOf { entry ->
+        when {
+            entry.isFile -> entry.length()
+            entry.isDirectory -> entry.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            else -> 0L
+        }
+    }
 }.getOrDefault(0L)
 
 private fun formatBytesLabel(bytes: Long): String =
