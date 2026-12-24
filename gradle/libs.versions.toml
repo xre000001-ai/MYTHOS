@@ -1,50 +1,50 @@
 [versions]
 # Build toolchain (aligned with NuvioTV for mpv-android-lib:0.2.2 Kotlin 2.3 metadata & local AARs)
 agp = "8.13.2"
-kotlin = "2.3.0"
-ksp = "2.3.0"
+kotlin = "2.5.0"
+ksp = "2.3.16"
 compileSdk = "36"
 minSdk = "26"
 targetSdk = "35"
 
 # AndroidX & Compose
-coreKtx = "1.15.0"
+coreKtx = "1.20.0"
 lifecycle = "2.8.7"
 activityCompose = "1.10.0"
 composeBom = "2025.02.00"
-navigationCompose = "2.8.5"
-splashscreen = "1.0.1"
+navigationCompose = "2.10.2"
+splashscreen = "1.2.0"
 datastore = "1.1.2"
-room = "2.8.4"
+room = "2.8.5"
 
 # DI
-hilt = "2.58"
-hiltNavigationCompose = "1.2.0"
+hilt = "2.61"
+hiltNavigationCompose = "1.4.0"
 
 # Media3 / ExoPlayer (exact NuvioTV 1.8.0 fork + local FFmpeg/AV1/IAMF/MPEG-H/libass AARs) + MPV (libmpv 0.2.2)
 media3 = "1.8.0"
 mpvAndroidLib = "0.2.2"
-guava = "33.3.1-android"
-annotationExperimental = "1.3.1"
+guava = "33.8.0-android"
+annotationExperimental = "1.6.0"
 
 # Networking & Serialization
-ktor = "3.0.3"
+ktor = "3.6.3"
 okhttp = "4.12.0"
-serialization = "1.8.0"
-coroutines = "1.10.1"
+serialization = "1.13.0"
+coroutines = "1.11.0"
 
 # Imaging
-coil = "3.0.4"
+coil = "3.7.0"
 
 # JS Plugin Engine (exact NuvioTV parity)
-quickjsKt = "1.0.5"
-jsoup = "1.17.2"
+quickjsKt = "1.1.4"
+jsoup = "1.24.1"
 cryptoJs = "4.2.0"
 
 # Testing
 junit = "4.13.2"
-truth = "1.4.4"
-coroutinesTest = "1.10.1"
+truth = "1.4.5"
+coroutinesTest = "1.11.0"
 androidxTestExt = "1.2.1"
 espresso = "3.6.1"
 
