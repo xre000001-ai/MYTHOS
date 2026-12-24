@@ -1,5 +1,6 @@
 package app.mythos.core.player.mpv
 
+import app.mythos.core.player.ReceiveWindow
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -86,5 +87,13 @@ class NuvioMpvPortHelpersTest {
         assertThat(gate.isStale).isFalse()
         gate.markStale()
         assertThat(gate.isStale).isTrue()
+    }
+
+    @Test
+    fun receiveWindow_respectsKernelCeiling() {
+        assertThat(ReceiveWindow.shouldAsk(grantedBytes = 10 * 1024 * 1024, tuningCeilingBytes = 6 * 1024 * 1024)).isTrue()
+        assertThat(ReceiveWindow.shouldAsk(grantedBytes = 6 * 1024 * 1024, tuningCeilingBytes = 6 * 1024 * 1024)).isFalse()
+        assertThat(ReceiveWindow.shouldAsk(grantedBytes = ReceiveWindow.UNKNOWN_CEILING_MIN_GRANT, tuningCeilingBytes = null)).isTrue()
+        assertThat(ReceiveWindow.shouldAsk(grantedBytes = ReceiveWindow.REQUEST_BYTES, tuningCeilingBytes = null)).isFalse()
     }
 }

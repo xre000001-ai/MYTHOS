@@ -218,8 +218,7 @@ internal object PlayerMediaSourcePipeline {
         val isHls = mimeLower == MimeTypes.APPLICATION_M3U8.lowercase(Locale.ROOT) ||
             mimeLower == "application/vnd.apple.mpegurl"
         if (!isHls || local == null) {
-            // Note: exotic/malformed progressive container rescue now escalates cleanly to NuvioTV's
-            // real `libmpv` (`mpv-android-lib:0.2.2`) engine via AUTO failover rather than nextlib.
+            // Malformed progressive containers escalate to NuvioTV's libmpv engine via AUTO failover.
             val dataSourceFactory = buildDataSourceFactory(
                 context = context,
                 requestUrl = videoUrl,

@@ -561,6 +561,9 @@ class PlayerViewModel @Inject constructor(
             allSources = pool,
         )
         sessionStore.current = updated
+        lastPreferredAudioLang = preferredAudioLanguage
+        lastSecondaryAudioLang = secondaryAudioLanguage
+        lastPreferredSubLang = preferredSubtitleLanguage
         triedOtherEngineForStream = false
         launchStreamOnEngine(
             engine = _enginePreference.value.let { if (it == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER },
@@ -605,6 +608,9 @@ class PlayerViewModel @Inject constructor(
             allSources = pool,
         )
         sessionStore.current = updated
+        lastPreferredAudioLang = preferredAudioLanguage
+        lastSecondaryAudioLang = secondaryAudioLanguage
+        lastPreferredSubLang = preferredSubtitleLanguage
         triedOtherEngineForStream = false
         launchStreamOnEngine(
             engine = _enginePreference.value.let { if (it == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER },
@@ -631,7 +637,14 @@ class PlayerViewModel @Inject constructor(
     }
     fun setTemporaryBoostSpeed(boostSpeed: Float?) {
         if (isUsingMpv()) {
-            mpvController.setSpeed(boostSpeed ?: selectedSpeed.value)
+            if (boostSpeed != null) {
+                if (preBoostMpvSpeed == null) preBoostMpvSpeed = mpvController.selectedSpeed.value
+                mpvController.setSpeed(boostSpeed)
+            } else {
+                val restore = preBoostMpvSpeed ?: selectedSpeed.value
+                preBoostMpvSpeed = null
+                mpvController.setSpeed(restore)
+            }
         } else {
             controller.setTemporaryBoostSpeed(boostSpeed)
         }

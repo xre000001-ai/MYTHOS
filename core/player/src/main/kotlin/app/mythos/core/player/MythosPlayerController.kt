@@ -322,6 +322,7 @@ class MythosPlayerController @Inject constructor(
         okHttpClient.newBuilder()
             .cache(null)
             .dns(IPv4FirstDns(okHttpClient.dns))
+            .socketFactory(PlaybackSocketFactory)
             .sslSocketFactory(trustAllSslContext.socketFactory, trustAllManager)
             .hostnameVerifier(HostnameVerifier { _, _ -> true })
             .protocols(listOf(Protocol.HTTP_1_1))
