@@ -251,4 +251,111 @@ class StreamPlaybackPolicyTest {
         assertThat(StreamPlaybackPolicy.isLoopbackHost("[::1]")).isTrue()
         assertThat(StreamPlaybackPolicy.isLoopbackHost("cdn.example.com")).isFalse()
     }
+
+    @Test
+    fun decoderPipelinePolicies_handleDv7FallbackExtensionModesAndSwitchTransitions() {
+        assertThat(StreamPlaybackPolicy.DEFAULT_USER_AGENT)
+            .isEqualTo("MYTHOS/1.8.61 (Android; Media3; FFmpeg)")
+        assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_DECODING_RESOURCES_RECLAIMED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isDecoderError(9999, "AudioSink initialization failed")).isTrue()
+        assertThat(StreamPlaybackPolicy.isDecoderError(StreamPlaybackPolicy.CODE_IO_NETWORK_FAILED, "AudioSink")).isFalse()
+
+        assertThat(StreamPlaybackPolicy.isVideoFrameProcessingError(StreamPlaybackPolicy.CODE_VIDEO_FRAME_PROCESSING_FAILED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isVideoFrameProcessingError(StreamPlaybackPolicy.CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED, null)).isTrue()
+        assertThat(StreamPlaybackPolicy.isVideoFrameProcessingError(0, "VideoSink error")).isTrue()
+        assertThat(StreamPlaybackPolicy.isVideoFrameProcessingError(StreamPlaybackPolicy.CODE_DECODING_FAILED, "bad nal")).isFalse()
+
+        assertThat(StreamPlaybackPolicy.resolveExtensionRendererMode("AUTO", ffmpegAvailable = true))
+            .isEqualTo(StreamPlaybackPolicy.EXT_RENDERER_MODE_ON)
+        assertThat(StreamPlaybackPolicy.resolveExtensionRendererMode("SOFTWARE", ffmpegAvailable = true))
+            .isEqualTo(StreamPlaybackPolicy.EXT_RENDERER_MODE_PREFER)
+        assertThat(StreamPlaybackPolicy.resolveExtensionRendererMode("HARDWARE", ffmpegAvailable = true))
+            .isEqualTo(StreamPlaybackPolicy.EXT_RENDERER_MODE_OFF)
+        assertThat(StreamPlaybackPolicy.resolveExtensionRendererMode("SOFTWARE", ffmpegAvailable = false))
+            .isEqualTo(StreamPlaybackPolicy.EXT_RENDERER_MODE_OFF)
+
+        assertThat(
+            StreamPlaybackPolicy.nextDecoderFallbackMode(
+                builtModeName = "AUTO",
+                ffmpegAvailable = true,
+                autoSwitchEnabled = true,
+                triedSoftware = false,
+                triedHardware = false,
+            ),
+        ).isEqualTo("SOFTWARE")
+        assertThat(
+            StreamPlaybackPolicy.nextDecoderFallbackMode(
+                builtModeName = "SOFTWARE",
+                ffmpegAvailable = true,
+                autoSwitchEnabled = true,
+                triedSoftware = true,
+                triedHardware = false,
+            ),
+        ).isEqualTo("HARDWARE")
+        assertThat(
+            StreamPlaybackPolicy.nextDecoderFallbackMode(
+                builtModeName = "SOFTWARE",
+                ffmpegAvailable = true,
+                autoSwitchEnabled = true,
+                triedSoftware = true,
+                triedHardware = true,
+            ),
+        ).isNull()
+        assertThat(
+            StreamPlaybackPolicy.nextDecoderFallbackMode(
+                builtModeName = "HARDWARE",
+                ffmpegAvailable = true,
+                autoSwitchEnabled = true,
+                triedSoftware = false,
+                triedHardware = false,
+            ),
+        ).isNull()
+        assertThat(
+            StreamPlaybackPolicy.nextDecoderFallbackMode(
+                builtModeName = "AUTO",
+                ffmpegAvailable = true,
+                autoSwitchEnabled = false,
+                triedSoftware = false,
+                triedHardware = false,
+            ),
+        ).isNull()
+
+        val merged = StreamPlaybackPolicy.mergeDecoderCandidates(
+            primary = listOf("c2.qti.dv.decoder", "c2.qti.hevc.decoder"),
+            fallback = listOf("c2.qti.hevc.decoder", "c2.android.hevc.decoder"),
+        ) { it }
+        assertThat(merged)
+            .containsExactly("c2.qti.dv.decoder", "c2.qti.hevc.decoder", "c2.android.hevc.decoder")
+            .inOrder()
+    }
+
+    @Test
+    fun audioOffloadAndSubtitleHeaderAndTx3gPolicies_preventConflictsAnd403s() {
+        assertThat(StreamPlaybackPolicy.shouldEnableAudioOffload(passthroughRequested = true, downmixEnabled = false, skipSilenceEnabled = false)).isTrue()
+        assertThat(StreamPlaybackPolicy.shouldEnableAudioOffload(passthroughRequested = true, downmixEnabled = true, skipSilenceEnabled = false)).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldEnableAudioOffload(passthroughRequested = true, downmixEnabled = false, skipSilenceEnabled = true)).isFalse()
+        assertThat(StreamPlaybackPolicy.shouldEnableAudioOffload(passthroughRequested = false, downmixEnabled = false, skipSilenceEnabled = false)).isFalse()
+
+        assertThat(
+            StreamPlaybackPolicy.shouldUseVideoHeadersForSubtitle(
+                "https://erebus.cursed.st/playlists/movie/27205/1080p.m3u8?token=x",
+                "https://erebus.cursed.st/subs/27205/en.vtt",
+            ),
+        ).isTrue()
+        assertThat(
+            StreamPlaybackPolicy.shouldUseVideoHeadersForSubtitle(
+                "https://erebus.cursed.st/playlists/movie/27205/1080p.m3u8",
+                "https://subs5.strem.io/en/download/file/123",
+            ),
+        ).isFalse()
+        assertThat(
+            StreamPlaybackPolicy.shouldUseVideoHeadersForSubtitle(
+                "https://erebus.cursed.st/playlists/movie/27205/1080p.m3u8",
+                "file:///data/user/0/app.mythos.media/cache/sub.srt",
+            ),
+        ).isFalse()
+
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://cdn.example/track.tx3g")).isEqualTo("application/x-quicktime-tx3g")
+        assertThat(StreamPlaybackPolicy.guessSubtitleMimeType("https://cdn.example/track?format=mp4vtt")).isEqualTo("application/x-mp4-vtt")
+    }
 }

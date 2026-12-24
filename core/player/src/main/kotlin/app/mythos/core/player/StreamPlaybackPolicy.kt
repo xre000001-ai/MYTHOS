@@ -13,7 +13,7 @@ data class SanitizedHeaders(
  */
 object StreamPlaybackPolicy {
 
-    const val DEFAULT_USER_AGENT = "MYTHOS/1.8.57 (Android; Media3; FFmpeg)"
+    const val DEFAULT_USER_AGENT = "MYTHOS/1.8.61 (Android; Media3; FFmpeg)"
     const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
@@ -42,6 +42,7 @@ object StreamPlaybackPolicy {
     )
 
     // Media3 PlaybackException error code values (mirrored here to keep policy pure-JVM testable)
+    const val CODE_BEHIND_LIVE_WINDOW = 1002
     const val CODE_IO_UNSPECIFIED = 2000
     const val CODE_IO_NETWORK_FAILED = 2001
     const val CODE_IO_NETWORK_TIMEOUT = 2002
@@ -58,10 +59,18 @@ object StreamPlaybackPolicy {
     const val CODE_DECODING_FAILED = 4003
     const val CODE_DECODING_EXCEEDS_CAPS = 4004
     const val CODE_DECODING_UNSUPPORTED = 4005
+    const val CODE_DECODING_RESOURCES_RECLAIMED = 4006
     const val CODE_AUDIO_TRACK_INIT_FAILED = 5001
     const val CODE_AUDIO_TRACK_WRITE_FAILED = 5002
     const val CODE_AUDIO_OFFLOAD_WRITE_FAILED = 5003
     const val CODE_AUDIO_OFFLOAD_INIT_FAILED = 5004
+    const val CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED = 7000
+    const val CODE_VIDEO_FRAME_PROCESSING_FAILED = 7001
+
+    // Media3 DefaultRenderersFactory extension renderer modes
+    const val EXT_RENDERER_MODE_OFF = 0
+    const val EXT_RENDERER_MODE_ON = 1
+    const val EXT_RENDERER_MODE_PREFER = 2
 
     /**
      * Strips hop-by-hop & range-clobbering headers and CR/LF header-injection attempts,
@@ -193,6 +202,8 @@ object StreamPlaybackPolicy {
                     "ass", "ssa" -> return "text/x-ssa"
                     "ttml", "dfxp", "xml" -> return "application/ttml+xml"
                     "srt", "subrip" -> return "application/x-subrip"
+                    "tx3g" -> return "application/x-quicktime-tx3g"
+                    "mp4vtt" -> return "application/x-mp4-vtt"
                 }
             }
         }
@@ -206,6 +217,8 @@ object StreamPlaybackPolicy {
         token.endsWith(".vtt") || token.endsWith(".webvtt") -> "text/vtt"
         token.endsWith(".ass") || token.endsWith(".ssa") -> "text/x-ssa"
         token.endsWith(".ttml") || token.endsWith(".xml") || token.endsWith(".dfxp") -> "application/ttml+xml"
+        token.endsWith(".tx3g") -> "application/x-quicktime-tx3g"
+        token.endsWith(".mp4vtt") -> "application/x-mp4-vtt"
         token.endsWith(".srt") -> "application/x-subrip"
         else -> null
     }
@@ -235,6 +248,7 @@ object StreamPlaybackPolicy {
         CODE_DECODING_FAILED,
         CODE_DECODING_EXCEEDS_CAPS,
         CODE_DECODING_UNSUPPORTED,
+        CODE_DECODING_RESOURCES_RECLAIMED,
         CODE_AUDIO_TRACK_INIT_FAILED,
         CODE_AUDIO_TRACK_WRITE_FAILED,
         CODE_AUDIO_OFFLOAD_INIT_FAILED,
@@ -243,9 +257,102 @@ object StreamPlaybackPolicy {
         in 2000..3999 -> false
         else -> {
             val msg = causeMessage.orEmpty().lowercase(Locale.ROOT)
-            msg.contains("codec") || msg.contains("decoder") || msg.contains("no_exceeds")
+            msg.contains("codec") ||
+                msg.contains("decoder") ||
+                msg.contains("no_exceeds") ||
+                msg.contains("audiotrack") ||
+                msg.contains("audiosink") ||
+                msg.contains("ffmpeg")
         }
     }
+
+    fun isVideoFrameProcessingError(errorCode: Int, causeMessage: String?): Boolean =
+        errorCode == CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+            errorCode == CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
+            causeMessage?.contains("VideoSink", ignoreCase = true) == true ||
+            causeMessage?.contains("VideoFrame", ignoreCase = true) == true ||
+            causeMessage?.contains("Anime shader", ignoreCase = true) == true
+
+    /**
+     * Maps DecoderMode name (`AUTO`, `SOFTWARE`, `HARDWARE`) + FFmpeg availability
+     * to Media3 `DefaultRenderersFactory.EXTENSION_RENDERER_MODE_*`.
+     */
+    fun resolveExtensionRendererMode(modeName: String, ffmpegAvailable: Boolean): Int {
+        if (!ffmpegAvailable) return EXT_RENDERER_MODE_OFF
+        return when (modeName.uppercase(Locale.ROOT)) {
+            "AUTO" -> EXT_RENDERER_MODE_ON
+            "SOFTWARE" -> EXT_RENDERER_MODE_PREFER
+            else -> EXT_RENDERER_MODE_OFF
+        }
+    }
+
+    /**
+     * Decides the next decoder engine fallback on a codec error:
+     * - `AUTO` -> `SOFTWARE` (NextLib FFmpeg) once
+     * - `SOFTWARE` -> `HARDWARE` (platform MediaCodec) once if software decode crashes
+     * - `HARDWARE` -> null (respects explicit device-only selection)
+     */
+    fun nextDecoderFallbackMode(
+        builtModeName: String,
+        ffmpegAvailable: Boolean,
+        autoSwitchEnabled: Boolean,
+        triedSoftware: Boolean,
+        triedHardware: Boolean,
+    ): String? {
+        if (!autoSwitchEnabled) return null
+        return when (builtModeName.uppercase(Locale.ROOT)) {
+            "AUTO" -> if (ffmpegAvailable && !triedSoftware) "SOFTWARE" else null
+            "SOFTWARE" -> if (!triedHardware) "HARDWARE" else null
+            else -> null
+        }
+    }
+
+    /**
+     * Appends fallback decoder candidates (e.g. HEVC base-layer for Dolby Vision Profile 7)
+     * while preserving primary priority order and deduplicating by [key].
+     */
+    fun <T> mergeDecoderCandidates(
+        primary: List<T>,
+        fallback: List<T>,
+        key: (T) -> String,
+    ): List<T> {
+        if (fallback.isEmpty()) return primary
+        if (primary.isEmpty()) return fallback
+        val seen = HashSet<String>(primary.size + fallback.size)
+        val merged = ArrayList<T>(primary.size + fallback.size)
+        for (item in primary) {
+            if (seen.add(key(item))) merged += item
+        }
+        for (item in fallback) {
+            if (seen.add(key(item))) merged += item
+        }
+        return merged
+    }
+
+    /**
+     * Disables Android Audio Offload whenever PCM audio processors (downmix) or skip-silence
+     * are active, avoiding silent output or offload init crashes on OEM devices.
+     */
+    fun shouldEnableAudioOffload(
+        passthroughRequested: Boolean,
+        downmixEnabled: Boolean,
+        skipSilenceEnabled: Boolean,
+    ): Boolean = passthroughRequested && !downmixEnabled && !skipSilenceEnabled
+
+    /**
+     * Sends video request headers (`Referer`, `Origin`, `Cookie`, etc.) to sidecar subtitles
+     * ONLY when the subtitle shares the exact host of the video stream.
+     * Prevents cross-host subtitle CDNs (OpenSubtitles, SubDL, Wyzie) from rejecting requests with 403.
+     */
+    fun shouldUseVideoHeadersForSubtitle(videoUrl: String, subtitleUrl: String): Boolean {
+        val vHost = extractHostLower(videoUrl) ?: return false
+        val sHost = extractHostLower(subtitleUrl) ?: return false
+        return vHost == sHost
+    }
+
+    private fun extractHostLower(url: String): String? = runCatching {
+        java.net.URI(url.trim()).host?.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT)
+    }.getOrNull()
 
     /**
      * Detects manifest/container parsing mismatches such as DASH `<MPD>` XML served behind
