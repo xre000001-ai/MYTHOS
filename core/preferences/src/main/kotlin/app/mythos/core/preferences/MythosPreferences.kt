@@ -20,7 +20,9 @@ import app.mythos.core.model.DiscoverLayoutMode
 import app.mythos.core.model.DohProvider
 import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.HeroStyle
+import app.mythos.core.model.InternalPlayerEngine
 import app.mythos.core.model.MaxResolutionCap
+import app.mythos.core.model.MpvHardwareDecodeMode
 import app.mythos.core.model.NavBarPosition
 import app.mythos.core.model.MythosSettingsBackup
 import app.mythos.core.model.NextEpisodeThresholdMode
