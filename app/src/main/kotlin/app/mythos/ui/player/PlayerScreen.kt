@@ -798,20 +798,47 @@ fun PlayerScreen(
             autoFallbackAttempts < maxFallbackAttempts &&
             viewModel.hasNextFallbackSource()
         ) {
-            delay(prefs.extended.fallbackStartupTimeoutSec.coerceIn(5, 60) * 1_000L)
-            if (!firstFrameRendered && errorMsg == null && viewModel.hasNextFallbackSource()) {
-                autoFallbackAttempts++
-                val next = viewModel.switchToNextFallbackSource(
-                    resumePositionMs = 0L,
-                    preferredAudioLanguage = prefs.preferredAudioLanguage,
-                    secondaryAudioLanguage = prefs.secondaryAudioLanguage,
-                    preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
-                )
-                if (next != null) {
-                    lastStartedStreamUrl = next.url
-                    initialLoadCompleted = false
-                    fallbackRevision++
-                    gestureHud = "Source timed out — trying ${next.providerName.ifBlank { "Mirror" }}"
+            // Progress-aware stall watchdog: never abort a healthy stream that is actively
+            // downloading/buffering on a slow (e.g. 2–3 Mbps) connection. Only fail over when
+            // no data/buffer progress arrives for `fallbackStartupTimeoutSec`, or after a 3-min cap.
+            val stallLimitMs = prefs.extended.fallbackStartupTimeoutSec.coerceIn(5, 60) * 1_000L
+            val hardCapMs = 180_000L
+            var stallMs = 0L
+            var totalWaitMs = 0L
+            var lastRxBytes = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+            var lastBuffered = bufferedMs
+            while (!firstFrameRendered && errorMsg == null && viewModel.hasNextFallbackSource()) {
+                delay(1_000L)
+                if (firstFrameRendered || errorMsg != null) return@LaunchedEffect
+                totalWaitMs += 1_000L
+                val nowRx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+                val rxDelta = if (lastRxBytes >= 0L && nowRx >= 0L && nowRx >= lastRxBytes) nowRx - lastRxBytes else 0L
+                if (nowRx >= 0L) lastRxBytes = nowRx
+                val curBuffered = bufferedMs
+                val madeProgress = rxDelta >= 16_384L || curBuffered > lastBuffered + 100L
+                if (curBuffered > lastBuffered + 100L || curBuffered < lastBuffered) {
+                    lastBuffered = curBuffered
+                }
+                stallMs = if (madeProgress) 0L else stallMs + 1_000L
+                if (stallMs >= stallLimitMs || totalWaitMs >= hardCapMs) {
+                    autoFallbackAttempts++
+                    val next = viewModel.switchToNextFallbackSource(
+                        resumePositionMs = 0L,
+                        preferredAudioLanguage = prefs.preferredAudioLanguage,
+                        secondaryAudioLanguage = prefs.secondaryAudioLanguage,
+                        preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
+                    )
+                    if (next != null) {
+                        lastStartedStreamUrl = next.url
+                        initialLoadCompleted = false
+                        fallbackRevision++
+                        gestureHud = if (totalWaitMs >= hardCapMs) {
+                            "Startup timed out — trying ${next.providerName.ifBlank { "Mirror" }}"
+                        } else {
+                            "Source stalled — trying ${next.providerName.ifBlank { "Mirror" }}"
+                        }
+                    }
+                    return@LaunchedEffect
                 }
             }
         }

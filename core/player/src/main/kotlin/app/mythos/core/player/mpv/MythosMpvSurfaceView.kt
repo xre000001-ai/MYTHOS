@@ -738,11 +738,16 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         instance.setOptionString("tls-verify", "yes")
         instance.setOptionString("tls-ca-file", "${context.applicationContext.filesDir.path}/cacert.pem")
         instance.setOptionString("input-default-bindings", "no")
+        instance.setOptionString("cache", "yes")
         instance.setOptionString("cache-on-disk", "no")
+        instance.setOptionString("cache-pause-initial", "yes")
+        instance.setOptionString("cache-pause-wait", "2")
+        instance.setOptionString("network-timeout", "30")
         if (isLowRamDevice) {
             // Budget phone tuning (3–4 GB RAM / Helio P22 / PowerVR): prevents LMKD & UI lag.
             instance.setOptionString("demuxer-max-bytes", "${24 * 1024 * 1024}")
             instance.setOptionString("demuxer-max-back-bytes", "${12 * 1024 * 1024}")
+            instance.setOptionString("demuxer-readahead-secs", "30")
             instance.setOptionString("scale", "bilinear")
             instance.setOptionString("dscale", "bilinear")
             instance.setOptionString("cscale", "bilinear")
@@ -753,6 +758,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         } else {
             instance.setOptionString("demuxer-max-bytes", "${48 * 1024 * 1024}")
             instance.setOptionString("demuxer-max-back-bytes", "${24 * 1024 * 1024}")
+            instance.setOptionString("demuxer-readahead-secs", "60")
         }
         instance.setOptionString("keep-open", "yes")
         instance.setOptionString("softvol", "yes")

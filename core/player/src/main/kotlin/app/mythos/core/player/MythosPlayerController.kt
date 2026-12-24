@@ -193,8 +193,9 @@ class MythosPlayerController @Inject constructor(
             activeChain.proceed(req)
         }
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -202,7 +203,7 @@ class MythosPlayerController @Inject constructor(
         .build()
 
     // Matches Nuvio PlayerPlaybackNetworking:
-    // - 15s/25s/15s timeouts (65s read for loopback proxies).
+    // - 15s/35s/15s timeouts, callTimeout(0) so continuous streams never abort at 65s (65s read for loopback proxies).
     // - Single-shot HTTPS 426 / 403 fallback over HTTP/2 with identical headers/UA (NuvioTV #4672 / #5254).
     // - Single-shot 403/428 User-Agent retry (Browser UA -> MYTHOS UA) with self-healing host cache (NuvioMobile #2813).
     private val streamingNetworkInterceptor = Interceptor { chain ->
@@ -326,8 +327,9 @@ class MythosPlayerController @Inject constructor(
             .hostnameVerifier(HostnameVerifier { _, _ -> true })
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -338,6 +340,7 @@ class MythosPlayerController @Inject constructor(
     // Streaming-tuned OkHttpClient (exact NuvioTV PlayerPlaybackNetworking + MYTHOS DoH):
     // - IPv4FirstDns avoids 60s IPv6 black-hole stalls
     // - cache(null) prevents poisoning API disk cache with .m3u8 / segment bodies
+    // - callTimeout(0) so continuous streams / slow ISPs never abort after 65s
     // - HTTP/1.1 default with automatic HTTPS 403/426 HTTP/2 retry
     // - Automatic SSLException fallback to trustAllStreamingClient for self-signed LAN servers
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
@@ -355,8 +358,9 @@ class MythosPlayerController @Inject constructor(
             }
         }
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -997,9 +1001,9 @@ class MythosPlayerController @Inject constructor(
         activeVideoDecoderName = ""
         activeAudioDecoderName = ""
 
-        // Fresh TrackSelector + cinema-grade ABR per ExoPlayer:
-        // - Starts at 24 Mbps estimate on Wi-Fi/Ethernet (8 Mbps cellular) so streams never start blurry
-        // - Climbs to highest resolution in 2.5s and resists premature downshifts during brief TCP blips
+        // Fresh TrackSelector + honest adaptive ABR per ExoPlayer:
+        // - Starts at 6 Mbps on Wi-Fi/Ethernet (2.5 Mbps cellular) so slow ISPs don't stall on 4K first
+        // - Climbs cleanly once real throughput is measured and downshifts promptly (6s) when net drops
         // - Fresh instance per rebuild preserves API 32+ SpatializerWrapperV32.
         val isUnmeteredFastNet = runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -1010,15 +1014,15 @@ class MythosPlayerController @Inject constructor(
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 )
         }.getOrDefault(true)
-        val initialEstimateBps = if (isUnmeteredFastNet) 24_000_000L else 8_000_000L
+        val initialEstimateBps = if (isUnmeteredFastNet) 6_000_000L else 2_500_000L
         val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
             .setInitialBitrateEstimate(initialEstimateBps)
             .build()
         val adaptiveFactory = AdaptiveTrackSelection.Factory(
-            /* minDurationForQualityIncreaseMs = */ 2_500,
-            /* maxDurationForQualityDecreaseMs = */ 20_000,
-            /* minDurationToRetainAfterDiscardMs = */ 20_000,
-            /* bandwidthFraction = */ 0.85f,
+            /* minDurationForQualityIncreaseMs = */ 4_000,
+            /* maxDurationForQualityDecreaseMs = */ 6_000,
+            /* minDurationToRetainAfterDiscardMs = */ 10_000,
+            /* bandwidthFraction = */ 0.72f,
         )
         val newSelector = DefaultTrackSelector(context, adaptiveFactory)
         applyLanguagePreferences(newSelector)

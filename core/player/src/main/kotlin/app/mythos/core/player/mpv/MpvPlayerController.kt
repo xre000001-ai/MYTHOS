@@ -1,5 +1,7 @@
 package app.mythos.core.player.mpv
 
+import android.net.TrafficStats
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import app.mythos.core.model.MpvHardwareDecodeMode
@@ -61,6 +63,7 @@ class MpvPlayerController @Inject constructor() {
     @Volatile private var externalSubsAttached: Boolean = false
     @Volatile private var eofSeenClear: Boolean = false
     @Volatile private var lastCacheDurationSec: Double = 0.0
+    @Volatile private var lastRxBytes: Long = -1L
     private var watchdogCounters = MpvStartupWatchdogPolicy.Counters()
 
     private val _positionMs = MutableStateFlow(0L)
@@ -154,6 +157,7 @@ class MpvPlayerController @Inject constructor() {
         externalSubsAttached = false
         eofSeenClear = false
         lastCacheDurationSec = 0.0
+        lastRxBytes = TrafficStats.getUidRxBytes(Process.myUid())
         watchdogCounters = MpvStartupWatchdogPolicy.Counters()
 
         _positionMs.value = currentStartMs
@@ -239,17 +243,23 @@ class MpvPlayerController @Inject constructor() {
                 }
 
                 if (!_firstFrameRendered.value && !userPaused) {
+                    val nowRx = TrafficStats.getUidRxBytes(Process.myUid())
+                    val rxProgressing = lastRxBytes >= 0L && nowRx >= lastRxBytes && (nowRx - lastRxBytes) >= 8_192L
+                    if (nowRx >= 0L) lastRxBytes = nowRx
+                    val cacheGrowing = MpvStartupWatchdogPolicy.cacheIsProgressing(lastCacheDurationSec, cacheSec)
+                    if (cacheGrowing || cacheSec < lastCacheDurationSec) {
+                        lastCacheDurationSec = cacheSec
+                    }
                     val step = MpvStartupWatchdogPolicy.step(
                         MpvStartupWatchdogPolicy.Input(
                             enabled = true,
                             waitingForSurface = view.isWaitingForSurface(),
                             idleActive = view.isCoreIdleNow(),
-                            cacheProgressing = MpvStartupWatchdogPolicy.cacheIsProgressing(lastCacheDurationSec, cacheSec),
+                            cacheProgressing = cacheGrowing || rxProgressing,
                             counters = watchdogCounters,
                         ),
                     )
                     watchdogCounters = step.counters
-                    lastCacheDurationSec = cacheSec
                     when (step.action) {
                         MpvStartupWatchdogPolicy.Action.SurfaceTimeout -> {
                             _isBuffering.value = false

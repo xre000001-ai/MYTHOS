@@ -132,7 +132,7 @@ internal object PlayerMediaSourcePipeline {
     ): DataSource.Factory {
         val httpFactory: HttpDataSource.Factory = if (useFallbackHttp) {
             val host = runCatching { requestUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
-            val readTimeoutMs = if (StreamPlaybackPolicy.isLoopbackHost(host)) 65_000 else 25_000
+            val readTimeoutMs = if (StreamPlaybackPolicy.isLoopbackHost(host)) 65_000 else 35_000
             DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
                 .setConnectTimeoutMs(15_000)

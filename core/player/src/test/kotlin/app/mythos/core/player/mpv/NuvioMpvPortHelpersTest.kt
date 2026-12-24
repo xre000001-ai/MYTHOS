@@ -80,6 +80,25 @@ class NuvioMpvPortHelpersTest {
     }
 
     @Test
+    fun startupWatchdog_allowsSlowActiveDownloadsPastThirtySeconds() {
+        var c = MpvStartupWatchdogPolicy.Counters()
+        // 80 ticks * 500ms = 40s (> old 30s hard cap): actively downloading must continue cleanly.
+        repeat(80) { tick ->
+            val s = MpvStartupWatchdogPolicy.step(
+                MpvStartupWatchdogPolicy.Input(
+                    enabled = true,
+                    waitingForSurface = false,
+                    idleActive = false,
+                    cacheProgressing = tick % 4 == 0,
+                    counters = c,
+                ),
+            )
+            assertThat(s.action).isEqualTo(MpvStartupWatchdogPolicy.Action.Continue)
+            c = s.counters
+        }
+    }
+
+    @Test
     fun trackRefreshGate_detectsStaleAfterMarkStale() {
         val gate = MpvTrackRefreshGate()
         assertThat(gate.isStale).isTrue()
