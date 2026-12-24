@@ -15,7 +15,7 @@ composeBom = "2025.02.00"
 navigationCompose = "2.8.5"
 splashscreen = "1.0.1"
 datastore = "1.1.2"
-room = "2.8.4"
+room = "2.8.5"
 
 # DI
 hilt = "2.58"
