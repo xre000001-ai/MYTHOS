@@ -66,7 +66,9 @@ jobs:
           MYTHOS_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           MYTHOS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle :app:assembleRelease :app:bundleRelease --no-daemon
+          gradle :app:assembleRelease --no-daemon
+          rm -rf app/build/intermediates/shrunk_resources_proto_format/release
+          gradle :app:bundleRelease -PmythosDisableSplits=true --no-daemon
 
       - name: Rename artifacts, verify APK signatures, and compute SHA-256 checksums
         id: artifacts

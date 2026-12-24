@@ -105,12 +105,14 @@ android {
     }
 
     // Emit compact per-ABI APKs (~30–33 MiB each) plus a true 4-ABI universal APK (~99 MiB).
+    // Disabled during bundleRelease via -PmythosDisableSplits=true (AGP 8.13 issue #402800800).
+    val abiSplitsEnabled = providers.gradleProperty("mythosDisableSplits").orNull != "true"
     splits {
         abi {
-            isEnable = true
+            isEnable = abiSplitsEnabled
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = true
+            isUniversalApk = abiSplitsEnabled
         }
     }
 }
