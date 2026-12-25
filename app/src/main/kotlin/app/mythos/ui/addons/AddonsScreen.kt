@@ -2,6 +2,11 @@ package app.mythos.ui.addons
 
 import android.content.Intent
 import androidx.core.net.toUri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
@@ -68,10 +74,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -320,6 +328,7 @@ fun AddonsScreen(
     var selectedFilter by remember { mutableStateOf(AddonFilter.ALL) }
     var pendingDelete by remember { mutableStateOf<InstalledAddon?>(null) }
     var selectedAddonId by remember { mutableStateOf<String?>(null) }
+    var installerExpanded by rememberSaveable { mutableStateOf(false) }
 
     val selectedAddon = remember(selectedAddonId, installed) {
         selectedAddonId?.let { id -> installed.firstOrNull { it.id == id } }
@@ -594,7 +603,7 @@ fun AddonsScreen(
                                     ) {
                                         Text(
                                             "Addons",
-                                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                                             color = Color.White,
                                         )
                                         if (installed.isNotEmpty()) {
@@ -644,7 +653,7 @@ fun AddonsScreen(
                                     ) {
                                         Text(
                                             "Addons",
-                                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                                             color = Color.White,
                                         )
                                         if (installed.isNotEmpty()) {
@@ -758,8 +767,16 @@ fun AddonsScreen(
                             .padding(if (layout.isMediumOrWider) 18.dp else 15.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val installerOpen = installerExpanded || installed.isEmpty()
+                        val installerChevron by animateFloatAsState(
+                            targetValue = if (installerOpen) 180f else 0f,
+                            animationSpec = tween(200),
+                            label = "installerChevron",
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { installerExpanded = !installerExpanded },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -787,15 +804,30 @@ fun AddonsScreen(
                                     color = Color.White,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 BadgeTag("HTTPS", Color.White.copy(alpha = 0.08f), MythosColors.TextSecondary)
                                 BadgeTag("stremio://", tokens.accent.copy(alpha = 0.16f), tokens.accent)
                                 if (layout.isMediumOrWider) {
                                     BadgeTag("nuvio://", ConfigBlue.copy(alpha = 0.16f), ConfigBlue)
                                 }
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = if (installerOpen) "Collapse installer" else "Expand installer",
+                                    tint = MythosColors.TextMuted,
+                                    modifier = Modifier.size(20.dp).rotate(installerChevron),
+                                )
                             }
                         }
 
+                        AnimatedVisibility(
+                            visible = installerOpen,
+                            enter = expandVertically(animationSpec = tween(200)) + androidx.compose.animation.fadeIn(tween(160)),
+                            exit = shrinkVertically(animationSpec = tween(180)) + androidx.compose.animation.fadeOut(tween(120)),
+                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (layout.isMediumOrWider) {
                             // Wide power bar: URL input + Paste/Clear + Install button in one sleek line
                             Row(
@@ -991,6 +1023,8 @@ fun AddonsScreen(
                                     modifier = Modifier.size(16.dp).clickable { viewModel.clearStatus() },
                                 )
                             }
+                        }
+                        }
                         }
                     }
                 }
@@ -1382,8 +1416,8 @@ private fun AddonMetricTile(
                 ),
             )
             .border(0.75.dp, Color.White.copy(alpha = 0.08f), shape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1407,7 +1441,7 @@ private fun AddonMetricTile(
         ) {
             Text(
                 value,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = valueColor,
             )
             Text(
@@ -1468,11 +1502,11 @@ private fun AddonCard(
         else -> HealthyGreen.copy(alpha = 0.78f)
     }
 
-    // Uniform 104.dp OLED obsidian glass card — razor-sharp symmetry across 1/2/3 columns.
+    // Compact 90.dp obsidian glass card — minimized, uniform across 1/2/3 columns.
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(104.dp)
+            .height(90.dp)
             .alpha(if (addon.enabled) 1f else 0.56f)
             .clip(cardShape)
             .background(
@@ -1508,7 +1542,7 @@ private fun AddonCard(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 10.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
@@ -1847,17 +1881,17 @@ private fun AddonLogoAvatar(
             contentScale = ContentScale.Crop,
             onError = { onError() },
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(42.dp)
+                .clip(RoundedCornerShape(11.dp))
                 .background(MythosColors.Mist),
         )
     } else {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(42.dp)
+                .clip(RoundedCornerShape(11.dp))
                 .background(accent.copy(alpha = 0.16f))
-                .border(0.75.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                .border(0.75.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
