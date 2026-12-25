@@ -266,6 +266,21 @@ object StreamPlaybackPolicy {
         }
     }
 
+    /**
+     * User-facing hint for a decode failure that retrying the same source cannot fix: the device has
+     * no decoder for this video (or the selected decoder mode has none). The commonest real case is
+     * a 4K HEVC Main10 / HDR entry on a device that only decodes 4K H.264 — ExoPlayer surfaces it as
+     * `ERROR_CODE_DECODING_FAILED` ("decoding failed"), while a 1080p H.264 sibling of the same title
+     * plays fine.
+     */
+    fun decodeCapabilityHint(errorCode: Int, causeMessage: String?): String? =
+        if (isDecoderError(errorCode, causeMessage)) {
+            "This device cannot decode this video format (e.g. 4K HEVC 10-bit / HDR). " +
+                "Switch to the MPV engine or pick a lower-resolution source."
+        } else {
+            null
+        }
+
     fun isVideoFrameProcessingError(errorCode: Int, causeMessage: String?): Boolean =
         errorCode == CODE_VIDEO_FRAME_PROCESSING_FAILED ||
             errorCode == CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||

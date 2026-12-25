@@ -443,4 +443,22 @@ class StreamPlaybackPolicyTest {
             ),
         ).isFalse()
     }
+
+    @Test
+    fun decode_capability_hint_only_for_unsupported_codec_failures() {
+        val hint = StreamPlaybackPolicy.decodeCapabilityHint(
+            StreamPlaybackPolicy.CODE_DECODING_FAILED,
+            "decoder init failed for video/hevc Main10",
+        )
+        assertThat(hint).isNotNull()
+        assertThat(hint).contains("MPV")
+
+        // HTTP and container problems are retryable/source problems, not device limits.
+        assertThat(
+            StreamPlaybackPolicy.decodeCapabilityHint(StreamPlaybackPolicy.CODE_IO_BAD_HTTP_STATUS, "HTTP 404"),
+        ).isNull()
+        assertThat(
+            StreamPlaybackPolicy.decodeCapabilityHint(StreamPlaybackPolicy.CODE_PARSING_CONTAINER_MALFORMED, null),
+        ).isNull()
+    }
 }
