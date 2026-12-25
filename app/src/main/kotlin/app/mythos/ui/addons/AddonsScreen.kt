@@ -72,7 +72,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -334,7 +333,6 @@ fun AddonsScreen(
     var reorderMode by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<InstalledAddon?>(null) }
     var selectedAddonId by remember { mutableStateOf<String?>(null) }
-    var installerExpanded by rememberSaveable { mutableStateOf(false) }
 
     val selectedAddon = remember(selectedAddonId, installed) {
         selectedAddonId?.let { id -> installed.firstOrNull { it.id == id } }
@@ -797,8 +795,6 @@ fun AddonsScreen(
                                 tint = MythosColors.TextMuted,
                                 modifier = Modifier.size(15.dp).clickable { viewModel.clearStatus() },
                             )
-                        }
-                        }
                         }
                     }
                 }

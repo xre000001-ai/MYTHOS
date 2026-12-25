@@ -10,8 +10,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1032,62 +1030,5 @@ internal fun InsightStatTile(label: String, value: String, modifier: Modifier = 
     ) {
         Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, softWrap = false)
         Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MythosColors.TextMuted, maxLines = 1, softWrap = false)
-    }
-}
-
-/**
- * Ultra-minimal horizontal group selector for the phone Settings root: one tap switches the
- * whole visible group instead of scrolling five stacked cards. Keeps the root short and calm.
- */
-@Composable
-internal fun SettingsGroupChips(
-    selected: SettingsGroup,
-    accent: Color,
-    strings: MythosStrings,
-    onSelect: (SettingsGroup) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SettingsGroup.entries.forEach { group ->
-            val isSel = group == selected
-            val bg by animateColorAsState(
-                targetValue = if (isSel) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f),
-                animationSpec = tween(160),
-                label = "groupChipBg",
-            )
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(bg)
-                    .border(
-                        0.75.dp,
-                        if (isSel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                        CircleShape,
-                    )
-                    .clickable { onSelect(group) }
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Icon(
-                    imageVector = group.icon,
-                    contentDescription = null,
-                    tint = if (isSel) accent else MythosColors.TextMuted,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = group.localizedLabel(strings),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                    color = if (isSel) Color.White else MythosColors.TextSecondary,
-                    maxLines = 1,
-                )
-            }
-        }
     }
 }
