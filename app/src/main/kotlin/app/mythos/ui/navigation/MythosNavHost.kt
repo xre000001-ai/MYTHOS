@@ -143,9 +143,12 @@ fun MythosNavHost(
         add(MythosRoutes.SETTINGS)
         if (prefs.showLiveTvInDock) add(MythosRoutes.LIVE_TV)
     }
-    // Tablets keep the Netflix-style left rail; on phones the Easy Touch handle takes over.
-    val showSideRail = layout.useSideRail && route in dockRoutes
-    val showDock = route in dockRoutes && !prefs.extended.easyTouchNav && !showSideRail
+    // Easy Touch replaces *both* navigation surfaces when it is on - phones lose the dock and
+    // expanded tablets lose the side rail, so no bar is left behind on Search/Addons/Library/Settings.
+    // Turning the setting off restores the rail on tablets and the dock on phones.
+    val easyTouchNav = prefs.extended.easyTouchNav
+    val showSideRail = layout.useSideRail && route in dockRoutes && !easyTouchNav
+    val showDock = route in dockRoutes && !easyTouchNav && !showSideRail
 
     LaunchedEffect(route) {
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)

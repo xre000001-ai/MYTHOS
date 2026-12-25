@@ -1,6 +1,7 @@
 package app.mythos.core.designsystem.components
 
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -35,6 +36,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -99,15 +102,26 @@ fun MythosEasyTouch(
         val maxWidthPx = constraints.maxWidth.toFloat()
         val maxHeightPx = constraints.maxHeight.toFloat()
 
-        var rightSide by remember { mutableStateOf(true) }
+        // The ball is freely draggable on both axes; it only settles back onto an edge, never the middle.
+        var offsetX by remember { mutableFloatStateOf((maxWidthPx - ballPx - edgePx).coerceAtLeast(edgePx)) }
         var offsetY by remember { mutableFloatStateOf(maxHeightPx * 0.6f) }
+        val scope = rememberCoroutineScope()
         var open by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf(false) }
         var idleTick by remember { mutableIntStateOf(0) }
         var idle by remember { mutableStateOf(false) }
 
+        fun clampX(value: Float): Float =
+            value.coerceIn(edgePx, (maxWidthPx - ballPx - edgePx).coerceAtLeast(edgePx))
+
         fun clampY(value: Float): Float =
             value.coerceIn(edgePx, (maxHeightPx - ballPx - edgePx).coerceAtLeast(edgePx))
+
+        /** Nearest edge the ball will settle on when the finger lifts. */
+        fun restingX(forX: Float): Float {
+            val centre = forX + ballPx / 2f
+            return if (centre >= maxWidthPx / 2f) (maxWidthPx - ballPx - edgePx).coerceAtLeast(edgePx) else edgePx
+        }
 
         fun close(remember: Boolean = true) {
             open = false
@@ -116,6 +130,7 @@ fun MythosEasyTouch(
         }
 
         offsetY = clampY(offsetY)
+        offsetX = clampX(offsetX)
 
         // iOS idle opacity: dim + tuck after a few idle seconds, snap back on any touch.
         LaunchedEffect(idleTick, open) {
@@ -144,16 +159,10 @@ fun MythosEasyTouch(
             label = "easyTouchOpen",
         )
 
-        // Both edges are valid homes: the ball glides across instead of teleporting.
-        val sideAnim by animateFloatAsState(
-            targetValue = if (rightSide) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "easyTouchSide",
-        )
-        val gutterLeft = edgePx
-        val gutterRight = maxWidthPx - ballPx - edgePx
-        val tuckShift = tuck * ballPx * 0.70f * (if (rightSide) 1f else -1f)
-        val ballX = gutterLeft + (gutterRight - gutterLeft) * sideAnim + tuckShift
+        // Idle tuck follows whichever edge the ball is currently resting against.
+        val onRightEdge = offsetX + ballPx / 2f >= maxWidthPx / 2f
+        val tuckShift = tuck * ballPx * 0.70f * (if (onRightEdge) 1f else -1f)
+        val ballX = offsetX + tuckShift
 
         val items = remember(destinations, extraDestinations) {
             (destinations + extraDestinations).distinctBy { it.route }
@@ -171,7 +180,7 @@ fun MythosEasyTouch(
             val panelHeightPx = with(density) { 320.dp.toPx() }
             val panelY = (offsetY + ballPx / 2f - panelHeightPx / 2f)
                 .coerceIn(edgePx, (maxHeightPx - panelHeightPx - edgePx).coerceAtLeast(edgePx))
-            val panelX = if (rightSide) maxWidthPx - panelWidthPx - edgePx else edgePx
+            val panelX = if (onRightEdge) maxWidthPx - panelWidthPx - edgePx else edgePx
 
             Column(
                 modifier = Modifier
@@ -262,10 +271,27 @@ fun MythosEasyTouch(
                     )
                 }
                 .pointerInput(maxWidthPx, maxHeightPx) {
-                    detectDragGestures(onDragStart = { close() }) { change, dragAmount ->
+                    detectDragGestures(
+                        onDragStart = {
+                            close()
+                        },
+                        onDragEnd = {
+                            // Free drag anywhere, but the middle is not a resting place: glide back
+                            // to the nearest edge when the finger lifts.
+                            val target = restingX(offsetX)
+                            if (kotlin.math.abs(target - offsetX) > 1f) {
+                                scope.launch {
+                                    animate(
+                                        initialValue = offsetX,
+                                        targetValue = target,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    ) { value, _ -> offsetX = clampX(value) }
+                                }
+                            }
+                        },
+                    ) { change, dragAmount ->
                         change.consume()
-                        if (dragAmount.x > 0f) rightSide = true
-                        if (dragAmount.x < 0f) rightSide = false
+                        offsetX = clampX(offsetX + dragAmount.x)
                         offsetY = clampY(offsetY + dragAmount.y)
                     }
                 },

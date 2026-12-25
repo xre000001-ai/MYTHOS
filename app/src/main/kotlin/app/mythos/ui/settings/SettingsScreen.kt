@@ -801,7 +801,13 @@ fun SettingsScreen(
 
     @Composable
     fun renderCategoryContent(activeCat: SettingsCategory) {
-        val horizPad = if (isTablet) 36.dp else layout.edgePadding
+        val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+        val horizPad = if (isTablet) {
+            // 760dp readable column, centred: (screen - 760) / 2, never tighter than 36dp.
+            ((screenWidthDp - 760.dp) / 2).coerceAtLeast(36.dp)
+        } else {
+            layout.edgePadding
+        }
         val catListState = rememberLazyListState()
         val addonGroups = remember(orderedCatalogs) {
             orderedCatalogs.map { it.addonId to it.addonName }.distinctBy { it.first }
@@ -824,6 +830,8 @@ fun SettingsScreen(
         val indexByKey = remember(allCatalogKeys) {
             allCatalogKeys.withIndex().associate { (i, k) -> k to i }
         }
+        // Tablet polish: keep setting rows readable on big screens by capping the content column
+        // and centring it with generous gutters instead of stretching rows edge to edge.
         LazyColumn(
             state = catListState,
             modifier = Modifier.fillMaxSize(),
