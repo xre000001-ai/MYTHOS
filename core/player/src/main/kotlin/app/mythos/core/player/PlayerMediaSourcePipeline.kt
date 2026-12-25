@@ -323,10 +323,20 @@ internal object PlayerMediaSourcePipeline {
                 arrayOf(SubtitleExtractor(subtitleParserFactory.create(format), format))
             }
             val subUrl = subCfg.uri.toString()
-            val subFactory = if (StreamPlaybackPolicy.shouldUseVideoHeadersForSubtitle(videoUrl, subUrl)) {
-                rawVideoDataSourceFactory
-            } else {
-                crossHostSubDataSourceFactory
+            val useVideoHeaders = StreamPlaybackPolicy.shouldUseVideoHeadersForSubtitle(videoUrl, subUrl)
+            val primarySubFactory = if (useVideoHeaders) rawVideoDataSourceFactory else crossHostSubDataSourceFactory
+            val alternateSubFactory = if (useVideoHeaders) crossHostSubDataSourceFactory else rawVideoDataSourceFactory
+            // HeaderFallbackDataSource: the policy's header set first (today's behavior for every
+            // subtitle that already works), the other set retried once when the origin answers
+            // with an HTTP error. Cinejoy subtitles live on lightspeed.st/nebula (not the
+            // manifest host) and 404 without the stream's Referer/Origin, which surfaced as
+            // ERROR_CODE_IO_BAD_HTTP_STATUS and killed playback; public subtitle CDNs keep
+            // getting clean headers first, so their 403s are unchanged.
+            val subFactory = DataSource.Factory {
+                HeaderFallbackDataSource(
+                    primary = primarySubFactory.createDataSource(),
+                    alternate = alternateSubFactory.createDataSource(),
+                )
             }
             runCatching {
                 val subMediaItem = MediaItem.Builder().setUri(subCfg.uri).build()
