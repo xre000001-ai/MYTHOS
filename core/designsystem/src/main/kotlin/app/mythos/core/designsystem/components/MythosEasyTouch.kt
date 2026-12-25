@@ -1,13 +1,8 @@
 package app.mythos.core.designsystem.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -29,58 +25,50 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.mythos.core.designsystem.theme.LocalMythosTokens
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-/** Which surface the bubble is showing. */
-private enum class EasyTouchPanel { CLOSED, ACTIONS, SEARCH }
-
 /**
- * Easy-Touch style floating navigation handle.
+ * iOS AssistiveTouch–style floating navigation handle.
  *
- * - Drag it up/down, or drag sideways to flip it to the other screen edge; it stays a small circle
- *   hugging the edge so it never covers content.
- * - **Tap** opens the quick-action panel: every bottom-dock destination, the user's own pinned
- *   shortcuts, and an inline editor to add/remove those shortcuts.
- * - **Long-press** opens the same panel already in search mode: the field is focused, the keyboard is
- *   up, and typing filters the actions. A trailing row hands the query to the app's search screen.
+ * Modelled on the real system control rather than on app theming, so the palette is hard-coded:
  *
- * Purely in-app: no overlay permission required, and the caller decides when it is shown.
+ * - 52dp translucent graphite ball with a white ring and centre dot, flush against the edge.
+ * - Idle opacity: after ~3s without use the ball fades to 40% and slides into the edge
+ *   (iOS "Idle Opacity" default is 40%, adjustable 15–100% in Settings).
+ * - Tap opens a dark translucent panel of icon tiles (glyph + caption), max 8 like iOS.
+ * - Tap outside the panel closes it; a second tap on the ball closes it too.
+ * - Long-press jumps to the app's real Search tab with the keypad up.
+ * - Drag moves the ball vertically and flips it to the opposite edge on a horizontal drag.
  */
 @Composable
 fun MythosEasyTouch(
@@ -90,239 +78,179 @@ fun MythosEasyTouch(
     extraDestinations: List<DockDestination> = emptyList(),
     addableDestinations: List<DockDestination> = emptyList(),
     onToggleExtra: (DockDestination) -> Unit = {},
-    onSearchInApp: (String) -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalMythosTokens.current
-    val accent = tokens.accent
     val haptics = LocalHapticFeedback.current
-    val keyboard = LocalSoftwareKeyboardController.current
 
-    val bubbleSize = 50.dp
-    val panelWidth = 250.dp
+    val ballSize = 52.dp
+    val tileWidth = 74.dp
+    val panelWidth = tileWidth * 3 + 12.dp
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val bubblePx = with(density) { bubbleSize.toPx() }
-        val edgePx = with(density) { 6.dp.toPx() }
+        val ballPx = with(density) { ballSize.toPx() }
+        val edgePx = with(density) { 1.dp.toPx() }
         val panelWidthPx = with(density) { panelWidth.toPx() }
         val maxWidthPx = constraints.maxWidth.toFloat()
         val maxHeightPx = constraints.maxHeight.toFloat()
 
         var rightSide by remember { mutableStateOf(true) }
-        var offsetY by remember { mutableFloatStateOf(maxHeightPx * 0.55f) }
-        var panel by remember { mutableStateOf(EasyTouchPanel.CLOSED) }
-        var query by remember { mutableStateOf("") }
-        var addingShortcuts by remember { mutableStateOf(false) }
-        val focusRequester = remember { FocusRequester() }
+        var offsetY by remember { mutableFloatStateOf(maxHeightPx * 0.6f) }
+        var open by remember { mutableStateOf(false) }
+        var editing by remember { mutableStateOf(false) }
+        var idleTick by remember { mutableIntStateOf(0) }
+        var idle by remember { mutableStateOf(false) }
 
         fun clampY(value: Float): Float =
-            value.coerceIn(edgePx, (maxHeightPx - bubblePx - edgePx).coerceAtLeast(edgePx))
+            value.coerceIn(edgePx, (maxHeightPx - ballPx - edgePx).coerceAtLeast(edgePx))
 
-        fun closePanel() {
-            panel = EasyTouchPanel.CLOSED
-            query = ""
-            addingShortcuts = false
-            keyboard?.hide()
+        fun close(remember: Boolean = true) {
+            open = false
+            editing = false
+            if (remember) idleTick++
         }
 
         offsetY = clampY(offsetY)
-        val bubbleX = if (rightSide) maxWidthPx - bubblePx - edgePx else edgePx
 
-        val bubbleScale by animateFloatAsState(
-            targetValue = if (panel == EasyTouchPanel.CLOSED) 1f else 0.86f,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "easyTouchBubbleScale",
+        // iOS idle opacity: dim + tuck after a few idle seconds, snap back on any touch.
+        LaunchedEffect(idleTick, open) {
+            if (open) {
+                idle = false
+            } else {
+                idle = false
+                delay(3000L)
+                idle = true
+            }
+        }
+
+        val tuck by animateFloatAsState(
+            targetValue = if (idle) 1f else 0f,
+            animationSpec = spring(stiffness = Spring.StiffnessLow),
+            label = "easyTouchTuck",
+        )
+        val ballAlpha by animateFloatAsState(
+            targetValue = if (idle) 0.4f else 1f,
+            animationSpec = spring(stiffness = Spring.StiffnessLow),
+            label = "easyTouchIdleAlpha",
+        )
+        val openness by animateFloatAsState(
+            targetValue = if (open) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+            label = "easyTouchOpen",
         )
 
-        val allItems = remember(destinations, extraDestinations) {
+        val gutter = if (rightSide) maxWidthPx - ballPx - edgePx else edgePx
+        val tuckShift = tuck * ballPx * 0.5f
+        val ballX = if (rightSide) gutter + tuckShift else gutter - tuckShift
+
+        val items = remember(destinations, extraDestinations) {
             (destinations + extraDestinations).distinctBy { it.route }
         }
-        val filtered = remember(allItems, query) {
-            val q = query.trim()
-            if (q.isEmpty()) allItems else allItems.filter { it.label.contains(q, ignoreCase = true) }
-        }
+        val gridItems = if (editing) addableDestinations else items
 
-        if (panel != EasyTouchPanel.CLOSED) {
-            // Dismiss on outside tap; only present while the panel is open.
+        if (open) {
+            // Invisible catcher: iOS closes the menu on any tap outside it.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures { closePanel() } },
+                    .pointerInput(Unit) { detectTapGestures { close() } },
             )
 
-            val panelHeightPx = with(density) { 420.dp.toPx() }
-            val panelY = (offsetY + bubblePx / 2f - panelHeightPx / 2f)
+            val panelHeightPx = with(density) { 320.dp.toPx() }
+            val panelY = (offsetY + ballPx / 2f - panelHeightPx / 2f)
                 .coerceIn(edgePx, (maxHeightPx - panelHeightPx - edgePx).coerceAtLeast(edgePx))
             val panelX = if (rightSide) maxWidthPx - panelWidthPx - edgePx else edgePx
 
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn() + scaleIn(initialScale = 0.92f),
-                exit = fadeOut() + scaleOut(targetScale = 0.92f),
-                modifier = Modifier.offset { IntOffset(panelX.roundToInt(), panelY.roundToInt()) },
+            Column(
+                modifier = Modifier
+                    .offset { IntOffset(panelX.roundToInt(), panelY.roundToInt()) }
+                    .alpha(openness)
+                    .scale(0.88f + 0.12f * openness)
+                    .width(panelWidth)
+                    .shadow(26.dp, RoundedCornerShape(30.dp))
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(IosPanel)
+                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(30.dp))
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
-                    modifier = Modifier
-                        .width(panelWidth)
-                        .shadow(20.dp, RoundedCornerShape(22.dp))
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(tokens.surfaceColor.copy(alpha = 0.97f))
-                        .border(1.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (panel == EasyTouchPanel.SEARCH) {
-                        TextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            placeholder = { Text("Search actions", fontSize = 13.sp) },
-                            textStyle = TextStyle(fontSize = 13.sp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    val typed = query.trim()
-                                    if (typed.isNotEmpty()) {
-                                        closePanel()
-                                        onSearchInApp(typed)
+                gridItems.chunked(3).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        rowItems.forEach { destination ->
+                            IosTile(
+                                destination = destination,
+                                current = destination.route == currentRoute,
+                                width = tileWidth,
+                                badge = when {
+                                    !editing -> null
+                                    extraDestinations.any { it.route == destination.route } -> "✕"
+                                    else -> "+"
+                                },
+                                onClick = {
+                                    idleTick++
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (editing) {
+                                        onToggleExtra(destination)
+                                    } else {
+                                        close(remember = false)
+                                        onSelect(destination.route)
                                     }
                                 },
-                            ),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = tokens.elevatedColor.copy(alpha = 0.6f),
-                                unfocusedContainerColor = tokens.elevatedColor.copy(alpha = 0.6f),
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester),
-                        )
-                        LaunchedEffect(Unit) {
-                            focusRequester.requestFocus()
-                            keyboard?.show()
-                        }
-                    }
-
-                    filtered.forEach { destination ->
-                        val pinned = extraDestinations.any { it.route == destination.route }
-                        EasyTouchRow(
-                            destination = destination,
-                            selected = destination.route == currentRoute,
-                            accent = accent,
-                            foreground = tokens.canvasColor,
-                            muted = tokens.mistColor,
-                            trailing = when {
-                                pinned -> "×"
-                                else -> null
-                            },
-                            onClick = {
-                                closePanel()
-                                onSelect(destination.route)
-                            },
-                            onTrailingClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleExtra(destination)
-                            },
-                        )
-                    }
-
-                    if (panel == EasyTouchPanel.SEARCH && query.trim().isNotEmpty()) {
-                        val typed = query.trim()
-                        EasyTouchRow(
-                            destination = DockDestination("__search__", "Search “$typed” in MYTHOS", Icons.Rounded.Search),
-                            selected = false,
-                            accent = accent,
-                            foreground = tokens.canvasColor,
-                            muted = tokens.mistColor,
-                            trailing = null,
-                            onClick = {
-                                closePanel()
-                                onSearchInApp(typed)
-                            },
-                            onTrailingClick = {},
-                        )
-                    }
-
-                    if (panel == EasyTouchPanel.ACTIONS && addableDestinations.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { addingShortcuts = !addingShortcuts }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = if (addingShortcuts) "Done adding" else "Add shortcuts",
-                                color = accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        if (addingShortcuts) {
-                            addableDestinations.forEach { candidate ->
-                                val pinned = extraDestinations.any { it.route == candidate.route }
-                                EasyTouchRow(
-                                    destination = candidate,
-                                    selected = pinned,
-                                    accent = accent,
-                                    foreground = tokens.canvasColor,
-                                    muted = tokens.mistColor,
-                                    trailing = if (pinned) "×" else "+",
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleExtra(candidate)
-                                    },
-                                    onTrailingClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleExtra(candidate)
-                                    },
-                                )
-                            }
-                        }
                     }
+                }
+
+                if (editing || addableDestinations.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .height(1.dp)
+                            .fillMaxWidth(0.82f)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    )
+                    IosPanelAction(
+                        label = if (editing) "Done" else "+ Add shortcut",
+                        onClick = {
+                            idleTick++
+                            editing = !editing
+                        },
+                    )
                 }
             }
         }
 
-        // The bubble handle: tap = actions, long-press = search, drag = move / flip side.
+        // The ball.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .offset { IntOffset(bubbleX.roundToInt(), offsetY.roundToInt()) }
-                .scale(bubbleScale)
-                .size(bubbleSize)
-                .shadow(10.dp, CircleShape)
-                .clip(CircleShape)
-                .background(tokens.surfaceColor.copy(alpha = 0.95f))
-                .border(1.5.dp, accent.copy(alpha = 0.55f), CircleShape)
+                .offset { IntOffset(ballX.roundToInt(), offsetY.roundToInt()) }
+                .alpha(ballAlpha)
+                .size(ballSize)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {
-                            addingShortcuts = false
-                            panel = if (panel == EasyTouchPanel.ACTIONS) {
-                                keyboard?.hide()
-                                EasyTouchPanel.CLOSED
-                            } else {
-                                EasyTouchPanel.ACTIONS
-                            }
+                            idleTick++
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            editing = false
+                            open = !open
                         },
                         onLongPress = {
+                            idleTick++
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            addingShortcuts = false
-                            panel = EasyTouchPanel.SEARCH
+                            close(remember = false)
+                            onOpenSearch()
                         },
                     )
                 }
                 .pointerInput(maxWidthPx, maxHeightPx) {
-                    detectDragGestures(
-                        onDragStart = { closePanel() },
-                    ) { change, dragAmount ->
+                    detectDragGestures(onDragStart = { close() }) { change, dragAmount ->
                         change.consume()
                         if (dragAmount.x > 0f) rightSide = true
                         if (dragAmount.x < 0f) rightSide = false
@@ -330,68 +258,112 @@ fun MythosEasyTouch(
                     }
                 },
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(ballSize)
+                    .shadow(12.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(IosBallFill)
+                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             ) {
-                repeat(3) {
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.9f)),
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .size(27.dp)
+                        .border(1.7.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.92f)),
+                )
             }
         }
     }
 }
 
+/** iOS system surfaces — hard-coded on purpose so the control never inherits app theming. */
+private val IosPanel = Color(0xF22C2C2E)
+private val IosBallFill = Color(0x8C3A3A3C)
+private val IosGlyph = Color(0xFFFFFFFF)
+private val IosCaption = Color(0xD9FFFFFF)
+private val IosCurrentTile = Color(0x1FFFFFFF)
+private val IosSystemBlue = Color(0xFF0A84FF)
+
 @Composable
-private fun EasyTouchRow(
+private fun IosTile(
     destination: DockDestination,
-    selected: Boolean,
-    accent: Color,
-    foreground: Color,
-    muted: Color,
-    trailing: String?,
+    current: Boolean,
+    width: Dp,
+    badge: String?,
     onClick: () -> Unit,
-    onTrailingClick: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(width)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (current) IosCurrentTile else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp, horizontal = 2.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(32.dp)) {
+            Icon(
+                imageVector = destination.icon,
+                contentDescription = destination.label,
+                tint = IosGlyph,
+                modifier = Modifier.size(25.dp),
+            )
+            if (badge != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 4.dp, y = (-3).dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(if (badge == "✕") Color(0xFF8E8E93) else IosSystemBlue),
+                ) {
+                    Text(
+                        text = badge,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = destination.label,
+            color = IosCaption,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun IosPanelAction(label: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(vertical = 10.dp),
     ) {
-        Icon(
-            imageVector = destination.icon,
-            contentDescription = destination.label,
-            tint = if (selected) accent else muted,
-            modifier = Modifier.size(19.dp),
-        )
-        Spacer(modifier = Modifier.width(11.dp))
         Text(
-            text = destination.label,
-            color = if (selected) accent else foreground.copy(alpha = 0.92f),
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            modifier = Modifier.weight(1f),
+            text = label,
+            color = IosSystemBlue,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
         )
-        if (trailing != null) {
-            Text(
-                text = trailing,
-                color = accent,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onTrailingClick)
-                    .padding(horizontal = 8.dp),
-            )
-        }
     }
 }

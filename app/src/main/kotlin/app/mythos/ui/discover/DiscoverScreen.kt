@@ -83,7 +83,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.mythos.data.EasyTouchSearchBridge
 import app.mythos.core.designsystem.components.DiscoverLoadingSkeleton
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
@@ -638,12 +637,7 @@ fun DiscoverScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(searchReselectTick) {
-        // A query handed over from the Easy Touch panel lands in the search field first.
-        EasyTouchSearchBridge.consume()?.let { pending ->
-            viewModel.updateQuery(pending)
-            runCatching { searchFocusRequester.requestFocus() }
-            keyboardController?.show()
-        }
+        // Long-press on the Easy Touch bubble re-lands here: focus the real search field, keypad up.
         if (viewModel.consumeReselectTick(searchReselectTick)) {
             delay(60L)
             runCatching { searchFocusRequester.requestFocus() }

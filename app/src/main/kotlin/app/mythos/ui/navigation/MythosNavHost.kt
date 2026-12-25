@@ -54,7 +54,6 @@ import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosEasyTouch
-import app.mythos.data.EasyTouchSearchBridge
 import app.mythos.data.EasyTouchShortcuts
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
@@ -555,8 +554,9 @@ fun MythosNavHost(
                 onToggleExtra = { candidate ->
                     pinnedShortcuts = EasyTouchShortcuts.toggle(easyTouchContext, candidate.route)
                 },
-                onSearchInApp = { query ->
-                    EasyTouchSearchBridge.post(query)
+                // Long-press: hand over to the app's real Search tab (full content search, not an
+                // action filter). Bumping the reselect tick focuses the field and raises the keypad.
+                onOpenSearch = {
                     searchReselectTick++
                     if (route != MythosRoutes.SEARCH) navigateTab(MythosRoutes.SEARCH)
                 },

@@ -29,21 +29,3 @@ object EasyTouchShortcuts {
         return current.toSet()
     }
 }
-
-/** One-shot hand-off of a search query from the Easy Touch panel into the search screen. */
-object EasyTouchSearchBridge {
-
-    @Volatile
-    private var pendingQuery: String? = null
-
-    fun post(query: String) {
-        pendingQuery = query
-    }
-
-    /** Returns the pending query once, then clears it. */
-    fun consume(): String? {
-        val value = pendingQuery
-        pendingQuery = null
-        return value
-    }
-}
