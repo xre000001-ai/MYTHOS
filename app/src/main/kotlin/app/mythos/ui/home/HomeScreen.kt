@@ -1,18 +1,20 @@
 package app.mythos.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,13 +36,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -52,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -93,7 +96,6 @@ import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.MythosMonogram
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
-import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.SmartHeroFraming
 import app.mythos.core.designsystem.components.mythosCardDepth
@@ -129,12 +131,10 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * Cinema-grade Netflix Home Screen — adaptive across phone portrait, phone landscape,
- * and rotated tablets (left-aligned widescreen billboard on tablet, centered poster
- * card/full-bleed hero on phone, clean borderless poster wall, curated Top catalog).
- * Loads strictly from user-installed enabled addons (ZERO default addons, ZERO demo content).
+ * Ultra-minimal modern cinema Home Screen — floating translucent top filter bar,
+ * editorial hero billboard with whisper-clean metadata and pill actions, and a calm
+ * borderless poster wall. Loads strictly from user-installed enabled addons.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     prefs: MythosAppPreferences,
@@ -343,41 +343,31 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                MythosMonogram(size = 64.dp)
-                Spacer(Modifier.height(20.dp))
-                Text("No addons installed", style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Install your own Stremio v3 addon manifest (HTTP or HTTPS) to populate Home, Search, Details, and playback. Nothing is pre-installed and metadata comes strictly from your addons.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MythosColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 420.dp),
-                )
+                MythosMonogram(size = 52.dp)
                 Spacer(Modifier.height(18.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.widthIn(max = 420.dp),
-                ) {
-                    listOf("4K HDR Direct", "FFmpeg SW+", "Stremio v3", "Zero Tracking").forEach { tag ->
-                        NetflixBadge(
-                            label = tag,
-                            backgroundColor = MythosColors.Mist,
-                            borderColor = MythosColors.HairlineSubtle,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
+                Text(
+                    "Ready to stream",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Add a Stremio manifest to populate your catalog.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MythosColors.TextMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 320.dp),
+                )
+                Spacer(Modifier.height(22.dp))
                 Button(
                     onClick = onOpenAddons,
-                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 11.dp),
                 ) {
-                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Open Addons", style = MaterialTheme.typography.titleMedium)
+                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Add Addons", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
                 }
             }
             return@Box
@@ -404,6 +394,11 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = layout.bottomContentPadding),
         ) {
+            if (!hasHeroSlot) {
+                item(key = "no_hero_top_spacer") {
+                    Spacer(Modifier.statusBarsPadding().height(54.dp))
+                }
+            }
             if (ext.showHeroSection && heroItems.isNotEmpty()) {
                 item(key = "hero") {
                     val pagerState = rememberPagerState(pageCount = { heroItems.size })
@@ -463,9 +458,9 @@ fun HomeScreen(
                                     Modifier
                                         .statusBarsPadding()
                                         .padding(horizontal = layout.edgePadding)
-                                        .padding(top = 10.dp, bottom = 6.dp)
+                                        .padding(top = 56.dp, bottom = 6.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(18.dp))
+                                        .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                                 } else {
                                     Modifier
                                 },
@@ -519,12 +514,30 @@ fun HomeScreen(
                             )
                         }
 
+                        // Minimized editorial metadata line (no noisy badge stacks)
+                        val heroMetaLine = remember(active.id, active.kind, active.year, active.rating, active.genres, ext.showOverallRatings) {
+                            buildList {
+                                add(
+                                    when (active.kind) {
+                                        MediaKind.ANIME -> "Anime"
+                                        MediaKind.SERIES -> "Series"
+                                        else -> "Film"
+                                    },
+                                )
+                                if (active.year > 0) add(active.year.toString())
+                                if (ext.showOverallRatings && active.rating > 0f) {
+                                    add("★ ${String.format(Locale.US, "%.1f", active.rating)}")
+                                }
+                                active.genres.take(2).forEach { add(it) }
+                            }.joinToString("  ·  ")
+                        }
+
                         // Billboard Content — Left-aligned on rotated tablet/landscape, centered on portrait phone
                         if (isWide) {
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .widthIn(max = 520.dp)
+                                    .widthIn(max = 500.dp)
                                     .padding(
                                         start = layout.edgePadding,
                                         end = layout.edgePadding,
@@ -532,80 +545,59 @@ fun HomeScreen(
                                     ),
                                 horizontalAlignment = Alignment.Start,
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    NetflixBadge(
-                                        label = when (active.kind) {
-                                            MediaKind.ANIME -> "ANIME"
-                                            MediaKind.SERIES -> "SERIES"
-                                            else -> "FILM"
-                                        },
-                                        backgroundColor = tokens.accent.copy(alpha = 0.9f),
-                                        borderColor = Color.Transparent,
-                                    )
-                                    if (active.year > 0) {
-                                        NetflixBadge(label = active.year.toString())
-                                    }
-                                    if (ext.showOverallRatings && active.rating > 0f) {
-                                        NetflixBadge(
-                                            label = "★ ${String.format(Locale.US, "%.1f", active.rating)}",
-                                            contentColor = MythosColors.GoldRating,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(10.dp))
                                 MythosTitleLogo(
                                     title = active.title,
                                     logoUrl = active.logoUrl,
                                     alignment = Alignment.CenterStart,
                                     textAlign = TextAlign.Start,
-                                    maxLogoHeight = if (layout.isShortLandscape) 56.dp else 94.dp,
+                                    maxLogoHeight = if (layout.isShortLandscape) 52.dp else 86.dp,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                if (active.genres.isNotEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = active.genres.take(3).joinToString("  •  "),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MythosColors.TextPrimary.copy(alpha = 0.85f),
-                                    )
-                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = heroMetaLine,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 0.2.sp,
+                                    ),
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 if (active.overview.isNotBlank() && !layout.isShortLandscape) {
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = active.overview,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MythosColors.TextSecondary,
-                                        maxLines = 2,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.56f),
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Spacer(Modifier.height(18.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Spacer(Modifier.height(16.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     HeroPrimaryButton(
                                         label = "Play",
                                         icon = Icons.Rounded.PlayArrow,
                                         onClick = { onOpenDetails(activeType, active.id, true, active.sourceId) },
-                                        modifier = Modifier.widthIn(min = 136.dp),
+                                        modifier = Modifier.widthIn(min = 124.dp),
                                     )
                                     HeroSecondaryButton(
-                                        label = "More Info",
+                                        label = "Details",
                                         icon = Icons.Rounded.Info,
                                         onClick = { onOpenDetails(activeType, active.id, false, active.sourceId) },
-                                        modifier = Modifier.widthIn(min = 148.dp),
+                                        modifier = Modifier.widthIn(min = 120.dp),
                                     )
                                 }
                             }
 
-                            // Subtle bottom-right pager dots with animated auto-advance progress bar
+                            // Ultra-thin bottom-right progress hairline indicators
                             if (heroItems.size > 1) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(end = layout.edgePadding, bottom = 36.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     repeat(heroItems.size) { i ->
@@ -620,10 +612,10 @@ fun HomeScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .height(4.dp)
-                                                    .width(if (activeDot) 28.dp else 6.dp)
+                                                    .height(2.5.dp)
+                                                    .width(if (activeDot) 24.dp else 5.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = if (activeDot) 0.28f else 0.34f)),
+                                                    .background(Color.White.copy(alpha = if (activeDot) 0.24f else 0.28f)),
                                             ) {
                                                 if (activeDot) {
                                                     Box(
@@ -631,7 +623,7 @@ fun HomeScreen(
                                                             .fillMaxHeight()
                                                             .fillMaxWidth(if (prefs.heroAutoAdvance) heroProgress.value else 1f)
                                                             .clip(CircleShape)
-                                                            .background(tokens.accent),
+                                                            .background(Color.White),
                                                     )
                                                 }
                                             }
@@ -640,91 +632,56 @@ fun HomeScreen(
                                 }
                             }
                         } else {
-                            // Portrait Phone Centered Netflix Billboard
+                            // Portrait Phone Centered Minimized Editorial Billboard
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .padding(top = 12.dp, bottom = 20.dp),
+                                    .padding(horizontal = 24.dp)
+                                    .padding(top = 10.dp, bottom = 18.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    NetflixBadge(
-                                        label = when (active.kind) {
-                                            MediaKind.ANIME -> "ANIME"
-                                            MediaKind.SERIES -> "SERIES"
-                                            else -> "FILM"
-                                        },
-                                        backgroundColor = tokens.accent.copy(alpha = 0.9f),
-                                        borderColor = Color.Transparent,
-                                    )
-                                    if (active.year > 0) {
-                                        NetflixBadge(label = active.year.toString())
-                                    }
-                                    if (ext.showOverallRatings && active.rating > 0f) {
-                                        NetflixBadge(
-                                            label = "★ ${String.format(Locale.US, "%.1f", active.rating)}",
-                                            contentColor = MythosColors.GoldRating,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(10.dp))
                                 MythosTitleLogo(
                                     title = active.title,
                                     logoUrl = active.logoUrl,
                                     alignment = Alignment.Center,
                                     textAlign = TextAlign.Center,
-                                    maxLogoHeight = 76.dp,
-                                    modifier = Modifier.fillMaxWidth(0.84f),
+                                    maxLogoHeight = 68.dp,
+                                    modifier = Modifier.fillMaxWidth(0.82f),
                                 )
-                                if (active.genres.isNotEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = active.genres.take(3).joinToString("  •  "),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MythosColors.TextPrimary.copy(alpha = 0.86f),
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (active.overview.isNotBlank()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = active.overview,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MythosColors.TextSecondary,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 6.dp),
-                                    )
-                                }
-                                Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = heroMetaLine,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 0.2.sp,
+                                    ),
+                                    color = Color.White.copy(alpha = 0.76f),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(14.dp))
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     HeroPrimaryButton(
                                         label = "Play",
                                         icon = Icons.Rounded.PlayArrow,
                                         onClick = { onOpenDetails(activeType, active.id, true, active.sourceId) },
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.widthIn(min = 122.dp),
                                     )
                                     HeroSecondaryButton(
-                                        label = "More Info",
+                                        label = "Details",
                                         icon = Icons.Rounded.Info,
                                         onClick = { onOpenDetails(activeType, active.id, false, active.sourceId) },
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.widthIn(min = 114.dp),
                                     )
                                 }
                                 if (heroItems.size > 1) {
                                     Spacer(Modifier.height(12.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                         repeat(heroItems.size) { i ->
                                             val activeDot = i == pagerState.currentPage
                                             Box(
@@ -737,10 +694,10 @@ fun HomeScreen(
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .height(4.dp)
-                                                        .width(if (activeDot) 26.dp else 5.dp)
+                                                        .height(2.5.dp)
+                                                        .width(if (activeDot) 22.dp else 4.dp)
                                                         .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = if (activeDot) 0.28f else 0.34f)),
+                                                        .background(Color.White.copy(alpha = if (activeDot) 0.24f else 0.28f)),
                                                 ) {
                                                     if (activeDot) {
                                                         Box(
@@ -748,7 +705,7 @@ fun HomeScreen(
                                                                 .fillMaxHeight()
                                                                 .fillMaxWidth(if (prefs.heroAutoAdvance) heroProgress.value else 1f)
                                                                 .clip(CircleShape)
-                                                                .background(tokens.accent),
+                                                                .background(Color.White),
                                                         )
                                                     }
                                                 }
@@ -774,9 +731,9 @@ fun HomeScreen(
                                     Modifier
                                         .statusBarsPadding()
                                         .padding(horizontal = layout.edgePadding)
-                                        .padding(top = 10.dp, bottom = 6.dp)
+                                        .padding(top = 56.dp, bottom = 6.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .border(0.75.dp, MythosColors.HairlineStrong, RoundedCornerShape(18.dp))
+                                        .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                                 } else {
                                     Modifier
                                 },
@@ -880,7 +837,12 @@ fun HomeScreen(
                         }
                         Text(
                             text = "Continue Watching",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = Color.White.copy(alpha = 0.94f),
                             modifier = Modifier.padding(horizontal = layout.edgePadding),
                         )
                         Spacer(Modifier.height(10.dp))
@@ -975,52 +937,52 @@ fun HomeScreen(
                                             ),
                                         ),
                                     )
-                                    // Authentic Netflix centered Play ring
+                                    // Minimal translucent play ring
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.Center)
                                             .offset(y = (-6).dp)
-                                            .size(40.dp)
+                                            .size(34.dp)
                                             .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.56f))
-                                            .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                                            .background(Color.Black.copy(alpha = 0.48f))
+                                            .border(0.85.dp, Color.White.copy(alpha = 0.72f), CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(22.dp))
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(19.dp))
                                     }
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(6.dp)
                                             .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.68f))
-                                            .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.52f))
+                                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                                             .clickable { viewModel.removeFromContinueWatching(rec) }
                                             .padding(4.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(12.dp))
+                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(11.dp))
                                     }
                                     Column(
                                         modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
                                     ) {
                                         if (prefs.cwShowBadge) {
                                             Text(
-                                                text = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") "UP NEXT" else "RESUME",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                                color = tokens.accent,
+                                                text = if (rec.episodeKey.isNotBlank() && rec.episodeKey != "main") "Up next" else "Resume",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                                color = Color.White.copy(alpha = 0.68f),
                                             )
                                         }
                                         if (prefs.cwShowTitle) {
                                             Text(
                                                 text = displayLabel,
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                                                 color = Color.White,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            Spacer(Modifier.height(6.dp))
+                                            Spacer(Modifier.height(5.dp))
                                         }
-                                        HairlineProgressBar(progress = pct, height = 3.dp)
+                                        HairlineProgressBar(progress = pct, height = 2.5.dp)
                                     }
                                 }
                             }
@@ -1031,7 +993,7 @@ fun HomeScreen(
 
             // Pinned collections (pinAboveCatalogs == true) right above addon catalog rails
             items(pinnedCollections, key = { "col_pin_${it.id}" }) { collection ->
-                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 48.dp else 18.dp))
+                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 64.dp else 22.dp))
                 HomeCollectionRowSection(
                     collection = collection,
                     ext = ext,
@@ -1042,7 +1004,7 @@ fun HomeScreen(
             }
 
             items(visibleRails, key = { it.id }) { rail ->
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(22.dp))
                 val resolvedRailShape = ext.resolveCardShape(
                     declaredShape = rail.posterShape,
                     legacyLandscapeGrid = prefs.landscapeGrid,
@@ -1070,7 +1032,7 @@ fun HomeScreen(
 
             // Standard collections below addon catalog rails (exact NuvioMobile-Enhanced placement)
             items(standardCollections, key = { "col_std_${it.id}" }) { collection ->
-                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 48.dp else 18.dp))
+                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 64.dp else 22.dp))
                 HomeCollectionRowSection(
                     collection = collection,
                     ext = ext,
@@ -1078,6 +1040,95 @@ fun HomeScreen(
                     onFolderClick = { folder -> onOpenCollectionFolder(collection.id, folder.id) },
                     onConfigureClick = onOpenSettings,
                 )
+            }
+        }
+
+        // Ultra-minimal floating top bar — wordmark + whisper-clean media filter pills.
+        // Fades out effortlessly as you scroll into the poster wall.
+        val showFloatingTopBar by remember(listState) {
+            derivedStateOf {
+                listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 220
+            }
+        }
+        AnimatedVisibility(
+            visible = showFloatingTopBar,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(4f),
+        ) {
+            HomeMinimalTopBar(
+                activeFilter = ui.filter,
+                edgePadding = layout.edgePadding,
+                onSelectFilter = viewModel::setFilter,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeMinimalTopBar(
+    activeFilter: HomeFilter,
+    edgePadding: androidx.compose.ui.unit.Dp,
+    onSelectFilter: (HomeFilter) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.56f),
+                    0.68f to Color.Black.copy(alpha = 0.18f),
+                    1f to Color.Transparent,
+                ),
+            )
+            .statusBarsPadding()
+            .padding(horizontal = edgePadding, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "MYTHOS",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.6.sp,
+            ),
+            color = Color.White.copy(alpha = 0.86f),
+        )
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .clip(CircleShape)
+                .background(Color(0xFF101116).copy(alpha = 0.58f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HomeFilter.entries.forEach { filter ->
+                val selected = filter == activeFilter
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) Color.White else Color.Transparent)
+                        .clickable { onSelectFilter(filter) }
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = filter.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (selected) Color(0xFF0A0A0C) else Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
@@ -1108,13 +1159,18 @@ private fun HomeCollectionRowSection(
                 Column {
                     Text(
                         text = collection.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                        ),
+                        color = Color.White.copy(alpha = 0.94f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (showAccentUnderline) {
-                        Spacer(Modifier.height(3.dp))
-                        Box(modifier = Modifier.width(24.dp).height(2.dp).background(tokens.accent))
+                        Spacer(Modifier.height(4.dp))
+                        Box(modifier = Modifier.width(24.dp).height(1.5.dp).background(tokens.accent))
                     }
                 }
             }
@@ -1379,18 +1435,18 @@ private fun HeroPrimaryButton(
     Row(
         modifier = modifier
             .netflixPress(pressedScale = 0.96f, onClick = onClick)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(Color.White)
-            .padding(horizontal = 22.dp, vertical = 11.dp),
+            .padding(horizontal = 22.dp, vertical = 10.5.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(4.dp))
+        Icon(icon, contentDescription = null, tint = Color(0xFF0A0A0C), modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             label,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = Color.Black,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            color = Color(0xFF0A0A0C),
             maxLines = 1,
             softWrap = false,
         )
@@ -1407,19 +1463,19 @@ private fun HeroSecondaryButton(
     Row(
         modifier = modifier
             .netflixPress(pressedScale = 0.96f, onClick = onClick)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF282830).copy(alpha = 0.78f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.13f))
+            .border(0.6.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+            .padding(horizontal = 18.dp, vertical = 10.5.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
         Text(
             label,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            color = Color.White.copy(alpha = 0.94f),
             maxLines = 1,
             softWrap = false,
         )
@@ -1475,19 +1531,45 @@ private fun AddonCatalogRail(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isTopRanked) {
-                NetflixBadge(
-                    label = "TOP",
-                    backgroundColor = tokens.accent,
-                    borderColor = Color.Transparent,
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(tokens.accent),
                 )
             }
             Column(modifier = Modifier.weight(1f, fill = false)) {
-                Text(
-                    text = rail.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = rail.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                        ),
+                        color = Color.White.copy(alpha = 0.94f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (showCatalogType) {
+                        val kindTag = rail.items.firstOrNull()?.kind?.name
+                            ?.lowercase(Locale.ROOT)
+                            ?.replaceFirstChar(Char::uppercase)
+                            .orEmpty()
+                        if (kindTag.isNotBlank()) {
+                            Text(
+                                text = "· $kindTag",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                color = MythosColors.TextMuted,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
                 rail.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
                     Text(
                         text = sub,
@@ -1498,18 +1580,8 @@ private fun AddonCatalogRail(
                     )
                 }
                 if (showAccentUnderline) {
-                    Spacer(Modifier.height(3.dp))
-                    Box(modifier = Modifier.width(24.dp).height(2.dp).background(tokens.accent))
-                }
-            }
-            if (showCatalogType) {
-                val kindTag = rail.items.firstOrNull()?.kind?.name ?: ""
-                if (kindTag.isNotBlank()) {
-                    NetflixBadge(
-                        label = kindTag,
-                        backgroundColor = MythosColors.Mist,
-                        borderColor = MythosColors.HairlineSubtle,
-                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(modifier = Modifier.width(24.dp).height(1.5.dp).background(tokens.accent))
                 }
             }
         }
