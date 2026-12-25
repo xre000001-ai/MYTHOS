@@ -133,17 +133,19 @@ fun MythosNavHost(
     val route = backStack?.destination?.route ?: MythosRoutes.HOME
     val layout = LocalMythosLayout.current
 
-    val showDock = route in buildSet {
-        add(MythosRoutes.HOME)
+    // Home has no dock any more: the Easy Touch handle covers navigation there. When Easy Touch is
+    // enabled (default) it replaces the bottom dock on every screen; the dock stays available as an
+    // option in Settings > Layout & Navigation.
+    val dockRoutes = buildSet {
         add(MythosRoutes.SEARCH)
         add(MythosRoutes.ADDONS)
         add(MythosRoutes.LIBRARY)
         add(MythosRoutes.SETTINGS)
         if (prefs.showLiveTvInDock) add(MythosRoutes.LIVE_TV)
     }
-
-    // Automatically switch to sleek Netflix-style left navigation rail on expanded tablets (>= 840dp)!
-    val showSideRail = showDock && layout.useSideRail
+    // Tablets keep the Netflix-style left rail; on phones the Easy Touch handle takes over.
+    val showSideRail = layout.useSideRail && route in dockRoutes
+    val showDock = route in dockRoutes && !prefs.extended.easyTouchNav && !showSideRail
 
     LaunchedEffect(route) {
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)
@@ -540,7 +542,7 @@ fun MythosNavHost(
         // Easy-Touch style floating navigation handle for phones: a small circular bubble on the
         // screen edge that expands into the same destinations as the dock. Hidden on the player so it
         // never sits on top of playback controls.
-        if (!showSideRail && route != MythosRoutes.PLAYER) {
+        if (!showDock && !showSideRail && route != MythosRoutes.PLAYER) {
             val pinnedItems = easyTouchCandidates.filter { it.route in pinnedShortcuts }
             val addableItems = easyTouchCandidates.filter { candidate ->
                 candidate.route !in pinnedShortcuts && destinations.none { it.route == candidate.route }

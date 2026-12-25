@@ -368,6 +368,8 @@ data class NuvioExtendedSettings(
     val navCornerRadiusDp: Int = 26,
     val navBlurRadiusDp: Int = 24,
     val navTintOpacity: Float = 0.65f,
+    /** iOS-style AssistiveTouch floating handle replaces the bottom dock for navigation. */
+    val easyTouchNav: Boolean = true,
 
     // === Playback: Player ===
     val playerPreference: PlayerPreferenceMode = PlayerPreferenceMode.INTERNAL,
