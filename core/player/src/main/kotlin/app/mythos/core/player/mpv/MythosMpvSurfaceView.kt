@@ -755,7 +755,14 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         instance.setOptionString("cache", "yes")
         instance.setOptionString("cache-on-disk", "no")
         instance.setOptionString("cache-pause-initial", "yes")
-        instance.setOptionString("cache-pause-wait", "2")
+        // Start as soon as a little data is buffered: 2 s of cache-pause was a full second of dead
+        // time before the first frame on 4K starts.
+        instance.setOptionString("cache-pause-wait", "1")
+        // Let libavcodec fall back to software decoding in place when the device's MediaCodec decoder
+        // rejects the stream (typical for 4K HEVC Main10 / HDR on phones whose HEVC decoder is 8-bit
+        // only). Without this the hardware-decoder failure ends the load and MYTHOS has to reload the
+        // whole stream with hwdec disabled, roughly doubling the MPV start time.
+        instance.setOptionString("vd-lavc-software-fallback", "yes")
         instance.setOptionString("network-timeout", "30")
         if (isLowRamDevice) {
             // Budget phone tuning (3–4 GB RAM / Helio P22 / PowerVR): prevents LMKD & UI lag.
