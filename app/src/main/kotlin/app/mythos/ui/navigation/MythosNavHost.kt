@@ -21,8 +21,10 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +53,9 @@ import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.MythosEasyTouch
+import app.mythos.data.EasyTouchSearchBridge
+import app.mythos.data.EasyTouchShortcuts
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
@@ -157,6 +162,22 @@ fun MythosNavHost(
             add(DockDestination(MythosRoutes.SETTINGS, "Settings", Icons.Rounded.Settings))
         }
     }
+
+    // Easy Touch: dock items are always present; anything else here can be pinned by the user.
+    val easyTouchCandidates = remember {
+        listOf(
+            DockDestination(MythosRoutes.HOME, "Home", Icons.Rounded.Home),
+            DockDestination(MythosRoutes.SEARCH, "Search", Icons.Rounded.Search),
+            DockDestination(MythosRoutes.LIVE_TV, "Live TV", Icons.Rounded.LiveTv),
+            DockDestination(MythosRoutes.ADDONS, "Addons", Icons.Rounded.Extension),
+            DockDestination(MythosRoutes.LIBRARY, "Library", Icons.Rounded.Bookmark),
+            DockDestination(MythosRoutes.PLUGINS, "Plugins", Icons.Rounded.Widgets),
+            DockDestination(MythosRoutes.PROFILES, "Profiles", Icons.Rounded.Person),
+            DockDestination(MythosRoutes.SETTINGS, "Settings", Icons.Rounded.Settings),
+        )
+    }
+    val easyTouchContext = LocalContext.current
+    var pinnedShortcuts by remember { mutableStateOf(EasyTouchShortcuts.pinned(easyTouchContext)) }
 
     var homeReselectTick by remember { mutableIntStateOf(0) }
     var searchReselectTick by remember { mutableIntStateOf(0) }
@@ -514,6 +535,35 @@ fun MythosNavHost(
                 edgeHighlight = prefs.extended.navEdgeHighlight,
                 glowEnabled = prefs.extended.navBarGlow,
                 liquidGlass = prefs.extended.liquidGlassTabBar,
+            )
+        }
+
+        // Easy-Touch style floating navigation handle for phones: a small circular bubble on the
+        // screen edge that expands into the same destinations as the dock. Hidden on the player so it
+        // never sits on top of playback controls.
+        if (!showSideRail && route != MythosRoutes.PLAYER) {
+            val pinnedItems = easyTouchCandidates.filter { it.route in pinnedShortcuts }
+            val addableItems = easyTouchCandidates.filter { candidate ->
+                candidate.route !in pinnedShortcuts && destinations.none { it.route == candidate.route }
+            }
+            MythosEasyTouch(
+                destinations = destinations,
+                currentRoute = route,
+                onSelect = { navigateTab(it) },
+                extraDestinations = pinnedItems,
+                addableDestinations = addableItems,
+                onToggleExtra = { candidate ->
+                    pinnedShortcuts = EasyTouchShortcuts.toggle(easyTouchContext, candidate.route)
+                },
+                onSearchInApp = { query ->
+                    EasyTouchSearchBridge.post(query)
+                    searchReselectTick++
+                    if (route != MythosRoutes.SEARCH) navigateTab(MythosRoutes.SEARCH)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(19f)
+                    .navigationBarsPadding(),
             )
         }
     }
