@@ -85,14 +85,8 @@ class HeaderFallbackDataSourceTest {
         }
     }
 
-    private fun rejected(code: Int) = HttpDataSource.InvalidResponseCodeException(
-        code,
-        "rejected $code",
-        IOException("http $code"),
-        emptyMap(),
-        null,
-        null,
-    )
+    private fun rejected(code: Int): HttpDataSource.InvalidResponseCodeException =
+        HttpErrorTestSupport.rejected(code)
 
     private fun HeaderFallbackDataSource.openOnce(): Long =
         runWithFallback { (it as Openable).openForTest() }
