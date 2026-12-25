@@ -124,8 +124,9 @@ class HeaderFallbackDataSourceTest {
 
         assertEquals(1, primary.openCount)
         assertEquals(1, alternate.openCount)
-        // The rejected primary is closed before switching; close() must still be safe afterwards.
-        assertEquals(1, primary.closeCount)
+        // The rejected primary is released before switching, then closed again by close(); the
+        // double close must stay safe and must not reach the alternate twice.
+        assertEquals(2, primary.closeCount)
         assertEquals(1, alternate.closeCount)
     }
 
