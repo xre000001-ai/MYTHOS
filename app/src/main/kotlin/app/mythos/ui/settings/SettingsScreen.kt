@@ -6,14 +6,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -427,9 +430,11 @@ fun SettingsScreen(
     }
 
     var selectedGroup by rememberSaveable { mutableStateOf(SettingsGroup.YOU) }
+    var phoneFilterGroup by rememberSaveable { mutableStateOf<SettingsGroup?>(null) }
     var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var layoutStreamsOrigin by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
     var showExtPlayerPicker by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showCrashLogDialog by remember { mutableStateOf(false) }
@@ -746,12 +751,12 @@ fun SettingsScreen(
             NuvioProfileCard(
                 profileName = profileName,
                 profileColor = profileColor,
-                subtitle = "$watchedCount watched · $watchTimeText · Tap to switch",
+                subtitle = "$watchedCount watched · $watchTimeText · Switch",
                 accent = tokens.accent,
                 isTablet = isTablet,
                 onClick = onOpenProfiles,
             )
-            Spacer(Modifier.height(if (isTablet) 20.dp else 18.dp))
+            Spacer(Modifier.height(if (isTablet) 14.dp else 12.dp))
         }
         val groupItems = remember(group) {
             SettingsCategory.entries.filter { it.parent == null && it.group == group }.sortedBy { it.rootOrder }
@@ -2993,18 +2998,21 @@ fun SettingsScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
-                        .width(260.dp)
+                        .width(232.dp)
                         .fillMaxHeight()
-                        .padding(top = 24.dp),
+                        .background(Color(0xFF090A0D))
+                        .padding(top = 22.dp, bottom = 16.dp),
                 ) {
                     Text(
                         text = strings.settingsTitle,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 18.dp),
-                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 14.dp),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                        ),
                         color = Color.White,
                     )
-                    HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
-                    Spacer(Modifier.height(10.dp))
                     SettingsGroup.entries.forEach { group ->
                         NuvioSidebarItem(
                             label = group.localizedLabel(strings),
@@ -3016,12 +3024,23 @@ fun SettingsScreen(
                                 selectedCategory = null
                                 layoutStreamsOrigin = false
                                 searchQuery = ""
+                                showSearch = false
                             },
                         )
                     }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.28f),
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+                    )
                 }
-                VerticalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                VerticalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     AnimatedContent(
                         targetState = selectedCategory,
                         contentKey = { it },
@@ -3037,68 +3056,110 @@ fun SettingsScreen(
                                 state = tabletRootListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
-                                    start = 40.dp,
-                                    end = 40.dp,
-                                    top = 24.dp,
+                                    start = 36.dp,
+                                    end = 36.dp,
+                                    top = 22.dp,
                                     bottom = scrollBottomPadding,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 item(key = "tablet_header") {
-                                    Text(
-                                        text = selectedGroup.localizedLabel(strings),
-                                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                    )
+                                    Row(
+                                        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = selectedGroup.localizedLabel(strings),
+                                            style = MaterialTheme.typography.headlineSmall.copy(
+                                                fontSize = 24.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = (-0.4).sp,
+                                            ),
+                                            color = Color.White,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (showSearch || searchQuery.isNotBlank()) Color.White.copy(alpha = 0.16f)
+                                                    else Color.White.copy(alpha = 0.06f),
+                                                )
+                                                .border(0.5.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                                                .clickable {
+                                                    showSearch = !showSearch
+                                                    if (!showSearch) searchQuery = ""
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                                                contentDescription = strings.searchPlaceholder,
+                                                tint = Color.White.copy(alpha = 0.80f),
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
                                 }
                                 item(key = "tablet_search") {
-                                    MythosInputField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        placeholder = strings.searchPlaceholder,
-                                        shape = CircleShape,
-                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
-                                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                                            {
-                                                Icon(
-                                                    Icons.Rounded.Close,
-                                                    contentDescription = strings.clear,
-                                                    tint = MythosColors.TextMuted,
-                                                    modifier = Modifier.size(18.dp).clickable { searchQuery = "" },
-                                                )
-                                            }
-                                        } else null,
-                                    )
+                                    AnimatedVisibility(
+                                        visible = showSearch || searchQuery.isNotBlank(),
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut(),
+                                        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                                    ) {
+                                        MythosInputField(
+                                            value = searchQuery,
+                                            onValueChange = { searchQuery = it },
+                                            placeholder = strings.searchPlaceholder,
+                                            shape = CircleShape,
+                                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(17.dp)) },
+                                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                                {
+                                                    Icon(
+                                                        Icons.Rounded.Close,
+                                                        contentDescription = strings.clear,
+                                                        tint = MythosColors.TextMuted,
+                                                        modifier = Modifier.size(17.dp).clickable { searchQuery = "" },
+                                                    )
+                                                }
+                                            } else null,
+                                        )
+                                    }
                                 }
                                 if (searchQuery.isNotBlank()) {
                                     item(key = "tablet_search_results") {
-                                        NuvioSettingsSection(
-                                            title = "Search Results",
-                                            isTablet = true,
-                                            badge = "${searchMatches.size} found",
-                                        ) {
-                                            if (searchMatches.isEmpty()) {
-                                                NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                                    Text(
-                                                        "No settings matching \"$searchQuery\"",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MythosColors.TextMuted,
-                                                        modifier = Modifier.padding(20.dp),
-                                                    )
-                                                }
-                                            } else {
-                                                NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
-                                                    searchMatches.forEachIndexed { idx, cat ->
-                                                        NuvioNavigationRow(
-                                                            title = cat.localizedTitle(strings),
-                                                            description = pageBreadcrumb(cat),
-                                                            icon = cat.icon,
-                                                            accent = tokens.accent,
-                                                            isTablet = true,
-                                                            onClick = { navigateTo(cat) },
+                                        Box(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+                                            NuvioSettingsSection(
+                                                title = "Results",
+                                                isTablet = true,
+                                                badge = "${searchMatches.size}",
+                                            ) {
+                                                if (searchMatches.isEmpty()) {
+                                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                                        Text(
+                                                            "No settings matching \"$searchQuery\"",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MythosColors.TextMuted,
+                                                            modifier = Modifier.padding(18.dp),
                                                         )
-                                                        if (idx < searchMatches.lastIndex) {
-                                                            NuvioGroupDivider(isTablet = true)
+                                                    }
+                                                } else {
+                                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                                        searchMatches.forEachIndexed { idx, cat ->
+                                                            NuvioNavigationRow(
+                                                                title = cat.localizedTitle(strings),
+                                                                description = pageBreadcrumb(cat),
+                                                                icon = cat.icon,
+                                                                accent = tokens.accent,
+                                                                isTablet = true,
+                                                                onClick = { navigateTo(cat) },
+                                                            )
+                                                            if (idx < searchMatches.lastIndex) {
+                                                                NuvioGroupDivider(isTablet = true)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -3107,10 +3168,12 @@ fun SettingsScreen(
                                     }
                                 } else {
                                     item(key = "tablet_group_${selectedGroup.name}") {
-                                        renderGroupCard(
-                                            group = selectedGroup,
-                                            showProfileCardFirst = selectedGroup == SettingsGroup.YOU,
-                                        )
+                                        Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+                                            renderGroupCard(
+                                                group = selectedGroup,
+                                                showProfileCardFirst = selectedGroup == SettingsGroup.YOU,
+                                            )
+                                        }
                                     }
                                     if (selectedGroup == SettingsGroup.SYSTEM) {
                                         item(key = "tablet_footer") { NuvioSettingsFooter(accent = tokens.accent) }
@@ -3129,71 +3192,156 @@ fun SettingsScreen(
                     (fadeIn(tween(180)) togetherWith fadeOut(tween(120))).using(null)
                 },
                 label = "phoneSettingsNav",
-                modifier = Modifier.widthIn(max = 860.dp).fillMaxSize(),
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
             ) { activeCat ->
                 if (activeCat != null) {
                     key(activeCat) { renderCategoryContent(activeCat) }
                 } else {
+                    val visibleGroups = remember(phoneFilterGroup) {
+                        phoneFilterGroup?.let { listOf(it) } ?: SettingsGroup.entries
+                    }
                     LazyColumn(
                         state = phoneRootListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = layout.edgePadding,
                             end = layout.edgePadding,
-                            top = 18.dp,
+                            top = 14.dp,
                             bottom = scrollBottomPadding,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item(key = "phone_header") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = strings.settingsTitle,
-                                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
-                                )
-                                Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
-                                    color = tokens.accent,
-                                    modifier = Modifier
-                                        .padding(bottom = 6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(tokens.accent.copy(alpha = 0.14f))
-                                        .border(0.75.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                        item(key = "phone_search") {
-                            MythosInputField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = strings.searchPlaceholder,
-                                shape = CircleShape,
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(18.dp)) },
-                                trailingIcon = if (searchQuery.isNotEmpty()) {
-                                    {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = strings.clear,
-                                            tint = MythosColors.TextMuted,
-                                            modifier = Modifier.size(18.dp).clickable { searchQuery = "" },
+                            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = strings.settingsTitle,
+                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                                fontSize = 26.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = (-0.5).sp,
+                                            ),
+                                            color = Color.White,
                                         )
                                     }
-                                } else null,
-                            )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "v${BuildConfig.VERSION_NAME}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                            color = Color.White.copy(alpha = 0.36f),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (showSearch || searchQuery.isNotBlank()) Color.White.copy(alpha = 0.16f)
+                                                    else Color.White.copy(alpha = 0.06f),
+                                                )
+                                                .border(0.5.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                                                .clickable {
+                                                    showSearch = !showSearch
+                                                    if (!showSearch) searchQuery = ""
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                                                contentDescription = strings.searchPlaceholder,
+                                                tint = Color.White.copy(alpha = 0.80f),
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = showSearch || searchQuery.isNotBlank(),
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut(),
+                                ) {
+                                    MythosInputField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = strings.searchPlaceholder,
+                                        shape = CircleShape,
+                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(17.dp)) },
+                                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                                            {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = strings.clear,
+                                                    tint = MythosColors.TextMuted,
+                                                    modifier = Modifier.size(16.dp).clickable { searchQuery = "" },
+                                                )
+                                            }
+                                        } else null,
+                                    )
+                                }
+
+                                // Organized quick-filter pills for zero-scroll category jump
+                                if (searchQuery.isBlank()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        val allSel = phoneFilterGroup == null
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (allSel) Color.White else Color.White.copy(alpha = 0.05f))
+                                                .clickable { phoneFilterGroup = null }
+                                                .padding(horizontal = 13.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = "All",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (allSel) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                                color = if (allSel) Color(0xFF0A0A0C) else MythosColors.TextSecondary,
+                                            )
+                                        }
+                                        SettingsGroup.entries.forEach { group ->
+                                            val sel = phoneFilterGroup == group
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (sel) Color.White else Color.White.copy(alpha = 0.05f))
+                                                    .clickable { phoneFilterGroup = group }
+                                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = group.localizedLabel(strings),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                    ),
+                                                    color = if (sel) Color(0xFF0A0A0C) else MythosColors.TextSecondary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+
                         if (searchQuery.isNotBlank()) {
                             item(key = "phone_search_results") {
                                 NuvioSettingsSection(
-                                    title = "Search Results",
+                                    title = "Results",
                                     isTablet = false,
-                                    badge = "${searchMatches.size} found",
+                                    badge = "${searchMatches.size}",
                                 ) {
                                     if (searchMatches.isEmpty()) {
                                         NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
@@ -3201,7 +3349,7 @@ fun SettingsScreen(
                                                 "No settings matching \"$searchQuery\"",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MythosColors.TextMuted,
-                                                modifier = Modifier.padding(20.dp),
+                                                modifier = Modifier.padding(18.dp),
                                             )
                                         }
                                     } else {
@@ -3224,17 +3372,19 @@ fun SettingsScreen(
                                 }
                             }
                         } else {
-                            SettingsGroup.entries.forEach { group ->
+                            visibleGroups.forEach { group ->
                                 item(key = group.name) {
                                     renderGroupCard(
                                         group = group,
                                         showProfileCardFirst = group == SettingsGroup.YOU,
-                                        showGroupHeader = true,
+                                        showGroupHeader = phoneFilterGroup == null,
                                     )
                                 }
                             }
-                            item(key = "phone_footer") {
-                                NuvioSettingsFooter(accent = tokens.accent)
+                            if (phoneFilterGroup == null || phoneFilterGroup == SettingsGroup.SYSTEM) {
+                                item(key = "phone_footer") {
+                                    NuvioSettingsFooter(accent = tokens.accent)
+                                }
                             }
                         }
                     }

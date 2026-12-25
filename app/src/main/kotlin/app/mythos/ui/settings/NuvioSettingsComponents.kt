@@ -92,8 +92,8 @@ import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.designsystem.theme.MythosStrings
 import app.mythos.core.model.AccentTheme
 
-internal val NuvioCardShape = RoundedCornerShape(22.dp)
-internal val NuvioCompactShape = RoundedCornerShape(14.dp)
+internal val NuvioCardShape = RoundedCornerShape(16.dp)
+internal val NuvioCompactShape = RoundedCornerShape(12.dp)
 
 /**
  * Exact NuvioMobile-Enhanced root groups (You, Look, Watch, Services, System).
@@ -441,29 +441,19 @@ internal fun NuvioSettingsCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // Cohesive 2026 Linear/Nuvio dark-glass elevation: deep translucent fill + razor-thin specular rim.
+    // Ultra-minimal obsidian surface with a whisper-thin hairline border.
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF0E1016).copy(alpha = 0.88f).let { base ->
-            // Gently blend caller surfaceColor while preserving deep contrast on OLED dark themes.
+        color = Color(0xFF111216).let { base ->
             Color(
-                red = (base.red * 0.55f + surfaceColor.red * 0.45f).coerceIn(0f, 1f),
-                green = (base.green * 0.55f + surfaceColor.green * 0.45f).coerceIn(0f, 1f),
-                blue = (base.blue * 0.55f + surfaceColor.blue * 0.45f).coerceIn(0f, 1f),
-                alpha = 0.94f,
+                red = (base.red * 0.72f + surfaceColor.red * 0.28f).coerceIn(0f, 1f),
+                green = (base.green * 0.72f + surfaceColor.green * 0.28f).coerceIn(0f, 1f),
+                blue = (base.blue * 0.72f + surfaceColor.blue * 0.28f).coerceIn(0f, 1f),
+                alpha = 0.96f,
             )
         },
         shape = NuvioCardShape,
-        border = BorderStroke(
-            0.6.dp,
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.13f),
-                    Color.White.copy(alpha = 0.045f),
-                    Color.White.copy(alpha = 0.025f),
-                ),
-            ),
-        ),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.075f)),
     ) {
         Column(content = content)
     }
@@ -556,18 +546,18 @@ internal fun <T> NuvioSegmentedTrack(
 @Composable
 internal fun NuvioGroupDivider(isTablet: Boolean) {
     HorizontalDivider(
-        modifier = Modifier.padding(start = if (isTablet) 76.dp else 70.dp, end = if (isTablet) 20.dp else 16.dp),
+        modifier = Modifier.padding(start = if (isTablet) 56.dp else 52.dp, end = if (isTablet) 18.dp else 14.dp),
         thickness = 0.5.dp,
-        color = Color.White.copy(alpha = 0.07f),
+        color = Color.White.copy(alpha = 0.06f),
     )
 }
 
 @Composable
 internal fun NuvioPlainDivider(isTablet: Boolean) {
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp),
+        modifier = Modifier.padding(horizontal = if (isTablet) 18.dp else 14.dp),
         thickness = 0.5.dp,
-        color = Color.White.copy(alpha = 0.07f),
+        color = Color.White.copy(alpha = 0.06f),
     )
 }
 
@@ -582,36 +572,31 @@ internal fun NuvioSettingsSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isTablet) 8.dp else 6.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = title.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.1.sp,
-                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp,
+                    fontSize = 10.5.sp,
                 ),
-                color = MythosColors.TextMuted.copy(alpha = 0.9f),
+                color = Color.White.copy(alpha = 0.42f),
             )
             if (!badge.isNullOrBlank()) {
                 Text(
                     text = badge,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.5.sp,
                     ),
-                    color = MythosColors.TextSecondary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = Color.White.copy(alpha = 0.48f),
                 )
             }
         }
-        Spacer(Modifier.height(if (isTablet) 10.dp else 8.dp))
+        Spacer(Modifier.height(if (isTablet) 8.dp else 6.dp))
         content()
     }
 }
@@ -627,49 +612,46 @@ internal fun NuvioPageHeader(
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
             modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(36.dp)
+                .clip(CircleShape)
                 .clickable(onClick = onBack),
-            color = surfaceColor,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(
-                0.75.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f)),
-                ),
-            ),
+            color = Color.White.copy(alpha = 0.065f),
+            shape = CircleShape,
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f)),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (subtitle.isNotBlank()) {
                 Text(
-                    text = subtitle.uppercase(),
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.8.sp,
-                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
                     ),
-                    color = LocalMythosTokens.current.accent.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.48f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
                 text = title,
-                style = if (isTablet) MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold)
-                else MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontSize = 24.sp),
+                style = if (isTablet) {
+                    MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                } else {
+                    MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-0.3).sp)
+                },
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -687,100 +669,55 @@ internal fun NuvioProfileCard(
     isTablet: Boolean,
     onClick: () -> Unit,
 ) {
-    val avatarSize = if (isTablet) 76.dp else 64.dp
+    val avatarSize = if (isTablet) 42.dp else 40.dp
     Surface(
         modifier = Modifier.fillMaxWidth().clip(NuvioCardShape).clickable(onClick = onClick),
-        color = LocalMythosTokens.current.surfaceColor,
+        color = Color(0xFF111216),
         shape = NuvioCardShape,
-        border = BorderStroke(
-            0.75.dp,
-            Brush.linearGradient(
-                listOf(accent.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.04f)),
-            ),
-        ),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.075f)),
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = 0.12f), Color.Transparent),
-                    ),
-                ),
+                .padding(horizontal = if (isTablet) 16.dp else 14.dp, vertical = if (isTablet) 13.dp else 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTablet) 22.dp else 18.dp, vertical = if (isTablet) 20.dp else 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .size(avatarSize)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(profileColor, profileColor.copy(alpha = 0.65f)))),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(avatarSize)
-                        .border(2.dp, Brush.linearGradient(listOf(accent, profileColor.copy(alpha = 0.65f))), CircleShape)
-                        .padding(4.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(profileColor, profileColor.copy(alpha = 0.60f)))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = profileName.take(1).uppercase(),
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
-                }
-                Spacer(Modifier.width(if (isTablet) 18.dp else 14.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = profileName,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Text(
-                            text = "ACTIVE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                letterSpacing = 0.8.sp,
-                            ),
-                            color = accent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(accent.copy(alpha = 0.14f))
-                                .border(0.5.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MythosColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Surface(
-                    modifier = Modifier.size(30.dp),
-                    color = Color.White.copy(alpha = 0.06f),
-                    shape = CircleShape,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
+                Text(
+                    text = profileName.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
             }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = profileName,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = MythosColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.34f),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -796,49 +733,47 @@ internal fun NuvioNavigationRow(
     badge: String? = null,
     onClick: () -> Unit,
 ) {
-    val iconSize = if (isTablet) 40.dp else 36.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
             .padding(
-                horizontal = if (isTablet) 20.dp else 16.dp,
-                vertical = if (isTablet) 14.dp else 12.5.dp,
+                horizontal = if (isTablet) 18.dp else 14.dp,
+                vertical = if (isTablet) 12.5.dp else 11.5.dp,
             )
-            .alpha(if (enabled) 1f else 0.48f),
+            .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            modifier = Modifier.size(iconSize),
-            color = accent.copy(alpha = 0.11f),
-            shape = RoundedCornerShape(11.dp),
-            border = BorderStroke(0.6.dp, accent.copy(alpha = 0.20f)),
+        Box(
+            modifier = Modifier.size(26.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(if (isTablet) 20.dp else 18.dp),
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.size(19.dp),
+            )
         }
-        Spacer(Modifier.width(if (isTablet) 16.dp else 14.dp))
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!description.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = description,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
-                    color = MythosColors.TextMuted,
-                    maxLines = 2,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = Color.White.copy(alpha = 0.46f),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -846,22 +781,17 @@ internal fun NuvioNavigationRow(
         if (!badge.isNullOrBlank()) {
             Text(
                 text = badge,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
-                color = accent,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp),
+                color = Color.White.copy(alpha = 0.52f),
                 maxLines = 1,
-                modifier = Modifier
-                    .padding(end = 6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accent.copy(alpha = 0.12f))
-                    .border(0.5.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                modifier = Modifier.padding(end = 4.dp),
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = MythosColors.TextMuted.copy(alpha = 0.72f),
-            modifier = Modifier.size(20.dp),
+            tint = Color.White.copy(alpha = 0.30f),
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -880,23 +810,26 @@ internal fun NuvioSwitchRow(
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
             .padding(
-                horizontal = if (isTablet) 20.dp else 16.dp,
-                vertical = if (isTablet) 14.dp else 12.dp,
+                horizontal = if (isTablet) 18.dp else 14.dp,
+                vertical = if (isTablet) 12.dp else 10.5.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
                 color = Color.White,
             )
             if (!description.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MythosColors.TextMuted,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = Color.White.copy(alpha = 0.46f),
                 )
             }
         }
@@ -905,12 +838,12 @@ internal fun NuvioSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = if (accentLum > 0.72f) Color(0xFF141414) else Color.White,
+                checkedThumbColor = if (accentLum > 0.72f) Color(0xFF0A0A0C) else Color.White,
                 checkedTrackColor = accent,
-                checkedBorderColor = accent,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = MythosColors.Mist,
-                uncheckedBorderColor = MythosColors.HairlineSubtle,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
+                uncheckedBorderColor = Color.Transparent,
             ),
         )
     }
@@ -924,52 +857,32 @@ internal fun NuvioSidebarItem(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    val bg = if (selected) accent.copy(alpha = 0.11f) else Color.Transparent
-    val chip = if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f)
-    val fg = if (selected) Color.White else MythosColors.TextMuted
+    val bg = if (selected) Color.White.copy(alpha = 0.09f) else Color.Transparent
+    val fg = if (selected) Color.White else Color.White.copy(alpha = 0.54f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .border(
-                0.75.dp,
-                if (selected) accent.copy(alpha = 0.28f) else Color.Transparent,
-                RoundedCornerShape(12.dp),
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (selected) accent else Color.Transparent),
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) Color.White else fg,
+            modifier = Modifier.size(18.dp),
         )
-        Spacer(Modifier.width(8.dp))
-        Surface(
-            modifier = Modifier.size(32.dp),
-            color = chip,
-            shape = RoundedCornerShape(9.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (selected) accent else fg,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
             color = fg,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
 }
@@ -1092,27 +1005,16 @@ internal fun AppearanceThemeSelector(
 
 @Composable
 internal fun NuvioSettingsFooter(accent: Color) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = "MYTHOS",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black, letterSpacing = 3.sp),
-            color = accent,
-        )
-        Text(
-            text = "Built for Stremio v3 addons",
-            style = MaterialTheme.typography.labelSmall,
-            color = MythosColors.TextMuted,
-        )
-        Text(
-            text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-            color = MythosColors.TextMuted.copy(alpha = 0.72f),
-        )
-    }
+    Text(
+        text = "MYTHOS · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.sp,
+            letterSpacing = 0.6.sp,
+        ),
+        color = Color.White.copy(alpha = 0.30f),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+    )
 }
 
 @Composable
