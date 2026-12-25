@@ -2,7 +2,10 @@ package app.mythos.core.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -41,12 +44,48 @@ import app.mythos.core.model.SubtitleStyleConfig
 import app.mythos.core.model.TransportMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.mythosDataStore: DataStore<Preferences> by preferencesDataStore(name = "mythos_prefs")
+/**
+ * One process-wide DataStore for app preferences.
+ *
+ * The stock `preferencesDataStore(name = ...)` delegate hands out a fresh instance per Context and
+ * assumes `files/datastore` already exists. On some devices (seen on Android 11 tablets) the very
+ * first read races the directory creation and blows up with
+ * `FileNotFoundException: .../datastore/mythos_prefs.preferences_pb: ENOENT`, which crashes the app
+ * on the main thread before the UI can even draw.
+ *
+ * This keeps a single lazily-created instance, creates the directory up front, replaces a corrupt
+ * file with empty preferences, and lets the reads below degrade to defaults instead of crashing.
+ */
+private val dataStoreLock = Any()
+private var sharedDataStore: DataStore<Preferences>? = null
+
+private fun Context.mythosStore(): DataStore<Preferences> = synchronized(dataStoreLock) {
+    sharedDataStore?.let { return it }
+    val appContext = applicationContext
+    val datastoreDir = File(appContext.filesDir, "datastore")
+    if (!datastoreDir.exists()) datastoreDir.mkdirs()
+    val store = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+        produceFile = {
+            val dir = File(appContext.filesDir, "datastore")
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, "mythos_prefs.preferences_pb")
+        },
+    )
+    sharedDataStore = store
+    store
+}
+
+private val Context.mythosDataStore: DataStore<Preferences>
+    get() = mythosStore()
 
 data class MythosAppPreferences(
     // Appearance & Home
@@ -249,7 +288,13 @@ class MythosPreferencesRepository @Inject constructor(
         val NUVIO_EXTENDED = stringPreferencesKey("nuvio_extended_settings_json")
     }
 
-    val preferences: Flow<MythosAppPreferences> = context.mythosDataStore.data.map { p ->
+    val preferences: Flow<MythosAppPreferences> = context.mythosDataStore.data
+        .catch { error ->
+            // A transient IO failure (missing/corrupt store) must never take the app down: fall back
+            // to defaults for this emission and let the next write recreate the file.
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { p ->
         MythosAppPreferences(
             accentTheme = AccentTheme.entries.firstOrNull { it.id == p[Keys.ACCENT] } ?: AccentTheme.CRIMSON,
             backgroundMode = BackgroundMode.entries.firstOrNull { it.name == p[Keys.BACKGROUND_MODE] } ?: BackgroundMode.AMOLED,
