@@ -546,7 +546,7 @@ fun SettingsScreen(
         SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
         SettingsCategory.LAYOUT_POSTER -> "${ext.effectiveGlobalPosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
         SettingsCategory.LAYOUT_DETAILS -> "Icon row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
-        SettingsCategory.LAYOUT_NAV -> "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
+        SettingsCategory.LAYOUT_NAV -> "${if (prefs.extended.easyTouchNav) "Easy Touch" else prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CONTENT_DISCOVERY -> "Manage search, addons, Live TV and home catalogs."
         SettingsCategory.SEARCH -> "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}${if (prefs.recentSearchesEnabled) " · ${prefs.recentSearches.size} recent" else " · History off"}"
         SettingsCategory.CATALOGS -> "$shownCatalogCount visible / ${orderedCatalogs.size} catalogs · ${prefs.customCatalogs.size} custom"
@@ -1215,6 +1215,7 @@ fun SettingsScreen(
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     SegmentedSettingBlock("Nav Bar Position (Phone)", NavBarPosition.entries, prefs.navBarPosition, { it.label }) { viewModel.setNavPosition(it) }
+                                    ToggleRow("Easy Touch (iOS Style)", ext.easyTouchNav) { v -> viewModel.updateExtended { it.copy(easyTouchNav = v) } }
                                     ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
                                     ToggleRow("Liquid Glass Tab Bar", ext.liquidGlassTabBar) { v -> viewModel.updateExtended { it.copy(liquidGlassTabBar = v) } }
                                     ToggleRow("Glow Accent on Active Tab", ext.navBarGlow) { v -> viewModel.updateExtended { it.copy(navBarGlow = v) } }

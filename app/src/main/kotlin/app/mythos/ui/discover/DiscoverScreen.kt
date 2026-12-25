@@ -637,6 +637,7 @@ fun DiscoverScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(searchReselectTick) {
+        // Long-press on the Easy Touch bubble re-lands here: focus the real search field, keypad up.
         if (viewModel.consumeReselectTick(searchReselectTick)) {
             delay(60L)
             runCatching { searchFocusRequester.requestFocus() }
