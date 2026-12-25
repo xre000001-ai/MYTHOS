@@ -810,8 +810,12 @@ class MythosPlayerController @Inject constructor(
     private fun formatPlaybackError(error: PlaybackException): String {
         val deepCauseMsg = findDeepCauseMessage(error)
         if (PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg)) {
-            return "Upstream CDN error: video segment was replaced with an image (png2webp) — no video data. Try another source."
+            return "Upstream CDN error: the video segment was replaced by a 72 B image (png2webp), " +
+                "so the source itself is broken — no header or engine change can fix it. Pick another source."
         }
+        // A decode failure is a device capability limit, not a transient error: say so instead of
+        // letting the user retry the same 4K HEVC/HDR entry forever.
+        StreamPlaybackPolicy.decodeCapabilityHint(error.errorCode, deepCauseMsg)?.let { return it }
         val parts = mutableListOf(error.errorCodeName)
         var cur: Throwable? = error.cause
         var depth = 0
