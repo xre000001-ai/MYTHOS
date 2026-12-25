@@ -3143,7 +3143,7 @@ fun SettingsScreen(
                             top = 18.dp,
                             bottom = scrollBottomPadding,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item(key = "phone_header") {
                             Row(
@@ -3153,7 +3153,7 @@ fun SettingsScreen(
                             ) {
                                 Text(
                                     text = strings.settingsTitle,
-                                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                 )
                                 Text(
@@ -3224,14 +3224,20 @@ fun SettingsScreen(
                                 }
                             }
                         } else {
-                            SettingsGroup.entries.forEach { group ->
-                                item(key = group.name) {
-                                    renderGroupCard(
-                                        group = group,
-                                        showProfileCardFirst = group == SettingsGroup.YOU,
-                                        showGroupHeader = true,
-                                    )
-                                }
+                            item(key = "phone_group_chips") {
+                                SettingsGroupChips(
+                                    selected = selectedGroup,
+                                    accent = tokens.accent,
+                                    strings = strings,
+                                    onSelect = { selectedGroup = it },
+                                )
+                            }
+                            item(key = "phone_group_${selectedGroup.name}") {
+                                renderGroupCard(
+                                    group = selectedGroup,
+                                    showProfileCardFirst = selectedGroup == SettingsGroup.YOU,
+                                    showGroupHeader = false,
+                                )
                             }
                             item(key = "phone_footer") {
                                 NuvioSettingsFooter(accent = tokens.accent)

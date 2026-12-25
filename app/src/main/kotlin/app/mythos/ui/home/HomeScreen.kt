@@ -880,10 +880,10 @@ fun HomeScreen(
                         }
                         Text(
                             text = "Continue Watching",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             modifier = Modifier.padding(horizontal = layout.edgePadding),
                         )
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
                         val cwAspect = when (ext.cwCardStyle) {
                             CwCardStyle.POSTER -> 2f / 3f
                             CwCardStyle.WIDE -> 16f / 9f
@@ -1031,7 +1031,7 @@ fun HomeScreen(
 
             // Pinned collections (pinAboveCatalogs == true) right above addon catalog rails
             items(pinnedCollections, key = { "col_pin_${it.id}" }) { collection ->
-                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 56.dp else 24.dp))
+                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.firstOrNull()?.id == collection.id) 48.dp else 18.dp))
                 HomeCollectionRowSection(
                     collection = collection,
                     ext = ext,
@@ -1042,7 +1042,7 @@ fun HomeScreen(
             }
 
             items(visibleRails, key = { it.id }) { rail ->
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(18.dp))
                 val resolvedRailShape = ext.resolveCardShape(
                     declaredShape = rail.posterShape,
                     legacyLandscapeGrid = prefs.landscapeGrid,
@@ -1070,7 +1070,7 @@ fun HomeScreen(
 
             // Standard collections below addon catalog rails (exact NuvioMobile-Enhanced placement)
             items(standardCollections, key = { "col_std_${it.id}" }) { collection ->
-                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 56.dp else 26.dp))
+                Spacer(Modifier.height(if (!hasHeroSlot && sortedCwItems.isEmpty() && pinnedCollections.isEmpty() && visibleRails.isEmpty() && standardCollections.firstOrNull()?.id == collection.id) 48.dp else 18.dp))
                 HomeCollectionRowSection(
                     collection = collection,
                     ext = ext,
@@ -1108,17 +1108,17 @@ private fun HomeCollectionRowSection(
                 Column {
                     Text(
                         text = collection.name,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (showAccentUnderline) {
-                        Spacer(Modifier.height(4.dp))
-                        Box(modifier = Modifier.width(34.dp).height(2.dp).background(tokens.accent))
+                        Spacer(Modifier.height(3.dp))
+                        Box(modifier = Modifier.width(24.dp).height(2.dp).background(tokens.accent))
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         }
 
         if (collection.folders.isEmpty()) {
@@ -1484,7 +1484,7 @@ private fun AddonCatalogRail(
             Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     text = rail.title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1498,8 +1498,8 @@ private fun AddonCatalogRail(
                     )
                 }
                 if (showAccentUnderline) {
-                    Spacer(Modifier.height(4.dp))
-                    Box(modifier = Modifier.width(34.dp).height(2.dp).background(tokens.accent))
+                    Spacer(Modifier.height(3.dp))
+                    Box(modifier = Modifier.width(24.dp).height(2.dp).background(tokens.accent))
                 }
             }
             if (showCatalogType) {
@@ -1513,7 +1513,7 @@ private fun AddonCatalogRail(
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         LazyRow(
             state = rowState,
             contentPadding = PaddingValues(horizontal = layout.edgePadding),

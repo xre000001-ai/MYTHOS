@@ -10,6 +10,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -796,14 +798,14 @@ internal fun NuvioNavigationRow(
     badge: String? = null,
     onClick: () -> Unit,
 ) {
-    val iconSize = if (isTablet) 40.dp else 36.dp
+    val iconSize = if (isTablet) 34.dp else 30.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
             .padding(
-                horizontal = if (isTablet) 20.dp else 16.dp,
-                vertical = if (isTablet) 14.dp else 12.5.dp,
+                horizontal = if (isTablet) 18.dp else 14.dp,
+                vertical = if (isTablet) 11.dp else 9.5.dp,
             )
             .alpha(if (enabled) 1f else 0.48f),
         verticalAlignment = Alignment.CenterVertically,
@@ -819,15 +821,15 @@ internal fun NuvioNavigationRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(if (isTablet) 20.dp else 18.dp),
+                    modifier = Modifier.size(if (isTablet) 17.dp else 15.dp),
                 )
             }
         }
-        Spacer(Modifier.width(if (isTablet) 16.dp else 14.dp))
+        Spacer(Modifier.width(if (isTablet) 13.dp else 11.dp))
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1128,5 +1130,62 @@ internal fun InsightStatTile(label: String, value: String, modifier: Modifier = 
     ) {
         Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, softWrap = false)
         Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MythosColors.TextMuted, maxLines = 1, softWrap = false)
+    }
+}
+
+/**
+ * Ultra-minimal horizontal group selector for the phone Settings root: one tap switches the
+ * whole visible group instead of scrolling five stacked cards. Keeps the root short and calm.
+ */
+@Composable
+internal fun SettingsGroupChips(
+    selected: SettingsGroup,
+    accent: Color,
+    strings: MythosStrings,
+    onSelect: (SettingsGroup) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SettingsGroup.entries.forEach { group ->
+            val isSel = group == selected
+            val bg by animateColorAsState(
+                targetValue = if (isSel) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f),
+                animationSpec = tween(160),
+                label = "groupChipBg",
+            )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(bg)
+                    .border(
+                        0.75.dp,
+                        if (isSel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                        CircleShape,
+                    )
+                    .clickable { onSelect(group) }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(
+                    imageVector = group.icon,
+                    contentDescription = null,
+                    tint = if (isSel) accent else MythosColors.TextMuted,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = group.localizedLabel(strings),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = if (isSel) Color.White else MythosColors.TextSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
