@@ -39,10 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -148,7 +152,7 @@ fun MythosEasyTouch(
         )
         val gutterLeft = edgePx
         val gutterRight = maxWidthPx - ballPx - edgePx
-        val tuckShift = tuck * ballPx * 0.55f * (if (rightSide) 1f else -1f)
+        val tuckShift = tuck * ballPx * 0.70f * (if (rightSide) 1f else -1f)
         val ballX = gutterLeft + (gutterRight - gutterLeft) * sideAnim + tuckShift
 
         val items = remember(destinations, extraDestinations) {
@@ -272,29 +276,57 @@ fun MythosEasyTouch(
                     .size(ballSize)
                     .shadow(12.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(IosBallFill)
+                    .background(Color.Black)
+                    // Layered orb: dark rim melting inwards through concentric rings to a white core.
+                    .drawBehind {
+                        val radius = size.minDimension / 2f
+                        val centre = Offset(size.width / 2f, size.height / 2f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0.00f to Color(0xFF3C3C3F),
+                                0.45f to Color(0xFF1E1E20),
+                                0.80f to Color(0xFF0A0A0B),
+                                1.00f to Color.Black,
+                                center = centre,
+                                radius = radius,
+                            ),
+                            radius = radius,
+                            center = centre,
+                        )
+                        listOf(
+                            0.90f to 0.14f,
+                            0.74f to 0.22f,
+                            0.58f to 0.34f,
+                            0.42f to 0.52f,
+                            0.27f to 0.78f,
+                        ).forEach { (ratio, weight) ->
+                            drawCircle(
+                                color = Color.White.copy(alpha = weight),
+                                radius = radius * ratio,
+                                center = centre,
+                                style = Stroke(width = radius * 0.055f),
+                            )
+                        }
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.18f),
+                            radius = radius * 0.24f,
+                            center = centre,
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = radius * 0.13f,
+                            center = centre,
+                        )
+                    }
                     .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(27.dp)
-                        .border(1.7.dp, Color.White.copy(alpha = 0.92f), CircleShape),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.92f)),
-                )
-            }
+            ) {}
         }
     }
 }
 
 /** iOS system surfaces — hard-coded on purpose so the control never inherits app theming. */
-private val IosPanel = Color(0xFF1C1C1E)
-private val IosPanelScrim = Color(0x14FFFFFF)
-private val IosBallFill = Color(0x8C3A3A3C)
+private val IosPanel = Color(0xE61C1C1E)
+private val IosPanelScrim = Color(0x0AFFFFFF)
 private val IosGlyph = Color(0xFFFFFFFF)
 private val IosCaption = Color(0xD9FFFFFF)
 private val IosCurrentTile = Color(0x1FFFFFFF)
