@@ -3104,7 +3104,7 @@ fun SettingsScreen(
                                     }
                                 }
                                 item(key = "tablet_search") {
-                                    AnimatedVisibility(
+                                    androidx.compose.animation.AnimatedVisibility(
                                         visible = showSearch || searchQuery.isNotBlank(),
                                         enter = expandVertically() + fadeIn(),
                                         exit = shrinkVertically() + fadeOut(),
