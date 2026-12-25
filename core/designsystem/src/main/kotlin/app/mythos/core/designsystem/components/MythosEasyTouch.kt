@@ -130,7 +130,7 @@ fun MythosEasyTouch(
             label = "easyTouchTuck",
         )
         val ballAlpha by animateFloatAsState(
-            targetValue = if (idle) 0.4f else 1f,
+            targetValue = if (idle) 0.26f else 1f,
             animationSpec = spring(stiffness = Spring.StiffnessLow),
             label = "easyTouchIdleAlpha",
         )
@@ -140,9 +140,16 @@ fun MythosEasyTouch(
             label = "easyTouchOpen",
         )
 
-        val gutter = if (rightSide) maxWidthPx - ballPx - edgePx else edgePx
-        val tuckShift = tuck * ballPx * 0.5f
-        val ballX = if (rightSide) gutter + tuckShift else gutter - tuckShift
+        // Both edges are valid homes: the ball glides across instead of teleporting.
+        val sideAnim by animateFloatAsState(
+            targetValue = if (rightSide) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "easyTouchSide",
+        )
+        val gutterLeft = edgePx
+        val gutterRight = maxWidthPx - ballPx - edgePx
+        val tuckShift = tuck * ballPx * 0.55f * (if (rightSide) 1f else -1f)
+        val ballX = gutterLeft + (gutterRight - gutterLeft) * sideAnim + tuckShift
 
         val items = remember(destinations, extraDestinations) {
             (destinations + extraDestinations).distinctBy { it.route }
@@ -171,6 +178,7 @@ fun MythosEasyTouch(
                     .shadow(26.dp, RoundedCornerShape(30.dp))
                     .clip(RoundedCornerShape(30.dp))
                     .background(IosPanel)
+                    .background(IosPanelScrim)
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(30.dp))
                     .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState())
@@ -284,7 +292,8 @@ fun MythosEasyTouch(
 }
 
 /** iOS system surfaces — hard-coded on purpose so the control never inherits app theming. */
-private val IosPanel = Color(0xF22C2C2E)
+private val IosPanel = Color(0xFF1C1C1E)
+private val IosPanelScrim = Color(0x14FFFFFF)
 private val IosBallFill = Color(0x8C3A3A3C)
 private val IosGlyph = Color(0xFFFFFFFF)
 private val IosCaption = Color(0xD9FFFFFF)
