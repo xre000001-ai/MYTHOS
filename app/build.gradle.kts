@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 255
-        versionName = "2.0.1"
+        versionCode = 256
+        versionName = "2.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }

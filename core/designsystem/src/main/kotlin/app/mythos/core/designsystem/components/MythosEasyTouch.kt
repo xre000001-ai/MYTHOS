@@ -149,7 +149,7 @@ fun MythosEasyTouch(
             label = "easyTouchTuck",
         )
         val ballAlpha by animateFloatAsState(
-            targetValue = if (idle) 0.26f else 1f,
+            targetValue = if (idle) 0.55f else 1f,
             animationSpec = spring(stiffness = Spring.StiffnessLow),
             label = "easyTouchIdleAlpha",
         )
@@ -161,7 +161,7 @@ fun MythosEasyTouch(
 
         // Idle tuck follows whichever edge the ball is currently resting against.
         val onRightEdge = offsetX + ballPx / 2f >= maxWidthPx / 2f
-        val tuckShift = tuck * ballPx * 0.70f * (if (onRightEdge) 1f else -1f)
+        val tuckShift = tuck * ballPx * 0.45f * (if (onRightEdge) 1f else -1f)
         val ballX = offsetX + tuckShift
 
         val items = remember(destinations, extraDestinations) {
@@ -304,47 +304,35 @@ fun MythosEasyTouch(
                     .clip(CircleShape)
                     .background(Color.Black)
                     // Layered orb: dark rim melting inwards through concentric rings to a white core.
+                    // Three layers only: a soft graphite body (no pure black), one white ring and a
+                    // white core. Reads instantly at 52dp and stays visible when half tucked away.
                     .drawBehind {
                         val radius = size.minDimension / 2f
                         val centre = Offset(size.width / 2f, size.height / 2f)
                         drawCircle(
                             brush = Brush.radialGradient(
-                                0.00f to Color(0xFF3C3C3F),
-                                0.45f to Color(0xFF1E1E20),
-                                0.80f to Color(0xFF0A0A0B),
-                                1.00f to Color.Black,
+                                0.00f to Color(0xFF484A50),
+                                0.60f to Color(0xFF2E3035),
+                                1.00f to Color(0xFF1A1B1E),
                                 center = centre,
                                 radius = radius,
                             ),
                             radius = radius,
                             center = centre,
                         )
-                        listOf(
-                            0.90f to 0.14f,
-                            0.74f to 0.22f,
-                            0.58f to 0.34f,
-                            0.42f to 0.52f,
-                            0.27f to 0.78f,
-                        ).forEach { (ratio, weight) ->
-                            drawCircle(
-                                color = Color.White.copy(alpha = weight),
-                                radius = radius * ratio,
-                                center = centre,
-                                style = Stroke(width = radius * 0.055f),
-                            )
-                        }
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.18f),
-                            radius = radius * 0.24f,
+                            color = Color.White.copy(alpha = 0.94f),
+                            radius = radius * 0.62f,
                             center = centre,
+                            style = Stroke(width = radius * 0.13f),
                         )
                         drawCircle(
-                            color = Color.White,
-                            radius = radius * 0.13f,
+                            color = Color.White.copy(alpha = 0.96f),
+                            radius = radius * 0.19f,
                             center = centre,
                         )
                     }
-                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                    .border(0.5.dp, Color.White.copy(alpha = if (idle) 0.42f else 0.18f), CircleShape),
             ) {}
         }
     }
