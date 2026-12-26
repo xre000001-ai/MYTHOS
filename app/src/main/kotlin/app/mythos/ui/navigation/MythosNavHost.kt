@@ -53,9 +53,7 @@ import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
-import app.mythos.core.designsystem.components.MythosEasyTouch
 import app.mythos.core.designsystem.components.MythosPillDock
-import app.mythos.data.EasyTouchShortcuts
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
@@ -138,18 +136,17 @@ fun MythosNavHost(
     // enabled (default) it replaces the bottom dock on every screen; the dock stays available as an
     // option in Settings > Layout & Navigation.
     val dockRoutes = buildSet {
+        add(MythosRoutes.HOME)
         add(MythosRoutes.SEARCH)
         add(MythosRoutes.ADDONS)
         add(MythosRoutes.LIBRARY)
         add(MythosRoutes.SETTINGS)
         if (prefs.showLiveTvInDock) add(MythosRoutes.LIVE_TV)
     }
-    // Easy Touch replaces *both* navigation surfaces when it is on - phones lose the dock and
-    // expanded tablets lose the side rail, so no bar is left behind on Search/Addons/Library/Settings.
-    // Turning the setting off restores the rail on tablets and the dock on phones.
-    val easyTouchNav = prefs.extended.easyTouchNav
-    val showSideRail = layout.useSideRail && route in dockRoutes && !easyTouchNav
-    val showDock = route in dockRoutes && !easyTouchNav && !showSideRail
+    // Phones get the minimised pill dock, expanded tablets get the side rail. One navigation
+    // surface, no floating bubble.
+    val showSideRail = layout.useSideRail && route in dockRoutes
+    val showDock = route in dockRoutes && !showSideRail
 
     LaunchedEffect(route) {
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)
@@ -168,24 +165,7 @@ fun MythosNavHost(
         }
     }
 
-    // Easy Touch: dock items are always present; anything else here can be pinned by the user.
-    val easyTouchCandidates = remember {
-        listOf(
-            DockDestination(MythosRoutes.HOME, "Home", Icons.Rounded.Home),
-            DockDestination(MythosRoutes.SEARCH, "Search", Icons.Rounded.Search),
-            DockDestination(MythosRoutes.LIVE_TV, "Live TV", Icons.Rounded.LiveTv),
-            DockDestination(MythosRoutes.ADDONS, "Addons", Icons.Rounded.Extension),
-            DockDestination(MythosRoutes.LIBRARY, "Library", Icons.Rounded.Bookmark),
-            DockDestination(MythosRoutes.PLUGINS, "Plugins", Icons.Rounded.Widgets),
-            DockDestination(MythosRoutes.PROFILES, "Profiles", Icons.Rounded.Person),
-            DockDestination(MythosRoutes.SETTINGS, "Settings", Icons.Rounded.Settings),
-        )
-    }
-    val easyTouchContext = LocalContext.current
-    var pinnedShortcuts by remember { mutableStateOf(EasyTouchShortcuts.pinned(easyTouchContext)) }
-
     var homeReselectTick by remember { mutableIntStateOf(0) }
-    var easyTouchOpenTick by remember { mutableIntStateOf(0) }
     var searchReselectTick by remember { mutableIntStateOf(0) }
 
     fun navigateTab(dest: String) {
@@ -544,50 +524,18 @@ fun MythosNavHost(
                     liquidGlass = prefs.extended.liquidGlassTabBar,
                 )
             } else {
-                // Minimised pill dock: two black pills split around a raised azure orb. The orb opens
-                // the same quick-action panel Easy Touch uses.
+                // Minimised pill dock: two black pills split around a raised azure orb. The orb is the
+                // Addons door now that the tab itself is gone from the bar.
                 MythosPillDock(
-                    destinations = destinations,
+                    // The Addons door is the centre orb, so it is not a tab in the bar.
+                    destinations = destinations.filter { it.route != MythosRoutes.ADDONS },
                     currentRoute = route,
                     onSelect = { navigateTab(it) },
-                    onCenterAction = { easyTouchOpenTick++ },
+                    onCenterAction = { navigateTab(MythosRoutes.ADDONS) },
                     modifier = dockMod,
                 )
             }
         }
 
-        // Easy-Touch style floating navigation handle for phones: a small circular bubble on the
-        // screen edge that expands into the same destinations as the dock. Hidden on the player so it
-        // never sits on top of playback controls.
-        if (route != MythosRoutes.PLAYER) {
-            val pinnedItems = easyTouchCandidates.filter { it.route in pinnedShortcuts }
-            val addableItems = easyTouchCandidates.filter { candidate ->
-                candidate.route !in pinnedShortcuts && destinations.none { it.route == candidate.route }
-            }
-            MythosEasyTouch(
-                destinations = destinations,
-                currentRoute = route,
-                onSelect = { navigateTab(it) },
-                extraDestinations = pinnedItems,
-                addableDestinations = addableItems,
-                onToggleExtra = { candidate ->
-                    pinnedShortcuts = EasyTouchShortcuts.toggle(easyTouchContext, candidate.route)
-                },
-                // Long-press: hand over to the app's real Search tab (full content search, not an
-                // action filter). Bumping the reselect tick focuses the field and raises the keypad.
-                onOpenSearch = {
-                    searchReselectTick++
-                    if (route != MythosRoutes.SEARCH) navigateTab(MythosRoutes.SEARCH)
-                },
-                // The pill dock's centre orb pops this same panel; the floating handle is hidden
-                // whenever the dock or the side rail is on screen.
-                openPanelTick = easyTouchOpenTick,
-                showHandle = !showDock && !showSideRail,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(19f)
-                    .navigationBarsPadding(),
-            )
-        }
     }
 }
