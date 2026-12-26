@@ -191,7 +191,11 @@ class AiChatViewModel @Inject constructor(
                         .orEmpty(),
                 )
             }
-            AiLog.add("panel opened · provider=$providerId · keys=${keyed.size} · chats=${sessions.size}")
+            AiLog.add(
+                "panel opened · provider=$providerId · model=" +
+                    (extended?.aiModel?.takeIf { it.isNotBlank() } ?: "default") +
+                    " · keys=${keyed.size} · chats=${sessions.size}",
+            )
 
             AiProviders.all
                 .filter { keyed.contains(it.id) && catalog.isStale(it) }
@@ -281,8 +285,12 @@ class AiChatViewModel @Inject constructor(
                 chosenModel = it.chosenModel + (spec.id to modelId),
                 pickerStep = PickerStep.CLOSED,
                 pickerProviderId = "",
+                // Confirmation in the header, so a switch that did nothing can be told apart from
+                // one that did: the status line changes the moment the pick lands.
+                notice = "${spec.label}: " + modelLabel(spec.id, modelId) + " selected",
             )
         }
+        AiLog.add("model picked · ${spec.label} · $modelId")
         persistSelection()
         if (keyStore.has(spec.id) && !catalog.isLive(spec)) refreshModels(spec, silent = true)
     }
@@ -473,9 +481,17 @@ class AiChatViewModel @Inject constructor(
             result.fold(
                 onSuccess = { ids ->
                     _state.update { current ->
+                        // A model the USER picked must never be swapped out silently. A refresh that
+                        // lands a moment after the pick used to snap the selector to the first live
+                        // id, which is exactly "I switched the model and it switched itself back".
+                        val pickedNotOffered = current.providerId == spec.id &&
+                            current.chosenModel[spec.id] == current.model &&
+                            current.model.isNotBlank() &&
+                            !ids.contains(current.model)
                         val nextModel = when {
                             current.providerId != spec.id -> current.model
                             ids.contains(current.model) -> current.model
+                            pickedNotOffered -> current.model
                             else -> ids.firstOrNull() ?: spec.defaultModel
                         }
                         current.copy(
@@ -487,6 +503,12 @@ class AiChatViewModel @Inject constructor(
                             liveCatalog = current.liveCatalog + spec.id,
                             notes = current.notes + (spec.id to "${spec.label}: ${ids.size} models"),
                             keyMessages = current.keyMessages + (spec.id to "${ids.size} models ready ✓"),
+                            notice = if (pickedNotOffered) {
+                                "${spec.label}: ${modelLabel(spec.id, current.model)} is not on this " +
+                                    "key — pick another model"
+                            } else {
+                                current.notice
+                            },
                             model = nextModel,
                         )
                     }
@@ -665,6 +687,13 @@ class AiChatViewModel @Inject constructor(
      * how a working setup turns into a permanent 429. Keep the most recent turns that fit a modest
      * character budget and always keep the newest one.
      */
+    /** The provider's own name for a model, or the id when it never published one. */
+    private fun modelLabel(providerId: String, modelId: String): String {
+        if (modelId.isBlank()) return "unknown model"
+        val info = _state.value.infoFor(providerId, modelId)
+        return info?.label?.takeIf { it.isNotBlank() } ?: modelId
+    }
+
     private fun trimmedHistory(messages: List<AiMessage>): List<ChatTurn> {
         val budget = 12_000
         val kept = ArrayDeque<ChatTurn>()
@@ -726,6 +755,8 @@ class AiChatViewModel @Inject constructor(
 
     private fun runTurn(prompt: String, appendUser: Boolean) {
         val spec = _state.value.provider
+        // What the user picked, captured now: the answer must be comparable against it.
+        val requestedModel = _state.value.model
         val userMessage = AiMessage(nextId++, "user", prompt)
         val assistant = AiMessage(nextId++, "assistant", "", streaming = true)
         val base = if (appendUser) _state.value.messages + userMessage else _state.value.messages
@@ -750,7 +781,6 @@ class AiChatViewModel @Inject constructor(
             val turns = trimmedHistory(history)
             var accumulated = ""
             var failure: AiFailure? = null
-            var answeredBy: String? = null
             var lastRoute: AiEvent.Route? = null
             var usageCounted = false
             // One state write per token meant one full Markdown re-parse per token. 60 ms is still
@@ -793,7 +823,6 @@ class AiChatViewModel @Inject constructor(
                             usageCounted = true
                         }
                         accumulated += event.text
-                        answeredBy = lastRoute?.providerId
                         val nowMs = System.currentTimeMillis()
                         if (nowMs - lastUiPushMs >= 60L) {
                             lastUiPushMs = nowMs
@@ -825,11 +854,30 @@ class AiChatViewModel @Inject constructor(
             val route = lastRoute
             if (failure == null && accumulated.isNotBlank() && route != null) {
                 val specUsed = AiProviders.byId(route.providerId)
+                // The ladder may answer with a different model than the one picked — a retired id,
+                // a per-model quota wall. What it must NOT do is quietly rewrite the setting: that
+                // is why "switching the model changed nothing": the answer came from the fallback
+                // and the app then moved the selector to the fallback as well.
+                val answeredLabel = modelLabel(route.providerId, route.model)
+                val pickedLabel = modelLabel(specUsed.id, requestedModel)
+                val substituted = route.model != requestedModel
+                if (substituted) {
+                    AiLog.add("⚠ ${specUsed.label}: $pickedLabel did not answer, $answeredLabel did")
+                }
                 _state.update { current ->
+                    val sameProvider = current.providerId == specUsed.id
                     current.copy(
                         providerId = specUsed.id,
-                        model = route.model,
+                        // A Groq model id means nothing to Gemini, so the id is only adopted when the
+                        // provider itself changed. On the same provider the pick stays put.
+                        model = if (sameProvider) current.model
+                        else (current.chosenModel[specUsed.id] ?: route.model),
                         routedVia = specUsed.label,
+                        notice = if (substituted) {
+                            "${specUsed.label}: $pickedLabel was not used — answered with $answeredLabel"
+                        } else {
+                            current.notice
+                        },
                         health = current.health + (specUsed.id to ProviderHealth(specUsed.id, lastOkAtMs = now())),
                     )
                 }
@@ -841,7 +889,11 @@ class AiChatViewModel @Inject constructor(
                 text = accumulated,
                 streaming = false,
                 error = if (accumulated.isBlank()) (failure?.message ?: "No reply.") else null,
-                routeLabel = answeredBy?.let { AiProviders.byId(it).shortLabel },
+                // Which model answered, not just which provider: "via Groq · GPT OSS 20B".
+                routeLabel = lastRoute?.let { answered ->
+                    AiProviders.byId(answered.providerId).shortLabel + " · " +
+                        modelLabel(answered.providerId, answered.model)
+                },
             )
             } finally {
                 _state.update { current ->

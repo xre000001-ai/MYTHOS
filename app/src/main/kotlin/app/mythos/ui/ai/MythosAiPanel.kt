@@ -195,10 +195,14 @@ private fun statusLine(state: AiUiState): String {
         state.sending -> "thinking…"
         routed != null -> "answered via $routed"
         else -> buildString {
-            append("${state.models.size} models")
+            // The selected model, by name, in the header as well as on the chip. Switching a model
+            // used to leave no trace anywhere else, so "it did not switch" could not be checked.
+            val info = state.infoFor(state.providerId, state.model)
+            append(info?.label?.takeIf { it.isNotBlank() } ?: state.model.ifBlank { "no model" })
             // Context window of the selected model — a real number from the provider's reply.
-            val context = state.infoFor(state.providerId, state.model)?.contextLabel.orEmpty()
+            val context = info?.contextLabel.orEmpty()
             if (context.isNotEmpty()) append(" · $context ctx")
+            append(" · ${state.models.size} models")
             if (!state.isLive(state.providerId)) append(" · suggested")
         }
     }

@@ -68,10 +68,18 @@ class AiChatEngine @Inject constructor(
     fun baseUrlFor(spec: AiProviderSpec, customBaseUrl: String): String =
         if (spec.userSuppliedBaseUrl) customBaseUrl.trim().trimEnd('/') else spec.baseUrl
 
-    /** Model ids worth trying for one provider, best first. */
+    /**
+     * Model ids worth trying for one provider, best first.
+     *
+     * A model the user picked is the only candidate on the provider they picked it for. Adding the
+     * provider's default model and the rest of the catalogue behind it is how "I switched to 120B
+     * and got the same answer" happened: the pick failed, a sibling model answered, and the reply
+     * looked like it came from the model now on screen. A rejected model is reported, not replaced.
+     */
     private fun candidates(spec: AiProviderSpec, requested: String): List<String> {
+        if (requested.isNotBlank()) return listOf(requested)
+        // No pick yet (first launch, empty catalogue): a default and then the live ids.
         val list = mutableListOf<String>()
-        if (requested.isNotBlank()) list.add(requested)
         if (spec.defaultModel.isNotBlank()) list.add(spec.defaultModel)
         // Only a list the provider actually returned with this key is worth trying. The built-in
         // suggestions are a guess, and every wrong id costs a whole round trip (usually a 404)
@@ -104,7 +112,12 @@ class AiChatEngine @Inject constructor(
         var lastFailure: AiFailure? = null
         var previous: AiProviderSpec? = null
 
-        for (spec in providers) {
+        // The model the user picked, on the provider they picked it on, is final. Failures there
+        // are reported: sliding over to another provider's different model answers a question with
+        // something the user did not ask for.
+        val strictModel = preferredModel.isNotBlank()
+
+        providerLoop@ for (spec in providers) {
             if (attempts >= MAX_ATTEMPTS) break
             val keys = keyStore.attemptOrder(spec.id)
             if (keys.isEmpty()) continue
@@ -175,6 +188,18 @@ class AiChatEngine @Inject constructor(
                     keyIndex < keys.size - 1
                 ) {
                     continue@keyLoop
+                }
+
+                if (strictModel && spec.id == preferredProviderId &&
+                    (problem.kind == AiFailure.Kind.MODEL ||
+                        problem.kind == AiFailure.Kind.CONFIG ||
+                        problem.kind == AiFailure.Kind.UNKNOWN)
+                ) {
+                    // The provider is reachable, the chosen model is the problem (retired id, no
+                    // access, bad parameter). Nothing else on this device can answer as that model,
+                    // so stop and say exactly what happened instead of failing over.
+                    AiLog.add("■ strict: $model rejected by ${spec.label} — not substituting another model")
+                    break@providerLoop
                 }
 
                 if (problem.kind.isProviderFatal) {

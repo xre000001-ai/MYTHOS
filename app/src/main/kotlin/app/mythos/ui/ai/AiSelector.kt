@@ -228,5 +228,15 @@ internal fun ModelMenu(
                 }
             }
         }
+
+        // The contract, stated where the choice is made: the pick is what answers, and a refusal is
+        // shown as a refusal rather than covered by another model's reply.
+        Text(
+            "The selected model answers. A rejection is reported, not swapped for another.",
+            fontSize = 9.sp,
+            lineHeight = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+        )
     }
 }
