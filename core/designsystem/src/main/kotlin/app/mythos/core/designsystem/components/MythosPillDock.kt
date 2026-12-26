@@ -103,7 +103,6 @@ fun MythosPillDock(
 
         // Raised centre orb, drawn over the gap.
         Box(
-            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = (-11).dp) // ring padding 11dp − orbLift 17dp → ball sits 17dp above the pill
@@ -111,12 +110,14 @@ fun MythosPillDock(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    role = Role.Button,
+                    enabled = true,
                     onClickLabel = centerLabel,
-                ) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onCenterAction()
-                }
+                    role = Role.Button,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onCenterAction()
+                    },
+                )
                 .drawBehind { drawDockOrb(orbSize.toPx()) },
         )
     }
