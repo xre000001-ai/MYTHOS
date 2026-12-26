@@ -1,14 +1,14 @@
-package app.mythos.ai
+package app.mythos.ai.domain
 
 /**
- * Which wire protocol a provider speaks. Everything OpenAI-compatible shares one implementation,
- * so adding a provider later is a registry entry rather than new code.
+ * Which wire protocol a provider speaks. Each value maps to one [app.mythos.ai.data.wire.AiWire]
+ * implementation, so a new OpenAI-compatible provider is a registry entry rather than new code.
  */
 enum class AiProtocol {
     /** POST {base}/chat/completions, `Authorization: Bearer`, SSE `data: {...}` + `[DONE]`. */
     OPENAI,
 
-    /** POST /v1beta/interactions, `x-goog-api-key`, step-based SSE. */
+    /** POST {base}/models/{model}:streamGenerateContent?alt=sse, `x-goog-api-key`. */
     GEMINI,
 
     /** POST {base}/v1/messages, `x-api-key` + `anthropic-version`, message-based SSE. */
@@ -19,14 +19,15 @@ enum class AiProtocol {
  * One provider MYTHOS can talk to.
  *
  * MYTHOS ships **no** AI of its own and never proxies a request through our servers: the user
- * brings their own key, it is stored encrypted on the device (see [AiKeyStore]) and every request
- * goes straight from the phone to the provider.
+ * brings their own key, it is stored encrypted on the device (see AiKeyStore) and every request goes
+ * straight from the phone to the provider.
  *
  * @param keyUrl page where the key is created, opened from inside the app.
  * @param keySteps numbered instructions mirrored from that console.
  * @param freeNote what the free tier gives, in the provider's own limits.
  * @param suggestedModels fallback chips used only before the live model list is fetched.
  * @param modelsPath path appended to the base URL for model discovery.
+ * @param accent ARGB colour used for this provider's cards, chips and status dot.
  */
 data class AiProviderSpec(
     val id: String,
@@ -45,7 +46,17 @@ data class AiProviderSpec(
     val userSuppliedBaseUrl: Boolean = false,
     val modelsPath: String = "/models",
     val accent: Long,
-)
+) {
+    /** Short label for dense chips, e.g. "Google Gemini" -> "Gemini". */
+    val shortLabel: String
+        get() = when (id) {
+            "GEMINI" -> "Gemini"
+            "ANTHROPIC" -> "Claude"
+            "ZAI" -> "Z.ai"
+            "CUSTOM" -> "Custom"
+            else -> label
+        }
+}
 
 object AiProviders {
 
@@ -197,5 +208,13 @@ object AiProviders {
     /** Free-first order, so a fresh install lands on a provider that works without a card. */
     val all: List<AiProviderSpec> = listOf(GROQ, GEMINI, ZAI, OPENAI, ANTHROPIC, OPENROUTER, CUSTOM)
 
+    /** Order the automatic failover tries when several keys exist: free tiers first. */
+    val failoverOrder: List<String> = listOf(GROQ.id, GEMINI.id, ZAI.id, OPENROUTER.id, OPENAI.id, ANTHROPIC.id, CUSTOM.id)
+
     fun byId(id: String): AiProviderSpec = all.firstOrNull { it.id == id } ?: GROQ
+
+    fun optional(id: String): AiProviderSpec? = all.firstOrNull { it.id == id }
+
+    /** Providers that need a card, so the UI can warn before the user hunts for a free slot. */
+    val freeFirst: List<AiProviderSpec> get() = all.filterNot { it.requiresBilling }
 }
