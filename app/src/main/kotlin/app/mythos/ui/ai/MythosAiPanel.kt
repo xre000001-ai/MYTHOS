@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.List
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,7 +96,24 @@ fun MythosAiPanel(
                     .fillMaxSize()
                     .widthIn(max = 780.dp),
             ) {
-                Header(state = state, onDismiss = onDismiss)
+                Header(
+                    state = state,
+                    onDismiss = onDismiss,
+                    onOpenChats = { viewModel.setHistoryOpen(true) },
+                )
+
+                if (state.historyOpen) {
+                    AiChatHistory(
+                        state = state,
+                        onOpen = { id -> viewModel.openChat(id) },
+                        onDelete = { id -> viewModel.deleteChat(id) },
+                        onNew = { viewModel.newChat() },
+                        onClear = { viewModel.clearHistory() },
+                        onBack = { viewModel.setHistoryOpen(false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    return@Column
+                }
 
                 ProviderChip(
                     spec = state.provider,
@@ -157,7 +175,7 @@ fun MythosAiPanel(
 }
 
 @Composable
-private fun Header(state: AiUiState, onDismiss: () -> Unit) {
+private fun Header(state: AiUiState, onDismiss: () -> Unit, onOpenChats: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -179,8 +197,18 @@ private fun Header(state: AiUiState, onDismiss: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(17.dp))
+        // The chat list had no way in at all: `newChat`, `openChat`, `deleteChat` and `clearHistory`
+        // existed in the view model with no caller. 44dp, next to the close target.
+        IconButton(onClick = onOpenChats, modifier = Modifier.size(44.dp)) {
+            Icon(
+                Icons.Rounded.List,
+                contentDescription = "Saved chats",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
         }
     }
 }

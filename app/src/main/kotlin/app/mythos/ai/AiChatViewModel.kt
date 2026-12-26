@@ -320,7 +320,15 @@ class AiChatViewModel @Inject constructor(
     }
 
     fun setHistoryOpen(open: Boolean) {
-        _state.update { it.copy(historyOpen = open) }
+        // The inline pickers live in the chat view. Leaving one open behind the chat list meant it
+        // was still expanded, mid-selection, the moment the list closed.
+        _state.update {
+            it.copy(
+                historyOpen = open,
+                pickerStep = if (open) PickerStep.CLOSED else it.pickerStep,
+                pickerProviderId = if (open) "" else it.pickerProviderId,
+            )
+        }
     }
 
     // --- keys -----------------------------------------------------------------------------
@@ -502,7 +510,15 @@ class AiChatViewModel @Inject constructor(
                                 ),
                             liveCatalog = current.liveCatalog + spec.id,
                             notes = current.notes + (spec.id to "${spec.label}: ${ids.size} models"),
-                            keyMessages = current.keyMessages + (spec.id to "${ids.size} models ready ✓"),
+                            // A listing is not a working account: keep a balance warning until a
+                            // send actually succeeds.
+                            keyMessages = if (current.keyMessages[spec.id]
+                                    ?.contains("balance", ignoreCase = true) == true
+                            ) {
+                                current.keyMessages
+                            } else {
+                                current.keyMessages + (spec.id to "${ids.size} models ready ✓")
+                            },
                             notice = if (pickedNotOffered) {
                                 "${spec.label}: ${modelLabel(spec.id, current.model)} is not on this " +
                                     "key — pick another model"
@@ -662,23 +678,46 @@ class AiChatViewModel @Inject constructor(
     }
 
     fun deleteChat(sessionId: Long) {
+        // An answer still streaming into this chat would resurrect it a token at a time, and the
+        // composer would stay disabled afterwards because `sending` was never cleared.
+        val wasActive = _state.value.activeSessionId == sessionId
+        if (wasActive) chatJob?.cancel()
         conversations.delete(sessionId)
         val sessions = conversations.all().map {
             AiSessionSummary(it.id, it.title.ifBlank { "Conversation" }, it.messages.size, it.updatedAt)
         }
-        val wasActive = _state.value.activeSessionId == sessionId
         _state.update {
             it.copy(
                 sessions = sessions,
                 messages = if (wasActive) emptyList() else it.messages,
                 activeSessionId = if (wasActive) 0L else it.activeSessionId,
+                sending = if (wasActive) false else it.sending,
+                routedVia = if (wasActive) null else it.routedVia,
             )
         }
     }
 
     fun clearHistory() {
+        chatJob?.cancel()
         conversations.clear()
-        _state.update { it.copy(sessions = emptyList(), messages = emptyList(), activeSessionId = 0L) }
+        _state.update {
+            it.copy(
+                sessions = emptyList(),
+                messages = emptyList(),
+                activeSessionId = 0L,
+                sending = false,
+                routedVia = null,
+                historyOpen = false,
+                notice = null,
+            )
+        }
+    }
+
+    /** The provider's own name for a model, or the id when it never published one. */
+    private fun modelLabel(providerId: String, modelId: String): String {
+        if (modelId.isBlank()) return "unknown model"
+        val info = _state.value.infoFor(providerId, modelId)
+        return info?.label?.takeIf { it.isNotBlank() } ?: modelId
     }
 
     /**
@@ -687,13 +726,6 @@ class AiChatViewModel @Inject constructor(
      * how a working setup turns into a permanent 429. Keep the most recent turns that fit a modest
      * character budget and always keep the newest one.
      */
-    /** The provider's own name for a model, or the id when it never published one. */
-    private fun modelLabel(providerId: String, modelId: String): String {
-        if (modelId.isBlank()) return "unknown model"
-        val info = _state.value.infoFor(providerId, modelId)
-        return info?.label?.takeIf { it.isNotBlank() } ?: modelId
-    }
-
     private fun trimmedHistory(messages: List<AiMessage>): List<ChatTurn> {
         val budget = 12_000
         val kept = ArrayDeque<ChatTurn>()
@@ -844,7 +876,24 @@ class AiChatViewModel @Inject constructor(
                         }
                         current.copy(limits = current.limits + ("${limit.providerId}#$slot" to limit))
                     }
-                    is AiEvent.Failure -> failure = event.failure
+                    is AiEvent.Failure -> {
+                        failure = event.failure
+                        // An empty account is not a rate limit that clears in a minute. It is
+                        // written onto the key row, where the user looks, instead of flashing past
+                        // in a notice while Settings keeps saying "models ready ✓".
+                        val refused = event.failure
+                        if (refused.kind == AiFailure.Kind.QUOTA &&
+                            refused.message.contains("no balance", ignoreCase = true)
+                        ) {
+                            _state.update {
+                                it.copy(
+                                    keyMessages = it.keyMessages + (spec.id to
+                                        "${spec.label}: key accepted, balance empty — recharge " +
+                                            "or remove this key"),
+                                )
+                            }
+                        }
+                    }
                     AiEvent.Done -> Unit
                 }
             }
@@ -876,6 +925,8 @@ class AiChatViewModel @Inject constructor(
                     // following whatever had just answered, so the next send left from there.
                     current.copy(
                         routedVia = if (specUsed.id == current.providerId) null else specUsed.label,
+                        // It answered, so whatever was wrong with that key is over.
+                        keyMessages = current.keyMessages - specUsed.id,
                         notice = when {
                             substituted ->
                                 "${specUsed.label}: $pickedLabel was not used — answered with $answeredLabel"

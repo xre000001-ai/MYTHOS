@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -76,9 +78,11 @@ internal fun AiDiagnosticsCard(state: AiUiState, viewModel: AiChatViewModel) {
             Spacer(Modifier.width(7.dp))
             Text("${lines.size} entries", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
+            // This is a collapsible card, not a link: it showed an "open in new window" arrow that
+            // pointed at nothing. A chevron that turns over says what the tap does.
             Icon(
-                if (open) Icons.Rounded.ArrowDropDown else Icons.Rounded.OpenInNew,
-                contentDescription = null,
+                if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = if (open) "Collapse diagnostics" else "Expand diagnostics",
                 modifier = Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )

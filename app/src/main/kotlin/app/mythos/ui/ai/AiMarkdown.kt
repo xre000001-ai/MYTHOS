@@ -1,6 +1,9 @@
 package app.mythos.ui.ai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -36,6 +40,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,6 +126,8 @@ internal fun AiMarkdown(
                         .height(1.dp)
                         .background(color.copy(alpha = 0.2f)),
                 )
+                is MdBlock.Table -> TableBlock(block, color)
+
                 is MdBlock.Paragraph -> {
                     if (index > 0) Spacer(Modifier.height(5.dp))
                     Text(
@@ -128,6 +135,84 @@ internal fun AiMarkdown(
                         fontSize = 13.5.sp,
                         lineHeight = 19.5.sp,
                         color = color,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A pipe table drawn as a table.
+ *
+ * Compose has no table primitive, so this is rows of weighted cells: the weight follows the widest
+ * cell in each column, which keeps "Model" narrow and a sentence wide. Four columns or more take
+ * fixed-width cells and scroll sideways instead of wrapping every word down to two letters, because
+ * a squeezed table is worse than a wide one.
+ */
+@Composable
+private fun TableBlock(block: MdBlock.Table, color: Color) {
+    val columns = block.header.size.coerceAtLeast(1)
+    val allRows = remember(block) { listOf(block.header) + block.rows }
+    val rendered = remember(block, color) {
+        allRows.map { row -> row.map { cell -> MarkdownParser.inline(cell, color) } }
+    }
+    val weights = remember(block) {
+        (0 until columns).map { col ->
+            val widest = allRows.maxOfOrNull { row -> row.getOrElse(col) { "" }.length } ?: 4
+            widest.coerceIn(4, 26).toFloat()
+        }
+    }
+    val scrolls = columns >= 4
+    val cellWidth = 104.dp
+    val line = color.copy(alpha = 0.22f)
+    val shape = RoundedCornerShape(10.dp)
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .clip(shape)
+            .border(1.dp, line, shape),
+    ) {
+        Column(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()) {
+            rendered.forEachIndexed { rowIndex, row ->
+                val header = rowIndex == 0
+                Row(
+                    modifier = (
+                        if (scrolls) Modifier.width(cellWidth * row.size)
+                        else Modifier.fillMaxWidth()
+                        )
+                        .background(if (header) color.copy(alpha = 0.10f) else Color.Transparent)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    row.forEachIndexed { col, text ->
+                        Text(
+                            text = text,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
+                            textAlign = when (block.aligns.getOrElse(col) { MdAlign.START }) {
+                                MdAlign.START -> TextAlign.Start
+                                MdAlign.CENTER -> TextAlign.Center
+                                MdAlign.END -> TextAlign.End
+                            },
+                            color = if (header) color.copy(alpha = 0.92f) else color,
+                            modifier = if (scrolls) {
+                                Modifier.width(cellWidth - 8.dp)
+                            } else {
+                                Modifier.weight(weights.getOrElse(col) { 4f }).padding(end = 8.dp)
+                            },
+                        )
+                    }
+                }
+                if (rowIndex < rendered.lastIndex) {
+                    Box(
+                        Modifier
+                            .then(if (scrolls) Modifier.width(cellWidth * row.size) else Modifier.fillMaxWidth())
+                            .height(1.dp)
+                            .background(line),
                     )
                 }
             }
@@ -212,6 +297,8 @@ private fun CodeBlock(language: String, code: String) {
 
 // --- parser -----------------------------------------------------------------------------------
 
+internal enum class MdAlign { START, CENTER, END }
+
 internal sealed interface MdBlock {
     data class Paragraph(val text: String) : MdBlock
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -220,11 +307,44 @@ internal sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Code(val language: String, val code: String) : MdBlock
     data object Rule : MdBlock
+    /** A pipe table. [aligns] is per column and comes from the `---:` separator row. */
+    data class Table(
+        val header: List<String>,
+        val aligns: List<MdAlign>,
+        val rows: List<List<String>>,
+    ) : MdBlock
 }
 
 internal object MarkdownParser {
 
     private val numbered = Regex("""^(\d{1,2})[.)]\s+(.*)$""")
+
+    /**
+     * Table cells. Outer pipes are optional, which is what models actually emit; every cell is
+     * trimmed, and a short row is padded later rather than allowed to shift columns.
+     */
+    private fun cells(line: String): List<String> {
+        var s = line.trim()
+        if (s.startsWith("|")) s = s.removePrefix("|")
+        if (s.endsWith("|")) s = s.dropLast(1)
+        return s.split("|").map { it.trim() }
+    }
+
+    /** `--- | :--- | ---:` and friends: dashes, colons and spaces only, at least one dash. */
+    private fun isSeparator(line: String): Boolean {
+        val row = cells(line)
+        if (row.isEmpty()) return false
+        return row.all { cell ->
+            cell.isNotEmpty() && cell.any { it == '-' } &&
+                cell.all { it == '-' || it == ':' || it == ' ' }
+        }
+    }
+
+    private fun alignOf(cell: String): MdAlign = when {
+        cell.startsWith(":") && cell.endsWith(":") -> MdAlign.CENTER
+        cell.endsWith(":") -> MdAlign.END
+        else -> MdAlign.START
+    }
     private val bullet = Regex("""^[-*+•]\s+(.*)$""")
     private val heading = Regex("""^(#{1,6})\s+(.*)$""")
 
@@ -258,6 +378,26 @@ internal object MarkdownParser {
                 }
                 index++ // closing fence
                 blocks.add(MdBlock.Code(language, code.toString().trimEnd('\n')))
+                continue
+            }
+
+            // A table is a header row, a separator row, then body rows. While the answer is still
+            // streaming the separator has not arrived yet, so the first line falls through to the
+            // paragraph branch — and is re-read as a table on the very next chunk.
+            if (trimmed.contains('|') && index + 1 < lines.size && isSeparator(lines[index + 1].trim())) {
+                flushParagraph()
+                val header = cells(trimmed)
+                val aligns = cells(lines[index + 1].trim()).map { alignOf(it) }
+                index += 2
+                val rows = mutableListOf<List<String>>()
+                while (index < lines.size) {
+                    val row = lines[index].trim()
+                    if (row.isEmpty() || !row.contains('|')) break
+                    val parsed = cells(row)
+                    rows.add(List(header.size) { col -> parsed.getOrElse(col) { "" } })
+                    index++
+                }
+                blocks.add(MdBlock.Table(header, aligns, rows))
                 continue
             }
 

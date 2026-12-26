@@ -166,10 +166,18 @@ class AiHttp @Inject constructor() {
                 if (!contentType.contains("event-stream", ignoreCase = true)) {
                     val whole = body.string()
                     AiLog.add("   non-stream body ${whole.length} chars")
-                    val reportedName = runCatching {
-                        org.json.JSONObject(whole).optString("model")
-                    }.getOrDefault("")
-                    if (reportedName.isNotBlank()) emit(AiEvent.Reported(spec.id, reportedName))
+                    val wholeJson = runCatching { org.json.JSONObject(whole) }.getOrNull()
+                    val reportedName = wholeJson?.optString("model").orEmpty()
+                        .ifBlank { wholeJson?.optString("modelVersion").orEmpty() }
+                    if (reportedName.isNotBlank()) {
+                        val fingerprint = wholeJson?.optString("system_fingerprint")
+                            ?.takeIf { it.isNotBlank() }
+                        AiLog.add(
+                            "   routed: model=$reportedName" +
+                                (fingerprint?.let { " · fingerprint=$it" } ?: ""),
+                        )
+                        emit(AiEvent.Reported(spec.id, reportedName, fingerprint))
+                    }
                     val text = wire.extractWholeBody(whole)
                     if (text.isNotBlank()) {
                         emit(AiEvent.Delta(text))
@@ -202,12 +210,23 @@ class AiHttp @Inject constructor() {
                     }
                     chunks++
                     if (reported == null && payload.contains("\"model\"")) {
-                        val name = runCatching {
-                            org.json.JSONObject(payload).optString("model")
-                        }.getOrDefault("")
+                        val frame = runCatching { org.json.JSONObject(payload) }.getOrNull()
+                        // Gemini's stream calls it modelVersion; OpenAI-shaped providers call it
+                        // model. Without the fallback, attribution simply never fired on Gemini.
+                        val name = frame?.optString("model").orEmpty()
+                            .ifBlank { frame?.optString("modelVersion").orEmpty() }
                         if (name.isNotBlank()) {
+                            val fingerprint = frame?.optString("system_fingerprint")?.takeIf { it.isNotBlank() }
                             reported = name
-                            emit(AiEvent.Reported(spec.id, name))
+                            // Not decoration: the model's own claim about its version is fiction,
+                            // so the proof that the right deployment answered is what the provider
+                            // puts on the wire — its model id and its build fingerprint, next to
+                            // the per-model quota bucket in the headers.
+                            AiLog.add(
+                                "   routed: model=$name" +
+                                    (fingerprint?.let { " · fingerprint=$it" } ?: ""),
+                            )
+                            emit(AiEvent.Reported(spec.id, name, fingerprint))
                         }
                     }
                     when (val event = wire.parseChunk(payload)) {

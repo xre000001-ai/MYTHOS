@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
@@ -44,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,34 +85,60 @@ fun AiProvidersScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    // One card open at a time, and the provider in use starts open: the eight cards used to be
+    // eight fully expanded panels, ~1 400dp of scrolling for eight rows of information.
+    var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var touched by rememberSaveable { mutableStateOf(false) }
+    var filterName by rememberSaveable { mutableStateOf(Filter.ALL.name) }
+    val filter = runCatching { Filter.valueOf(filterName) }.getOrDefault(Filter.ALL)
+    val openId = if (touched) expandedId else state.providerId.takeIf { state.isKeyed(it) }
+    val toggle: (String) -> Unit = { id ->
+        touched = true
+        expandedId = if (openId == id) null else id
+    }
+    val problems = AiProviders.all.filter {
+        state.isKeyed(it.id) &&
+            state.keyMessageFor(it.id)?.contains("balance", ignoreCase = true) == true
+    }
+    val subtitle = buildString {
+        append("${state.keyed.size} connected")
+        append(" · ")
+        if (problems.isEmpty()) append("keys never leave this phone")
+        else append("${problems.size} need${if (problems.size == 1) "s" else ""} attention")
+    }
+
     // Every other full-screen destination pads the system bars itself (SettingsScreen,
     // PluginsScreen); without this the back arrow and the title sit under the status bar.
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         val wide = maxWidth >= 840.dp
         Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 14.dp)) {
+            // 48dp: the arrow was 34dp — under the touch target — and it shared its row with a
+            // 120dp "Refresh models" button, which is why the screen opened looking crowded. The
+            // global refresh is an icon at the trailing edge now, and the title gets its room.
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(4.dp))
                 Column(Modifier.weight(1f)) {
                     Text("AI & API keys", fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp)
                     Text(
-                        "${state.keyed.size} connected · keys never leave this phone",
+                        subtitle,
                         fontSize = 10.5.sp,
-                        // Without this the subtitle wrapped to three lines on a 360dp screen and
-                        // pushed the whole list down, because the "Refresh models" button beside it
-                        // only leaves ~170dp for the column.
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                SecondaryButton(label = "Refresh models", modifier = Modifier.width(120.dp)) {
-                    viewModel.refreshAll()
+                IconButton(onClick = { viewModel.refreshAll() }, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "Refresh models",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -118,27 +148,66 @@ fun AiProvidersScreen(
                 contentPadding = PaddingValues(bottom = 30.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item("intro") {
-                    Text(
-                        "Add a key for any provider. A second key only adds quota when it comes from a " +
-                            "different account or project — Groq, OpenAI and OpenRouter count limits per " +
-                            "account, so two keys from one account share one window. Gemini counts per " +
-                            "project. Free options: Groq, Gemini, Z.ai, OpenRouter, Cerebras trial.",
-                        fontSize = 10.5.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                item("filters") {
+                    FilterRow(
+                        selected = filter,
+                        all = AiProviders.all.size,
+                        connected = state.keyed.size,
+                        attention = problems.size,
+                        onPick = { filterName = it.name },
                     )
                 }
 
-                items(AiProviders.all, key = { it.id }) { spec ->
-                    KeyRow(
-                        spec = spec,
-                        state = state,
-                        viewModel = viewModel,
-                        onOpenLink = { url ->
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        },
+                val inUse = AiProviders.all.filter { it.id == state.providerId && state.isKeyed(it.id) }
+                val attention = if (filter == Filter.ALL) problems else emptyList()
+                val connected = AiProviders.all.filter {
+                    it.id != state.providerId && state.isKeyed(it.id) && it !in problems
+                }
+                val idle = AiProviders.all.filter { !state.isKeyed(it.id) }
+                val openLink: (String) -> Unit = { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                }
+
+                if (filter != Filter.ATTENTION && inUse.isNotEmpty()) {
+                    item("h-use") { SectionLabel("In use") }
+                    items(inUse, key = { "use-${it.id}" }) { spec ->
+                        KeyRow(spec, state, viewModel, expanded = openId == spec.id,
+                            onToggle = { toggle(spec.id) }, onOpenLink = openLink)
+                    }
+                }
+                if (attention.isNotEmpty()) {
+                    item("h-attn") { SectionLabel("Needs attention") }
+                    items(attention, key = { "attn-${it.id}" }) { spec ->
+                        KeyRow(spec, state, viewModel, expanded = openId == spec.id,
+                            onToggle = { toggle(spec.id) }, onOpenLink = openLink)
+                    }
+                }
+                if (filter != Filter.ATTENTION && connected.isNotEmpty()) {
+                    item("h-con") { SectionLabel("Connected") }
+                    items(connected, key = { "con-${it.id}" }) { spec ->
+                        KeyRow(spec, state, viewModel, expanded = openId == spec.id,
+                            onToggle = { toggle(spec.id) }, onOpenLink = openLink)
+                    }
+                }
+                if (filter == Filter.ALL && idle.isNotEmpty()) {
+                    item("h-idle") { SectionLabel("Not connected") }
+                    items(idle, key = { "idle-${it.id}" }) { spec ->
+                        KeyRow(spec, state, viewModel, expanded = openId == spec.id,
+                            onToggle = { toggle(spec.id) }, onOpenLink = openLink)
+                    }
+                }
+
+                // The paragraph that used to sit above everything, kept as a footnote where it
+                // belongs — the one fact that changes how people add keys.
+                item("free") {
+                    Text(
+                        "Quota is counted per account, not per key: a second key only adds room when it " +
+                            "comes from a different account or project. Free: Groq · Gemini · Z.ai · " +
+                            "OpenRouter · Cerebras trial.",
+                        fontSize = 9.5.sp,
+                        lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                     )
                 }
 
@@ -153,8 +222,16 @@ private fun KeyRow(
     spec: AiProviderSpec,
     state: AiUiState,
     viewModel: AiChatViewModel,
+    expanded: Boolean = true,
+    onToggle: (() -> Unit)? = null,
     onOpenLink: (String) -> Unit,
 ) {
+    // Closed is a row, not a panel: logo, name, what state it is in, and a chevron. Everything
+    // below — key field, buttons, steps, quota — only exists once the row is opened.
+    if (!expanded) {
+        ProviderRow(spec = spec, state = state, onOpen = { onToggle?.invoke() })
+        return
+    }
     val accent = Color(spec.accent)
     val keyed = state.isKeyed(spec.id)
     val models = state.modelsFor(spec.id)
@@ -171,7 +248,14 @@ private fun KeyRow(
                 borderWidth = if (keyed) 1.5.dp else 1.dp,
             ),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = if (onToggle != null) {
+                Modifier.fillMaxWidth().clickable { onToggle() }
+            } else {
+                Modifier.fillMaxWidth()
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             ProviderAvatar(spec, size = 30)
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
@@ -357,6 +441,18 @@ private fun KeyRow(
             }
         }
 
+        // Dead state until now: the view model recorded the model count and list failures in
+        // `notes`, and no composable ever read them.
+        state.notes[spec.id]?.takeIf { note -> note.isNotBlank() && note != message }?.let { note ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                note,
+                fontSize = 9.5.sp,
+                lineHeight = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         // The result of the last save / reload for this provider, right where the eye already is.
         message?.let {
             Spacer(Modifier.height(6.dp))
@@ -480,6 +576,159 @@ private fun Tag(text: String, color: Color) {
 /** `gsk_1234…9abc` — enough to tell two keys apart, not enough to use one. */
 private fun maskKey(value: String): String {
     val v = value.trim()
-    if (v.length <= 10) return "••••••"
-    return v.take(4) + "••••••" + v.takeLast(4)
+    // Four and four was eight characters of a credential on screen and in any screenshot of it.
+    // Two and two is enough to tell two keys apart.
+    if (v.length <= 12) return "••••••"
+    return v.take(2) + "••••••" + v.takeLast(2)
+}
+
+/** Which slice of the provider list is on screen. Three chips, no hidden state. */
+private enum class Filter { ALL, CONNECTED, ATTENTION }
+
+@Composable
+private fun FilterRow(
+    selected: Filter,
+    all: Int,
+    connected: Int,
+    attention: Int,
+    onPick: (Filter) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FilterPill("All $all", selected == Filter.ALL) { onPick(Filter.ALL) }
+        FilterPill("Connected $connected", selected == Filter.CONNECTED) { onPick(Filter.CONNECTED) }
+        // Only offered when something is actually wrong: an empty "Needs attention 0" chip is
+        // noise on the one screen that is supposed to be calm.
+        if (attention > 0) {
+            FilterPill("Needs attention $attention", selected == Filter.ATTENTION) {
+                onPick(Filter.ATTENTION)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterPill(text: String, on: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(15.dp))
+            .background(
+                if (on) accent.copy(alpha = 0.18f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+            )
+            .border(
+                1.dp,
+                if (on) accent.copy(alpha = 0.50f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+                RoundedCornerShape(15.dp),
+            )
+            .clickable(onClick = onClick)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            color = if (on) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        fontSize = 9.5.sp,
+        letterSpacing = 0.7.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+        modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 1.dp),
+    )
+}
+
+/**
+ * A provider, closed. The state of the key is a word on the right — ready, top up, add key — so the
+ * screen answers "is anything wrong" without opening anything.
+ */
+@Composable
+private fun ProviderRow(spec: AiProviderSpec, state: AiUiState, onOpen: () -> Unit) {
+    val accent = Color(spec.accent)
+    val keyed = state.isKeyed(spec.id)
+    val models = state.modelsFor(spec.id)
+    val message = state.keyMessageFor(spec.id)
+    val noCredit = message?.contains("balance", ignoreCase = true) == true
+    val health = state.healthOf(spec.id)
+
+    val meta = when {
+        !keyed -> "no key yet"
+        noCredit -> "key accepted · balance empty"
+        models.isEmpty() -> "key saved · no models listed yet"
+        spec.id == state.providerId ->
+            "${models.size} models · " +
+                (state.infoFor(state.model)?.label?.takeIf { it.isNotBlank() } ?: state.model)
+        else -> "${models.size} models"
+    }
+    val statusText = when {
+        !keyed -> "add key"
+        noCredit -> "top up"
+        health.hasFailed -> "failing"
+        else -> "ready"
+    }
+    val statusColor = when {
+        !keyed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        noCredit || health.hasFailed -> AiWarn
+        else -> AiOk
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
+            .border(
+                1.dp,
+                if (keyed) accent.copy(alpha = if (noCredit) 0.28f else 0.38f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+                RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onOpen)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ProviderAvatar(spec, size = 24)
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(spec.label, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1)
+            Text(
+                meta,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (state.isLoading(spec.id)) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(11.dp),
+                strokeWidth = 1.4.dp,
+                color = accent,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(statusText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = statusColor)
+        Spacer(Modifier.width(5.dp))
+        Icon(
+            Icons.Rounded.KeyboardArrowDown,
+            contentDescription = if (keyed) "Open ${spec.label}" else "Add a ${spec.label} key",
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        )
+    }
 }

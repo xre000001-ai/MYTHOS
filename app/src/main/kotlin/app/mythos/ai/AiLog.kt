@@ -19,10 +19,27 @@ object AiLog {
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val lines: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+    /**
+     * Provider error bodies end up in this buffer verbatim, and a few of them quote the credential
+     * back at you ("Incorrect API key provided: sk-abc…xyz"). The rule is that nothing secret is
+     * logged, so anything shaped like a key is masked before it is stored — the point of the line
+     * survives, the key does not.
+     */
+    private val secretPattern = Regex(
+        """(gsk_|sk-[A-Za-z0-9]|sk-proj-|xai-|AIza|hf_|or-|[0-9a-fA-F]{32}\.)[A-Za-z0-9_\-.]{6,}""",
+    )
+
+    internal fun mask(text: String): String = secretPattern.replace(text) { match ->
+        val value = match.value
+        val head = value.take(6)
+        head + "…" + "•".repeat(6)
+    }
+
     fun add(line: String) {
         val stamp = timeFormat.format(Date())
+        val safe = mask(line)
         synchronized(lines) {
-            lines.add("$stamp  $line")
+            lines.add("$stamp  $safe")
             while (lines.size > MAX_LINES) lines.removeAt(0)
         }
     }

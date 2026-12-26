@@ -197,10 +197,16 @@ class AiKeyStore @Inject constructor(
     fun removeKeyAt(providerId: String, index: Int): Boolean {
         val existing = keys(providerId).toMutableList()
         if (index !in existing.indices) return false
+        // Removing row 2 of 3 used to reset "in use" to row 0, so the key the engine had just
+        // proven was demoted for no reason. The active key is remembered by value, not by row.
+        val activeKey = existing.getOrNull(activeSlot(providerId))
         existing.removeAt(index)
         for (slot in slots(providerId)) removeSlot(providerId, slot)
         existing.forEachIndexed { i, key -> writeSlot(providerId, i, key) }
-        prefs.edit().remove(providerId + ACTIVE).apply()
+        val editor = prefs.edit()
+        val newActive = existing.indexOf(activeKey)
+        if (newActive > 0) editor.putInt(providerId + ACTIVE, newActive) else editor.remove(providerId + ACTIVE)
+        editor.apply()
         publishConfigured()
         return true
     }

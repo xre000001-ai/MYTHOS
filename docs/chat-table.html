@@ -1,0 +1,140 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;background:#050506;color:#F2F2F5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.hd{padding:24px 26px 4px}.hd h1{margin:0 0 6px;font-size:20px}
+.hd p{margin:0;font-size:12.5px;line-height:18px;color:#A9A9B4;max-width:900px}
+.wrap{display:flex;gap:26px;padding:20px 26px 36px;flex-wrap:wrap}
+.cell{width:360px}
+.frame{width:360px;height:700px;border:1px solid #202027;border-radius:26px;overflow:hidden;display:flex;flex-direction:column}
+.sb{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:10px}
+.cap{margin-top:10px;font-size:11.5px;line-height:17px;color:#A9A9B4}.cap b{color:#fff}
+code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#D6D6DE}
+</style></head><body>
+<div class="hd"><h1>Chat display — Markdown tables</h1>
+<p>What <code>AiMarkdown.kt</code> now draws for a table, in the bubble's own colours: header row tinted at 10%, 1dp rules at 22%, cells 11sp/15sp, column width proportional to the widest cell, alignment taken from the <code>---:</code> separator row, and 4+ columns scrolling sideways instead of wrapping words down to two letters.</p></div>
+<div class="wrap">
+  <div class="cell">
+<div class="frame" style="background:#08080A">
+  <div class="sb" style="color:#9A9AA6"><span>9:41</span><span>▮▮▮ ⌁ 87%</span></div>
+  <div style="display:flex;align-items:center;gap:9px;padding:8px 14px 6px">
+    <div style="width:26px;height:26px;border-radius:13px;background:radial-gradient(circle at 35% 30%,#7FB2FF,#2D5BFF)"></div>
+    <div><div style="font-size:13px;font-weight:700;color:#ECECF1">MYTHOS AI</div>
+      <div style="font-size:10px;color:#9A9AA6">GPT OSS 120B · 131K ctx · 4 models</div></div>
+  </div>
+  <div style="flex:1 1 auto;padding:8px 14px;background:#0B0B0E;display:flex;flex-direction:column;gap:7px">
+    <div style="align-self:flex-end;max-width:88%;background:linear-gradient(135deg,#3B6BFF,#6A4CFF);color:#fff;border-radius:18px 18px 6px 18px;padding:10px 13px;font-size:13.5px;line-height:19.5px">
+      Compare the two Groq models in a table.
+    </div>
+    <div style="align-self:flex-start;max-width:88%;background:#1A1A20;border-radius:18px 18px 18px 6px;padding:10px 13px;color:#ECECF1">
+      <div style="font-size:13.5px;line-height:19.5px">Here are the two, straight from <span style="font-family:ui-monospace,Menlo,monospace;background:rgba(120,150,255,.14);border-radius:3px;padding:0 3px;font-size:12px">/models</span>:</div>
+      <div style="margin:5px 0;border:1px solid rgba(236,236,241,.22);border-radius:10px;overflow:hidden">
+        <div style="display:flex;background:rgba(236,236,241,.10);padding:6px 8px">
+          <div style="flex:14;font-size:11px;line-height:15px;font-weight:600;padding-right:8px">Model</div>
+          <div style="flex:6;font-size:11px;line-height:15px;font-weight:600;text-align:center;padding-right:8px">Ctx</div>
+          <div style="flex:8;font-size:11px;line-height:15px;font-weight:600;text-align:right">Price / M</div>
+        </div>
+        <div style="height:1px;background:rgba(236,236,241,.22)"></div>
+        <div style="display:flex;padding:6px 8px">
+          <div style="flex:14;font-size:11px;line-height:15px;padding-right:8px">gpt-oss-120b</div>
+          <div style="flex:6;font-size:11px;line-height:15px;text-align:center;padding-right:8px">131K</div>
+          <div style="flex:8;font-size:11px;line-height:15px;text-align:right">$0.15</div>
+        </div>
+        <div style="height:1px;background:rgba(236,236,241,.22)"></div>
+        <div style="display:flex;padding:6px 8px">
+          <div style="flex:14;font-size:11px;line-height:15px;padding-right:8px">gpt-oss-20b</div>
+          <div style="flex:6;font-size:11px;line-height:15px;text-align:center;padding-right:8px">131K</div>
+          <div style="flex:8;font-size:11px;line-height:15px;text-align:right">$0.10</div>
+        </div>
+      </div>
+      <div style="font-size:13.5px;line-height:19.5px">The 120B is the better reasoner; the 20B is cheaper and faster.</div>
+      <div style="font-size:9px;color:#9A9AA6;padding:3px 0 0 4px">via Groq · gpt-oss-120b</div>
+    </div>
+    <div style="align-self:flex-start;max-width:88%;background:#1A1A20;border-radius:18px 18px 18px 6px;padding:10px 13px;color:#ECECF1">
+      <div style="font-size:13.5px;line-height:19.5px">A four-column table scrolls sideways instead of wrapping:</div>
+      <div style="margin:5px 0;border:1px solid rgba(236,236,241,.22);border-radius:10px;overflow:hidden">
+        <div style="display:flex;background:rgba(236,236,241,.10)">
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Provider</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Model</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Ctx</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Left</div>
+        </div>
+        <div style="height:1px;background:rgba(236,236,241,.22)"></div>
+        <div style="display:flex">
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">Groq</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">gpt-oss-120b</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">131K</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">99</div>
+        </div>
+      </div>
+      <div style="font-size:9px;color:#9A9AA6;opacity:.7">drag the table →</div>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid #2A2A33">
+    <div style="flex:1 1 auto;height:40px;border:1px solid #2A2A33;border-radius:20px;display:flex;align-items:center;padding:0 14px;color:#9A9AA6;font-size:13px">Message MYTHOS…</div>
+    <div style="height:40px;border-radius:20px;background:rgba(59,107,255,.14);color:#5B8CFF;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:10px;font-family:ui-monospace,Menlo,monospace">GPT OSS 120B</div>
+    <div style="width:40px;height:40px;border-radius:20px;background:linear-gradient(135deg,#3B6BFF,#6A4CFF)"></div>
+  </div>
+</div><div class="cap"><b>Dark.</b> A three-column table inside the assistant bubble, right-aligned prices from <code>---:</code>, then the attribution line under the bubble.</div></div>
+  <div class="cell">
+<div class="frame" style="background:#F4F5F7">
+  <div class="sb" style="color:#5E6270"><span>9:41</span><span>▮▮▮ ⌁ 87%</span></div>
+  <div style="display:flex;align-items:center;gap:9px;padding:8px 14px 6px">
+    <div style="width:26px;height:26px;border-radius:13px;background:radial-gradient(circle at 35% 30%,#7FB2FF,#2D5BFF)"></div>
+    <div><div style="font-size:13px;font-weight:700;color:#15161A">MYTHOS AI</div>
+      <div style="font-size:10px;color:#5E6270">GPT OSS 120B · 131K ctx · 4 models</div></div>
+  </div>
+  <div style="flex:1 1 auto;padding:8px 14px;background:#FFFFFF;display:flex;flex-direction:column;gap:7px">
+    <div style="align-self:flex-end;max-width:88%;background:linear-gradient(135deg,#3B6BFF,#6A4CFF);color:#fff;border-radius:18px 18px 6px 18px;padding:10px 13px;font-size:13.5px;line-height:19.5px">
+      Compare the two Groq models in a table.
+    </div>
+    <div style="align-self:flex-start;max-width:88%;background:#E7E9EF;border-radius:18px 18px 18px 6px;padding:10px 13px;color:#15161A">
+      <div style="font-size:13.5px;line-height:19.5px">Here are the two, straight from <span style="font-family:ui-monospace,Menlo,monospace;background:rgba(120,150,255,.14);border-radius:3px;padding:0 3px;font-size:12px">/models</span>:</div>
+      <div style="margin:5px 0;border:1px solid rgba(21,22,26,.20);border-radius:10px;overflow:hidden">
+        <div style="display:flex;background:rgba(21,22,26,.06);padding:6px 8px">
+          <div style="flex:14;font-size:11px;line-height:15px;font-weight:600;padding-right:8px">Model</div>
+          <div style="flex:6;font-size:11px;line-height:15px;font-weight:600;text-align:center;padding-right:8px">Ctx</div>
+          <div style="flex:8;font-size:11px;line-height:15px;font-weight:600;text-align:right">Price / M</div>
+        </div>
+        <div style="height:1px;background:rgba(21,22,26,.20)"></div>
+        <div style="display:flex;padding:6px 8px">
+          <div style="flex:14;font-size:11px;line-height:15px;padding-right:8px">gpt-oss-120b</div>
+          <div style="flex:6;font-size:11px;line-height:15px;text-align:center;padding-right:8px">131K</div>
+          <div style="flex:8;font-size:11px;line-height:15px;text-align:right">$0.15</div>
+        </div>
+        <div style="height:1px;background:rgba(21,22,26,.20)"></div>
+        <div style="display:flex;padding:6px 8px">
+          <div style="flex:14;font-size:11px;line-height:15px;padding-right:8px">gpt-oss-20b</div>
+          <div style="flex:6;font-size:11px;line-height:15px;text-align:center;padding-right:8px">131K</div>
+          <div style="flex:8;font-size:11px;line-height:15px;text-align:right">$0.10</div>
+        </div>
+      </div>
+      <div style="font-size:13.5px;line-height:19.5px">The 120B is the better reasoner; the 20B is cheaper and faster.</div>
+      <div style="font-size:9px;color:#5E6270;padding:3px 0 0 4px">via Groq · gpt-oss-120b</div>
+    </div>
+    <div style="align-self:flex-start;max-width:88%;background:#E7E9EF;border-radius:18px 18px 18px 6px;padding:10px 13px;color:#15161A">
+      <div style="font-size:13.5px;line-height:19.5px">A four-column table scrolls sideways instead of wrapping:</div>
+      <div style="margin:5px 0;border:1px solid rgba(21,22,26,.20);border-radius:10px;overflow:hidden">
+        <div style="display:flex;background:rgba(21,22,26,.06)">
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Provider</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Model</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Ctx</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px;font-weight:600">Left</div>
+        </div>
+        <div style="height:1px;background:rgba(21,22,26,.20)"></div>
+        <div style="display:flex">
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">Groq</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">gpt-oss-120b</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">131K</div>
+          <div style="min-width:104px;padding:6px 8px;font-size:11px">99</div>
+        </div>
+      </div>
+      <div style="font-size:9px;color:#5E6270;opacity:.7">drag the table →</div>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid #C9CDD8">
+    <div style="flex:1 1 auto;height:40px;border:1px solid #C9CDD8;border-radius:20px;display:flex;align-items:center;padding:0 14px;color:#5E6270;font-size:13px">Message MYTHOS…</div>
+    <div style="height:40px;border-radius:20px;background:rgba(59,107,255,.14);color:#5B8CFF;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:10px;font-family:ui-monospace,Menlo,monospace">GPT OSS 120B</div>
+    <div style="width:40px;height:40px;border-radius:20px;background:linear-gradient(135deg,#3B6BFF,#6A4CFF)"></div>
+  </div>
+</div><div class="cap"><b>Light.</b> Same block: every colour is derived from the bubble's text colour, so nothing stays dark-on-light.</div></div>
+</div></body></html>

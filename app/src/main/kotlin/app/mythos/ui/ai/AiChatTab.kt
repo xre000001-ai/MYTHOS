@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,13 +71,21 @@ internal fun AiChatTab(
      */
     modelMenu: @Composable () -> Unit = {},
 ) {
-    var draft by remember { mutableStateOf("") }
+    // `remember` dropped the half-written message on every rotation, and the same draft followed the
+    // user into a different conversation. Keyed on the chat and saveable on the way out.
+    var draft by rememberSaveable(state.activeSessionId) { mutableStateOf("") }
     val listState = rememberLazyListState()
     // The model list is drawn in the layout, above the composer, so the keyboard steals its room:
     // with the IME up only the first row or two survived, and a tap landed on the model that was
     // already selected. Opening the list closes the keyboard and gives the menu the whole panel.
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+
+    // Opening an older chat kept the scroll position of the one before it, so a resumed
+    // conversation could start in the middle of its own transcript.
+    LaunchedEffect(state.activeSessionId) {
+        if (state.messages.isNotEmpty()) listState.scrollToItem(0)
+    }
 
     LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
         // reverseLayout, so item 0 is the newest. Only follow the stream while the reader is still
@@ -89,7 +98,7 @@ internal fun AiChatTab(
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             if (state.messages.isEmpty()) {
-                EmptyChat(state)
+                EmptyChat()
             } else {
                 LazyColumn(
                     state = listState,
@@ -206,7 +215,7 @@ private fun ModelChip(label: String, spec: AiProviderSpec, onClick: () -> Unit) 
 }
 
 @Composable
-private fun EmptyChat(state: AiUiState) {
+private fun EmptyChat() {
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
