@@ -1,6 +1,7 @@
 package app.mythos.core.designsystem.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -43,6 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Path
 
+/** One destination rendered in the navigation dock (and passed around by the nav host). */
+data class DockDestination(
+    val route: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val badgeDot: Boolean = false,
+)
+
 /**
  * Floating pill dock — the reference layout (Trackza-style):
  *
@@ -50,7 +60,9 @@ import androidx.compose.ui.graphics.Path
  * glossy azure orb sits in that gap, raised 17dp above the pill so roughly a third of it pokes out.
  * Each pill holds two destinations (20dp icon over a 9sp caption, pure white when active).
  *
- * Tapping the orb fires [onCenterAction] (Easy Touch quick-actions panel).
+ * Tapping the orb fires [onCenterAction] (the nav host routes it to the Addons screen).
+ *
+ * [transparent] renders the pills as translucent glass instead of solid black.
  */
 @Composable
 fun MythosPillDock(
@@ -59,7 +71,7 @@ fun MythosPillDock(
     onSelect: (String) -> Unit,
     onCenterAction: () -> Unit,
     modifier: Modifier = Modifier,
-    centerLabel: String = "Quick actions",
+    transparent: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
 
@@ -77,6 +89,8 @@ fun MythosPillDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            // Clamped so the pill never stretches across a tablet or a foldable's inner screen.
+            .widthIn(max = 520.dp)
             .padding(horizontal = sideMargin, vertical = 10.dp),
     ) {
         Box(modifier = Modifier.padding(top = orbLift)) {
@@ -85,6 +99,7 @@ fun MythosPillDock(
                     modifier = Modifier.weight(1f),
                     height = pillHeight,
                     radiusLeft = true,
+                    transparent = transparent,
                     tabs = leftTabs,
                     currentRoute = currentRoute,
                     onSelect = onSelect,
@@ -94,6 +109,7 @@ fun MythosPillDock(
                     modifier = Modifier.weight(1f),
                     height = pillHeight,
                     radiusLeft = false,
+                    transparent = transparent,
                     tabs = rightTabs,
                     currentRoute = currentRoute,
                     onSelect = onSelect,
@@ -111,7 +127,7 @@ fun MythosPillDock(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     enabled = true,
-                    onClickLabel = centerLabel,
+                    onClickLabel = "Open addons",
                     role = Role.Button,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -128,6 +144,7 @@ private fun DockPill(
     modifier: Modifier,
     height: Dp,
     radiusLeft: Boolean,
+    transparent: Boolean,
     tabs: List<DockDestination>,
     currentRoute: String,
     onSelect: (String) -> Unit,
@@ -140,9 +157,16 @@ private fun DockPill(
     Row(
         modifier = modifier
             .height(height)
-            .shadow(elevation = 14.dp, shape = shape, clip = false)
+            .shadow(elevation = if (transparent) 8.dp else 14.dp, shape = shape, clip = false)
             .clip(shape)
-            .background(Color.Black),
+            .background(if (transparent) Color.Black.copy(alpha = 0.42f) else Color.Black)
+            .then(
+                if (transparent) {
+                    Modifier.border(0.7.dp, Color.White.copy(alpha = 0.16f), shape)
+                } else {
+                    Modifier
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {

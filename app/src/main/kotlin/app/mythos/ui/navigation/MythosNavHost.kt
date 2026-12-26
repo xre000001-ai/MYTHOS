@@ -8,14 +8,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Extension
@@ -51,14 +47,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
-import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosPillDock
-import app.mythos.core.designsystem.components.MythosSideRail
-import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
-import app.mythos.core.model.NavBarPosition
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore
@@ -130,7 +122,6 @@ fun MythosNavHost(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: MythosRoutes.HOME
-    val layout = LocalMythosLayout.current
 
     // Home has no dock any more: the Easy Touch handle covers navigation there. When Easy Touch is
     // enabled (default) it replaces the bottom dock on every screen; the dock stays available as an
@@ -145,8 +136,7 @@ fun MythosNavHost(
     }
     // Phones get the minimised pill dock, expanded tablets get the side rail. One navigation
     // surface, no floating bubble.
-    val showSideRail = layout.useSideRail && route in dockRoutes
-    val showDock = route in dockRoutes && !showSideRail
+    val showDock = route in dockRoutes
 
     LaunchedEffect(route) {
         onPlayerActiveChanged(route == MythosRoutes.PLAYER)
@@ -237,15 +227,6 @@ fun MythosNavHost(
         navController.navigate(routeUrl) { launchSingleTop = true }
     }
 
-    val topDockModifier = if (showDock && !showSideRail && prefs.navBarPosition == NavBarPosition.TOP) {
-        Modifier
-            .statusBarsPadding()
-            .padding(top = 72.dp)
-            .consumeWindowInsets(WindowInsets.statusBars)
-    } else {
-        Modifier
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -278,18 +259,6 @@ fun MythosNavHost(
         }
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (showSideRail) {
-                MythosSideRail(
-                    destinations = destinations,
-                    currentRoute = route,
-                    onSelect = { navigateTab(it) },
-                    modifier = Modifier
-                        .zIndex(20f)
-                        .statusBarsPadding()
-                        .navigationBarsPadding(),
-                )
-            }
-
             val profilesVm: ProfilesViewModel = hiltViewModel()
             val allProfiles by profilesVm.profiles.collectAsStateWithLifecycle()
             var promptedProfileOnLaunch by rememberSaveable { mutableStateOf(false) }
@@ -305,8 +274,7 @@ fun MythosNavHost(
                 startDestination = MythosRoutes.HOME,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .then(topDockModifier),
+                    .fillMaxHeight(),
                 enterTransition = { fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing)) },
                 exitTransition = { fadeOut(animationSpec = tween(150)) },
             ) {
@@ -503,38 +471,19 @@ fun MythosNavHost(
             }
         }
 
-        if (showDock && !showSideRail) {
-            val dockMod = if (prefs.navBarPosition == NavBarPosition.TOP) {
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().zIndex(20f)
-            } else {
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().zIndex(20f)
-            }
-            if (prefs.navBarPosition == NavBarPosition.TOP) {
-                FloatingNavDock(
-                    destinations = destinations,
-                    currentRoute = route,
-                    onSelect = { navigateTab(it) },
-                    modifier = dockMod,
-                    floating = prefs.extended.navFloatingBar,
-                    cornerRadiusDp = prefs.extended.navCornerRadiusDp,
-                    blurRadiusDp = prefs.extended.navBlurRadiusDp,
-                    tintOpacity = prefs.extended.navTintOpacity,
-                    edgeHighlight = prefs.extended.navEdgeHighlight,
-                    glowEnabled = prefs.extended.navBarGlow,
-                    liquidGlass = prefs.extended.liquidGlassTabBar,
-                )
-            } else {
-                // Minimised pill dock: two black pills split around a raised azure orb. The orb is the
-                // Addons door now that the tab itself is gone from the bar.
-                MythosPillDock(
-                    // The Addons door is the centre orb, so it is not a tab in the bar.
-                    destinations = destinations.filter { it.route != MythosRoutes.ADDONS },
-                    currentRoute = route,
-                    onSelect = { navigateTab(it) },
-                    onCenterAction = { navigateTab(MythosRoutes.ADDONS) },
-                    modifier = dockMod,
-                )
-            }
+        if (showDock) {
+            MythosPillDock(
+                // The Addons door is the centre orb, so it is not a tab in the bar.
+                destinations = destinations.filter { it.route != MythosRoutes.ADDONS },
+                currentRoute = route,
+                onSelect = { navigateTab(it) },
+                onCenterAction = { navigateTab(MythosRoutes.ADDONS) },
+                transparent = prefs.extended.navDockTransparent,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .zIndex(20f),
+            )
         }
 
     }

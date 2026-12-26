@@ -416,7 +416,7 @@ fun SettingsScreen(
     val phoneRootListState = rememberLazyListState()
     val tabletRootListState = rememberLazyListState()
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val scrollBottomPadding = if (layout.useSideRail) layout.bottomContentPadding else layout.bottomContentPadding + navBarBottomPadding + 16.dp
+    val scrollBottomPadding = layout.bottomContentPadding + navBarBottomPadding + 16.dp
 
     val catalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
@@ -551,7 +551,7 @@ fun SettingsScreen(
         SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
         SettingsCategory.LAYOUT_POSTER -> "${ext.effectiveGlobalPosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
         SettingsCategory.LAYOUT_DETAILS -> "Icon row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
-        SettingsCategory.LAYOUT_NAV -> "${prefs.navBarPosition.label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
+        SettingsCategory.LAYOUT_NAV -> "${if (prefs.extended.navDockTransparent) "Transparent" else "Solid"} dock · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CONTENT_DISCOVERY -> "Manage search, addons, Live TV and home catalogs."
         SettingsCategory.SEARCH -> "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}${if (prefs.recentSearchesEnabled) " · ${prefs.recentSearches.size} recent" else " · History off"}"
         SettingsCategory.CATALOGS -> "$shownCatalogCount visible / ${orderedCatalogs.size} catalogs · ${prefs.customCatalogs.size} custom"
@@ -1227,15 +1227,15 @@ fun SettingsScreen(
                         NuvioSettingsSection(title = "Navigation Bar", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
-                                    SegmentedSettingBlock("Nav Bar Position (Phone)", NavBarPosition.entries, prefs.navBarPosition, { it.label }) { viewModel.setNavPosition(it) }
-                                    ToggleRow("Show Live TV Tab in Dock", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
-                                    ToggleRow("Liquid Glass Tab Bar", ext.liquidGlassTabBar) { v -> viewModel.updateExtended { it.copy(liquidGlassTabBar = v) } }
-                                    ToggleRow("Glow Accent on Active Tab", ext.navBarGlow) { v -> viewModel.updateExtended { it.copy(navBarGlow = v) } }
-                                    ToggleRow("Floating Bar", ext.navFloatingBar) { v -> viewModel.updateExtended { it.copy(navFloatingBar = v) } }
-                                    ToggleRow("Edge Highlight", ext.navEdgeHighlight) { v -> viewModel.updateExtended { it.copy(navEdgeHighlight = v) } }
-                                    SegmentedSettingBlock("Corner Radius", listOf(16, 20, 26, 32), ext.navCornerRadiusDp, { "${it}dp" }) { v -> viewModel.updateExtended { it.copy(navCornerRadiusDp = v) } }
-                                    SegmentedSettingBlock("Blur Radius", listOf(0, 12, 24, 36), ext.navBlurRadiusDp, { "${it}dp" }) { v -> viewModel.updateExtended { it.copy(navBlurRadiusDp = v) } }
-                                    SegmentedSettingBlock("Tint Opacity", listOf(0.35f, 0.5f, 0.65f, 0.85f), ext.navTintOpacity, { "${(it * 100).roundToInt()}%" }, showDivider = false) { v -> viewModel.updateExtended { it.copy(navTintOpacity = v) } }
+                                    // One dock for every device — no top bar, no side rail, no floating
+                                    // handle. The only choice left is the finish.
+                                    SegmentedSettingBlock(
+                                        title = "Dock Finish",
+                                        options = listOf(false, true), // solid, transparent
+                                        selected = ext.navDockTransparent,
+                                        labelOf = { transparent -> if (transparent) "Transparent" else "Solid" },
+                                    ) { v -> viewModel.updateExtended { it.copy(navDockTransparent = v) } }
+                                    ToggleRow("Show Live TV Tab", prefs.showLiveTvInDock, showDivider = false) { viewModel.toggleLiveTvInDock(it) }
                                 }
                             }
                         }
