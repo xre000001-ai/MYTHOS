@@ -86,6 +86,8 @@ fun MythosEasyTouch(
     addableDestinations: List<DockDestination> = emptyList(),
     onToggleExtra: (DockDestination) -> Unit = {},
     onOpenSearch: () -> Unit = {},
+    openPanelTick: Int = 0,
+    showHandle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -131,6 +133,15 @@ fun MythosEasyTouch(
 
         offsetY = clampY(offsetY)
         offsetX = clampX(offsetX)
+
+        // The pill dock's centre orb can pop the same panel without a second floating handle.
+        LaunchedEffect(openPanelTick) {
+            if (openPanelTick > 0) {
+                idleTick++
+                editing = false
+                open = true
+            }
+        }
 
         // iOS idle opacity: dim + tuck after a few idle seconds, snap back on any touch.
         LaunchedEffect(idleTick, open) {
@@ -178,9 +189,19 @@ fun MythosEasyTouch(
             )
 
             val panelHeightPx = with(density) { 320.dp.toPx() }
-            val panelY = (offsetY + ballPx / 2f - panelHeightPx / 2f)
-                .coerceIn(edgePx, (maxHeightPx - panelHeightPx - edgePx).coerceAtLeast(edgePx))
-            val panelX = if (onRightEdge) maxWidthPx - panelWidthPx - edgePx else edgePx
+            val dockClearancePx = with(density) { 112.dp.toPx() }
+            val panelY = if (showHandle) {
+                (offsetY + ballPx / 2f - panelHeightPx / 2f)
+                    .coerceIn(edgePx, (maxHeightPx - panelHeightPx - edgePx).coerceAtLeast(edgePx))
+            } else {
+                // Opens straight above the dock's centre orb.
+                (maxHeightPx - panelHeightPx - dockClearancePx).coerceAtLeast(edgePx)
+            }
+            val panelX = when {
+                !showHandle -> ((maxWidthPx - panelWidthPx) / 2f).coerceAtLeast(edgePx)
+                onRightEdge -> maxWidthPx - panelWidthPx - edgePx
+                else -> edgePx
+            }
 
             Column(
                 modifier = Modifier
@@ -247,8 +268,8 @@ fun MythosEasyTouch(
             }
         }
 
-        // The ball.
-        Box(
+        // The ball (skipped when the dock's centre orb is the trigger instead).
+        if (showHandle) Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .offset { IntOffset(ballX.roundToInt(), offsetY.roundToInt()) }

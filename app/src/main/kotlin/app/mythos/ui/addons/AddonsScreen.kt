@@ -60,7 +60,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -75,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -328,7 +333,6 @@ fun AddonsScreen(
     var urlInput by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(AddonFilter.ALL) }
-    var showInstaller by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var reorderMode by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<InstalledAddon?>(null) }
@@ -540,8 +544,6 @@ fun AddonsScreen(
 
     val isWide = layout.isMediumOrWider
     val maxContentWidth = if (isWide) 820.dp else 640.dp
-    val installerOpen = showInstaller || installed.isEmpty()
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -626,32 +628,6 @@ fun AddonsScreen(
                                 )
                             }
 
-                            // Crisp minimal "+ Add" pill toggles the inline installer
-                            Row(
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(CircleShape)
-                                    .background(if (installerOpen && installed.isNotEmpty()) Color.White.copy(alpha = 0.14f) else Color.White)
-                                    .clickable { showInstaller = !showInstaller }
-                                    .padding(horizontal = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (installerOpen && installed.isNotEmpty()) Icons.Rounded.Close else Icons.Rounded.Add,
-                                    contentDescription = if (installerOpen) "Close installer" else "Add addon",
-                                    tint = if (installerOpen && installed.isNotEmpty()) Color.White else Color(0xFF0A0A0C),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = if (installerOpen && installed.isNotEmpty()) "Done" else "Add",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = if (installerOpen && installed.isNotEmpty()) Color.White else Color(0xFF0A0A0C),
-                                )
-                            }
                         }
                     }
 
@@ -661,103 +637,89 @@ fun AddonsScreen(
                         fullWidth = !isWide,
                     )
 
-                    // Collapsible inline repository installer
-                    AnimatedVisibility(
-                        visible = installerOpen,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
+                    // Repository bar — the same pattern as the Plugins screen: title, paste field, Add.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MinimalSurface)
+                            .border(0.5.dp, MinimalBorder, RoundedCornerShape(16.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MinimalSurface)
-                                .border(0.5.dp, MinimalBorder, RoundedCornerShape(16.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                MythosInputField(
-                                    value = urlInput,
-                                    onValueChange = { urlInput = it },
-                                    placeholder = "Paste manifest URL (https:// or stremio://)",
-                                    shape = RoundedCornerShape(11.dp),
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.Link,
-                                            contentDescription = null,
-                                            tint = MythosColors.TextMuted,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Icon(
-                                            imageVector = if (urlInput.isNotBlank()) Icons.Rounded.Close else Icons.Rounded.ContentPaste,
-                                            contentDescription = if (urlInput.isNotBlank()) "Clear" else "Paste URL",
-                                            tint = MythosColors.TextSecondary,
-                                            modifier = Modifier
-                                                .size(17.dp)
-                                                .clickable {
-                                                    if (urlInput.isNotBlank()) {
-                                                        urlInput = ""
-                                                    } else {
-                                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                                        if (pasted.isNotEmpty()) urlInput = pasted
-                                                    }
-                                                },
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(
-                                            if (!status.busy && urlInput.isNotBlank()) Color.White
-                                            else Color.White.copy(alpha = 0.08f),
-                                        )
-                                        .clickable(enabled = !status.busy && urlInput.isNotBlank()) {
-                                            viewModel.install(urlInput) {
-                                                urlInput = ""
-                                                showInstaller = false
-                                            }
-                                        }
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (status.busy) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp),
-                                        )
+                        Text(
+                            "Add Addon Repository",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        OutlinedTextField(
+                            value = urlInput,
+                            onValueChange = { urlInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            placeholder = { Text("https://.../manifest.json") },
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    if (urlInput.isNotBlank()) {
+                                        urlInput = ""
                                     } else {
-                                        Text(
-                                            "Install",
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = if (urlInput.isNotBlank()) Color(0xFF0A0A0C) else MythosColors.TextMuted,
-                                        )
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotEmpty()) urlInput = pasted
                                     }
+                                }) {
+                                    Icon(
+                                        imageVector = if (urlInput.isNotBlank()) Icons.Rounded.Close else Icons.Rounded.ContentPaste,
+                                        contentDescription = if (urlInput.isNotBlank()) "Clear" else "Paste URL",
+                                        tint = tokens.accent,
+                                    )
                                 }
-                            }
-
-                            if (deepLinkPreviewHost != null) {
-                                Text(
-                                    text = "Upgrades to HTTPS · $deepLinkPreviewHost",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = HealthyGreen.copy(alpha = 0.9f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                )
+                            },
+                        )
+                        if (deepLinkPreviewHost != null) {
+                            Text(
+                                text = "Upgrades to HTTPS · $deepLinkPreviewHost",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                color = HealthyGreen.copy(alpha = 0.9f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Stremio v3 manifest",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MythosColors.TextMuted,
+                            )
+                            Button(
+                                onClick = {
+                                    if (urlInput.isNotBlank() && !status.busy) {
+                                        viewModel.install(urlInput) { urlInput = "" }
+                                    }
+                                },
+                                enabled = !status.busy && urlInput.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = tokens.accent,
+                                    contentColor = Color.Black,
+                                    disabledContainerColor = Color.White.copy(alpha = 0.08f),
+                                    disabledContentColor = MythosColors.TextMuted,
+                                ),
+                            ) {
+                                if (status.busy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.Black,
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add")
+                                }
                             }
                         }
                     }
@@ -977,32 +939,25 @@ fun AddonsScreen(
                             )
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MinimalSurface)
-                                .border(0.5.dp, MinimalBorder, RoundedCornerShape(16.dp)),
-                        ) {
-                            section.items.forEachIndexed { idx, addon ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            section.items.forEach { addon ->
                                 val globalIdx = installed.indexOfFirst { it.id == addon.id }
-                                MinimalAddonRow(
+                                // One card per addon, each carrying that addon's own backdrop.
+                                AddonCardShell(
                                     addon = addon,
                                     accent = tokens.accent,
-                                    retryConfig = streamRetryConfigs[addon.id],
-                                    reorderMode = reorderMode,
-                                    canMoveUp = globalIdx > 0,
-                                    canMoveDown = globalIdx in 0 until installed.lastIndex,
-                                    onMoveUp = { viewModel.moveAddon(addon, -1) },
-                                    onMoveDown = { viewModel.moveAddon(addon, +1) },
-                                    onOpenDetails = { selectedAddonId = addon.id },
-                                    onToggle = { viewModel.toggle(addon, it) },
-                                )
-                                if (idx < section.items.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
-                                        thickness = 0.5.dp,
-                                        color = MinimalDivider,
+                                ) {
+                                    MinimalAddonRow(
+                                        addon = addon,
+                                        accent = tokens.accent,
+                                        retryConfig = streamRetryConfigs[addon.id],
+                                        reorderMode = reorderMode,
+                                        canMoveUp = globalIdx > 0,
+                                        canMoveDown = globalIdx in 0 until installed.lastIndex,
+                                        onMoveUp = { viewModel.moveAddon(addon, -1) },
+                                        onMoveDown = { viewModel.moveAddon(addon, +1) },
+                                        onOpenDetails = { selectedAddonId = addon.id },
+                                        onToggle = { viewModel.toggle(addon, it) },
                                     )
                                 }
                             }
@@ -1089,6 +1044,70 @@ private fun AddonModeSwitcher(
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
                 color = MythosColors.TextMuted,
             )
+        }
+    }
+}
+
+/**
+ * Per-addon card. The backdrop is the addon's own `background` artwork from its manifest when it
+ * ships one, otherwise a deterministic tint derived from the manifest id, so every addon reads as
+ * its own card instead of a flat row in a shared list.
+ */
+@Composable
+private fun AddonCardShell(
+    addon: InstalledAddon,
+    accent: Color,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val backgroundUrl = addon.manifest.background?.takeIf { it.isNotBlank() }
+    val tint = remember(addon.manifest.id, addon.manifestUrl) {
+        val palette = listOf(
+            Color(0xFF1B2A4A) to Color(0xFF0B1220),
+            Color(0xFF3A1B36) to Color(0xFF120A14),
+            Color(0xFF123A33) to Color(0xFF08120F),
+            Color(0xFF2E2A4E) to Color(0xFF0C0B16),
+            Color(0xFF4A2318) to Color(0xFF140B07),
+            Color(0xFF1A3348) to Color(0xFF080F16),
+        )
+        val seed = ((addon.manifest.id + addon.manifestUrl).hashCode() % palette.size + palette.size) % palette.size
+        palette[seed]
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(tint.first, tint.second)))
+            .border(
+                width = if (addon.isPinned) 0.9.dp else 0.5.dp,
+                color = if (addon.isPinned) accent.copy(alpha = 0.35f) else MinimalBorder,
+                shape = shape,
+            ),
+    ) {
+        if (backgroundUrl != null) {
+            AsyncImage(
+                model = backgroundUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().alpha(0.5f),
+            )
+        }
+        // Scrim keeps the name, host and toggle legible over any artwork.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.86f),
+                            Color.Black.copy(alpha = 0.58f),
+                            Color.Black.copy(alpha = 0.28f),
+                        ),
+                    ),
+                ),
+        )
+        Box(modifier = Modifier.matchParentSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.14f), Color.Transparent)))) {
+            content()
         }
     }
 }

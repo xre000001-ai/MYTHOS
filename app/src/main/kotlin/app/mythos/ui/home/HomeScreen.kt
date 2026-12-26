@@ -1015,7 +1015,6 @@ fun HomeScreen(
                     landscape = resolvedRailShape == CollectionTileShape.WIDE,
                     forceSquare = resolvedRailShape == CollectionTileShape.SQUARE,
                     globalShapeMode = ext.effectiveGlobalPosterShape(prefs.landscapeGrid),
-                    showCatalogType = ext.showCatalogType,
                     ext = ext,
                     libraryIds = libraryMap.keys,
                     isLoadingMore = rail.id in loadingMoreRails,
@@ -1489,7 +1488,6 @@ private fun AddonCatalogRail(
     landscape: Boolean,
     forceSquare: Boolean = false,
     globalShapeMode: GlobalPosterShapeMode = GlobalPosterShapeMode.AUTO,
-    showCatalogType: Boolean = false,
     ext: NuvioExtendedSettings = NuvioExtendedSettings(),
     libraryIds: Set<String> = emptySet(),
     isLoadingMore: Boolean = false,
@@ -1555,20 +1553,6 @@ private fun AddonCatalogRail(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (showCatalogType) {
-                        val kindTag = rail.items.firstOrNull()?.kind?.name
-                            ?.lowercase(Locale.ROOT)
-                            ?.replaceFirstChar(Char::uppercase)
-                            .orEmpty()
-                        if (kindTag.isNotBlank()) {
-                            Text(
-                                text = "· $kindTag",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                color = MythosColors.TextMuted,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
                 rail.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
                     Text(

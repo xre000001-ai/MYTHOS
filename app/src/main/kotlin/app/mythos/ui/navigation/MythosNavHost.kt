@@ -54,6 +54,7 @@ import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.FloatingNavDock
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosEasyTouch
+import app.mythos.core.designsystem.components.MythosPillDock
 import app.mythos.data.EasyTouchShortcuts
 import app.mythos.core.designsystem.components.MythosSideRail
 import app.mythos.core.designsystem.theme.LocalMythosLayout
@@ -184,6 +185,7 @@ fun MythosNavHost(
     var pinnedShortcuts by remember { mutableStateOf(EasyTouchShortcuts.pinned(easyTouchContext)) }
 
     var homeReselectTick by remember { mutableIntStateOf(0) }
+    var easyTouchOpenTick by remember { mutableIntStateOf(0) }
     var searchReselectTick by remember { mutableIntStateOf(0) }
 
     fun navigateTab(dest: String) {
@@ -527,25 +529,37 @@ fun MythosNavHost(
             } else {
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().zIndex(20f)
             }
-            FloatingNavDock(
-                destinations = destinations,
-                currentRoute = route,
-                onSelect = { navigateTab(it) },
-                modifier = dockMod,
-                floating = prefs.extended.navFloatingBar,
-                cornerRadiusDp = prefs.extended.navCornerRadiusDp,
-                blurRadiusDp = prefs.extended.navBlurRadiusDp,
-                tintOpacity = prefs.extended.navTintOpacity,
-                edgeHighlight = prefs.extended.navEdgeHighlight,
-                glowEnabled = prefs.extended.navBarGlow,
-                liquidGlass = prefs.extended.liquidGlassTabBar,
-            )
+            if (prefs.navBarPosition == NavBarPosition.TOP) {
+                FloatingNavDock(
+                    destinations = destinations,
+                    currentRoute = route,
+                    onSelect = { navigateTab(it) },
+                    modifier = dockMod,
+                    floating = prefs.extended.navFloatingBar,
+                    cornerRadiusDp = prefs.extended.navCornerRadiusDp,
+                    blurRadiusDp = prefs.extended.navBlurRadiusDp,
+                    tintOpacity = prefs.extended.navTintOpacity,
+                    edgeHighlight = prefs.extended.navEdgeHighlight,
+                    glowEnabled = prefs.extended.navBarGlow,
+                    liquidGlass = prefs.extended.liquidGlassTabBar,
+                )
+            } else {
+                // Minimised pill dock: two black pills split around a raised azure orb. The orb opens
+                // the same quick-action panel Easy Touch uses.
+                MythosPillDock(
+                    destinations = destinations,
+                    currentRoute = route,
+                    onSelect = { navigateTab(it) },
+                    onCenterAction = { easyTouchOpenTick++ },
+                    modifier = dockMod,
+                )
+            }
         }
 
         // Easy-Touch style floating navigation handle for phones: a small circular bubble on the
         // screen edge that expands into the same destinations as the dock. Hidden on the player so it
         // never sits on top of playback controls.
-        if (!showDock && !showSideRail && route != MythosRoutes.PLAYER) {
+        if (route != MythosRoutes.PLAYER) {
             val pinnedItems = easyTouchCandidates.filter { it.route in pinnedShortcuts }
             val addableItems = easyTouchCandidates.filter { candidate ->
                 candidate.route !in pinnedShortcuts && destinations.none { it.route == candidate.route }
@@ -565,6 +579,10 @@ fun MythosNavHost(
                     searchReselectTick++
                     if (route != MythosRoutes.SEARCH) navigateTab(MythosRoutes.SEARCH)
                 },
+                // The pill dock's centre orb pops this same panel; the floating handle is hidden
+                // whenever the dock or the side rail is on screen.
+                openPanelTick = easyTouchOpenTick,
+                showHandle = !showDock && !showSideRail,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(19f)
