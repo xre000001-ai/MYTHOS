@@ -403,6 +403,7 @@ fun SettingsScreen(
     onOpenProfiles: () -> Unit,
     onOpenAddons: () -> Unit = {},
     onOpenPlugins: () -> Unit = {},
+    onOpenAiProviders: () -> Unit = {},
     onOpenCollectionFolder: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -909,6 +910,15 @@ fun SettingsScreen(
                                     isTablet = isTablet,
                                     onClick = onOpenProfiles,
                                 )
+                                NuvioGroupDivider(isTablet = isTablet)
+                                NuvioNavigationRow(
+                                    title = "AI Providers & Keys",
+                                    description = "Bring your own key · Groq, Gemini, Z.ai, Cerebras and more",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = onOpenAiProviders,
+                                )
                             }
                         }
                     }
@@ -1294,6 +1304,15 @@ fun SettingsScreen(
                                     accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenLiveTv,
+                                )
+                                NuvioGroupDivider(isTablet = isTablet)
+                                NuvioNavigationRow(
+                                    title = "AI Providers & Keys",
+                                    description = "BYOK for the orb · models load from each provider automatically",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = onOpenAiProviders,
                                 )
                             }
                         }

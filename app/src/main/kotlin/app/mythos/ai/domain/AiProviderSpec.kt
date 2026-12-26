@@ -46,6 +46,10 @@ data class AiProviderSpec(
     val userSuppliedBaseUrl: Boolean = false,
     val modelsPath: String = "/models",
     val accent: Long,
+    /** Requests per day the free tier allows, when the provider publishes one. */
+    val freeDailyLimit: Int? = null,
+    /** Short one-liner shown on the capability strip in chat. */
+    val speedLabel: String = "fast",
 ) {
     /** Short label for dense chips, e.g. "Google Gemini" -> "Gemini". */
     val shortLabel: String
@@ -79,6 +83,8 @@ object AiProviders {
         suggestedModels = listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"),
         modelHint = "openai/gpt-oss-20b",
         accent = 0xFFF55036,
+        freeDailyLimit = 100,
+        speedLabel = "fastest",
     )
 
     val GEMINI = AiProviderSpec(
@@ -103,6 +109,8 @@ object AiProviders {
         trainingWarning = "On the free tier Google may use what you send to improve its products, " +
             "and human reviewers may read it. Don't send personal or sensitive data.",
         accent = 0xFF4285F4,
+        freeDailyLimit = 500,
+        speedLabel = "balanced",
     )
 
     val ZAI = AiProviderSpec(
@@ -124,6 +132,7 @@ object AiProviders {
         suggestedModels = listOf("glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"),
         modelHint = "glm-4.7-flash",
         accent = 0xFF10B981,
+        speedLabel = "balanced",
     )
 
     val OPENAI = AiProviderSpec(
@@ -144,6 +153,7 @@ object AiProviders {
         modelHint = "Add a key to load models",
         requiresBilling = true,
         accent = 0xFF0EA5E9,
+        speedLabel = "flagship",
     )
 
     val ANTHROPIC = AiProviderSpec(
@@ -164,6 +174,7 @@ object AiProviders {
         modelHint = "Add a key to load models",
         requiresBilling = true,
         accent = 0xFFD97757,
+        speedLabel = "strong",
     )
 
     val OPENROUTER = AiProviderSpec(
@@ -183,6 +194,30 @@ object AiProviders {
         suggestedModels = emptyList(),
         modelHint = "Add a key to load models",
         accent = 0xFF8B5CF6,
+        freeDailyLimit = 50,
+        speedLabel = "variety",
+    )
+
+    val CEREBRAS = AiProviderSpec(
+        id = "CEREBRAS",
+        label = "Cerebras",
+        protocol = AiProtocol.OPENAI,
+        baseUrl = "https://api.cerebras.ai/v1",
+        keyPrefixHint = "csk-…",
+        keyUrl = "https://cloud.cerebras.ai",
+        keySteps = listOf(
+            "Sign up at cloud.cerebras.ai (email is enough to start).",
+            "API Keys → Create API Key, copy it — it is shown once.",
+            "New accounts get $5 of trial credit that lasts 30 days.",
+            "After the credit ends, add a payment method or use another provider.",
+        ),
+        freeNote = "Trial: \$5 credit for 30 days on gpt-oss-120b and qwen-3.8-27b, at 5 requests/min " +
+            "and 1M tokens/day. Fastest inference of any provider here — usually first token in under a second.",
+        defaultModel = "gpt-oss-120b",
+        suggestedModels = listOf("gpt-oss-120b", "qwen-3.8-27b"),
+        modelHint = "gpt-oss-120b",
+        accent = 0xFFFFA116,
+        speedLabel = "instant",
     )
 
     val CUSTOM = AiProviderSpec(
@@ -206,10 +241,11 @@ object AiProviders {
     )
 
     /** Free-first order, so a fresh install lands on a provider that works without a card. */
-    val all: List<AiProviderSpec> = listOf(GROQ, GEMINI, ZAI, OPENAI, ANTHROPIC, OPENROUTER, CUSTOM)
+    val all: List<AiProviderSpec> = listOf(GROQ, GEMINI, ZAI, CEREBRAS, OPENROUTER, OPENAI, ANTHROPIC, CUSTOM)
 
     /** Order the automatic failover tries when several keys exist: free tiers first. */
-    val failoverOrder: List<String> = listOf(GROQ.id, GEMINI.id, ZAI.id, OPENROUTER.id, OPENAI.id, ANTHROPIC.id, CUSTOM.id)
+    val failoverOrder: List<String> =
+        listOf(GROQ.id, GEMINI.id, ZAI.id, CEREBRAS.id, OPENROUTER.id, OPENAI.id, ANTHROPIC.id, CUSTOM.id)
 
     fun byId(id: String): AiProviderSpec = all.firstOrNull { it.id == id } ?: GROQ
 

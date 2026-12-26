@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -16,11 +18,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,134 +50,228 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mythos.ai.AiChatViewModel
+import app.mythos.ai.AiSessionSummary
 import app.mythos.ai.AiUiState
-import app.mythos.ai.domain.AiProviderSpec
 
 /**
- * The dock orb's only destination.
+ * The dock orb's only destination: a chat panel that keeps everything in one place.
  *
- * Chat on one tab, keys on the other, and a single switcher sheet reachable from the header that
- * moves provider **and** model in one tap — the reason switching stopped being a chore.
+ * There are no tabs and no second screen. Provider and model switching happens inline under the
+ * header, history opens inline as well, and provider/key management lives in
+ * Settings → AI providers & keys (a configuration surface, not part of the conversation).
+ *
+ * Layout is responsive rather than merely scaled: phones get a bottom sheet with the picker folding
+ * down over the transcript, while tablets (>= 840dp) get two panes — conversation on the left, model
+ * and provider rail pinned on the right — which is what a large screen is actually good for.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MythosAiPanel(
     onDismiss: () -> Unit,
+    onOpenProviderSettings: () -> Unit = {},
     viewModel: AiChatViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var tab by remember { mutableStateOf(0) }
-    var switcherOpen by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(
-            modifier = Modifier
+        BoxWithConstraints(
+            Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.94f)
+                .fillMaxHeight(0.95f)
                 .imePadding()
                 .navigationBarsPadding(),
         ) {
-            PanelHeader(
-                state = state,
-                tab = tab,
-                onTab = { tab = it },
-                onDismiss = onDismiss,
-                onOpenSwitcher = { switcherOpen = true },
-            )
+            val wide = maxWidth >= 840.dp
+            val compact = maxWidth < 600.dp
 
-            AnimatedVisibility(visible = state.notice != null) {
-                NoticeBar(text = state.notice.orEmpty(), onDismissNotice = viewModel::dismissNotice)
-            }
+            if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        PanelHeader(
+                            state = state,
+                            wide = true,
+                            onToggleHistory = { viewModel.setHistoryOpen(!state.historyOpen) },
+                            onNewChat = viewModel::newChat,
+                            onToggleSwitcher = { viewModel.setModelSwitcher(!state.modelSwitcherOpen) },
+                            onOpenProviderSettings = onOpenProviderSettings,
+                            onDismiss = onDismiss,
+                        )
+                        NoticeSlot(state = state, onDismissNotice = viewModel::dismissNotice)
+                        HistorySlot(
+                            state = state,
+                            onOpen = viewModel::openChat,
+                            onDelete = viewModel::deleteChat,
+                            onNew = viewModel::newChat,
+                            inline = true,
+                        )
+                        Box(Modifier.weight(1f)) {
+                            AiChatTab(
+                                state = state,
+                                viewModel = viewModel,
+                                compact = false,
+                                onOpenSwitcher = { viewModel.setModelSwitcher(true) },
+                                onOpenProviderSettings = onOpenProviderSettings,
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .width(340.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
+                            .padding(top = 8.dp),
+                    ) {
+                        AiModelPanel(
+                            state = state,
+                            compact = false,
+                            onPick = viewModel::chooseModel,
+                            onRefresh = { spec -> viewModel.refreshModels(spec) },
+                            onClose = { viewModel.setModelSwitcher(false) },
+                            onOpenProviderSettings = onOpenProviderSettings,
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .widthIn(max = 900.dp),
+                ) {
+                    PanelHeader(
+                        state = state,
+                        wide = false,
+                        onToggleHistory = { viewModel.setHistoryOpen(!state.historyOpen) },
+                        onNewChat = viewModel::newChat,
+                        onToggleSwitcher = { viewModel.setModelSwitcher(!state.modelSwitcherOpen) },
+                        onOpenProviderSettings = onOpenProviderSettings,
+                        onDismiss = onDismiss,
+                    )
+                    NoticeSlot(state = state, onDismissNotice = viewModel::dismissNotice)
 
-            Box(Modifier.weight(1f)) {
-                when (tab) {
-                    0 -> AiChatTab(
-                        state = state,
-                        viewModel = viewModel,
-                        onOpenSwitcher = { switcherOpen = true },
-                        onOpenKeys = { tab = 1 },
-                    )
-                    else -> AiKeysTab(
-                        state = state,
-                        viewModel = viewModel,
-                        onOpenSwitcher = { switcherOpen = true },
-                    )
+                    AnimatedVisibility(visible = state.historyOpen) {
+                        HistorySlot(
+                            state = state,
+                            onOpen = viewModel::openChat,
+                            onDelete = viewModel::deleteChat,
+                            onNew = viewModel::newChat,
+                            inline = false,
+                        )
+                    }
+                    AnimatedVisibility(visible = state.modelSwitcherOpen) {
+                        AiModelPanel(
+                            state = state,
+                            compact = compact,
+                            onPick = viewModel::chooseModel,
+                            onRefresh = { spec -> viewModel.refreshModels(spec) },
+                            onClose = { viewModel.setModelSwitcher(false) },
+                            onOpenProviderSettings = onOpenProviderSettings,
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        AiChatTab(
+                            state = state,
+                            viewModel = viewModel,
+                            compact = compact,
+                            onOpenSwitcher = { viewModel.setModelSwitcher(true) },
+                            onOpenProviderSettings = onOpenProviderSettings,
+                        )
+                    }
                 }
             }
         }
-    }
-
-    if (switcherOpen) {
-        AiModelSwitcher(
-            state = state,
-            onPick = { spec, modelId ->
-                viewModel.chooseModel(spec, modelId)
-                switcherOpen = false
-            },
-            onRefresh = { spec -> viewModel.refreshModels(spec) },
-            onAddKey = {
-                switcherOpen = false
-                tab = 1
-            },
-            onClose = { switcherOpen = false },
-        )
     }
 }
 
 @Composable
 private fun PanelHeader(
     state: AiUiState,
-    tab: Int,
-    onTab: (Int) -> Unit,
+    wide: Boolean,
+    onToggleHistory: () -> Unit,
+    onNewChat: () -> Unit,
+    onToggleSwitcher: () -> Unit,
+    onOpenProviderSettings: () -> Unit,
     onDismiss: () -> Unit,
-    onOpenSwitcher: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (wide) 16.dp else 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SparkOrb()
-            Spacer(Modifier.width(11.dp))
+            SparkOrb(size = 32)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("MYTHOS AI", fontWeight = FontWeight.Bold, fontSize = 15.5.sp, letterSpacing = 0.4.sp)
+                Text(
+                    "MYTHOS AI",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    letterSpacing = 0.4.sp,
+                )
                 Text(
                     subtitle(state),
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(19.dp))
+            IconButton(onClick = onToggleHistory, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.History,
+                    contentDescription = "History",
+                    modifier = Modifier.size(17.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onNewChat, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = "New chat",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onOpenProviderSettings, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.Settings,
+                    contentDescription = "AI providers",
+                    modifier = Modifier.size(17.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(9.dp))
         Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            SegmentedTab("Chat", tab == 0, Modifier.weight(1f)) { onTab(0) }
-            SegmentedTab("Providers & keys", tab == 1, Modifier.weight(1f)) { onTab(1) }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            ProviderPill(state.provider, state.isKeyed(state.providerId), onClick = onOpenSwitcher)
-            ModelPill(state.model.ifBlank { "choose a model" }, onClick = onOpenSwitcher)
-            Spacer(Modifier.weight(1f))
+            SwitchPill(
+                primary = state.provider.shortLabel,
+                secondary = state.model.ifBlank { "choose a model" },
+                accent = Color(state.provider.accent),
+                dot = if (state.keyConfigured) DotState.OK else DotState.WARN,
+                onClick = onToggleSwitcher,
+            )
+            val used = state.usedToday(state.providerId)
+            val limit = state.provider.freeDailyLimit
+            if (limit != null) {
+                PillRow(
+                    text = "$used/$limit today",
+                    accent = if (used >= limit) AiWarn else MaterialTheme.colorScheme.onSurfaceVariant,
+                    background = (if (used >= limit) AiWarn else AiAzure).copy(alpha = 0.12f),
+                )
+            }
             if (state.failoverCount > 0) {
-                PillBox(
-                    text = "auto-failover ${state.failoverCount + 1}",
+                PillRow(
+                    text = "${state.failoverCount + 1} ready",
                     accent = AiOk,
-                    background = AiOk.copy(alpha = 0.14f),
+                    background = AiOk.copy(alpha = 0.13f),
                 )
             }
         }
@@ -179,93 +280,162 @@ private fun PanelHeader(
 }
 
 private fun subtitle(state: AiUiState): String {
-    val models = state.models.size
-    val provider = state.provider.label
-    val base = if (models > 0) "$provider · $models models" else provider
     val routed = state.routedVia
+    val base = buildString {
+        append(state.provider.label)
+        if (state.models.isNotEmpty()) append(" · ${state.models.size} models")
+    }
     return when {
-        routed != null && routed != provider -> "$base · answered via $routed"
+        routed != null && routed != state.provider.label -> "$base · answered via $routed"
         state.sending -> "$base · thinking…"
         else -> base
     }
 }
 
 @Composable
-private fun ProviderPill(spec: AiProviderSpec, keyed: Boolean, onClick: () -> Unit) {
+private fun SwitchPill(
+    primary: String,
+    secondary: String,
+    accent: Color,
+    dot: DotState,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .background(accent.copy(alpha = 0.14f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(if (keyed) DotState.OK else DotState.WARN)
-        Spacer(Modifier.width(7.dp))
-        Text(spec.shortLabel, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.width(3.dp))
-        Icon(
-            Icons.Rounded.ArrowDropDown,
-            contentDescription = null,
-            modifier = Modifier.size(15.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun ModelPill(model: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(AiAzure.copy(alpha = 0.13f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+        StatusDot(dot, size = 6)
+        Spacer(Modifier.width(6.dp))
+        Text(primary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = accent)
+        Spacer(Modifier.width(4.dp))
         Text(
-            model,
-            fontSize = 11.sp,
+            secondary,
+            fontSize = 10.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            color = AiAzure,
+            modifier = Modifier.widthIn(max = 150.dp),
+            color = accent.copy(alpha = 0.85f),
         )
-        Spacer(Modifier.width(3.dp))
         Icon(
             Icons.Rounded.ArrowDropDown,
-            contentDescription = "Change model",
+            contentDescription = "Switch model",
             modifier = Modifier.size(15.dp),
-            tint = AiAzure,
+            tint = accent,
         )
     }
 }
 
 @Composable
-private fun PillBox(text: String, accent: Color, background: Color) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(background)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-    ) {
-        Text(text, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = accent)
+private fun NoticeSlot(state: AiUiState, onDismissNotice: () -> Unit) {
+    AnimatedVisibility(visible = state.notice != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 3.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(AiAzure.copy(alpha = 0.12f))
+                .padding(start = 11.dp, end = 3.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(state.notice.orEmpty(), fontSize = 11.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = onDismissNotice, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(13.dp))
+            }
+        }
     }
 }
 
 @Composable
-private fun NoticeBar(text: String, onDismissNotice: () -> Unit) {
+private fun HistorySlot(
+    state: AiUiState,
+    onOpen: (Long) -> Unit,
+    onDelete: (Long) -> Unit,
+    onNew: () -> Unit,
+    inline: Boolean,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (inline) 16.dp else 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("History", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            Spacer(Modifier.width(7.dp))
+            Text(
+                "${state.sessions.size} saved",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            SecondaryButton(label = "New", modifier = Modifier.width(58.dp)) { onNew() }
+        }
+        Spacer(Modifier.height(6.dp))
+        if (state.sessions.isEmpty()) {
+            Text(
+                "No saved conversations yet.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().height(if (inline) 260.dp else 200.dp)) {
+                items(state.sessions, key = { it.id }) { session ->
+                    HistoryRow(
+                        session = session,
+                        active = session.id == state.activeSessionId,
+                        onOpen = { onOpen(session.id) },
+                        onDelete = { onDelete(session.id) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun HistoryRow(
+    session: AiSessionSummary,
+    active: Boolean,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .background(AiAzure.copy(alpha = 0.12f))
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(vertical = 1.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) AiAzure.copy(alpha = 0.1f) else Color.Transparent)
+            .clickable(onClick = onOpen)
+            .padding(start = 9.dp, end = 3.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
-        IconButton(onClick = onDismissNotice, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                session.title,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${session.messageCount} messages",
+                fontSize = 9.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
+            Icon(
+                Icons.Rounded.Delete,
+                contentDescription = "Delete",
+                modifier = Modifier.size(13.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

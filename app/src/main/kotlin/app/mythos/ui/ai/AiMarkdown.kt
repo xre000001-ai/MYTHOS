@@ -1,0 +1,382 @@
+package app.mythos.ui.ai
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Chat rendering for model output.
+ *
+ * Models answer in Markdown whether or not the app asked them to, so the panel has to render it —
+ * otherwise the user reads `**bold**` and stray `***` in every reply. This renderer covers what a
+ * chat model actually emits in practice: fenced code, headings, bullet and numbered lists,
+ * blockquotes, rules, and inline bold / italic / strikethrough / code / links.
+ *
+ * Anything it does not understand is shown as plain text with markdown punctuation cleaned out, so a
+ * run of asterisks can never reach the screen.
+ */
+@Composable
+internal fun AiMarkdown(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    isUser: Boolean = false,
+) {
+    val blocks = remember(text) { MarkdownParser.parse(text) }
+    Column(modifier) {
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is MdBlock.Code -> CodeBlock(language = block.language, code = block.code)
+                is MdBlock.Heading -> {
+                    if (index > 0) Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = MarkdownParser.inline(block.text, color, heading = true),
+                        fontSize = (18 - block.level).toFloat().coerceAtLeast(13.5f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = color,
+                        lineHeight = 21.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+                is MdBlock.Bullet -> MarkedLine(
+                    marker = "•",
+                    body = MarkdownParser.inline(block.text, color),
+                    color = color,
+                )
+                is MdBlock.Numbered -> MarkedLine(
+                    marker = "${block.index}.",
+                    body = MarkdownParser.inline(block.text, color),
+                    color = color,
+                )
+                is MdBlock.Quote -> Row(Modifier.padding(vertical = 2.dp)) {
+                    Box(
+                        Modifier
+                            .width(2.dp)
+                            .height(18.dp)
+                            .background(color.copy(alpha = 0.35f), RoundedCornerShape(2.dp)),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        MarkdownParser.inline(block.text, color),
+                        fontSize = 13.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = color.copy(alpha = 0.85f),
+                        lineHeight = 19.sp,
+                    )
+                }
+                is MdBlock.Rule -> Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .height(1.dp)
+                        .background(color.copy(alpha = 0.2f)),
+                )
+                is MdBlock.Paragraph -> {
+                    if (index > 0) Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = MarkdownParser.inline(block.text, color),
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.5.sp,
+                        color = color,
+                        fontWeight = if (isUser) FontWeight.Normal else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkedLine(marker: String, body: AnnotatedString, color: Color) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+        Text(
+            marker,
+            fontSize = 13.sp,
+            color = color.copy(alpha = 0.7f),
+            modifier = Modifier.width(16.dp),
+        )
+        Text(body, fontSize = 13.5.sp, lineHeight = 19.5.sp, color = color)
+    }
+}
+
+@Composable
+private fun CodeBlock(language: String, code: String) {
+    var copied by remember(code) { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0E1420)),
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    language.ifBlank { "code" }.lowercase(),
+                    fontSize = 9.sp,
+                    color = Color(0xFF8AA0BD),
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            clipboard.setText(AnnotatedString(code))
+                            copied = true
+                        }
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        if (copied) Icons.Rounded.Done else Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy code",
+                        modifier = Modifier.size(11.dp),
+                        tint = Color(0xFF8AA0BD),
+                    )
+                    Text(
+                        if (copied) "copied" else "copy",
+                        fontSize = 9.sp,
+                        color = Color(0xFF8AA0BD),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                code,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = Color(0xFFD7E3F4),
+            )
+        }
+    }
+}
+
+// --- parser -----------------------------------------------------------------------------------
+
+internal sealed interface MdBlock {
+    data class Paragraph(val text: String) : MdBlock
+    data class Heading(val level: Int, val text: String) : MdBlock
+    data class Bullet(val text: String) : MdBlock
+    data class Numbered(val index: Int, val text: String) : MdBlock
+    data class Quote(val text: String) : MdBlock
+    data class Code(val language: String, val code: String) : MdBlock
+    data object Rule : MdBlock
+}
+
+internal object MarkdownParser {
+
+    private val numbered = Regex("""^(\d{1,2})[.)]\s+(.*)$""")
+    private val bullet = Regex("""^[-*+•]\s+(.*)$""")
+    private val heading = Regex("""^(#{1,6})\s+(.*)$""")
+
+    fun parse(source: String): List<MdBlock> {
+        val blocks = mutableListOf<MdBlock>()
+        val paragraph = StringBuilder()
+        val lines = source.replace("\r\n", "\n").split("\n")
+        var index = 0
+
+        fun flushParagraph() {
+            if (paragraph.isNotBlank()) {
+                blocks.add(MdBlock.Paragraph(paragraph.toString().trim()))
+                paragraph.clear()
+            }
+        }
+
+        while (index < lines.size) {
+            val raw = lines[index]
+            val line = raw.trimEnd()
+            val trimmed = line.trim()
+
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                flushParagraph()
+                val fence = trimmed.take(3)
+                val language = trimmed.drop(3).trim()
+                val code = StringBuilder()
+                index++
+                while (index < lines.size && !lines[index].trim().startsWith(fence)) {
+                    code.append(lines[index]).append('\n')
+                    index++
+                }
+                index++ // closing fence
+                blocks.add(MdBlock.Code(language, code.toString().trimEnd('\n')))
+                continue
+            }
+
+            when {
+                trimmed.isEmpty() -> flushParagraph()
+
+                trimmed == "---" || trimmed == "***" || trimmed == "___" -> {
+                    flushParagraph()
+                    blocks.add(MdBlock.Rule)
+                }
+
+                heading.matches(trimmed) -> {
+                    flushParagraph()
+                    val match = heading.find(trimmed)!!
+                    blocks.add(MdBlock.Heading(match.groupValues[1].length, match.groupValues[2].trim()))
+                }
+
+                bullet.matches(trimmed) -> {
+                    flushParagraph()
+                    blocks.add(MdBlock.Bullet(bullet.find(trimmed)!!.groupValues[1].trim()))
+                }
+
+                numbered.matches(trimmed) -> {
+                    flushParagraph()
+                    val match = numbered.find(trimmed)!!
+                    blocks.add(MdBlock.Numbered(match.groupValues[1].toIntOrNull() ?: 1, match.groupValues[2].trim()))
+                }
+
+                trimmed.startsWith(">") -> {
+                    flushParagraph()
+                    blocks.add(MdBlock.Quote(trimmed.removePrefix(">").trim()))
+                }
+
+                else -> {
+                    if (paragraph.isNotEmpty()) paragraph.append('\n')
+                    paragraph.append(line.trim())
+                }
+            }
+            index++
+        }
+        flushParagraph()
+        return blocks
+    }
+
+    /**
+     * Inline pass. Handles `code`, ***bold italic***, **bold**, *italic*, ~~strike~~ and [links](url).
+     * Any asterisk that survives parsing is dropped, which is what keeps `***` off the screen.
+     */
+    fun inline(
+        text: String,
+        color: Color,
+        heading: Boolean = false,
+    ): AnnotatedString = buildAnnotatedString {
+        var i = 0
+        var plain = StringBuilder()
+
+        fun flush() {
+            if (plain.isNotEmpty()) {
+                append(plain.toString())
+                plain = StringBuilder()
+            }
+        }
+
+        fun readUntil(token: String, from: Int): Int {
+            val end = text.indexOf(token, from)
+            return if (end > from) end else -1
+        }
+
+        while (i < text.length) {
+            val ch = text[i]
+
+            // inline code
+            if (ch == '`') {
+                val end = readUntil("`", i + 1)
+                if (end > 0) {
+                    flush()
+                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = color.copy(alpha = 0.12f)))
+                    append(text.substring(i + 1, end))
+                    pop()
+                    i = end + 1
+                    continue
+                }
+            }
+
+            // links [label](url) -> label underlined
+            if (ch == '[') {
+                val close = text.indexOf(']', i + 1)
+                if (close > i && close + 1 < text.length && text[close + 1] == '(') {
+                    val endUrl = text.indexOf(')', close + 2)
+                    if (endUrl > close) {
+                        flush()
+                        pushStyle(SpanStyle(textDecoration = TextDecoration.Underline))
+                        append(text.substring(i + 1, close))
+                        pop()
+                        i = endUrl + 1
+                        continue
+                    }
+                }
+            }
+
+            // emphasis: longest marker wins
+            if (ch == '*' || ch == '_' || ch == '~') {
+                val marker = when {
+                    text.startsWith("***", i) -> "***"
+                    text.startsWith("**", i) -> "**"
+                    text.startsWith("~~", i) -> "~~"
+                    else -> ch.toString()
+                }
+                val end = readUntil(marker, i + marker.length)
+                if (end > 0) {
+                    flush()
+                    pushStyle(
+                        when (marker) {
+                            "***" -> SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
+                            "**" -> SpanStyle(fontWeight = FontWeight.Bold)
+                            "~~" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                            else -> SpanStyle(fontStyle = FontStyle.Italic)
+                        },
+                    )
+                    append(parseNested(text.substring(i + marker.length, end), color))
+                    pop()
+                    i = end + marker.length
+                    continue
+                }
+                // unmatched marker: drop it rather than printing it
+                i += if (marker.length > 1) marker.length else 1
+                continue
+            }
+
+            plain.append(ch)
+            i++
+        }
+        flush()
+        if (heading) {
+            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), 0, length)
+        }
+    }
+
+    /** Nested emphasis inside a run is rare; strip its markers but keep the words. */
+    private fun parseNested(inner: String, color: Color): String =
+        inner.replace("***", "").replace("**", "").replace("~~", "")
+}

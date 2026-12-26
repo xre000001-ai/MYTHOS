@@ -184,13 +184,13 @@ internal fun SecondaryButton(
 @Composable
 internal fun Modifier.aiCard(
     borderColor: Color? = null,
-    borderWidth: Int = 1,
+    borderWidth: androidx.compose.ui.unit.Dp = 1.dp,
 ): Modifier = this
     .fillMaxWidth()
     .clip(RoundedCornerShape(18.dp))
     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f))
     .border(
-        borderWidth.dp,
+        borderWidth,
         borderColor ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
         RoundedCornerShape(18.dp),
     )
