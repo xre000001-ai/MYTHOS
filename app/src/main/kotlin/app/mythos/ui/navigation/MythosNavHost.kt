@@ -49,6 +49,7 @@ import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosPillDock
+import app.mythos.ui.ai.AiProvidersScreen
 import app.mythos.ui.ai.MythosAiPanel
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -104,6 +105,7 @@ object MythosRoutes {
     const val PLUGINS = "plugins"
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
+    const val AI_PROVIDERS = "ai-providers"
     const val LIVE_TV = "livetv"
     const val PROFILES = "profiles"
     const val COLLECTION_FOLDER = "collection/{collectionId}/{folderId}"
@@ -360,12 +362,16 @@ fun MythosNavHost(
                         onOpenProfiles = { navController.navigate(MythosRoutes.PROFILES) { launchSingleTop = true } },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
                         onOpenPlugins = { navController.navigate(MythosRoutes.PLUGINS) { launchSingleTop = true } },
+                        onOpenAiProviders = { navController.navigate(MythosRoutes.AI_PROVIDERS) { launchSingleTop = true } },
                         onOpenCollectionFolder = { colId, folId ->
                             navController.navigate("collection/${Uri.encode(colId)}/${Uri.encode(folId)}") {
                                 launchSingleTop = true
                             }
                         },
                     )
+                }
+                composable(MythosRoutes.AI_PROVIDERS) {
+                    AiProvidersScreen(onBack = { navController.popBackStack() })
                 }
                 composable(
                     route = MythosRoutes.DETAILS,
@@ -472,7 +478,13 @@ fun MythosNavHost(
         }
 
         if (showAiSheet) {
-            MythosAiPanel(onDismiss = { showAiSheet = false })
+            MythosAiPanel(
+                onDismiss = { showAiSheet = false },
+                onOpenProviderSettings = {
+                    showAiSheet = false
+                    navController.navigate(MythosRoutes.AI_PROVIDERS) { launchSingleTop = true }
+                },
+            )
         }
 
         if (showDock) {
