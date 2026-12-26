@@ -25,6 +25,13 @@ sealed interface AiEvent {
      */
     data class Limits(val rateLimit: AiRateLimit) : AiEvent
 
+    /**
+     * The model the provider says it ran, read from the first streamed frame. Providers do remap
+     * ids (aliases, dated snapshots), and a model's own claim about which version it is means
+     * nothing — "ask it which model you are" is how a 3.5 selection gets described as 1.5.
+     */
+    data class Reported(val providerId: String, val model: String) : AiEvent
+
     data class Delta(val text: String) : AiEvent
     data object Done : AiEvent
     data class Failure(val failure: AiFailure) : AiEvent

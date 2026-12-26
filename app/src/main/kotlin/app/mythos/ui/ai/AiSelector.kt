@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +134,13 @@ internal fun ModelMenu(
     // Providers do return the same id twice (mirrored aliases); a lazy list with a duplicate key
     // throws at runtime, so the menu lists each model once.
     val models = remember(state.providerId, state.catalog) { state.models.distinct() }
+    // Open on the selection. A provider with 300 models (OpenRouter) otherwise presents the top of
+    // the alphabet, and the row under the finger is rarely the row the user meant.
+    val listState = rememberLazyListState()
+    val selectedIndex = models.indexOf(state.model)
+    LaunchedEffect(state.providerId, models.size) {
+        if (selectedIndex > 0) listState.scrollToItem((selectedIndex - 1).coerceAtLeast(0))
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -168,7 +177,7 @@ internal fun ModelMenu(
         }
 
         val accent = Color(state.provider.accent)
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
             items(models, key = { it }) { id ->
                 val selected = state.model == id
                 // Context window, straight from the provider's /models reply. Blank for providers

@@ -41,6 +41,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,11 @@ internal fun AiChatTab(
 ) {
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    // The model list is drawn in the layout, above the composer, so the keyboard steals its room:
+    // with the IME up only the first row or two survived, and a tap landed on the model that was
+    // already selected. Opening the list closes the keyboard and gives the menu the whole panel.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
 
     LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
         // reverseLayout, so item 0 is the newest. Only follow the stream while the reader is still
@@ -127,7 +134,11 @@ internal fun AiChatTab(
                 label = state.infoFor(state.model)?.label?.takeIf { it.isNotBlank() }
                     ?: state.model.ifBlank { "model" },
                 spec = state.provider,
-                onClick = onOpenModelMenu,
+                onClick = {
+                    keyboard?.hide()
+                    focus.clearFocus()
+                    onOpenModelMenu()
+                },
             )
             Spacer(Modifier.width(6.dp))
 

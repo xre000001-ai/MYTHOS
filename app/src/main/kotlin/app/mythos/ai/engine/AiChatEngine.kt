@@ -164,6 +164,13 @@ class AiChatEngine @Inject constructor(
                         is AiEvent.Limits -> emit(
                             AiEvent.Limits(event.rateLimit.copy(keySlot = slot)),
                         )
+                        // The provider's own name for the model it ran, straight from the wire.
+                        is AiEvent.Reported -> {
+                            if (event.model != model) {
+                                AiLog.add("   provider reports '${event.model}' for requested '$model'")
+                            }
+                            emit(event)
+                        }
                         else -> Unit
                     }
                 }

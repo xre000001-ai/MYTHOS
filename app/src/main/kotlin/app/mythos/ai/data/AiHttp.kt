@@ -166,6 +166,10 @@ class AiHttp @Inject constructor() {
                 if (!contentType.contains("event-stream", ignoreCase = true)) {
                     val whole = body.string()
                     AiLog.add("   non-stream body ${whole.length} chars")
+                    val reportedName = runCatching {
+                        org.json.JSONObject(whole).optString("model")
+                    }.getOrDefault("")
+                    if (reportedName.isNotBlank()) emit(AiEvent.Reported(spec.id, reportedName))
                     val text = wire.extractWholeBody(whole)
                     if (text.isNotBlank()) {
                         emit(AiEvent.Delta(text))
@@ -182,6 +186,8 @@ class AiHttp @Inject constructor() {
 
                 val source = body.source()
                 var produced = false
+                // What the provider calls the model it is running, taken from the wire itself.
+                var reported: String? = null
                 var chunks = 0
                 var midFailure: AiFailure? = null
                 while (!source.exhausted()) {
@@ -195,6 +201,15 @@ class AiHttp @Inject constructor() {
                         return@use
                     }
                     chunks++
+                    if (reported == null && payload.contains("\"model\"")) {
+                        val name = runCatching {
+                            org.json.JSONObject(payload).optString("model")
+                        }.getOrDefault("")
+                        if (name.isNotBlank()) {
+                            reported = name
+                            emit(AiEvent.Reported(spec.id, name))
+                        }
+                    }
                     when (val event = wire.parseChunk(payload)) {
                         is AiEvent.Delta -> {
                             produced = true
@@ -353,7 +368,13 @@ class AiHttp @Inject constructor() {
             )
             429 -> AiFailure(
                 AiFailure.Kind.QUOTA,
-                "${spec.label}: rate limited or out of free quota (HTTP 429). $detail",
+                "${spec.label}: HTTP 429 — " +
+                    detail.ifBlank { "rate limited" } +
+                    // Z.ai and friends answer 429 when the account is empty, which is a billing
+                    // problem no retry fixes.
+                    if (raw.contains("balance", true) || raw.contains("insufficient", true) ||
+                        raw.contains("1113")
+                    ) " (this key has no balance left)" else "",
                 retry,
             )
             500, 502, 503, 504 -> AiFailure(

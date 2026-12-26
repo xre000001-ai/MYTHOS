@@ -782,6 +782,8 @@ class AiChatViewModel @Inject constructor(
             var accumulated = ""
             var failure: AiFailure? = null
             var lastRoute: AiEvent.Route? = null
+        // What the provider said it ran, when it said anything.
+        var reportedModel: String? = null
             var usageCounted = false
             // One state write per token meant one full Markdown re-parse per token. 60 ms is still
             // far smoother than the stream and turns a 30-token burst into a handful of frames.
@@ -795,6 +797,10 @@ class AiChatViewModel @Inject constructor(
                 turns = turns,
             ).collect { event ->
                 when (event) {
+                    is AiEvent.Reported -> {
+                        reportedModel = event.model
+                    }
+
                     is AiEvent.Route -> {
                         lastRoute = event
                         accumulated = ""
@@ -865,23 +871,22 @@ class AiChatViewModel @Inject constructor(
                     AiLog.add("⚠ ${specUsed.label}: $pickedLabel did not answer, $answeredLabel did")
                 }
                 _state.update { current ->
-                    val sameProvider = current.providerId == specUsed.id
+                    // Nothing moves the selection except the user. Not a refresh, not a failover,
+                    // not a successful answer — that was the whole bug: the app kept "helpfully"
+                    // following whatever had just answered, so the next send left from there.
                     current.copy(
-                        providerId = specUsed.id,
-                        // A Groq model id means nothing to Gemini, so the id is only adopted when the
-                        // provider itself changed. On the same provider the pick stays put.
-                        model = if (sameProvider) current.model
-                        else (current.chosenModel[specUsed.id] ?: route.model),
-                        routedVia = specUsed.label,
-                        notice = if (substituted) {
-                            "${specUsed.label}: $pickedLabel was not used — answered with $answeredLabel"
-                        } else {
-                            current.notice
+                        routedVia = if (specUsed.id == current.providerId) null else specUsed.label,
+                        notice = when {
+                            substituted ->
+                                "${specUsed.label}: $pickedLabel was not used — answered with $answeredLabel"
+                            // An alias or a dated snapshot: the reply is fine, the name on it was not.
+                            reportedModel != null && reportedModel != requestedModel ->
+                                "${specUsed.label} ran ${modelLabel(specUsed.id, reportedModel!!)}"
+                            else -> current.notice
                         },
                         health = current.health + (specUsed.id to ProviderHealth(specUsed.id, lastOkAtMs = now())),
                     )
                 }
-                persistSelection()
             }
 
             updateAssistant(
@@ -891,8 +896,9 @@ class AiChatViewModel @Inject constructor(
                 error = if (accumulated.isBlank()) (failure?.message ?: "No reply.") else null,
                 // Which model answered, not just which provider: "via Groq · GPT OSS 20B".
                 routeLabel = lastRoute?.let { answered ->
+                    val shown = reportedModel ?: answered.model
                     AiProviders.byId(answered.providerId).shortLabel + " · " +
-                        modelLabel(answered.providerId, answered.model)
+                        modelLabel(answered.providerId, shown)
                 },
             )
             } finally {
