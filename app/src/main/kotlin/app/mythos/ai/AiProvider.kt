@@ -1,8 +1,8 @@
 package app.mythos.ai
 
 /**
- * Which wire protocol a provider speaks. Everything that is OpenAI-compatible shares one
- * implementation, so adding a provider later is a registry entry rather than new code.
+ * Which wire protocol a provider speaks. Everything OpenAI-compatible shares one implementation,
+ * so adding a provider later is a registry entry rather than new code.
  */
 enum class AiProtocol {
     /** POST {base}/chat/completions, `Authorization: Bearer`, SSE `data: {...}` + `[DONE]`. */
@@ -22,12 +22,11 @@ enum class AiProtocol {
  * brings their own key, it is stored encrypted on the device (see [AiKeyStore]) and every request
  * goes straight from the phone to the provider.
  *
- * @param keyUrl the page where the user creates the key. Shown inside the app, so nobody has to
- *   leave it guessing where a key comes from.
- * @param keySteps short, numbered instructions mirrored from that console.
- * @param freeNote what the free tier actually gives, in the provider's own currency of limits.
- * @param suggestedModels model ids verified against each provider's live catalogue. They are
- *   suggestions in an editable field, never a hard-coded assumption.
+ * @param keyUrl page where the key is created, opened from inside the app.
+ * @param keySteps numbered instructions mirrored from that console.
+ * @param freeNote what the free tier gives, in the provider's own limits.
+ * @param suggestedModels fallback chips used only before the live model list is fetched.
+ * @param modelsPath path appended to the base URL for model discovery.
  */
 data class AiProviderSpec(
     val id: String,
@@ -43,8 +42,9 @@ data class AiProviderSpec(
     val modelHint: String,
     val requiresBilling: Boolean = false,
     val trainingWarning: String? = null,
-    /** Custom endpoints cannot be listed ahead of time, so the user types everything. */
     val userSuppliedBaseUrl: Boolean = false,
+    val modelsPath: String = "/models",
+    val accent: Long,
 )
 
 object AiProviders {
@@ -57,21 +57,17 @@ object AiProviders {
         keyPrefixHint = "gsk_…",
         keyUrl = "https://console.groq.com/keys",
         keySteps = listOf(
-            "console.groq.com-এ Google বা GitHub দিয়ে সাইন ইন করো।",
-            "বাঁ দিকের মেনু থেকে API Keys → Create API Key।",
-            "key কপি করো (gsk_ দিয়ে শুরু) — একবারই পুরোটা দেখায়।",
-            "কার্ড লাগে না; ফ্রি প্ল্যান এখনই কাজ করবে।",
+            "Open console.groq.com and sign in with Google or GitHub.",
+            "Left menu → API Keys → Create API Key.",
+            "Copy the key (starts with gsk_). It is shown in full only once.",
+            "No card needed — the free plan works immediately.",
         ),
-        freeNote = "ফ্রি: ১০ RPM, দিনে ১০০ রিকোয়েস্ট প্রতিটি মডেলে (৩টি মডেল = ~৩০০/দিন)। " +
-            "Whisper আলাদা: ১০০ রিকোয়েস্ট, ২ ঘণ্টা অডিও/দিন।",
+        freeNote = "Free: 10 RPM and 100 requests/day per model (~300/day across the three chat " +
+            "models). Whisper is separate: 100 requests, 2 hours of audio per day.",
         defaultModel = "openai/gpt-oss-20b",
-        suggestedModels = listOf(
-            "openai/gpt-oss-20b",
-            "openai/gpt-oss-120b",
-            "qwen/qwen3.8-27b",
-            "openai/gpt-oss-safeguard-20b",
-        ),
+        suggestedModels = listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"),
         modelHint = "openai/gpt-oss-20b",
+        accent = 0xFFF55036,
     )
 
     val GEMINI = AiProviderSpec(
@@ -82,26 +78,20 @@ object AiProviders {
         keyPrefixHint = "AIza…",
         keyUrl = "https://aistudio.google.com/apikey",
         keySteps = listOf(
-            "aistudio.google.com/apikey খোলো।",
-            "Terms of Service মেনে নাও — নতুন অ্যাকাউন্টে key নিজে থেকেই তৈরি হয়ে যায়।",
-            "নাহলে Create API key → project বেছে নিয়ে Create key।",
-            "key-এর পাশে Unrestricted লেখা থাকলে Add restrictions → Restrict to Gemini API only করো।",
-            "নতুন key চালু হতে ~১ মিনিট লাগতে পারে (প্রথমে 401 এলে আবার চেষ্টা করো)।",
+            "Open aistudio.google.com/apikey.",
+            "Accept the Terms of Service — new accounts get a key automatically.",
+            "Otherwise: Create API key → pick a project → Create key.",
+            "If the key is marked Unrestricted: Add restrictions → Restrict to Gemini API only.",
+            "A brand-new key can take ~1 minute to activate; retry if the first call returns 401.",
         ),
-        freeNote = "ফ্রি: 3.1-flash-lite দিনে ~৫০০ রিকোয়েস্ট, 3.8-flash দিনে ~২০। কার্ড লাগে না। " +
-            "লিমিট project-ভিত্তিক — একই project-এ বেশি key বানালে কোটা বাড়ে না।",
+        freeNote = "Free: ~500 requests/day on 3.1-flash-lite and ~20/day on 3.8-flash. No card. " +
+            "Limits are per project — extra keys in the same project add no quota.",
         defaultModel = "gemini-3.1-flash-lite",
-        suggestedModels = listOf(
-            "gemini-3.1-flash-lite",
-            "gemini-3.5-flash-lite",
-            "gemini-3.8-flash",
-            "gemini-helium",
-            "gemini-4-hydrogen",
-            "gemini-4-carbon",
-        ),
+        suggestedModels = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-helium"),
         modelHint = "gemini-3.1-flash-lite",
-        trainingWarning = "Gemini-র ফ্রি টিয়ারে পাঠানো লেখা Google তার প্রোডাক্ট উন্নয়নে ব্যবহার করতে পারে " +
-            "এবং মানুষের রিভিউয়ার পড়তে পারে। ব্যক্তিগত/সংবেদনশীল তথ্য পাঠাবে না।",
+        trainingWarning = "On the free tier Google may use what you send to improve its products, " +
+            "and human reviewers may read it. Don't send personal or sensitive data.",
+        accent = 0xFF4285F4,
     )
 
     val ZAI = AiProviderSpec(
@@ -112,22 +102,17 @@ object AiProviders {
         keyPrefixHint = "api key",
         keyUrl = "https://z.ai/manage-apikey/apikey-list",
         keySteps = listOf(
-            "z.ai-তে অ্যাকাউন্ট খোলো (ইমেইল ভেরিফাই করো)।",
-            "Console → API Keys / Manage API Key পেজে যাও।",
-            "Create new key → নাম দাও → সাথে সাথে কপি করো।",
-            "Standard key নাও (Coding Plan key নয় — সেটা অন্য base URL-এ চলে)।",
+            "Create an account at z.ai and verify your email.",
+            "Console → API Keys (Manage API Key).",
+            "Create new key, give it a name, and copy it right away.",
+            "Use a Standard key — Coding Plan keys run on a different base URL.",
         ),
-        freeNote = "ফ্রি: glm-4.7-flash (২০০K context, 128K output) ইনপুট/আউটপুট দুটোই \$০। " +
-            "সাথে glm-4.5-flash (টেক্সট) আর glm-4.6v-flash (ছবি)ও ফ্রি। কার্ড লাগে না।",
+        freeNote = "Free: glm-4.7-flash (200K context, 128K output) at \$0 for input and output. " +
+            "glm-4.5-flash (text) and glm-4.6v-flash (vision) are free as well. No card.",
         defaultModel = "glm-4.7-flash",
-        suggestedModels = listOf(
-            "glm-4.7-flash",
-            "glm-4.5-flash",
-            "glm-4.6v-flash",
-            "glm-4.7",
-            "glm-5.3-flash",
-        ),
+        suggestedModels = listOf("glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"),
         modelHint = "glm-4.7-flash",
+        accent = 0xFF10B981,
     )
 
     val OPENAI = AiProviderSpec(
@@ -138,15 +123,16 @@ object AiProviders {
         keyPrefixHint = "sk-…",
         keyUrl = "https://platform.openai.com/api-keys",
         keySteps = listOf(
-            "platform.openai.com-এ সাইন ইন করো।",
-            "Settings → Billing-এ গিয়ে অন্তত \$৫ ক্রেডিট যোগ করো (ফ্রি টিয়ার নেই)।",
-            "API keys → Create new secret key → কপি করো।",
+            "Sign in at platform.openai.com.",
+            "Settings → Billing: add at least \$5 of credit (there is no free tier).",
+            "API keys → Create new secret key → copy it.",
         ),
-        freeNote = "ফ্রি টিয়ার নেই — \$৫ প্রিপেইড লাগে।",
+        freeNote = "No free tier — \$5 prepaid credit required.",
         defaultModel = "",
-        suggestedModels = listOf("gpt-4.1-mini", "gpt-4.1"),
-        modelHint = "মডেল ID (কনসোল থেকে দেখো)",
+        suggestedModels = emptyList(),
+        modelHint = "Add a key to load models",
         requiresBilling = true,
+        accent = 0xFF0EA5E9,
     )
 
     val ANTHROPIC = AiProviderSpec(
@@ -157,15 +143,16 @@ object AiProviders {
         keyPrefixHint = "sk-ant-…",
         keyUrl = "https://console.anthropic.com/settings/keys",
         keySteps = listOf(
-            "console.anthropic.com-এ সাইন ইন করো।",
-            "Billing-এ ক্রেডিট যোগ করো (ফ্রি টিয়ার নেই)।",
-            "Settings → API Keys → Create Key → কপি করো।",
+            "Sign in at console.anthropic.com.",
+            "Billing: add credit (there is no free tier).",
+            "Settings → API Keys → Create Key → copy it.",
         ),
-        freeNote = "ফ্রি টিয়ার নেই — ক্রেডিট লাগে।",
+        freeNote = "No free tier — credit required.",
         defaultModel = "",
-        suggestedModels = listOf("claude-sonnet-4-5", "claude-haiku-4-5"),
-        modelHint = "মডেল ID (কনসোল থেকে দেখো)",
+        suggestedModels = emptyList(),
+        modelHint = "Add a key to load models",
         requiresBilling = true,
+        accent = 0xFFD97757,
     )
 
     val OPENROUTER = AiProviderSpec(
@@ -176,35 +163,38 @@ object AiProviders {
         keyPrefixHint = "sk-or-…",
         keyUrl = "https://openrouter.ai/keys",
         keySteps = listOf(
-            "openrouter.ai-এ সাইন ইন করো।",
-            "Keys → Create Key → কপি করো।",
-            "মডেলের নামের শেষে :free থাকলে সেটা ফ্রি (দিনে ৫০টি)।",
+            "Sign in at openrouter.ai.",
+            "Keys → Create Key → copy it.",
+            "Models ending in :free cost nothing (50 requests/day).",
         ),
-        freeNote = "ফ্রি: `:free` মডেলে ২০ RPM, দিনে ৫০ রিকোয়েস্ট (একবার \$১০ টপ-আপে দিনে ১,০০০)।",
+        freeNote = "Free: 20 RPM and 50 requests/day on :free models (1,000/day after a one-time \$10 top-up).",
         defaultModel = "",
-        suggestedModels = listOf("openrouter/free", "z-ai/glm-5.3:free", "google/gemma-4-31b-it:free"),
-        modelHint = "provider/model:free",
+        suggestedModels = emptyList(),
+        modelHint = "Add a key to load models",
+        accent = 0xFF8B5CF6,
     )
 
     val CUSTOM = AiProviderSpec(
         id = "CUSTOM",
-        label = "Custom (OpenAI-compatible)",
+        label = "Custom endpoint",
         protocol = AiProtocol.OPENAI,
         baseUrl = "",
         keyPrefixHint = "key…",
         keyUrl = "",
         keySteps = listOf(
-            "যে সার্ভিস ব্যবহার করবে তার base URL দাও (…/v1 আকারে)।",
-            "key আর মডেলের নাম তার ডকুমেন্টেশন থেকে বসাও।",
+            "Enter the base URL of the server (in the …/v1 form).",
+            "Take the key and model name from that server's documentation.",
+            "If the server supports /models, the list loads by itself.",
         ),
-        freeNote = "নিজের হোস্ট করা সার্ভার, LM Studio, Ollama বা অন্য যেকোনো OpenAI-compatible endpoint।",
+        freeNote = "Self-hosted servers, LM Studio, Ollama, or any other OpenAI-compatible endpoint.",
         defaultModel = "",
         suggestedModels = emptyList(),
-        modelHint = "মডেলের নাম",
+        modelHint = "Add a key to load models",
         userSuppliedBaseUrl = true,
+        accent = 0xFF64748B,
     )
 
-    /** Order matters: the free-first providers come first, so a fresh install lands on a usable key. */
+    /** Free-first order, so a fresh install lands on a provider that works without a card. */
     val all: List<AiProviderSpec> = listOf(GROQ, GEMINI, ZAI, OPENAI, ANTHROPIC, OPENROUTER, CUSTOM)
 
     fun byId(id: String): AiProviderSpec = all.firstOrNull { it.id == id } ?: GROQ
