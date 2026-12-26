@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -311,32 +312,44 @@ fun PluginsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Same header + segmented switcher as the Addons screen, so Plugins reads as one half of a
+        // single Addons tab instead of a separate screen.
         item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("JS Plugins", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                    Text(
-                        "Nuvio QuickJS scrapers · $enabledCount/${scrapers.size} active",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MythosColors.TextMuted,
-                    )
-                }
-                if (repositories.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.refreshAll() }, enabled = !status.busy) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "Refresh all",
-                            tint = if (status.busy) MythosColors.TextMuted else tokens.accent,
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Addons",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "JS plugins · $enabledCount/${scrapers.size} active",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            color = MythosColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (repositories.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.refreshAll() }, enabled = !status.busy) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Refresh all",
+                                tint = if (status.busy) MythosColors.TextMuted else tokens.accent,
+                            )
+                        }
+                    }
                 }
+                PluginsModeSwitcher(onOpenAddons = onBack)
             }
         }
 
@@ -856,4 +869,53 @@ private fun PluginTagPill(text: String, color: Color) {
             .background(color.copy(alpha = 0.14f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
+}
+
+@Composable
+private fun PluginsModeSwitcher(onOpenAddons: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.075f), CircleShape)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(CircleShape)
+                .clickable { onOpenAddons() }
+                .padding(horizontal = 16.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Rounded.Extension, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                "Addons",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                color = MythosColors.TextMuted,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f))
+                .padding(horizontal = 16.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Rounded.Code, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                "Plugins",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+            )
+        }
+    }
 }

@@ -1106,9 +1106,14 @@ private fun AddonCardShell(
                     ),
                 ),
         )
-        Box(modifier = Modifier.matchParentSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.14f), Color.Transparent)))) {
-            content()
-        }
+        // Accent wash, then the row itself — the row is the child that gives this card its height;
+        // every layer above uses matchParentSize and therefore needs it.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.14f), Color.Transparent))),
+        )
+        content()
     }
 }
 
