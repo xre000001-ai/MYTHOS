@@ -31,13 +31,18 @@ data class AiUiState(
     val sending: Boolean = false,
     val keyConfigured: Boolean = false,
     val notice: String? = null,
+    /** Live model list for the active provider, filled the moment a key is saved. */
+    val models: List<String> = emptyList(),
+    val modelsLoading: Boolean = false,
+    val modelNotice: String? = null,
 ) {
     val provider: AiProviderSpec get() = AiProviders.byId(providerId)
+    val modelCount: Int get() = models.size
 }
 
 /**
  * The orb's brain. MYTHOS never ships an AI service of its own: the user picks a provider, pastes
- * their own key, and every request goes phone → provider directly. The key is stored encrypted by
+ * their own key, and every request goes phone → provider directly. Keys are stored encrypted by
  * [AiKeyStore] and never written into the settings backup.
  */
 @HiltViewModel
@@ -51,6 +56,7 @@ class AiChatViewModel @Inject constructor(
     val state: StateFlow<AiUiState> = _state.asStateFlow()
 
     private var streamJob: Job? = null
+    private var modelsJob: Job? = null
     private var nextId = 1L
 
     init {
@@ -64,21 +70,31 @@ class AiChatViewModel @Inject constructor(
                 customBaseUrl = ext.aiCustomBaseUrl,
                 keyConfigured = keyStore.has(providerId),
             )
+            // A saved key means the model list can load straight away on cold start.
+            if (keyStore.has(providerId)) refreshModels(spec, keyStore.get(providerId))
         }
     }
 
     // --- setup ----------------------------------------------------------------------------
 
     fun selectProvider(spec: AiProviderSpec) {
-        val storedModel = _state.value.model
+        modelsJob?.cancel()
+        val hasKey = keyStore.has(spec.id)
         _state.value = _state.value.copy(
             providerId = spec.id,
-            // Keep a model the user typed for this provider, otherwise fall back to its default.
-            model = if (_state.value.providerId == spec.id && storedModel.isNotBlank()) storedModel else spec.defaultModel,
-            keyConfigured = keyStore.has(spec.id),
+            model = if (_state.value.providerId == spec.id && _state.value.model.isNotBlank()) {
+                _state.value.model
+            } else {
+                spec.defaultModel
+            },
+            keyConfigured = hasKey,
+            models = emptyList(),
+            modelsLoading = false,
+            modelNotice = null,
             notice = null,
         )
         persistSelection()
+        if (hasKey) refreshModels(spec, keyStore.get(spec.id))
     }
 
     fun updateModel(value: String) {
@@ -91,39 +107,94 @@ class AiChatViewModel @Inject constructor(
 
     fun saveSelection() {
         persistSelection()
-        _state.value = _state.value.copy(notice = "সেভ হয়েছে")
+        _state.value = _state.value.copy(notice = "Saved")
     }
 
+    /** Saves the key, then immediately asks the provider which models it can call. */
     fun saveKey(spec: AiProviderSpec, value: String): Boolean {
         val ok = keyStore.put(spec.id, value)
-        if (ok) {
-            _state.value = _state.value.copy(
-                keyConfigured = keyStore.has(spec.id),
-                notice = if (value.isBlank()) "${spec.label} key মুছে ফেলা হয়েছে" else "${spec.label} key সেভ হয়েছে",
-            )
-        } else {
-            _state.value = _state.value.copy(notice = "Key সেভ করা যায়নি — ডিভাইসের keystore সমস্যা করছে")
+        if (!ok) {
+            _state.value = _state.value.copy(notice = "Could not save the key — this device's keystore failed")
+            return false
         }
-        return ok
+        val hasKey = keyStore.has(spec.id)
+        _state.value = _state.value.copy(
+            keyConfigured = hasKey,
+            models = if (hasKey) _state.value.models else emptyList(),
+            notice = if (value.isBlank()) "${spec.label}: key removed" else "${spec.label}: key saved",
+        )
+        if (hasKey) refreshModels(spec, value)
+        return true
     }
 
     fun storedKey(providerId: String): String = keyStore.get(providerId)
 
+    /**
+     * Pulls the live model list for [spec]. Called automatically after a key is saved and when the
+     * panel opens with a key already present, so nobody has to type a model id by hand.
+     */
+    fun refreshModels(spec: AiProviderSpec, keyOverride: String = "") {
+        val key = keyOverride.ifBlank { keyStore.get(spec.id) }
+        if (key.isBlank()) {
+            _state.value = _state.value.copy(
+                models = emptyList(),
+                modelsLoading = false,
+                modelNotice = "${spec.label}: add a key to load the model list.",
+            )
+            return
+        }
+        modelsJob?.cancel()
+        modelsJob = viewModelScope.launch {
+            _state.value = _state.value.copy(modelsLoading = true, modelNotice = null)
+            val result = transport.listModels(
+                spec = spec,
+                apiKey = key,
+                baseUrlOverride = _state.value.customBaseUrl,
+            )
+            result.fold(
+                onSuccess = { ids ->
+                    val current = _state.value.model
+                    val stillValid = ids.contains(current)
+                    val chosen = when {
+                        stillValid -> current
+                        ids.contains(spec.defaultModel) -> spec.defaultModel
+                        else -> ids.first()
+                    }
+                    _state.value = _state.value.copy(
+                        models = ids,
+                        modelsLoading = false,
+                        modelNotice = "${ids.size} models found",
+                        model = if (_state.value.providerId == spec.id) chosen else _state.value.model,
+                    )
+                    if (_state.value.providerId == spec.id) persistSelection()
+                },
+                onFailure = { error ->
+                    _state.value = _state.value.copy(
+                        modelsLoading = false,
+                        modelNotice = error.message ?: "${spec.label}: could not load the model list.",
+                    )
+                },
+            )
+        }
+    }
+
     fun testKey(spec: AiProviderSpec, key: String, model: String, baseUrl: String) {
         viewModelScope.launch {
-            _state.value = _state.value.copy(sending = true, notice = "পরীক্ষা চলছে…")
+            _state.value = _state.value.copy(sending = true, notice = "Testing connection…")
             val effectiveKey = key.ifBlank { keyStore.get(spec.id) }
+            val effectiveModel = model.ifBlank { _state.value.models.firstOrNull().orEmpty() }
+                .ifBlank { spec.defaultModel }
             val result = transport.probe(
                 spec = spec,
                 apiKey = effectiveKey,
-                model = model.ifBlank { spec.defaultModel },
+                model = effectiveModel,
                 baseUrl = if (spec.userSuppliedBaseUrl) baseUrl else spec.baseUrl,
             )
             _state.value = _state.value.copy(
                 sending = false,
                 notice = result.fold(
-                    onSuccess = { "${spec.label}: সংযোগ ঠিক আছে ✓" },
-                    onFailure = { it.message ?: "${spec.label}: সংযোগ ব্যর্থ" },
+                    onSuccess = { "${spec.label}: connection OK ✓" },
+                    onFailure = { it.message ?: "${spec.label}: connection failed" },
                 ),
             )
         }
@@ -138,6 +209,10 @@ class AiChatViewModel @Inject constructor(
         _state.value = _state.value.copy(notice = null)
     }
 
+    fun dismissModelNotice() {
+        _state.value = _state.value.copy(modelNotice = null)
+    }
+
     // --- chat -----------------------------------------------------------------------------
 
     fun send(text: String) {
@@ -146,9 +221,7 @@ class AiChatViewModel @Inject constructor(
         val spec = _state.value.provider
         val key = keyStore.get(spec.id)
         if (key.isBlank()) {
-            _state.value = _state.value.copy(
-                notice = "${spec.label}-এর key আগে যোগ করো (Setup ট্যাব)।",
-            )
+            _state.value = _state.value.copy(notice = "${spec.label}: add a key first (API key tab).")
             return
         }
 
@@ -178,18 +251,11 @@ class AiChatViewModel @Inject constructor(
                         accumulated += event.text
                         updateAssistant(assistant.id, accumulated, streaming = true, error = null)
                     }
-                    is AiEvent.Failure -> {
-                        failureText = event.failure.message
-                    }
+                    is AiEvent.Failure -> failureText = event.failure.message
                     AiEvent.Done -> Unit
                 }
             }
-            updateAssistant(
-                id = assistant.id,
-                text = accumulated,
-                streaming = false,
-                error = failureText,
-            )
+            updateAssistant(id = assistant.id, text = accumulated, streaming = false, error = failureText)
             _state.value = _state.value.copy(sending = false)
         }
     }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,7 +29,7 @@ sealed interface AiEvent {
     data class Failure(val failure: AiFailure) : AiEvent
 }
 
-/** What went wrong, in the four shapes the UI actually reacts to. */
+/** What went wrong, in the shapes the UI actually reacts to. */
 data class AiFailure(
     val kind: Kind,
     val message: String,
@@ -38,11 +39,11 @@ data class AiFailure(
 }
 
 /**
- * Streams a chat completion from whichever provider the user configured.
+ * Talks to whichever provider the user configured.
  *
- * Runs on its own [OkHttpClient] derived from the app's shared client but with the cache removed
- * and both read/call timeouts disabled — the shared client's 60 s/65 s limits and 50 MB disk cache
- * would kill a stream mid-answer. Cancelling the collector cancels the socket.
+ * Runs on its own [OkHttpClient] derived from the app's shared client, with the cache removed and
+ * both read/call timeouts disabled — the shared client's 60 s/65 s limits and 50 MB disk cache
+ * would end a stream mid-answer. Cancelling the collector cancels the socket.
  */
 @Singleton
 class AiTransport @Inject constructor(
@@ -58,6 +59,11 @@ class AiTransport @Inject constructor(
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
+    private fun resolvedBase(spec: AiProviderSpec, override: String): String =
+        (if (spec.userSuppliedBaseUrl) override else spec.baseUrl).trim().trimEnd('/')
+
+    // --- chat streaming -------------------------------------------------------------------
+
     fun stream(
         spec: AiProviderSpec,
         apiKey: String,
@@ -67,24 +73,24 @@ class AiTransport @Inject constructor(
         turns: List<ChatTurn>,
     ): Flow<AiEvent> = flow {
         if (apiKey.isBlank()) {
-            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.AUTH, "${spec.label}-এর key দেওয়া হয়নি।")))
+            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.AUTH, "${spec.label}: no API key set.")))
             return@flow
         }
         val effectiveModel = model.ifBlank { spec.defaultModel }
         if (effectiveModel.isBlank()) {
-            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.CONFIG, "মডেলের নাম দেওয়া হয়নি।")))
+            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.CONFIG, "No model selected.")))
             return@flow
         }
-        val base = (if (spec.userSuppliedBaseUrl) baseUrlOverride else spec.baseUrl).trim().trimEnd('/')
+        val base = resolvedBase(spec, baseUrlOverride)
         if (base.isBlank()) {
-            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.CONFIG, "Base URL দেওয়া হয়নি।")))
+            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.CONFIG, "No base URL set.")))
             return@flow
         }
 
         val request = when (spec.protocol) {
             AiProtocol.OPENAI -> openAiRequest(spec, base, apiKey, effectiveModel, system, turns)
-            AiProtocol.GEMINI -> geminiRequest(spec, base, apiKey, effectiveModel, system, turns)
-            AiProtocol.ANTHROPIC -> anthropicRequest(spec, base, apiKey, effectiveModel, system, turns)
+            AiProtocol.GEMINI -> geminiRequest(base, apiKey, effectiveModel, system, turns)
+            AiProtocol.ANTHROPIC -> anthropicRequest(base, apiKey, effectiveModel, system, turns)
         }
 
         val call = client.newCall(request)
@@ -95,19 +101,22 @@ class AiTransport @Inject constructor(
                     return@use
                 }
                 val body = response.body ?: run {
-                    emit(AiEvent.Failure(AiFailure(AiFailure.Kind.SERVER, "খালি রেসপন্স এসেছে।")))
+                    emit(AiEvent.Failure(AiFailure(AiFailure.Kind.SERVER, "The server returned an empty response.")))
                     return@use
                 }
                 val contentType = response.header("Content-Type").orEmpty()
                 if (!contentType.contains("event-stream", ignoreCase = true)) {
-                    // A few gateways ignore `stream:true` and hand back one JSON body. Render it whole.
+                    // Some gateways ignore `stream:true` and return a single JSON body.
                     val whole = body.string()
                     val text = extractWholeBody(spec, whole)
-                    if (text.isNotBlank()) emit(AiEvent.Delta(text))
+                    if (text.isNotBlank()) emit(AiEvent.Delta(text)) else emit(AiEvent.Failure(
+                        AiFailure(AiFailure.Kind.SERVER, "${spec.label}: could not read the reply. ${extractMessage(whole)}"),
+                    ))
                     emit(AiEvent.Done)
                     return@use
                 }
                 val source = body.source()
+                var sawAnything = false
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     if (line.isBlank() || line.startsWith("event:") || line.startsWith(":")) continue
@@ -118,27 +127,137 @@ class AiTransport @Inject constructor(
                         emit(AiEvent.Done)
                         return@use
                     }
-                    when (spec.protocol) {
-                        AiProtocol.OPENAI -> parseOpenAiChunk(payload)?.let { emit(it) }
-                        AiProtocol.GEMINI -> parseGeminiChunk(payload)?.let { emit(it) }
-                        AiProtocol.ANTHROPIC -> parseAnthropicChunk(payload)?.let { emit(it) }
+                    val event = when (spec.protocol) {
+                        AiProtocol.OPENAI -> parseOpenAiChunk(payload)
+                        AiProtocol.GEMINI -> parseGeminiChunk(payload)
+                        AiProtocol.ANTHROPIC -> parseAnthropicChunk(payload)
+                    }
+                    if (event != null) {
+                        sawAnything = sawAnything || event is AiEvent.Delta
+                        emit(event)
                     }
                     if (payload.contains("\"message_stop\"") || payload.contains("\"interaction.completed\"")) {
                         emit(AiEvent.Done)
                         return@use
                     }
                 }
+                if (!sawAnything) {
+                    emit(AiEvent.Failure(AiFailure(AiFailure.Kind.SERVER, "${spec.label}: no reply arrived. Try a different model.")))
+                }
                 emit(AiEvent.Done)
             }
         } catch (io: IOException) {
-            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.NETWORK, "নেটওয়ার্ক সমস্যা: ${io.message ?: "সংযোগ বিচ্ছিন্ন"}")))
+            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.NETWORK, "Network error: ${io.message ?: "connection lost"}")))
         } finally {
             call.cancel()
         }
     }.flowOn(Dispatchers.IO)
         .catch { throwable ->
-            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.UNKNOWN, throwable.message ?: "অজানা সমস্যা")))
+            emit(AiEvent.Failure(AiFailure(AiFailure.Kind.UNKNOWN, throwable.message ?: "Unknown error")))
         }
+
+    // --- model discovery ------------------------------------------------------------------
+
+    /**
+     * Asks the provider what this key can actually call. The list is the provider's own answer, so
+     * it never goes stale the way a hard-coded table does — this is why the model field fills itself
+     * in the moment a key is saved.
+     */
+    suspend fun listModels(
+        spec: AiProviderSpec,
+        apiKey: String,
+        baseUrlOverride: String,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (apiKey.isBlank()) throw IllegalStateException("No API key set.")
+            val base = resolvedBase(spec, baseUrlOverride)
+            if (base.isBlank()) throw IllegalStateException("No base URL set.")
+
+            val url = when (spec.protocol) {
+                AiProtocol.GEMINI -> "$base/models"
+                AiProtocol.ANTHROPIC -> "$base/v1/models?limit=1000"
+                AiProtocol.OPENAI -> "$base${spec.modelsPath}"
+            }
+            val builder = Request.Builder().url(url).get()
+            when (spec.protocol) {
+                AiProtocol.GEMINI -> builder.addHeader("x-goog-api-key", apiKey)
+                AiProtocol.ANTHROPIC -> {
+                    builder.addHeader("x-api-key", apiKey)
+                    builder.addHeader("anthropic-version", "2026-10-21")
+                }
+                AiProtocol.OPENAI -> builder.addHeader("Authorization", "Bearer $apiKey")
+            }
+            if (spec.id == AiProviders.OPENROUTER.id) builder.addHeader("X-Title", "MYTHOS")
+
+            val shortClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+            shortClient.newCall(builder.build()).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "${spec.label}: could not load the model list (HTTP ${response.code}). ${extractMessage(raw)}",
+                    )
+                }
+                val ids = parseModelIds(spec, raw)
+                if (ids.isEmpty()) {
+                    throw IllegalStateException("${spec.label}: this key has no chat models.")
+                }
+                ids
+            }
+        }
+    }
+
+    private fun parseModelIds(spec: AiProviderSpec, raw: String): List<String> {
+        val ids = mutableListOf<String>()
+        runCatching {
+            when {
+                raw.trimStart().startsWith("[") -> {
+                    val array = JSONArray(raw)
+                    for (i in 0 until array.length()) {
+                        array.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let(ids::add)
+                    }
+                }
+                else -> {
+                    val root = JSONObject(raw)
+                    when (spec.protocol) {
+                        AiProtocol.GEMINI -> {
+                            val models = root.optJSONArray("models") ?: JSONArray()
+                            for (i in 0 until models.length()) {
+                                val model = models.optJSONObject(i) ?: continue
+                                val methods = model.optJSONArray("supportedGenerationMethods")
+                                val canGenerate = methods == null || (0 until methods.length())
+                                    .any { methods.optString(it) == "generateContent" }
+                                if (!canGenerate) continue
+                                val name = model.optString("name").removePrefix("models/")
+                                if (name.isNotBlank()) ids.add(name)
+                            }
+                        }
+                        else -> {
+                            val data = root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
+                            for (i in 0 until data.length()) {
+                                val item = data.optJSONObject(i) ?: continue
+                                val name = item.optString("id").ifBlank { item.optString("name") }
+                                if (name.isNotBlank()) ids.add(name)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ids
+            .distinct()
+            .filterNot { id ->
+                val lower = id.lowercase()
+                NON_CHAT_MARKERS.any { lower.contains(it) }
+            }
+            .let { list ->
+                // Put whatever family the provider defaults to first, keep the rest alphabetical.
+                val preferred = spec.defaultModel.substringBeforeLast('-').ifBlank { spec.defaultModel }
+                list.sortedWith(
+                    compareByDescending<String> { preferred.isNotBlank() && it.startsWith(preferred, ignoreCase = true) }
+                        .thenBy { it.lowercase() },
+                )
+            }
+    }
 
     // --- request builders -----------------------------------------------------------------
 
@@ -171,24 +290,19 @@ class AiTransport @Inject constructor(
     }
 
     private fun geminiRequest(
-        spec: AiProviderSpec,
         base: String,
         apiKey: String,
         model: String,
         system: String,
         turns: List<ChatTurn>,
     ): Request {
-        // Interactions is stateless for us: `store:false` keeps the conversation on the device and
-        // means every turn has to be sent again, exactly as the API documents.
+        // `store:false` keeps the conversation on the device, which means every turn is re-sent.
         val input = JSONArray()
         turns.forEach { turn ->
             input.put(
                 JSONObject()
                     .put("type", if (turn.isUser) "user_input" else "model_output")
-                    .put(
-                        "content",
-                        JSONArray().put(JSONObject().put("type", "text").put("text", turn.text)),
-                    ),
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", turn.text))),
             )
         }
         val body = JSONObject()
@@ -206,7 +320,6 @@ class AiTransport @Inject constructor(
     }
 
     private fun anthropicRequest(
-        spec: AiProviderSpec,
         base: String,
         apiKey: String,
         model: String,
@@ -257,7 +370,6 @@ class AiTransport @Inject constructor(
             else -> null
         }
     }.getOrNull() ?: runCatching {
-        // Some responses arrive as a bare object without an SSE envelope.
         val obj = JSONObject(payload)
         obj.optString("output_text").takeIf { it.isNotBlank() }?.let { AiEvent.Delta(it) }
     }.getOrNull()
@@ -314,17 +426,18 @@ class AiTransport @Inject constructor(
             401, 403 -> AiFailure(
                 AiFailure.Kind.AUTH,
                 buildString {
-                    append("${spec.label}: key গ্রহণ করেনি (HTTP $code)। ")
-                    append("কী-তে ঠিকমতো কপি হয়েছে কি না দেখো")
-                    if (spec.protocol == AiProtocol.GEMINI) append("; Gemini key-তে 'Restrict to Gemini API only' দেওয়া আছে কি না দেখো")
-                    append(". ")
-                    if (detail.isNotBlank()) append(detail)
+                    append("${spec.label}: the API key was rejected (HTTP $code). Check that it was copied completely")
+                    if (spec.protocol == AiProtocol.GEMINI) {
+                        append("; for Gemini, check the key is restricted to the Gemini API")
+                    }
+                    append(".")
+                    if (detail.isNotBlank()) append(" ").append(detail)
                 },
             )
             429 -> AiFailure(
                 AiFailure.Kind.QUOTA,
                 buildString {
-                    append("${spec.label}: আজকের ফ্রি কোটা শেষ বা অনেক দ্রুত রিকোয়েস্ট (HTTP 429)। ")
+                    append("${spec.label}: free quota reached, or requests are too fast (HTTP 429). ")
                     append(spec.freeNote)
                     if (detail.isNotBlank()) append(" · ").append(detail)
                 },
@@ -332,15 +445,24 @@ class AiTransport @Inject constructor(
             )
             404 -> AiFailure(
                 AiFailure.Kind.MODEL,
-                "${spec.label}: '${detail.ifBlank { "এই" }}' মডেলটি নেই বা বন্ধ হয়ে গেছে (HTTP 404)। কনসোল থেকে নতুন মডেল ID বসাও।",
+                "${spec.label}: that model doesn't exist or has been retired (HTTP 404). Pick another from the model list.",
             )
-            400, 413, 422 -> AiFailure(AiFailure.Kind.CONFIG, "${spec.label}: রিকোয়েস্ট গ্রহণ করেনি (HTTP $code)। $detail")
-            500, 502, 503, 504 -> {
-                // Cloudflare and Groq both return 410 for retired models.
-                AiFailure(AiFailure.Kind.SERVER, "${spec.label}: সার্ভার এখন ব্যস্ত (HTTP $code)। কিছুক্ষণ পরে আবার চেষ্টা করো।")
-            }
-            410 -> AiFailure(AiFailure.Kind.MODEL, "${spec.label}: এই মডেলটি retire করা হয়েছে (HTTP 410)। নতুন মডেল ID বসাও।")
-            else -> AiFailure(AiFailure.Kind.UNKNOWN, "${spec.label}: HTTP $code${if (detail.isNotBlank()) " · $detail" else ""}")
+            410 -> AiFailure(
+                AiFailure.Kind.MODEL,
+                "${spec.label}: that model has been retired (HTTP 410). Pick another from the model list.",
+            )
+            400, 413, 422 -> AiFailure(
+                AiFailure.Kind.CONFIG,
+                "${spec.label}: the request was rejected (HTTP $code). $detail",
+            )
+            500, 502, 503, 504 -> AiFailure(
+                AiFailure.Kind.SERVER,
+                "${spec.label}: the server is busy (HTTP $code). Try again in a moment.",
+            )
+            else -> AiFailure(
+                AiFailure.Kind.UNKNOWN,
+                "${spec.label}: HTTP $code${if (detail.isNotBlank()) " · $detail" else ""}",
+            )
         }
     }
 
@@ -355,7 +477,7 @@ class AiTransport @Inject constructor(
         }.getOrDefault(body.take(160))
     }
 
-    /** Public so the Setup tab can run "test this key" without inventing a second code path. */
+    /** Used by the Setup tab's "Test" button: proves the key, model and base URL work together. */
     suspend fun probe(spec: AiProviderSpec, apiKey: String, model: String, baseUrl: String): Result<String> {
         val reply = StringBuilder()
         var failure: AiFailure? = null
@@ -372,12 +494,19 @@ class AiTransport @Inject constructor(
                 is AiEvent.Failure -> failure = event.failure
                 AiEvent.Done -> Unit
             }
-            if (reply.isNotEmpty()) return@collect
         }
         failure?.let { return Result.failure(IllegalStateException(it.message)) }
-        return Result.success(reply.toString().trim().ifBlank { "OK" })
+        if (reply.isBlank()) return Result.failure(IllegalStateException("No reply — this model may not support chat."))
+        return Result.success(reply.toString().trim())
     }
 
-    /** Kept for callers that need the raw base64 encoder without importing android.util. */
     internal fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    private companion object {
+        /** Ids that are definitely not chat models, so they never clutter the picker. */
+        val NON_CHAT_MARKERS = listOf(
+            "whisper", "orpheus", "guard", "embed", "tts", "dall-e", "moderation",
+            "rerank", "stable-diffusion", "flux", "aqa", "imagen", "veo",
+        )
+    }
 }
