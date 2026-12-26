@@ -1,8 +1,5 @@
 package app.mythos.ui.settings
 
-/** Solid black pills, or translucent glass ones. Nothing else about the dock is configurable. */
-private val DOCK_FINISH_OPTIONS = listOf(false, true)
-
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -1234,7 +1231,7 @@ fun SettingsScreen(
                                     // handle. The only choice left is the finish.
                                     SegmentedSettingBlock(
                                         title = "Dock Finish",
-                                        options = DOCK_FINISH_OPTIONS,
+                                        options = listOf(false, true), // solid, transparent
                                         selected = ext.navDockTransparent,
                                         labelOf = { transparent -> if (transparent) "Transparent" else "Solid" },
                                     ) { v -> viewModel.updateExtended { it.copy(navDockTransparent = v) } }
