@@ -49,7 +49,7 @@ import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosPillDock
-import app.mythos.ui.ai.MythosAiSheet
+import app.mythos.ui.ai.MythosAiPanel
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.preferences.MythosAppPreferences
@@ -472,16 +472,19 @@ fun MythosNavHost(
         }
 
         if (showAiSheet) {
-            MythosAiSheet(onDismiss = { showAiSheet = false })
+            MythosAiPanel(onDismiss = { showAiSheet = false })
         }
 
         if (showDock) {
             MythosPillDock(
-                // The Addons door is the centre orb, so it is not a tab in the bar.
-                destinations = destinations.filter { it.route != MythosRoutes.ADDONS },
+                // Both Addons and Plugins are opened from Settings, so the orb is the only thing
+                // in the middle: tapping it opens the AI panel and never a content page.
+                destinations = destinations.filter {
+                    it.route != MythosRoutes.ADDONS && it.route != MythosRoutes.PLUGINS
+                },
                 currentRoute = route,
                 onSelect = { navigateTab(it) },
-                onCenterAction = { navigateTab(MythosRoutes.ADDONS) },
+                onCenterAction = { showAiSheet = true },
                 transparent = prefs.extended.navDockTransparent,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

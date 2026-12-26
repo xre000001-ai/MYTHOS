@@ -473,6 +473,13 @@ class MythosPreferencesRepository @Inject constructor(
                 introDbApiKey = "",
                 mdbListApiKey = "",
                 omdbApiKey = "",
+                // AI provider keys are never exported: they live encrypted in AiKeyStore, and a
+                // backup file must not carry them even in the "include sensitive" case.
+                aiOpenAiKey = "",
+                aiGeminiKey = "",
+                aiAnthropicKey = "",
+                aiOpenRouterKey = "",
+                aiCustomKey = "",
             ),
             tmdbApiKey = if (includeSensitive) current.tmdbApiKey else "",
             traktClientId = if (includeSensitive) current.traktClientId else "",
@@ -603,8 +610,21 @@ class MythosPreferencesRepository @Inject constructor(
                 introDbApiKey = prevExt.introDbApiKey,
                 mdbListApiKey = prevExt.mdbListApiKey,
                 omdbApiKey = prevExt.omdbApiKey,
+                aiOpenAiKey = prevExt.aiOpenAiKey,
+                aiGeminiKey = prevExt.aiGeminiKey,
+                aiAnthropicKey = prevExt.aiAnthropicKey,
+                aiOpenRouterKey = prevExt.aiOpenRouterKey,
+                aiCustomKey = prevExt.aiCustomKey,
             )
-            p[Keys.NUVIO_EXTENDED] = NuvioExtendedSettingsCodec.encode(nextExt)
+            // Imported backups must never be able to inject AI credentials; keys are device-local.
+            val sanitizedExt = nextExt.copy(
+                aiOpenAiKey = "",
+                aiGeminiKey = "",
+                aiAnthropicKey = "",
+                aiOpenRouterKey = "",
+                aiCustomKey = "",
+            )
+            p[Keys.NUVIO_EXTENDED] = NuvioExtendedSettingsCodec.encode(sanitizedExt)
             if (backup.includesSensitiveKeys) {
                 p[Keys.TMDB_KEY] = backup.tmdbApiKey.trim()
                 p[Keys.TRAKT_CLIENT_ID] = backup.traktClientId.trim()
