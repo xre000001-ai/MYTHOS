@@ -1,5 +1,6 @@
 package app.mythos.core.designsystem.theme
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -606,6 +607,13 @@ fun MythosTheme(
         LocalMythosLayout provides layout,
         LocalMythosStrings provides strings,
         LocalLayoutDirection provides layoutDirection,
+        // MaterialTheme does not set LocalContentColor; only Surface does, through
+        // contentColorFor(). This app draws every screen on a plain Box over a black canvas, so
+        // every Text and Icon without an explicit colour was rendered in Material's default
+        // LocalContentColor — pure black — i.e. invisible: the back arrow on Settings → AI & API
+        // keys, the screen title, and every provider name in every list. Providing it here is what
+        // Surface would have done, once, for the whole app.
+        LocalContentColor provides colorScheme.onSurface,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
