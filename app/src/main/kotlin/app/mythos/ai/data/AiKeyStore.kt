@@ -1,4 +1,4 @@
-package app.mythos.ai
+package app.mythos.ai.data
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
