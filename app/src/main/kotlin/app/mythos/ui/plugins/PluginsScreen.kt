@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -358,8 +360,8 @@ fun PluginsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(tokens.surfaceColor)
-                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
+                    .background(Color(0xFF111216))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.075f), RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -400,8 +402,8 @@ fun PluginsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(tokens.surfaceColor)
-                    .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
+                    .background(Color(0xFF111216))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.075f), RoundedCornerShape(16.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -481,19 +483,46 @@ fun PluginsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(tokens.surfaceColor.copy(alpha = 0.6f))
-                        .padding(vertical = 36.dp, horizontal = 24.dp),
+                        .padding(vertical = 44.dp, horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.Code, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(40.dp))
-                    Text("No plugin repositories yet", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Icon(
+                        Icons.Rounded.Code,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.28f),
+                        modifier = Modifier.size(34.dp),
+                    )
+                    Text(
+                        "No plugin repositories",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
                     Text(
                         "Paste any Nuvio JS repository manifest.json URL (or short code) above to add local scrapers.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MythosColors.TextMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 320.dp),
                     )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.075f), CircleShape)
+                            .clickable { onBack() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Extension, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+                        Text(
+                            "Back to Addons",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White.copy(alpha = 0.9f),
+                        )
+                    }
                 }
             }
         } else {
@@ -505,16 +534,16 @@ fun PluginsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(tokens.surfaceColor)
-                        .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .background(Color(0xFF111216))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.075f), RoundedCornerShape(16.dp)),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { expandedRepos[repo.id] = !expanded },
+                            .clickable { expandedRepos[repo.id] = !expanded }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -525,12 +554,24 @@ fun PluginsScreen(
                         ) {
                             Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(repo.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(0.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                repo.name,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Text(
                                 "$activeInRepo/${repoScrapers.size} enabled · ${repo.url}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                                 color = MythosColors.TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -538,29 +579,51 @@ fun PluginsScreen(
                         }
                         Icon(
                             if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
+                            contentDescription = if (expanded) "Collapse" else "Expand",
                             tint = MythosColors.TextMuted,
+                            modifier = Modifier.size(20.dp),
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { viewModel.toggleAllForRepo(repo.id, activeInRepo < repoScrapers.size) }) {
-                            Text(if (activeInRepo < repoScrapers.size) "Enable all" else "Disable all", color = tokens.accent)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .clickable(enabled = !status.busy) { viewModel.refreshRepository(repo) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Refresh repository",
+                                tint = if (status.busy) MythosColors.TextMuted else Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
-                        TextButton(onClick = { viewModel.refreshRepository(repo) }, enabled = !status.busy) {
-                            Text("Refresh", color = Color.White)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFF6B6B).copy(alpha = 0.12f))
+                                .clickable { pendingDelete = repo },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove repository",
+                                tint = Color(0xFFFF6B6B),
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { pendingDelete = repo }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove repository", tint = Color(0xFFFF6B6B))
-                        }
+                        Switch(
+                            checked = repoScrapers.isNotEmpty() && activeInRepo == repoScrapers.size,
+                            onCheckedChange = { on -> viewModel.toggleAllForRepo(repo.id, on) },
+                        )
                     }
 
                     AnimatedVisibility(visible = expanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             repoScrapers.sortedBy { it.name.lowercase() }.forEach { scraper ->
                                 HorizontalDivider(color = MythosColors.HairlineSubtle, thickness = 0.5.dp)
                                 Row(

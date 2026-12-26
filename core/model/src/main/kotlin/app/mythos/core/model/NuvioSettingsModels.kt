@@ -361,15 +361,8 @@ data class NuvioExtendedSettings(
     val metaBlurUnwatchedEpisodes: Boolean = false,
 
     // === Layout: Navigation Bar ===
-    val liquidGlassTabBar: Boolean = true,
-    val navBarGlow: Boolean = true,
-    val navFloatingBar: Boolean = true,
-    val navEdgeHighlight: Boolean = true,
-    val navCornerRadiusDp: Int = 26,
-    val navBlurRadiusDp: Int = 24,
-    val navTintOpacity: Float = 0.65f,
-    /** iOS-style AssistiveTouch floating handle replaces the bottom dock for navigation. */
-    val easyTouchNav: Boolean = true,
+    /** Translucent glass pills instead of solid black ones. */
+    val navDockTransparent: Boolean = false,
 
     // === Playback: Player ===
     val playerPreference: PlayerPreferenceMode = PlayerPreferenceMode.INTERNAL,

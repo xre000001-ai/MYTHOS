@@ -63,7 +63,6 @@ data class MythosLayoutSpec(
     val isMediumOrWider: Boolean get() = widthClass != MythosWidthClass.COMPACT
     val isExpanded: Boolean get() = widthClass == MythosWidthClass.EXPANDED
     val isWideBillboard: Boolean get() = (isExpanded || (isMediumOrWider && isLandscape))
-    val useSideRail: Boolean get() = isExpanded
     val isShortLandscape: Boolean get() = isLandscape && heightDp < 520
 
     val edgePadding: Dp
@@ -130,8 +129,9 @@ data class MythosLayoutSpec(
             else -> (widthDp * 0.60f).coerceIn(236f, 340f).dp
         }
 
+    /** Clearance for the bottom pill dock — the same on phones, tablets and foldables. */
     val bottomContentPadding: Dp
-        get() = if (useSideRail) 44.dp else 112.dp
+        get() = 112.dp
 }
 
 @Composable
