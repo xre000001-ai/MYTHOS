@@ -1,5 +1,8 @@
 package app.mythos.ui.ai
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -70,6 +73,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -539,19 +543,25 @@ private fun KeysTab(state: AiUiState, viewModel: AiChatViewModel) {
                 spec = spec,
                 expanded = expandedId == spec.id,
                 isActive = isActive,
-                keySet = viewModel.storedKey(spec.id).isNotBlank(),
-                model = if (isActive) state.model else spec.defaultModel,
-                models = if (isActive) state.models else emptyList(),
-                modelsLoading = isActive && state.modelsLoading,
-                modelNotice = if (isActive) state.modelNotice else null,
+                keySet = state.keySet(spec.id),
+                model = if (isActive) {
+                    state.model
+                } else {
+                    state.modelsFor(spec.id).firstOrNull() ?: spec.defaultModel
+                },
+                models = state.modelsFor(spec.id),
+                modelsLoading = state.isLoading(spec.id),
+                modelNotice = state.noteFor(spec.id),
                 customBaseUrl = state.customBaseUrl,
                 onExpand = { expandedId = if (expandedId == spec.id) null else spec.id },
                 onActivate = {
-                    viewModel.selectProvider(spec)
-                    viewModel.saveSelection()
+                    viewModel.chooseModel(
+                        spec,
+                        state.modelsFor(spec.id).firstOrNull() ?: spec.defaultModel,
+                    )
                 },
                 onSaveKey = { key -> viewModel.saveKey(spec, key) },
-                onModelChange = viewModel::updateModel,
+                onModelChange = { id -> viewModel.chooseModel(spec, id) },
                 onBaseUrlChange = viewModel::updateCustomBaseUrl,
                 onRefreshModels = { viewModel.refreshModels(spec) },
                 onOpenPicker = { pickerFor = spec.id },
@@ -564,12 +574,16 @@ private fun KeysTab(state: AiUiState, viewModel: AiChatViewModel) {
         }
 
         Text(
-            "Free limits move around — Groq cut its free tier on 14 Dec 2026. When a quota runs out " +
-                "the app says so plainly; switch provider in one tap.",
+            "No reply at all? Open Diagnostics below — it lists every request the app made, the HTTP " +
+                "status the provider returned and the exact error text. Copy it and it is clear whether " +
+                "the key, the model or the network is at fault.",
             fontSize = 11.sp,
+            lineHeight = 16.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
         )
+        Spacer(Modifier.height(10.dp))
+        DiagnosticsCard(state = state, viewModel = viewModel)
         Spacer(Modifier.height(26.dp))
     }
 
@@ -577,14 +591,14 @@ private fun KeysTab(state: AiUiState, viewModel: AiChatViewModel) {
     if (pickerSpec != null) {
         ModelPickerDialog(
             title = pickerSpec.label,
-            models = if (pickerSpec.id == state.providerId) state.models else emptyList(),
+            models = state.modelsFor(pickerSpec.id),
             selected = if (pickerSpec.id == state.providerId) state.model else "",
             suggestions = pickerSpec.suggestedModels,
+            loading = state.isLoading(pickerSpec.id),
+            note = state.noteFor(pickerSpec.id),
+            onReload = { viewModel.refreshModels(pickerSpec) },
             onPick = { picked ->
-                if (pickerSpec.id == state.providerId) {
-                    viewModel.updateModel(picked)
-                    viewModel.saveSelection()
-                }
+                viewModel.chooseModel(pickerSpec, picked)
                 pickerFor = null
             },
             onDismiss = { pickerFor = null },
@@ -613,9 +627,9 @@ private fun ProviderCard(
     onTest: (String, String) -> Unit,
     onOpenKeyPage: (String) -> Unit,
 ) {
-    var keyDraft by remember(spec.id, expanded) { mutableStateOf("") }
+    var keyDraft by remember(spec.id) { mutableStateOf("") }
     var showKey by remember(spec.id) { mutableStateOf(false) }
-    var baseDraft by remember(spec.id, expanded) { mutableStateOf(customBaseUrl) }
+    var baseDraft by remember(spec.id) { mutableStateOf(customBaseUrl) }
     val accent = Color(spec.accent)
 
     Column(
@@ -969,6 +983,9 @@ private fun ModelPickerDialog(
     models: List<String>,
     selected: String,
     suggestions: List<String>,
+    loading: Boolean,
+    note: String?,
+    onReload: () -> Unit,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -984,6 +1001,17 @@ private fun ModelPickerDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("$title models", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Spacer(Modifier.weight(1f))
+                    if (loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.6.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    IconButton(onClick = onReload, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "Reload from provider",
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(17.dp))
                     }
@@ -1001,12 +1029,14 @@ private fun ModelPickerDialog(
                 Spacer(Modifier.height(8.dp))
                 if (rows.isEmpty()) {
                     Text(
-                        if (models.isEmpty()) {
-                            "No list yet — add the key first, or type a model name in the field."
-                        } else {
-                            "Nothing matches “$query”."
+                        when {
+                            loading -> "Loading the model list from $title…"
+                            models.isEmpty() -> note?.takeIf { it.isNotBlank() }
+                                ?: "No list yet — save the API key for $title and the app fetches it automatically."
+                            else -> "Nothing matches “$query”."
                         },
                         fontSize = 12.sp,
+                        lineHeight = 17.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
@@ -1044,6 +1074,118 @@ private fun ModelPickerDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diagnostics
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The answer to "it does nothing". Every request the AI layer makes is recorded with its host, HTTP
+ * status, duration and the provider's own error text, so a failure is visible instead of silent.
+ */
+@Composable
+private fun DiagnosticsCard(state: AiUiState, viewModel: AiChatViewModel) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    val lines = remember(state.logVersion, open) { viewModel.diagnostics() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f))
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                RoundedCornerShape(18.dp),
+            )
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { open = !open },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Diagnostics", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "${lines.size} entries",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            Icon(
+                if (open) Icons.Rounded.ArrowDropDown else Icons.Rounded.OpenInNew,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        AnimatedVisibility(visible = open) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton(label = "Network check", modifier = Modifier.weight(1f)) {
+                        viewModel.runNetworkCheck()
+                    }
+                    SecondaryButton(label = if (copied) "Copied" else "Copy log", modifier = Modifier.weight(1f)) {
+                        val text = if (lines.isEmpty()) "(empty)" else lines.joinToString("\n")
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("MYTHOS AI diagnostics", text))
+                        copied = true
+                    }
+                    SecondaryButton(label = "Clear", modifier = Modifier.weight(0.6f)) {
+                        viewModel.clearDiagnostics()
+                        copied = false
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    ) {
+                        if (lines.isEmpty()) {
+                            Text(
+                                "Nothing logged yet. Send a message or tap Test on a provider card and " +
+                                    "the request will appear here.",
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            lines.forEach { line ->
+                                Text(
+                                    line,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "API keys are never written to this log — only the host, the status code and the " +
+                        "provider's error text.",
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
     }
