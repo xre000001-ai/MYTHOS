@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -238,6 +239,10 @@ private fun KeyRow(
     var keyDraft by remember(spec.id) { mutableStateOf("") }
     var showKey by remember(spec.id) { mutableStateOf(false) }
     var showSteps by remember(spec.id) { mutableStateOf(false) }
+    // The key field is not furniture. It sits closed behind one button, and opens when a key is
+    // actually being added: an always-open text field under every provider is most of what made
+    // this page read as a wall of forms.
+    var addingKey by remember(spec.id) { mutableStateOf(false) }
 
     val message = state.keyMessageFor(spec.id)
 
@@ -354,80 +359,19 @@ private fun KeyRow(
             }
         }
 
+        // One row of actions, and the field only when it is needed.
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = keyDraft,
-            onValueChange = { keyDraft = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("API key (${spec.keyPrefixHint})", fontSize = 10.5.sp) },
-            placeholder = {
-                Text(
-                    if (keyed) "Paste another key to add it to the pool" else "Paste here",
-                    fontSize = 11.sp,
-                )
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(11.dp),
-            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            trailingIcon = {
-                IconButton(onClick = { showKey = !showKey }, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            },
-        )
-
-        if (spec.userSuppliedBaseUrl) {
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                // Bound to the state, not to a remember seeded at first composition: the stored URL
-                // arrives from the repository a moment later, so the field used to look empty.
-                value = state.customBaseUrl,
-                onValueChange = { viewModel.updateCustomBaseUrl(it) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Base URL", fontSize = 10.5.sp) },
-                placeholder = { Text("https://host/v1", fontSize = 11.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(11.dp),
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            PrimaryButton(
-                label = when {
-                    !keyed -> "Save key"
-                    keyDraft.isNotBlank() -> "Add this key"
-                    else -> "Add another key"
-                },
-                accent = accent,
-                modifier = Modifier.weight(1f),
-                // Without this the button looked pressable, did nothing, and said nothing.
-                enabled = keyDraft.isNotBlank(),
-            ) {
-                // An empty box must never overwrite or clear a key that is already stored, and a
-                // refused add (duplicate, pool full, keystore failure) must not silently eat the
-                // text the user pasted.
-                if (keyDraft.isNotBlank()) {
-                    val stored = if (keyed) {
-                        viewModel.addKey(spec, keyDraft)
-                    } else {
-                        viewModel.saveKey(spec, keyDraft)
-                    }
-                    if (stored) keyDraft = ""
-                }
-            }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             SecondaryButton(
                 label = "Test",
-                modifier = Modifier.width(64.dp),
-                enabled = keyed || keyDraft.isNotBlank(),
-            ) {
+                modifier = Modifier.weight(1f),
                 // Never test with a guessed id: a 404 from a model that does not exist reads as
                 // "your key is bad", which is the opposite of what this button is for.
+                enabled = keyed || keyDraft.isNotBlank(),
+            ) {
                 viewModel.testProvider(
                     spec = spec,
                     key = keyDraft,
@@ -435,40 +379,107 @@ private fun KeyRow(
                 )
             }
             if (keyed) {
-                SecondaryButton(label = "Reload", modifier = Modifier.width(72.dp)) {
+                SecondaryButton(label = "Reload", modifier = Modifier.weight(1f)) {
                     viewModel.refreshModels(spec)
+                }
+                SecondaryButton(
+                    label = if (addingKey) "Cancel" else "Add key",
+                    modifier = Modifier.weight(1f),
+                ) {
+                    addingKey = !addingKey
+                    if (!addingKey) keyDraft = ""
                 }
             }
         }
 
-        // Dead state until now: the view model recorded the model count and list failures in
-        // `notes`, and no composable ever read them.
-        state.notes[spec.id]?.takeIf { note -> note.isNotBlank() && note != message }?.let { note ->
-            Spacer(Modifier.height(4.dp))
-            Text(
-                note,
-                fontSize = 9.5.sp,
-                lineHeight = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        AnimatedVisibility(visible = !keyed || addingKey) {
+            Column {
+                Spacer(Modifier.height(7.dp))
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API key (${spec.keyPrefixHint})", fontSize = 10.5.sp) },
+                    placeholder = {
+                        Text(
+                            if (keyed) "Paste another key to add it to the pool" else "Paste here",
+                            fontSize = 11.sp,
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(11.dp),
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    },
+                )
+
+                if (spec.userSuppliedBaseUrl) {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        // Bound to the state, not to a remember seeded at first composition: the
+                        // stored URL arrives from the repository a moment later, so the field used
+                        // to look empty.
+                        value = state.customBaseUrl,
+                        onValueChange = { viewModel.updateCustomBaseUrl(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Base URL", fontSize = 10.5.sp) },
+                        placeholder = { Text("https://host/v1", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(11.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(7.dp))
+                PrimaryButton(
+                    label = if (keyed) "Add this key" else "Save key",
+                    accent = accent,
+                    modifier = Modifier.fillMaxWidth(),
+                    // An empty box must never overwrite or clear a key that is already stored, and a
+                    // refused add (duplicate, pool full, keystore failure) must not silently eat the
+                    // text the user pasted.
+                    enabled = keyDraft.isNotBlank(),
+                ) {
+                    if (keyDraft.isNotBlank()) {
+                        val stored = if (keyed) {
+                            viewModel.addKey(spec, keyDraft)
+                        } else {
+                            viewModel.saveKey(spec, keyDraft)
+                        }
+                        if (stored) {
+                            keyDraft = ""
+                            addingKey = false
+                        }
+                    }
+                }
+            }
         }
 
-        // The result of the last save / reload for this provider, right where the eye already is.
-        message?.let {
-            Spacer(Modifier.height(6.dp))
+        // One status line for this provider. `notes` had been dead state — the view model wrote the
+        // model count and list failures into it and no composable read them — and drawing both it
+        // and `keyMessages` put two lines on screen that usually said the same thing.
+        (message ?: state.notes[spec.id])?.takeIf { it.isNotBlank() }?.let { line ->
+            Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Rounded.Check,
+                    if (line.contains("✓")) Icons.Rounded.Check else Icons.Rounded.Warning,
                     contentDescription = null,
                     modifier = Modifier.size(12.dp),
-                    tint = if (it.contains("✓")) AiOk else AiWarn,
+                    tint = if (line.contains("✓")) AiOk else AiWarn,
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    it,
+                    line,
                     fontSize = 10.sp,
                     lineHeight = 14.sp,
-                    color = if (it.contains("✓")) AiOk else AiWarn,
+                    color = if (line.contains("✓")) AiOk else AiWarn,
                 )
             }
         }

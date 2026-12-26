@@ -1,0 +1,157 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AI &amp; API keys — as the code draws it now</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#050506;color:#F2F2F5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.hd{padding:26px 26px 6px}
+.hd h1{margin:0 0 6px;font-size:21px;letter-spacing:.2px}
+.hd p{margin:0;font-size:12.5px;line-height:18px;color:#A9A9B4;max-width:980px}
+.audit{display:flex;gap:10px;flex-wrap:wrap;padding:14px 26px 0}
+.audit div{flex:1 1 260px;background:#0D0D11;border:1px solid #1C1C22;border-radius:12px;padding:10px 12px;font-size:11.5px;line-height:16px;color:#C3C3CD}
+.audit b{color:#fff;display:block;margin-bottom:3px;font-size:11px;letter-spacing:.4px;text-transform:uppercase}
+.wrap{display:flex;flex-wrap:wrap;gap:26px;padding:22px 26px 40px}
+.cell{width:360px}
+.frame{width:360px;height:760px;background:#08080A;border:1px solid #202027;border-radius:26px;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 18px 40px rgba(0,0,0,.5)}
+.cap{margin-top:11px;font-size:11.5px;line-height:17px;color:#A9A9B4}
+.cap b{color:#fff}
+.cap .tag{display:inline-block;font-size:9.5px;letter-spacing:.6px;text-transform:uppercase;color:#8A8A95;border:1px solid #26262E;border-radius:5px;padding:1px 5px;margin-bottom:6px}
+.sb{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:10px;color:#7C7C88}
+.bar{min-height:56px;display:flex;align-items:center;padding:0 8px 0 2px;gap:2px;border-bottom:1px solid #17171C}
+.back{width:48px;height:48px;display:flex;align-items:center;justify-content:center;border-radius:14px;flex:0 0 auto;position:relative}
+.back.tgt:after{content:"48dp";position:absolute;right:-2px;bottom:-1px;font-size:7.5px;letter-spacing:.3px;color:#5B8CFF;opacity:.85}
+.back svg{width:20px;height:20px;fill:none;stroke:#F2F2F5;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.bk{font-size:10px;color:#8A8A95;padding-left:8px}
+.ttl{font-size:15.5px;font-weight:650;letter-spacing:.1px}
+.sub{font-size:10.5px;color:#8A8A95;margin-top:2px;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.body{flex:1 1 auto;overflow:hidden;padding:10px 12px 0}
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:11px;font-size:10px;font-weight:600}
+.dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto}
+.row{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 10px;border-radius:14px;background:#0F0F13;border:1px solid #1B1B21;margin-bottom:8px}
+.row .nm{font-size:13px;font-weight:600}
+.row .meta{font-size:10px;color:#8A8A95;margin-top:2px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .chev{color:#55555F;font-size:15px;margin-left:auto}
+.card{background:#0F0F13;border:1px solid #22222A;border-radius:16px;padding:12px;margin-bottom:10px}
+.card.open{border-color:#2E2E3A;background:#101016}
+.sect{font-size:9.5px;letter-spacing:.7px;text-transform:uppercase;color:#6E6E7A;margin:10px 2px 6px}
+.field{display:flex;align-items:center;gap:8px;height:38px;border:1px solid #26262E;border-radius:11px;padding:0 10px;background:#0A0A0D}
+.field .k{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#B9B9C4;letter-spacing:.4px}
+.btnrow{display:flex;gap:7px;margin-top:9px}
+.btn{flex:1 1 0;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:650;border:1px solid #2A2A34;color:#DDDDE4;background:#141419}
+.btn.primary{background:#E9E9F0;color:#0A0A0C;border-color:#E9E9F0}
+.chips{display:flex;gap:6px;padding:10px 12px 2px}
+.chip{height:28px;padding:0 11px;border-radius:14px;display:inline-flex;align-items:center;font-size:10.5px;font-weight:600;border:1px solid #23232B;color:#9C9CA8;background:#0C0C10}
+.chip.on{background:#16161C;border-color:#33333F;color:#F2F2F5}
+.foot{height:52px;border-top:1px solid #17171C;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:11px;color:#9C9CA8}
+.tabs{display:flex;gap:4px;padding:8px 12px 10px;border-bottom:1px solid #17171C}
+.tab{flex:1 1 0;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#8A8A95}
+.tab.on{background:#16161C;color:#F2F2F5;border:1px solid #2C2C36}
+.kv{display:flex;justify-content:space-between;font-size:10.5px;color:#9C9CA8;padding:5px 0;border-bottom:1px solid #17171C}
+.kv b{color:#E7E7EE;font-weight:600}
+.warn{background:rgba(245,80,54,.10);border:1px solid rgba(245,80,54,.35);border-radius:11px;padding:8px 10px;font-size:10.5px;line-height:15px;color:#FFB4A4;margin-top:9px}
+.ok{background:rgba(52,211,153,.10);border:1px solid rgba(52,211,153,.30);border-radius:11px;padding:8px 10px;font-size:10.5px;line-height:15px;color:#8FE7C4;margin-top:9px}
+
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.tile{height:76px;border-radius:14px;background:#0F0F13;border:1px solid #1B1B21;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;position:relative}
+.tile .tn{font-size:8.5px;color:#9C9CA8;max-width:70px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .sd{position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%}
+.act{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 11px;border-radius:13px;border:1px dashed #2A2A33;background:#0B0B0F;margin-bottom:8px}
+.act .t{font-size:11.5px;font-weight:600}
+.act .s{font-size:9.5px;color:#8A8A95;margin-top:2px}
+.hero{border-radius:16px;padding:12px;margin-bottom:10px;border:1px solid rgba(52,211,153,.28);background:linear-gradient(160deg,rgba(52,211,153,.10),rgba(52,211,153,.02))}
+.hero .h1{font-size:13px;font-weight:700}
+.hero .h2{font-size:10.5px;color:#A9A9B4;margin-top:3px;line-height:15px}
+.keyrow{display:flex;align-items:center;gap:9px;padding:10px;border-radius:13px;background:#0F0F13;border:1px solid #1B1B21;margin-bottom:7px}
+.bar-m{height:3px;border-radius:2px;background:#22222A;margin-top:6px;overflow:hidden}
+.bar-m i{display:block;height:3px;border-radius:2px}
+table{border-collapse:collapse;margin:6px 26px 40px;font-size:11.5px}
+th,td{border-bottom:1px solid #1C1C22;padding:8px 12px;text-align:left;color:#C3C3CD;vertical-align:top}
+th{color:#8A8A95;font-size:9.5px;letter-spacing:.6px;text-transform:uppercase;font-weight:600}
+td b{color:#fff}
+
+.btnrow{display:flex;gap:7px;margin-top:9px}
+.btn{flex:1 1 0;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:650;border:1px solid #2A2A34;color:#DDDDE4;background:#141419}
+.btn.primary{background:#E9E9F0;color:#0A0A0C;border-color:#E9E9F0}
+.keyline{display:flex;align-items:center;gap:7px;padding:3px 0;font-size:10px}
+.keyline .mono{font-family:ui-monospace,Menlo,monospace;color:#B9B9C4}
+.status{display:flex;align-items:center;gap:5px;margin-top:5px;font-size:10px;color:#8FE7C4}
+.status.warn{color:#FFB4A4}
+</style></head><body><div class="hd"><h1>AI &amp; API keys — what the code draws now</h1><p>360×760, the app&#8217;s own vectors and copy, drawn from <code>AiProvidersScreen.kt</code> after this round. The list is rows; the provider in use is the one card open; the key field exists only while a key is being added. Back is 48dp, refresh is an icon at the trailing edge, and the five-line paragraph is a footer line.</p></div><div class="wrap"><div class="cell"><div class="frame"><div class="sb"><span>9:41</span><span>▮▮▮ ⌁ 87%</span></div>
+<div class="bar"><div class="back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></div><div style="min-width:0;flex:1 1 auto"><div class="ttl">AI &amp; API keys</div><div class="sub">2 connected · 1 needs attention</div></div><div class="back" style="width:44px;height:44px"><svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#9C9CA8"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></div></div>
+<div class="chips"><div class="chip on">All 8</div><div class="chip">Connected 2</div><div class="chip">Needs attention 1</div></div>
+<div class="body">
+  <div class="sect">In use</div>
+  
+<div class="card open">
+  <div style="display:flex;align-items:center;gap:9px"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span>
+    <div style="min-width:0"><div class="nm" style="font-size:13px;font-weight:650">Groq</div>
+      <div class="meta" style="margin-top:2px">4 models from your key</div></div>
+    <div style="margin-left:auto"><span class="pill" style="color:#34D399;background:rgba(52,211,153,.12)"><span class="dot" style="background:#34D399"></span>ready</span></div></div>
+
+  <div style="margin-top:8px">
+    <div class="keyline"><span style="color:#F55036;font-weight:600;width:44px">Key 1</span>
+      <span class="mono">gs••••••PK</span><span style="flex:1"></span>
+      <span style="color:#34D399">in use · 99 left</span></div>
+    <div class="keyline"><span style="color:#F55036;font-weight:600;width:44px">Key 2</span>
+      <span class="mono">gs••••••mQ</span><span style="flex:1"></span>
+      <span style="color:#FFB020">standby · 62 left</span>
+      <span style="color:#8A8A95;font-size:12px;padding:0 4px">×</span></div>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:6px;margin-top:7px">
+    <span style="font-size:9.5px;color:#9C9CA8">99/100 requests · 7492/8000 tokens</span>
+    <span style="margin-left:auto;font-size:9.5px;color:#F55036">where to get the key</span>
+    <span style="font-size:10px;color:#F55036">↗</span>
+  </div>
+
+  <div class="btnrow">
+    <div class="btn">Test</div><div class="btn">Reload</div><div class="btn">Add key</div>
+  </div>
+
+  <div class="status"><span>✓</span><span>4 models ready</span></div>
+</div>
+  <div class="sect">Needs attention</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 30.0 30.0" width="24.0" height="24.0"><path d="M24.51,28.51H5.49c-2.21,0 -4,-1.79 -4,-4V5.49c0,-2.21 1.79,-4 4,-4h19.03c2.21,0 4,1.79 4,4v19.03c0,2.2 -1.79,3.99 -4,3.99z" fill="#10B981"/><path d="M15.47,7.1l-1.3,1.85c-0.2,0.29 -0.54,0.47 -0.9,0.47h-7.1V7.09z" fill="#FFFFFF"/><path d="M14.53,22.91l1.31,-1.86c0.2,-0.29 0.54,-0.47 0.9,-0.47h7.09v2.33z" fill="#FFFFFF"/></svg></span><div style="min-width:0"><div class="nm">Z.ai (GLM)</div><div class="meta">key accepted · balance empty</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#FF8A73;font-weight:600">top up</span><span class="chev">›</span></div></div>
+  <div class="sect">Not connected</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 24.0 24.0" width="11.2" height="11.2"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#2E6FD9"/></svg></span><div style="min-width:0"><div class="nm">Google Gemini</div><div class="meta">free tier · per project</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#6E6E7A">add key</span><span class="chev">›</span></div></div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 24.0 24.0" width="24.0" height="24.0"><path fill-rule="evenodd" d="M7.8,3.4h8.4a4.4,4.4 0,0 1,4.4 4.4v8.4a4.4,4.4 0,0 1,-4.4 4.4H7.8a4.4,4.4 0,0 1,-4.4 -4.4V7.8a4.4,4.4 0,0 1,4.4 -4.4zM10,8.4h4a1.6,1.6 0,0 1,1.6 1.6v4a1.6,1.6 0,0 1,-1.6 1.6h-4a1.6,1.6 0,0 1,-1.6 -1.6v-4A1.6,1.6 0,0 1,10 8.4z" fill="#FFA116"/></svg></span><div style="min-width:0"><div class="nm">Cerebras</div><div class="meta">free trial</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#6E6E7A">add key</span><span class="chev">›</span></div></div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 24.0 24.0" width="14.9" height="14.9"><path d="M16.778,1.844v1.919q-0.569,-0.026 -1.138,-0.032 -0.708,-0.008 -1.415,0.037c-1.93,0.126 -4.023,0.728 -6.149,2.237 -2.911,2.066 -2.731,1.95 -4.14,2.75 -0.396,0.223 -1.342,0.574 -2.185,0.798 -0.841,0.225 -1.753,0.333 -1.751,0.333v4.229s0.768,0.108 1.61,0.333c0.842,0.224 1.789,0.575 2.185,0.799 1.41,0.798 1.228,0.683 4.14,2.75 2.126,1.509 4.22,2.11 6.148,2.236 0.88,0.058 1.716,0.041 2.555,0.005v1.918l7.222,-4.168 -7.222,-4.17v2.176c-0.86,0.038 -1.611,0.065 -2.278,0.021 -1.364,-0.09 -2.417,-0.357 -3.979,-1.465 -2.244,-1.593 -2.866,-2.027 -3.68,-2.508 0.889,-0.518 1.449,-0.906 3.822,-2.59 1.56,-1.109 2.614,-1.377 3.978,-1.466 0.667,-0.044 1.418,-0.017 2.278,0.02v2.176L24,6.014z" fill="#8B5CF6"/></svg></span><div style="min-width:0"><div class="nm">OpenRouter</div><div class="meta">300 models, one key</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#6E6E7A">add key</span><span class="chev">›</span></div></div>
+</div>
+<div class="foot">Quota is counted per account, not per key · free: Groq · Gemini · Z.ai</div></div><div class="cap"><span class="tag">1 · list, one card open</span><br><b>The default state.</b> Two keys are listed by their last two characters, in use / standby with the quota the provider reported, then one row of actions — Test, Reload, Add key — and a single green status line. No text field until you ask for one.</div></div><div class="cell"><div class="frame"><div class="sb"><span>9:41</span><span>▮▮▮ ⌁ 87%</span></div>
+<div class="bar"><div class="back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></div><div style="min-width:0;flex:1 1 auto"><div class="ttl">AI &amp; API keys</div><div class="sub">2 connected · 1 needs attention</div></div><div class="back" style="width:44px;height:44px"><svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#9C9CA8"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></div></div>
+<div class="chips"><div class="chip on">All 8</div><div class="chip">Connected 2</div><div class="chip">Needs attention 1</div></div>
+<div class="body">
+  <div class="sect">In use</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span><div style="min-width:0"><div class="nm">Groq</div><div class="meta">4 models · GPT OSS 120B</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#34D399;font-weight:600">ready</span><span class="chev">›</span></div></div>
+  <div class="sect">Needs attention</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 30.0 30.0" width="24.0" height="24.0"><path d="M24.51,28.51H5.49c-2.21,0 -4,-1.79 -4,-4V5.49c0,-2.21 1.79,-4 4,-4h19.03c2.21,0 4,1.79 4,4v19.03c0,2.2 -1.79,3.99 -4,3.99z" fill="#10B981"/><path d="M15.47,7.1l-1.3,1.85c-0.2,0.29 -0.54,0.47 -0.9,0.47h-7.1V7.09z" fill="#FFFFFF"/><path d="M14.53,22.91l1.31,-1.86c0.2,-0.29 0.54,-0.47 0.9,-0.47h7.09v2.33z" fill="#FFFFFF"/></svg></span><div style="min-width:0"><div class="nm">Z.ai (GLM)</div><div class="meta">key accepted · balance empty</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#FF8A73;font-weight:600">top up</span><span class="chev">›</span></div></div>
+  <div class="sect">Not connected</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 24.0 24.0" width="11.2" height="11.2"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#2E6FD9"/></svg></span><div style="min-width:0"><div class="nm">Google Gemini</div><div class="meta">no key yet</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#6E6E7A">add key</span><span class="chev">›</span></div></div>
+</div>
+<div class="foot">Quota is counted per account, not per key · free: Groq · Gemini · Z.ai</div></div><div class="cap"><span class="tag">2 · everything closed</span><br><b>Fully collapsed.</b> Every provider is one 48dp row: name, what state it is in, and a word on the right. This is the whole page — eight providers fit without scrolling.</div></div><div class="cell"><div class="frame"><div class="sb"><span>9:41</span><span>▮▮▮ ⌁ 87%</span></div>
+<div class="bar"><div class="back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></div><div style="min-width:0;flex:1 1 auto"><div class="ttl">AI &amp; API keys</div><div class="sub">2 connected · 1 needs attention</div></div><div class="back" style="width:44px;height:44px"><svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#9C9CA8"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></div></div>
+<div class="chips"><div class="chip on">All 8</div><div class="chip">Connected 2</div><div class="chip">Needs attention 1</div></div>
+<div class="body">
+  <div class="sect">In use</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span><div style="min-width:0"><div class="nm">Groq</div><div class="meta">4 models · GPT OSS 120B</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#34D399;font-weight:600">ready</span><span class="chev">›</span></div></div>
+  <div class="sect">Needs attention</div>
+  
+<div class="card open">
+  <div style="display:flex;align-items:center;gap:9px"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 30.0 30.0" width="24.0" height="24.0"><path d="M24.51,28.51H5.49c-2.21,0 -4,-1.79 -4,-4V5.49c0,-2.21 1.79,-4 4,-4h19.03c2.21,0 4,1.79 4,4v19.03c0,2.2 -1.79,3.99 -4,3.99z" fill="#10B981"/><path d="M15.47,7.1l-1.3,1.85c-0.2,0.29 -0.54,0.47 -0.9,0.47h-7.1V7.09z" fill="#FFFFFF"/><path d="M14.53,22.91l1.31,-1.86c0.2,-0.29 0.54,-0.47 0.9,-0.47h7.09v2.33z" fill="#FFFFFF"/></svg></span>
+    <div style="min-width:0"><div class="nm" style="font-size:13px;font-weight:650">Z.ai (GLM)</div>
+      <div class="meta" style="margin-top:2px">No key yet</div></div>
+    <div style="margin-left:auto"><span class="pill" style="color:#9C9CA8;background:#16161C">add key</span></div></div>
+
+  <div class="btnrow" style="margin-top:9px">
+    <div class="btn">Test</div>
+  </div>
+
+  <div style="margin-top:7px;height:38px;border:1px solid #26262E;border-radius:11px;background:#0A0A0D;display:flex;align-items:center;padding:0 10px">
+    <span style="font-size:11px;color:#6E6E7A">API key (paste here)</span>
+  </div>
+  <div class="btnrow" style="margin-top:7px"><div class="btn primary" style="opacity:.45">Save key</div></div>
+  <div style="font-size:9px;line-height:13px;color:#6E6E7A;margin-top:8px">
+    Free models, counted per account. 1. open the console · 2. copy the key · 3. paste it here
+  </div>
+</div>
+  <div class="sect">Not connected</div>
+  <div class="row"><span style="display:inline-flex;width:26px;height:26px;flex:0 0 auto;"><svg viewBox="0 0 24.0 24.0" width="11.2" height="11.2"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#2E6FD9"/></svg></span><div style="min-width:0"><div class="nm">Google Gemini</div><div class="meta">no key yet</div></div><div style="margin-left:auto;display:flex;align-items:center;gap:7px"><span style="font-size:10px;color:#6E6E7A">add key</span><span class="chev">›</span></div></div>
+</div>
+<div class="foot">Quota is counted per account, not per key · free: Groq · Gemini · Z.ai</div></div><div class="cap"><span class="tag">3 · adding a key</span><br><b>The field on demand.</b> Opening a provider with no key shows the paste box and its Save button; opening one that already has a key shows only its rows and actions until you tap <i>Add key</i>.</div></div></div></body></html>
