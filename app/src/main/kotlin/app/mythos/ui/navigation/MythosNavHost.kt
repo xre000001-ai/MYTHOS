@@ -49,6 +49,7 @@ import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosPillDock
+import app.mythos.ui.ai.MythosAiSheet
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.preferences.MythosAppPreferences
@@ -123,9 +124,8 @@ fun MythosNavHost(
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: MythosRoutes.HOME
 
-    // Home has no dock any more: the Easy Touch handle covers navigation there. When Easy Touch is
-    // enabled (default) it replaces the bottom dock on every screen; the dock stays available as an
-    // option in Settings > Layout & Navigation.
+    // Every top-level route shows the bottom pill dock. Addons/Plugins are reached from Settings, so
+    // they are dock routes (dock visible) but not dock tabs.
     val dockRoutes = buildSet {
         add(MythosRoutes.HOME)
         add(MythosRoutes.SEARCH)
@@ -149,13 +149,13 @@ fun MythosNavHost(
             if (prefs.showLiveTvInDock) {
                 add(DockDestination(MythosRoutes.LIVE_TV, "Live", Icons.Rounded.LiveTv, badgeDot = true))
             }
-            add(DockDestination(MythosRoutes.ADDONS, "Addons", Icons.Rounded.Extension))
             add(DockDestination(MythosRoutes.LIBRARY, "Library", Icons.Rounded.Bookmark))
             add(DockDestination(MythosRoutes.SETTINGS, "Settings", Icons.Rounded.Settings))
         }
     }
 
     var homeReselectTick by remember { mutableIntStateOf(0) }
+    var showAiSheet by remember { mutableStateOf(false) }
     var searchReselectTick by remember { mutableIntStateOf(0) }
 
     fun navigateTab(dest: String) {
@@ -319,7 +319,7 @@ fun MythosNavHost(
                 }
                 composable(MythosRoutes.ADDONS) {
                     AddonsScreen(
-                        onOpenPlugins = { navController.navigate(MythosRoutes.PLUGINS) { launchSingleTop = true } },
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable(MythosRoutes.PLUGINS) {
@@ -469,6 +469,10 @@ fun MythosNavHost(
                     )
                 }
             }
+        }
+
+        if (showAiSheet) {
+            MythosAiSheet(onDismiss = { showAiSheet = false })
         }
 
         if (showDock) {

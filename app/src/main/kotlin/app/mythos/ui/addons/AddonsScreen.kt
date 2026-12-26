@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -318,7 +319,7 @@ class AddonsViewModel @Inject constructor(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddonsScreen(
-    onOpenPlugins: () -> Unit = {},
+    onBack: () -> Unit = {},
     viewModel: AddonsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -575,6 +576,21 @@ fun AddonsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onBack),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to Settings",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Addons",
@@ -630,12 +646,6 @@ fun AddonsScreen(
 
                         }
                     }
-
-                    // Slim segmented switcher (Addons | Plugins)
-                    AddonModeSwitcher(
-                        onOpenPlugins = onOpenPlugins,
-                        fullWidth = !isWide,
-                    )
 
                     // Repository bar — the same pattern as the Plugins screen: title, paste field, Add.
                     Column(
@@ -698,7 +708,13 @@ fun AddonsScreen(
                             Button(
                                 onClick = {
                                     if (urlInput.isNotBlank() && !status.busy) {
-                                        viewModel.install(urlInput) { urlInput = "" }
+                                        viewModel.install(urlInput) {
+                                            urlInput = ""
+                                            // A live search/filter would hide the freshly added addon.
+                                            searchQuery = ""
+                                            selectedFilter = AddonFilter.ALL
+                                            reorderMode = false
+                                        }
                                     }
                                 },
                                 enabled = !status.busy && urlInput.isNotBlank(),
@@ -870,24 +886,6 @@ fun AddonsScreen(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.widthIn(max = 320.dp),
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .border(0.5.dp, MinimalBorder, CircleShape)
-                                .clickable { onOpenPlugins() }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.Code, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
-                            Text(
-                                "Browse JS Plugins",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White.copy(alpha = 0.9f),
-                            )
-                        }
                     }
                 }
             } else if (groupedSections.isEmpty()) {
@@ -996,55 +994,6 @@ private fun MinimalHeaderIconBtn(
             },
             modifier = Modifier.size(17.dp),
         )
-    }
-}
-
-@Composable
-private fun AddonModeSwitcher(
-    onOpenPlugins: () -> Unit,
-    fullWidth: Boolean = false,
-) {
-    Row(
-        modifier = (if (fullWidth) Modifier.fillMaxWidth() else Modifier.widthIn(min = 240.dp))
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.055f))
-            .border(0.5.dp, MinimalBorder, CircleShape)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(
-            modifier = (if (fullWidth) Modifier.weight(1f) else Modifier)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(Icons.Rounded.Extension, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "Addons",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-            )
-        }
-        Row(
-            modifier = (if (fullWidth) Modifier.weight(1f) else Modifier)
-                .clip(CircleShape)
-                .clickable { onOpenPlugins() }
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(Icons.Rounded.Code, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "Plugins",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                color = MythosColors.TextMuted,
-            )
-        }
     }
 }
 

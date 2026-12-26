@@ -364,6 +364,16 @@ data class NuvioExtendedSettings(
     /** Translucent glass pills instead of solid black ones. */
     val navDockTransparent: Boolean = false,
 
+    // === AI (opened from the dock orb) ===
+    val aiProvider: String = "OPENAI",
+    val aiModel: String = "",
+    val aiOpenAiKey: String = "",
+    val aiGeminiKey: String = "",
+    val aiAnthropicKey: String = "",
+    val aiOpenRouterKey: String = "",
+    val aiCustomBaseUrl: String = "",
+    val aiCustomKey: String = "",
+
     // === Playback: Player ===
     val playerPreference: PlayerPreferenceMode = PlayerPreferenceMode.INTERNAL,
     val externalForwardSubtitles: Boolean = true,
