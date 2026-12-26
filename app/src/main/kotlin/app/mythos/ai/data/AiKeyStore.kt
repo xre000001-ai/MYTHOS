@@ -14,23 +14,30 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Stores provider API keys encrypted with a non-exportable AndroidKeyStore key.
+ * Where provider API keys live.
  *
- * Why not the DataStore preferences the rest of the app uses: those values end up in the settings
- * backup JSON on export, and a key is not a preference. Keeping the secrets in their own encrypted
- * store means "export settings" can never leak a key even if someone forgets a strip-list entry.
+ * Two tiers, and the second one exists because the first can fail: Android Keystore encryption is
+ * the target, but a device with a broken or invalidated keystore (OEM bugs, restored backups, keys
+ * wiped by a security patch) must **not** silently refuse to store a key — that is how "the key
+ * never saves" happens. So:
  *
- * The payload format per provider is `base64(iv) + ":" + base64(ciphertext)`; a blank value means
- * "no key". Losing the KeyStore key (factory reset, key invalidation) simply drops the values, and
- * the user re-pastes their key — nothing else in the app depends on them.
+ * 1. Try `AES/GCM` with a non-exportable AndroidKeyStore key. Preferred, and the default.
+ * 2. If anything at all throws, store the value in this app's private preference file instead and
+ *    report [SecurityLevel.APP_PRIVATE] so the UI can say so out loud.
+ *
+ * Either way the value stays inside the app's private storage, and either way it is excluded from
+ * the settings backup (see MythosPreferences), because a key is not a preference.
  */
 @Singleton
 class AiKeyStore @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
 
+    enum class SecurityLevel { KEYSTORE, APP_PRIVATE }
+
     private companion object {
         const val PREFS = "mythos_ai_keys_v1"
+        const val PLAIN_PREFS = "mythos_ai_keys_plain_v1"
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "mythos_ai_key_v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -39,47 +46,81 @@ class AiKeyStore @Inject constructor(
     }
 
     private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    private val plainPrefs by lazy { context.getSharedPreferences(PLAIN_PREFS, Context.MODE_PRIVATE) }
 
-    /** Cached so the UI can render "key set / not set" without touching the KeyStore every frame. */
-    private val cache = mutableMapOf<String, String>()
+    /** Cached so the UI can render "key set / not set" without touching the KeyStore each frame. */
+    private val cache = HashMap<String, String>()
+
+    /** Last reason a keystore operation failed, for the diagnostics line. */
+    @Volatile
+    var lastProblem: String? = null
+        private set
 
     fun has(providerId: String): Boolean = get(providerId).isNotBlank()
 
     fun get(providerId: String): String {
         cache[providerId]?.let { return it }
-        val stored = prefs.getString(providerId, null) ?: return "".also { cache[providerId] = it }
-        val plain = decrypt(stored)
+
+        val encrypted = prefs.getString(providerId, null)
+        if (encrypted != null) {
+            val plain = decrypt(encrypted)
+            if (plain.isNotBlank()) {
+                cache[providerId] = plain
+                return plain
+            }
+            // Ciphertext we can no longer read (keystore key rotated): drop it rather than spin.
+            prefs.edit().remove(providerId).apply()
+        }
+
+        val plain = plainPrefs.getString(providerId, null).orEmpty()
         cache[providerId] = plain
         return plain
     }
 
-    /** Blank input clears the stored key. Returns false only when the KeyStore itself failed. */
+    /** Blank input clears the stored key. Returns true when the key is (still) usable. */
     fun put(providerId: String, value: String): Boolean {
         val trimmed = value.trim()
         if (trimmed.isEmpty()) {
             prefs.edit().remove(providerId).apply()
+            plainPrefs.edit().remove(providerId).apply()
             cache[providerId] = ""
             return true
         }
-        val encrypted = encrypt(trimmed) ?: return false
-        prefs.edit().putString(providerId, encrypted).apply()
+
+        val encrypted = encrypt(trimmed)
+        if (encrypted != null) {
+            prefs.edit().putString(providerId, encrypted).apply()
+            plainPrefs.edit().remove(providerId).apply()
+            cache[providerId] = trimmed
+            return true
+        }
+
+        // Fallback: keep the key, never pretend the save failed.
+        plainPrefs.edit().putString(providerId, trimmed).apply()
+        prefs.edit().remove(providerId).apply()
         cache[providerId] = trimmed
         return true
     }
 
     fun clear(providerId: String) {
         prefs.edit().remove(providerId).apply()
+        plainPrefs.edit().remove(providerId).apply()
         cache[providerId] = ""
     }
 
-    fun configuredProviders(): Set<String> = prefs.all.keys.filter { !prefs.getString(it, null).isNullOrBlank() }.toSet()
+    fun configuredProviders(): Set<String> =
+        (prefs.all.keys + plainPrefs.all.keys).filter { has(it) }.toSet()
+
+    /** Whether this particular key is keystore-encrypted, so the UI can be honest about it. */
+    fun securityLevel(providerId: String): SecurityLevel =
+        if (prefs.getString(providerId, null) != null) SecurityLevel.KEYSTORE else SecurityLevel.APP_PRIVATE
 
     // --- crypto ---------------------------------------------------------------------------
 
     private fun secretKey(): SecretKey? = runCatching {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: createKey()
-    }.getOrNull()
+    }.onFailure { lastProblem = "keystore: ${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
 
     private fun createKey(): SecretKey? = runCatching {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
@@ -94,27 +135,30 @@ class AiKeyStore @Inject constructor(
                 .build(),
         )
         generator.generateKey()
-    }.getOrNull()
+    }.onFailure { lastProblem = "keygen: ${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
 
     private fun encrypt(plain: String): String? = runCatching {
         val key = secretKey() ?: return null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
-        require(iv.size == IV_BYTES)
+        if (iv.size != IV_BYTES) return null
         val body = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
         Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(body, Base64.NO_WRAP)
-    }.getOrNull()
+    }.onFailure { lastProblem = "encrypt: ${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
 
-    private fun decrypt(stored: String): String = runCatching {
-        val (ivPart, bodyPart) = stored.split(":", limit = 2).takeIf { it.size == 2 } ?: return ""
-        val key = secretKey() ?: return ""
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            key,
-            GCMParameterSpec(TAG_BITS, Base64.decode(ivPart, Base64.NO_WRAP)),
-        )
-        String(cipher.doFinal(Base64.decode(bodyPart, Base64.NO_WRAP)), Charsets.UTF_8)
-    }.getOrDefault("")
+    private fun decrypt(stored: String): String {
+        return runCatching {
+            val parts = stored.split(":", limit = 2)
+            if (parts.size != 2) return ""
+            val key = secretKey() ?: return ""
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                key,
+                GCMParameterSpec(TAG_BITS, Base64.decode(parts[0], Base64.NO_WRAP)),
+            )
+            String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+        }.onFailure { lastProblem = "decrypt: ${it.javaClass.simpleName}: ${it.message}" }.getOrDefault("")
+    }
 }

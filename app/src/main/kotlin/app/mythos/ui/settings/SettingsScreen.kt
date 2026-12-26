@@ -912,7 +912,7 @@ fun SettingsScreen(
                                 )
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
-                                    title = "AI Providers & Keys",
+                                    title = "AI & API Keys",
                                     description = "Bring your own key · Groq, Gemini, Z.ai, Cerebras and more",
                                     icon = Icons.Rounded.AutoAwesome,
                                     accent = tokens.accent,
@@ -1307,7 +1307,7 @@ fun SettingsScreen(
                                 )
                                 NuvioGroupDivider(isTablet = isTablet)
                                 NuvioNavigationRow(
-                                    title = "AI Providers & Keys",
+                                    title = "AI & API Keys",
                                     description = "BYOK for the orb · models load from each provider automatically",
                                     icon = Icons.Rounded.AutoAwesome,
                                     accent = tokens.accent,

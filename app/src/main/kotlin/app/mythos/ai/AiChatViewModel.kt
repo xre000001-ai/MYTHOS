@@ -39,6 +39,9 @@ data class AiMessage(
     val tokenEstimate: Int get() = (text.length / 4).coerceAtLeast(if (text.isBlank()) 0 else 1)
 }
 
+/** Where the inline picker is: closed, choosing a provider, or choosing a model. */
+enum class PickerStep { CLOSED, PROVIDER, MODEL }
+
 /** A row in the history list. */
 data class AiSessionSummary(
     val id: Long,
@@ -70,10 +73,15 @@ data class AiUiState(
     val activeSessionId: Long = 0L,
     val routedVia: String? = null,
     val logVersion: Int = 0,
-    /** Inline model picker inside the panel — never a separate page. */
-    val modelSwitcherOpen: Boolean = false,
+    /** Two-step inline picker: provider first, then that provider's models. */
+    val pickerStep: PickerStep = PickerStep.CLOSED,
+    val pickerProviderId: String = "",
     /** Inline conversation history inside the panel. */
     val historyOpen: Boolean = false,
+    /** Per-provider result line shown right next to the key field. */
+    val keyMessages: Map<String, String> = emptyMap(),
+    /** True when that provider's key is keystore-encrypted (false = app-private fallback). */
+    val keyEncrypted: Map<String, Boolean> = emptyMap(),
 ) {
     val provider: AiProviderSpec get() = AiProviders.byId(providerId)
     val models: List<String> get() = catalog[providerId].orEmpty()
@@ -88,6 +96,8 @@ data class AiUiState(
     fun noteFor(id: String): String? = notes[id]
     fun healthOf(id: String): ProviderHealth = health[id] ?: ProviderHealth(id)
     fun usedToday(id: String): Int = usage[id] ?: 0
+    fun keyMessageFor(id: String): String? = keyMessages[id]
+    fun keyIsEncrypted(id: String): Boolean = keyEncrypted[id] ?: true
     fun dailyLimitFor(id: String): Int? = AiProviders.byId(id).freeDailyLimit
 }
 
@@ -175,7 +185,8 @@ class AiChatViewModel @Inject constructor(
             it.copy(
                 providerId = spec.id,
                 model = modelId,
-                modelSwitcherOpen = false,
+                pickerStep = PickerStep.CLOSED,
+                pickerProviderId = "",
             )
         }
         persistSelection()
@@ -190,8 +201,20 @@ class AiChatViewModel @Inject constructor(
         _state.update { it.copy(customBaseUrl = value) }
     }
 
-    fun setModelSwitcher(open: Boolean) {
-        _state.update { it.copy(modelSwitcherOpen = open) }
+    /** Step 1: pick the provider. */
+    fun openProviderPicker() {
+        _state.update { it.copy(pickerStep = PickerStep.PROVIDER, pickerProviderId = "") }
+    }
+
+    /** Step 2: that provider is chosen, now show only its models. */
+    fun openModelPicker(providerId: String) {
+        val spec = AiProviders.byId(providerId)
+        _state.update { it.copy(pickerStep = PickerStep.MODEL, pickerProviderId = providerId) }
+        if (keyStore.has(spec.id) && catalog.isStale(spec)) refreshModels(spec, silent = true)
+    }
+
+    fun closePicker() {
+        _state.update { it.copy(pickerStep = PickerStep.CLOSED, pickerProviderId = "") }
     }
 
     fun setHistoryOpen(open: Boolean) {
@@ -209,12 +232,21 @@ class AiChatViewModel @Inject constructor(
             return false
         }
         val hasKey = keyStore.has(spec.id)
+        val encrypted = hasKey && keyStore.securityLevel(spec.id) == AiKeyStore.SecurityLevel.KEYSTORE
         _state.update { current ->
             current.copy(
                 keyed = if (hasKey) current.keyed + spec.id else current.keyed - spec.id,
                 catalog = if (hasKey) current.catalog else current.catalog - spec.id,
                 liveCatalog = if (hasKey) current.liveCatalog else current.liveCatalog - spec.id,
-                notice = if (hasKey) "${spec.label}: key saved — loading models…" else "${spec.label}: key removed",
+                keyEncrypted = current.keyEncrypted + (spec.id to encrypted),
+                keyMessages = current.keyMessages + (
+                    spec.id to if (hasKey) {
+                        if (encrypted) "Key saved ✓ — fetching models…" else "Key saved ✓ (app storage) — fetching models…"
+                    } else {
+                        "Key removed"
+                    }
+                    ),
+                notice = if (hasKey) "${spec.label}: key saved" else "${spec.label}: key removed",
             )
         }
         AiLog.add("key ${if (hasKey) "saved" else "removed"} · ${spec.label}")
@@ -252,6 +284,7 @@ class AiChatViewModel @Inject constructor(
                             catalog = current.catalog + (spec.id to ids),
                             liveCatalog = current.liveCatalog + spec.id,
                             notes = current.notes + (spec.id to "${spec.label}: ${ids.size} models"),
+                            keyMessages = current.keyMessages + (spec.id to "${ids.size} models ready ✓"),
                             model = nextModel,
                         )
                     }
@@ -262,6 +295,9 @@ class AiChatViewModel @Inject constructor(
                         it.copy(
                             loading = it.loading - spec.id,
                             notes = it.notes + (spec.id to (error.message ?: "${spec.label}: model list failed.")),
+                            keyMessages = it.keyMessages + (
+                                spec.id to (error.message ?: "Key saved, but the model list failed.")
+                                ),
                         )
                     }
                 },
@@ -449,7 +485,7 @@ class AiChatViewModel @Inject constructor(
                 messages = base + assistant,
                 sending = true,
                 notice = null,
-                modelSwitcherOpen = false,
+                pickerStep = PickerStep.CLOSED,
                 historyOpen = false,
             )
         }
