@@ -3,6 +3,9 @@ package app.mythos.ui.ai
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -88,14 +93,14 @@ fun AiProvidersScreen(
     // re-measures every child when the window changes. The only thing it was used for was a
     // max-width, which the list enforces itself.
 
-    // One card open at a time, and the provider in use starts open.
+    // One card open at a time, and NOTHING is open on arrival: the provider in use used to open
+    // itself, so the first thing the screen did was show a form nobody had asked for. A list of
+    // eight rows is the answer to "what is my state"; opening one is a choice.
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var touched by rememberSaveable { mutableStateOf(false) }
     var filterName by rememberSaveable { mutableStateOf(Filter.ALL.name) }
     val filter = runCatching { Filter.valueOf(filterName) }.getOrDefault(Filter.ALL)
-    val openId = if (touched) expandedId else state.providerId.takeIf { state.isKeyed(it) }
+    val openId = expandedId
     val toggle: (String) -> Unit = { id ->
-        touched = true
         expandedId = if (openId == id) null else id
     }
     val problems = AiProviders.all.filter {
@@ -234,6 +239,13 @@ fun AiProvidersScreen(
     }
 }
 
+/**
+ * A row, or the card behind it.
+ *
+ * Closed is a row, not a panel: logo, name, what state it is in, and a chevron. Everything below —
+ * key field, buttons, steps, quota — only exists once the row is opened, and the card fades and
+ * slides in over 160ms instead of appearing between two frames.
+ */
 @Composable
 private fun KeyRow(
     spec: AiProviderSpec,
@@ -243,12 +255,27 @@ private fun KeyRow(
     onToggle: (() -> Unit)? = null,
     onOpenLink: (String) -> Unit,
 ) {
-    // Closed is a row, not a panel: logo, name, what state it is in, and a chevron. Everything
-    // below — key field, buttons, steps, quota — only exists once the row is opened.
     if (!expanded) {
         ProviderRow(spec = spec, state = state, onOpen = { onToggle?.invoke() })
         return
     }
+    ExpandedKeyCard(
+        spec = spec,
+        state = state,
+        viewModel = viewModel,
+        onToggle = onToggle,
+        onOpenLink = onOpenLink,
+    )
+}
+
+@Composable
+private fun ExpandedKeyCard(
+    spec: AiProviderSpec,
+    state: AiUiState,
+    viewModel: AiChatViewModel,
+    onToggle: (() -> Unit)?,
+    onOpenLink: (String) -> Unit,
+) {
     val accent = Color(spec.accent)
     val keyed = state.isKeyed(spec.id)
     val models = state.modelsFor(spec.id)
@@ -263,7 +290,26 @@ private fun KeyRow(
     val text = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Column(Modifier.aiCard(borderColor = if (keyed) accent.copy(alpha = 0.45f) else null)) {
+    // The card exists the frame it is asked for; a 160ms fade keeps that from looking like a
+    // glitch on a screen where the row it replaced was a fiftieth of its height.
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val appear by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
+        label = "key-card-in",
+    )
+    val chevron by animateFloatAsState(
+        targetValue = if (shown) 180f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing),
+        label = "key-card-chevron",
+    )
+
+    Column(
+        Modifier
+            .graphicsLayer { alpha = appear }
+            .aiCard(borderColor = if (keyed) accent.copy(alpha = 0.45f) else null),
+    ) {
         Row(
             modifier = if (onToggle != null) {
                 Modifier.fillMaxWidth().clickable { onToggle() }
@@ -307,6 +353,15 @@ private fun KeyRow(
                     else -> DotState.IDLE
                 },
                 size = 7,
+            )
+            // The card is open, so its chevron points up — and it turns rather than jumps, the
+            // same 200ms as the card's own fade.
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Close ${spec.label}",
+                modifier = Modifier.size(17.dp).graphicsLayer { rotationZ = chevron },
+                tint = muted.copy(alpha = 0.8f),
             )
         }
 
@@ -781,11 +836,11 @@ private fun ProviderRow(spec: AiProviderSpec, state: AiUiState, onOpen: () -> Un
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
             .border(
                 1.dp,
-                if (keyed) accent.copy(alpha = if (noCredit) 0.28f else 0.38f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+                if (keyed) accent.copy(alpha = if (noCredit) 0.34f else 0.45f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                 RoundedCornerShape(14.dp),
             )
             .clickable(onClick = onOpen)

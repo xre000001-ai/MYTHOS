@@ -204,10 +204,13 @@ internal fun Modifier.aiCard(
 ): Modifier = this
     .fillMaxWidth()
     .clip(RoundedCornerShape(18.dp))
-    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f))
+    // 0.32 of a #1A1A21 surface over a #000000 canvas is #08080B: a plane nobody can see, which
+    // is why cards read as loose text on a black page. 0.55 draws an actual plane, and a 1dp edge
+    // at 0.5 alpha draws an actual edge on a screen where 0.35 disappears.
+    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
     .border(
         borderWidth,
-        borderColor ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        borderColor ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f),
         RoundedCornerShape(18.dp),
     )
     .padding(14.dp)

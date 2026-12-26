@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,8 +44,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -294,6 +298,11 @@ private fun Bubble(message: AiMessage) {
                 else -> AiMarkdown(text = message.text, color = MaterialTheme.colorScheme.onSurface)
             }
         }
+        // Copy the answer. A chat that can be read and never re-used is a chat that has to be
+        // retyped; the markdown source is what gets copied, so links and code survive the paste.
+        if (!isUser && message.error == null && !message.streaming && message.text.isNotBlank()) {
+            CopyAnswer(text = message.text)
+        }
         // Which provider actually answered. The view model has been filling routeLabel in since the
         // failover work; nothing ever drew it, so a failover was invisible in the transcript.
         message.routeLabel?.takeIf { !isUser && message.error == null }?.let { label ->
@@ -306,5 +315,41 @@ private fun Bubble(message: AiMessage) {
             )
         }
         }
+    }
+}
+
+/** "copy" under an answer, which becomes "copied" for a second so the tap is acknowledged. */
+@Composable
+private fun CopyAnswer(text: String) {
+    var copied by remember(text) { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1_400)
+            copied = false
+        }
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable {
+                clipboard.setText(AnnotatedString(text))
+                copied = true
+            }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (copied) Icons.Rounded.Done else Icons.Rounded.ContentCopy,
+            contentDescription = if (copied) "Copied" else "Copy answer",
+            modifier = Modifier.size(11.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            if (copied) "copied" else "copy",
+            fontSize = 9.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        )
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,16 +36,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 
 /**
  * Chat rendering for model output.
@@ -63,17 +72,20 @@ internal fun AiMarkdown(
     modifier: Modifier = Modifier,
 ) {
     val blocks = remember(text) { MarkdownParser.parse(text) }
+    // A link inside a bubble has to look like a link: the old pass underlined the label and threw
+    // the URL away, so a source the model cited could be read but never opened.
+    val linkColor = if (isSystemInDarkTheme()) Color(0xFF7CC0FF) else Color(0xFF0B5FBF)
     // Inline spans are expensive and the block list is already memoised, but these were rebuilt on
     // every frame — during streaming that is a full parse of the whole answer per token. One
-    // AnnotatedString per block, recomputed only when the text or the colour actually changes.
-    val bodies = remember(text, color) {
+    // AnnotatedString per block, recomputed only when the text or the colours actually change.
+    val bodies = remember(text, color, linkColor) {
         blocks.map { block ->
             when (block) {
-                is MdBlock.Paragraph -> MarkdownParser.inline(block.text, color)
-                is MdBlock.Bullet -> MarkdownParser.inline(block.text, color)
-                is MdBlock.Numbered -> MarkdownParser.inline(block.text, color)
-                is MdBlock.Quote -> MarkdownParser.inline(block.text, color)
-                is MdBlock.Heading -> MarkdownParser.inline(block.text, color, heading = true)
+                is MdBlock.Paragraph -> MarkdownParser.inline(block.text, color, link = linkColor)
+                is MdBlock.Bullet -> MarkdownParser.inline(block.text, color, link = linkColor)
+                is MdBlock.Numbered -> MarkdownParser.inline(block.text, color, link = linkColor)
+                is MdBlock.Quote -> MarkdownParser.inline(block.text, color, link = linkColor)
+                is MdBlock.Heading -> MarkdownParser.inline(block.text, color, heading = true, link = linkColor)
                 else -> null
             }
         }
@@ -126,7 +138,14 @@ internal fun AiMarkdown(
                         .height(1.dp)
                         .background(color.copy(alpha = 0.2f)),
                 )
-                is MdBlock.Table -> TableBlock(block, color)
+                is MdBlock.Table -> TableBlock(block, color, linkColor)
+
+                // A picture the model put in its answer. The URL is the caption as well, so the
+                // answer still makes sense when the host is unreachable or the file is gone.
+                is MdBlock.Image -> ImageBlock(url = block.url, alt = block.alt, color = color, linkColor = linkColor)
+
+                // A URL alone on its own line is not a paragraph, it is a destination.
+                is MdBlock.LinkCard -> LinkCard(url = block.url, linkColor = linkColor)
 
                 is MdBlock.Paragraph -> {
                     if (index > 0) Spacer(Modifier.height(5.dp))
@@ -151,11 +170,11 @@ internal fun AiMarkdown(
  * a squeezed table is worse than a wide one.
  */
 @Composable
-private fun TableBlock(block: MdBlock.Table, color: Color) {
+private fun TableBlock(block: MdBlock.Table, color: Color, linkColor: Color) {
     val columns = block.header.size.coerceAtLeast(1)
     val allRows = remember(block) { listOf(block.header) + block.rows }
-    val rendered = remember(block, color) {
-        allRows.map { row -> row.map { cell -> MarkdownParser.inline(cell, color) } }
+    val rendered = remember(block, color, linkColor) {
+        allRows.map { row -> row.map { cell -> MarkdownParser.inline(cell, color, link = linkColor) } }
     }
     val weights = remember(block) {
         (0 until columns).map { col ->
@@ -217,6 +236,86 @@ private fun TableBlock(block: MdBlock.Table, color: Color) {
                 }
             }
         }
+    }
+}
+
+/**
+ * A picture the model answered with.
+ *
+ * Two things were missing and both of them broke the answer: markdown images were parsed as a link
+ * with the URL dropped, so the bubble showed a stray `!alt`, and nothing in the AI layer ever
+ * loaded a remote image. This draws it at the width of the bubble, never taller than a third of the
+ * screen, and keeps the URL underneath as a caption — a dead host leaves a readable link instead of
+ * an empty hole.
+ */
+@Composable
+private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color) {
+    val uriHandler = LocalUriHandler.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Color(0xFF14161C))
+                .border(1.dp, color.copy(alpha = 0.12f), shape)
+                .clickable { runCatching { uriHandler.openUri(url) } },
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = url,
+                contentDescription = alt.ifBlank { "Image from the answer" },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 320.dp),
+                contentScale = ContentScale.FillWidth,
+            )
+        }
+        if (alt.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(alt, fontSize = 10.5.sp, color = color.copy(alpha = 0.6f), lineHeight = 14.sp)
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            MarkdownParser.inline(url, color, link = linkColor),
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A URL on its own line: the domain, and an arrow that leaves the app. */
+@Composable
+private fun LinkCard(url: String, linkColor: Color) {
+    val uriHandler = LocalUriHandler.current
+    val shape = RoundedCornerShape(10.dp)
+    val host = remember(url) {
+        runCatching { java.net.URI(url).host?.removePrefix("www.") }.getOrNull().orEmpty()
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(shape)
+            .background(linkColor.copy(alpha = 0.10f))
+            .border(1.dp, linkColor.copy(alpha = 0.28f), shape)
+            .clickable { runCatching { uriHandler.openUri(url) } }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            if (host.isNotBlank()) {
+                Text(host, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = linkColor)
+            }
+            Text(
+                url,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = linkColor.copy(alpha = 0.85f),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Rounded.OpenInNew, "Open link", Modifier.size(13.dp), tint = linkColor)
     }
 }
 
@@ -307,6 +406,10 @@ internal sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Code(val language: String, val code: String) : MdBlock
     data object Rule : MdBlock
+    /** `![alt](url)` on its own line — a picture the model answered with. */
+    data class Image(val alt: String, val url: String) : MdBlock
+    /** A bare URL alone on a line: shown as a destination, not as a sentence. */
+    data class LinkCard(val url: String) : MdBlock
     /** A pipe table. [aligns] is per column and comes from the `---:` separator row. */
     data class Table(
         val header: List<String>,
@@ -330,6 +433,13 @@ internal object MarkdownParser {
         return s.split("|").map { it.trim() }
     }
 
+    /**
+     * A horizontal rule: three or more of the same rule character. `----` and `______` are as
+     * common in model output as `---` and used to survive as a paragraph of punctuation.
+     */
+    private fun isRule(line: String): Boolean =
+        line.length >= 3 && line.all { it == '-' || it == '*' || it == '_' } && line.toSet().size == 1
+
     /** `--- | :--- | ---:` and friends: dashes, colons and spaces only, at least one dash. */
     private fun isSeparator(line: String): Boolean {
         val row = cells(line)
@@ -346,6 +456,10 @@ internal object MarkdownParser {
         else -> MdAlign.START
     }
     private val bullet = Regex("""^[-*+•]\s+(.*)$""")
+    /** A whole line that is one image. Alt text may be empty, which is common in model output. */
+    private val imageLine = Regex("""^!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)$""")
+    /** A whole line that is one URL. */
+    private val urlLine = Regex("""^(https?://[^\s]+)$""")
     private val heading = Regex("""^(#{1,6})\s+(.*)$""")
 
     fun parse(source: String): List<MdBlock> {
@@ -404,7 +518,7 @@ internal object MarkdownParser {
             when {
                 trimmed.isEmpty() -> flushParagraph()
 
-                trimmed == "---" || trimmed == "***" || trimmed == "___" -> {
+                isRule(trimmed) -> {
                     flushParagraph()
                     blocks.add(MdBlock.Rule)
                 }
@@ -413,6 +527,19 @@ internal object MarkdownParser {
                     flushParagraph()
                     val match = heading.find(trimmed)!!
                     blocks.add(MdBlock.Heading(match.groupValues[1].length, match.groupValues[2].trim()))
+                }
+
+                imageLine.matches(trimmed) -> {
+                    flushParagraph()
+                    val match = imageLine.find(trimmed)!!
+                    blocks.add(MdBlock.Image(match.groupValues[1].trim(), match.groupValues[2].trim()))
+                }
+
+                // A link the model pasted on its own line was previously swallowed into the
+                // paragraph above it and arrived as bare text nobody could tap.
+                urlLine.matches(trimmed) -> {
+                    flushParagraph()
+                    blocks.add(MdBlock.LinkCard(trimmed))
                 }
 
                 bullet.matches(trimmed) -> {
@@ -446,10 +573,23 @@ internal object MarkdownParser {
      * Inline pass. Handles `code`, ***bold italic***, **bold**, *italic*, ~~strike~~ and [links](url).
      * Any asterisk that survives parsing is dropped, which is what keeps `***` off the screen.
      */
+    /** A scheme-less host is a link too: models write `example.com/page` constantly. */
+    private fun normaliseUrl(raw: String): String {
+        val u = raw.trim().removeSurrounding("<", ">").trim()
+        if (u.isEmpty()) return ""
+        return when {
+            u.startsWith("http://") || u.startsWith("https://") -> u
+            u.startsWith("mailto:") || u.startsWith("tel:") -> u
+            u.startsWith("/") -> u
+            else -> "https://" + u
+        }
+    }
+
     fun inline(
         text: String,
         color: Color,
         heading: Boolean = false,
+        link: Color = Color(0xFF7CC0FF),
     ): AnnotatedString = buildAnnotatedString {
         var i = 0
         var plain = StringBuilder()
@@ -482,19 +622,63 @@ internal object MarkdownParser {
                 }
             }
 
-            // links [label](url) -> label underlined
-            if (ch == '[') {
-                val close = text.indexOf(']', i + 1)
-                if (close > i && close + 1 < text.length && text[close + 1] == '(') {
+            // Links: [label](url) becomes a real link, and so does ![[alt](url)], which used to
+            // leave a stray exclamation mark and drop the URL. The annotation is what makes the
+            // text tappable — Compose opens it through the platform's UriHandler.
+            if (ch == '[' || (ch == '!' && i + 1 < text.length && text[i + 1] == '[')) {
+                val open = if (ch == '!') i + 1 else i
+                val close = text.indexOf(']', open + 1)
+                if (close > open && close + 1 < text.length && text[close + 1] == '(') {
                     val endUrl = text.indexOf(')', close + 2)
                     if (endUrl > close) {
+                        val label = text.substring(open + 1, close)
+                        val url = normaliseUrl(text.substring(close + 2, endUrl))
                         flush()
-                        pushStyle(SpanStyle(textDecoration = TextDecoration.Underline))
-                        append(text.substring(i + 1, close))
-                        pop()
+                        if (url.isNotBlank()) {
+                            withLink(
+                                LinkAnnotation.Url(
+                                    url,
+                                    TextLinkStyles(
+                                        SpanStyle(
+                                            color = link,
+                                            textDecoration = TextDecoration.Underline,
+                                        ),
+                                    ),
+                                ),
+                            ) {
+                                append(parseNested(label.ifBlank { url }, color))
+                            }
+                        } else {
+                            append(label)
+                        }
                         i = endUrl + 1
                         continue
                     }
+                }
+            }
+
+            // A URL typed straight into the sentence. Before this, every http link in an answer
+            // was plain grey text.
+            if (ch == 'h' && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
+                var end = i
+                while (end < text.length && !text[end].isWhitespace() && text[end] !in "()[]<>\"'") end++
+                var stop = end
+                while (stop > i + 8 && text[stop - 1] in ".,;:!?*_") stop--
+                val url = text.substring(i, stop)
+                if (url.length > 8) {
+                    flush()
+                    withLink(
+                        LinkAnnotation.Url(
+                            url,
+                            TextLinkStyles(
+                                SpanStyle(color = link, textDecoration = TextDecoration.Underline),
+                            ),
+                        ),
+                    ) {
+                        append(url)
+                    }
+                    i = stop
+                    continue
                 }
             }
 
