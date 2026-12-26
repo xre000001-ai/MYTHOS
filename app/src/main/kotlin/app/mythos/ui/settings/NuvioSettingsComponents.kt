@@ -441,19 +441,29 @@ internal fun NuvioSettingsCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // Ultra-minimal obsidian surface with a whisper-thin hairline border.
+    // Elevated card surface: lifted far enough off the page to read as a card, with a specular rim
+    // that catches the eye on OLED black.
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF111216).let { base ->
+        color = Color(0xFF181C26).let { base ->
             Color(
                 red = (base.red * 0.72f + surfaceColor.red * 0.28f).coerceIn(0f, 1f),
                 green = (base.green * 0.72f + surfaceColor.green * 0.28f).coerceIn(0f, 1f),
                 blue = (base.blue * 0.72f + surfaceColor.blue * 0.28f).coerceIn(0f, 1f),
-                alpha = 0.96f,
+                alpha = 0.99f,
             )
         },
         shape = NuvioCardShape,
-        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.075f)),
+        border = BorderStroke(
+            0.7.dp,
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.045f),
+                ),
+            ),
+        ),
     ) {
         Column(content = content)
     }
