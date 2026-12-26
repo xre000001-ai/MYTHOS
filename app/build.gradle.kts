@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 261
-        versionName = "2.0.7"
+        versionCode = 262
+        versionName = "2.0.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -72,6 +72,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // Lets composables skip recomposition for our val-only model types (list them in
+    // compose-stability.conf) instead of re-rendering every row on any state change.
+    composeCompiler {
+        stabilityConfigurationFile.set(rootProject.layout.projectDirectory.file("compose-stability.conf"))
     }
 
     packaging {

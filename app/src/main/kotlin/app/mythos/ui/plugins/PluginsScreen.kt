@@ -314,8 +314,6 @@ fun PluginsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Same header + segmented switcher as the Addons screen, so Plugins reads as one half of a
-        // single Addons tab instead of a separate screen.
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -323,9 +321,24 @@ fun PluginsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to Settings",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Addons",
+                            text = "Plugins",
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontSize = 26.sp,
                                 fontWeight = FontWeight.Bold,
@@ -334,7 +347,7 @@ fun PluginsScreen(
                             color = Color.White,
                         )
                         Text(
-                            text = "JS plugins · $enabledCount/${scrapers.size} active",
+                            text = "Nuvio QuickJS scrapers · $enabledCount/${scrapers.size} active",
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                             color = MythosColors.TextMuted,
                             maxLines = 1,
@@ -351,7 +364,6 @@ fun PluginsScreen(
                         }
                     }
                 }
-                PluginsModeSwitcher(onOpenAddons = onBack)
             }
         }
 
@@ -505,24 +517,6 @@ fun PluginsScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.widthIn(max = 320.dp),
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.07f))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.075f), CircleShape)
-                            .clickable { onBack() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(Icons.Rounded.Extension, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
-                        Text(
-                            "Back to Addons",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.9f),
-                        )
-                    }
                 }
             }
         } else {
@@ -932,53 +926,4 @@ private fun PluginTagPill(text: String, color: Color) {
             .background(color.copy(alpha = 0.14f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
-}
-
-@Composable
-private fun PluginsModeSwitcher(onOpenAddons: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.055f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.075f), CircleShape)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(CircleShape)
-                .clickable { onOpenAddons() }
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(Icons.Rounded.Extension, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(14.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                "Addons",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                color = MythosColors.TextMuted,
-            )
-        }
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(Icons.Rounded.Code, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                "Plugins",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-            )
-        }
-    }
 }

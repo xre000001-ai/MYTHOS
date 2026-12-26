@@ -60,7 +60,7 @@ data class DockDestination(
  * glossy azure orb sits in that gap, raised 17dp above the pill so roughly a third of it pokes out.
  * Each pill holds two destinations (20dp icon over a 9sp caption, pure white when active).
  *
- * Tapping the orb fires [onCenterAction] (the nav host routes it to the Addons screen).
+ * Tapping the orb fires [onCenterAction] (the nav host opens the AI panel).
  *
  * [transparent] renders the pills as translucent glass instead of solid black.
  */
