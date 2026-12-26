@@ -8,6 +8,7 @@ import app.mythos.ai.domain.AiEvent
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProviderSpec
 import app.mythos.ai.domain.AiProviders
+import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -72,7 +73,10 @@ class AiChatEngine @Inject constructor(
         val list = mutableListOf<String>()
         if (requested.isNotBlank()) list.add(requested)
         if (spec.defaultModel.isNotBlank()) list.add(spec.defaultModel)
-        list.addAll(catalog.models(spec))
+        // Only a list the provider actually returned with this key is worth trying. The built-in
+        // suggestions are a guess, and every wrong id costs a whole round trip (usually a 404)
+        // before the failover ladder moves on.
+        if (catalog.isLive(spec)) list.addAll(catalog.models(spec))
         return list.filter { it.isNotBlank() }.distinct().take(MODELS_PER_PROVIDER)
     }
 
@@ -91,7 +95,7 @@ class AiChatEngine @Inject constructor(
         if (providers.isEmpty()) {
             emit(AiEvent.Failure(AiFailure(
                 AiFailure.Kind.AUTH,
-                "No provider has an API key yet. Open the API keys tab and add one.",
+                "No provider is ready right now.",
             )))
             return@flow
         }
@@ -102,8 +106,8 @@ class AiChatEngine @Inject constructor(
 
         for (spec in providers) {
             if (attempts >= MAX_ATTEMPTS) break
-            val key = keyStore.get(spec.id)
-            if (key.isBlank()) continue
+            val keys = keyStore.attemptOrder(spec.id)
+            if (keys.isEmpty()) continue
             val base = baseUrlFor(spec, customBaseUrl)
             if (base.isBlank()) {
                 lastFailure = AiFailure(AiFailure.Kind.CONFIG, "${spec.label}: no base URL set.")
@@ -118,11 +122,14 @@ class AiChatEngine @Inject constructor(
                 ))
             }
 
-            var providerFatal = false
+            // Several keys for one provider: run out of quota on one, carry on with the next.
+            keyLoop@ for ((keyIndex, key) in keys.withIndex()) {
+                val slot = keyStore.slotOf(spec.id, key)
+                if (keyIndex > 0) AiLog.add("↻ ${spec.label}: switching to key ${slot + 1} of ${keys.size}")
             for (model in candidates(spec, if (spec.id == preferredProviderId) preferredModel else "")) {
                 if (attempts >= MAX_ATTEMPTS) break
                 attempts++
-                emit(AiEvent.Route(spec.id, model))
+                emit(AiEvent.Route(spec.id, model, keyStore.slotOf(spec.id, key)))
 
                 var produced = false
                 var failure: AiFailure? = null
@@ -140,11 +147,17 @@ class AiChatEngine @Inject constructor(
                             emit(event)
                         }
                         is AiEvent.Failure -> failure = event.failure
+                        // Quota snapshots are for the UI, not for the ladder — pass them through.
+                        is AiEvent.Limits -> emit(
+                            AiEvent.Limits(event.rateLimit.copy(keySlot = slot)),
+                        )
                         else -> Unit
                     }
                 }
 
                 if (produced) {
+                    // Remember the key that worked; the next message starts from it.
+                    keyStore.promoteKey(spec.id, key)
                     AiLog.add("✔ answered by ${spec.label} · $model")
                     emit(AiEvent.Done)
                     return@flow
@@ -157,15 +170,28 @@ class AiChatEngine @Inject constructor(
                 lastFailure = problem
                 AiLog.add("✕ ${spec.label} · $model · ${problem.kind} · ${problem.message.take(120)}")
 
+                // AUTH / QUOTA with another key left: the key is the problem, not the provider.
+                if ((problem.kind == AiFailure.Kind.AUTH || problem.kind == AiFailure.Kind.QUOTA) &&
+                    keyIndex < keys.size - 1
+                ) {
+                    continue@keyLoop
+                }
+
                 if (problem.kind.isProviderFatal) {
-                    providerFatal = true
-                    break
+                    // Provider-wide (bad key with no spare, server down, network blocked): no other
+                    // key and no other model of this provider can help.
+                    break@keyLoop
                 }
                 // MODEL / CONFIG / UNKNOWN: the provider is fine, this model is not — next model.
             }
+            // Every candidate model failed on this key without a provider-wide verdict, so the ids
+            // were the problem. Walking the remaining keys would repeat the same requests and eat
+            // the attempt cap before the ladder ever reaches the next provider.
+            break@keyLoop
+            }
 
             previous = spec
-            if (!providerFatal && attempts >= MAX_ATTEMPTS) break
+            if (attempts >= MAX_ATTEMPTS) break
         }
 
         val failure = lastFailure ?: AiFailure(
@@ -179,10 +205,22 @@ class AiChatEngine @Inject constructor(
     suspend fun probe(spec: AiProviderSpec, key: String, model: String, baseUrl: String): Result<String> {
         val reply = StringBuilder()
         var failure: AiFailure? = null
+        val resolvedModel = model.ifBlank {
+            spec.defaultModel.ifBlank {
+                if (catalog.isLive(spec)) catalog.models(spec).firstOrNull().orEmpty() else ""
+            }
+        }
+        // A request with an empty model id comes back 400/404, which reads as "your key is bad" —
+        // the opposite of what this button exists to prove.
+        if (resolvedModel.isBlank()) {
+            return Result.failure(
+                IllegalStateException("${spec.label}: no model id known yet — reload the model list first."),
+            )
+        }
         http.stream(
             spec = spec,
             apiKey = key.ifBlank { keyStore.get(spec.id) },
-            model = model.ifBlank { spec.defaultModel.ifBlank { catalog.models(spec).firstOrNull().orEmpty() } },
+            model = resolvedModel,
             baseUrl = baseUrl.ifBlank { baseUrlFor(spec, "") },
             system = "Reply with exactly: OK",
             turns = listOf(ChatTurn("user", "ping")),
@@ -199,6 +237,9 @@ class AiChatEngine @Inject constructor(
         return Result.success(reply.toString().trim())
     }
 
+    /** Quota the provider reported on the most recent request, for one-shot probes. */
+    fun lastRateLimit(): AiRateLimit? = http.lastRateLimit
+
     /** Resolves and TLS-connects every provider host. Returned lines are Diagnostics-ready. */
     suspend fun networkCheck(): List<String> {
         val hosts = AiProviders.all
@@ -212,10 +253,22 @@ class AiChatEngine @Inject constructor(
 
     /** Fetches and caches one provider's live model list. */
     suspend fun refreshModels(spec: AiProviderSpec, customBaseUrl: String, key: String = ""): Result<List<String>> {
-        val effectiveKey = key.ifBlank { keyStore.get(spec.id) }
-        if (effectiveKey.isBlank()) return Result.failure(IllegalStateException("${spec.label}: no API key."))
-        val result = http.fetchModels(spec, effectiveKey, baseUrlFor(spec, customBaseUrl))
-        result.onSuccess { ids -> catalog.store(spec, ids) }
-        return result.map { catalog.models(spec) }
+        val keys = if (key.isNotBlank()) listOf(key) else keyStore.attemptOrder(spec.id)
+        if (keys.isEmpty()) return Result.failure(IllegalStateException("${spec.label}: no API key."))
+        // Walk the pool: a dead first key must not make the whole provider look unconfigured.
+        var lastProblem: Throwable? = null
+        for (candidate in keys) {
+            val result = http.fetchModels(spec, candidate, baseUrlFor(spec, customBaseUrl))
+            result.onSuccess { infos ->
+                catalog.store(spec, infos)
+                keyStore.promoteKey(spec.id, candidate)
+                return Result.success(catalog.models(spec))
+            }
+            lastProblem = result.exceptionOrNull()
+            AiLog.add("✕ model list with one key failed, trying the next · ${spec.label}")
+        }
+        return Result.failure(
+            lastProblem ?: IllegalStateException("${spec.label}: no key returned a model list."),
+        )
     }
 }

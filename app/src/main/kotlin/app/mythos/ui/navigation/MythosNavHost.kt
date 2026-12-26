@@ -478,13 +478,7 @@ fun MythosNavHost(
         }
 
         if (showAiSheet) {
-            MythosAiPanel(
-                onDismiss = { showAiSheet = false },
-                onOpenProviderSettings = {
-                    showAiSheet = false
-                    navController.navigate(MythosRoutes.AI_PROVIDERS) { launchSingleTop = true }
-                },
-            )
+            MythosAiPanel(onDismiss = { showAiSheet = false })
         }
 
         if (showDock) {

@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,7 +88,10 @@ internal fun AiDiagnosticsCard(state: AiUiState, viewModel: AiChatViewModel) {
             Column {
                 Spacer(Modifier.height(9.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    SecondaryButton(label = "Network check", modifier = Modifier.weight(1f)) {
+                    SecondaryButton(
+                        label = if (state.checkingNetwork) "Checking…" else "Network check",
+                        modifier = Modifier.weight(1f),
+                    ) {
                         viewModel.runNetworkCheck()
                     }
                     SecondaryButton(
@@ -152,10 +156,20 @@ internal fun AiDiagnosticsCard(state: AiUiState, viewModel: AiChatViewModel) {
     }
 }
 
+/**
+ * Log lines are coloured by what happened. These three hues were picked against the dark surface:
+ * on white they are 1.5:1, so the same pair is used as everywhere else in the AI layer.
+ */
 @Composable
-private fun ConcreteLogColour(line: String): Color = when {
-    line.contains("✕") || line.contains("fail ") -> Color(0xFFFF8A80)
-    line.contains("✔") || line.contains("ok    ") -> Color(0xFF9BE3A3)
-    line.contains("← 4") || line.contains("← 5") -> Color(0xFFFFC46B)
-    else -> MaterialTheme.colorScheme.onSurfaceVariant
+private fun ConcreteLogColour(line: String): Color {
+    val dark = isSystemInDarkTheme()
+    val bad = if (dark) Color(0xFFFF8A80) else Color(0xFFB3261E)
+    val good = if (dark) Color(0xFF9BE3A3) else Color(0xFF146C2E)
+    val warn = if (dark) Color(0xFFFFC46B) else Color(0xFF8A5300)
+    return when {
+        line.contains("✕") || line.contains("fail ") -> bad
+        line.contains("✔") || line.contains("ok    ") -> good
+        line.contains("← 4") || line.contains("← 5") -> warn
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 }

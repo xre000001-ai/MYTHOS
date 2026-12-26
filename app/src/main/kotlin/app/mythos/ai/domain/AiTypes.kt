@@ -8,10 +8,22 @@ data class ChatTurn(val role: String, val text: String) {
 /** Everything the chat engine can emit while answering. */
 sealed interface AiEvent {
     /** Which provider + model is actually answering this turn (may change after a failover). */
-    data class Route(val providerId: String, val model: String) : AiEvent
+    data class Route(
+        val providerId: String,
+        val model: String,
+        /** Slot of the key that is answering, so usage can be counted per key, not per provider. */
+        val keySlot: Int = 0,
+    ) : AiEvent
 
     /** A provider gave up and the engine moved on. [reason] is human readable, already in English. */
     data class Failover(val fromProvider: String, val toProvider: String, val reason: String) : AiEvent
+
+    /**
+     * What the provider itself said about this key's remaining quota, read from the response
+     * headers of the request that just ran. Groq, OpenAI, OpenRouter and Anthropic all publish
+     * these; Gemini publishes none, so no event is emitted for it rather than a guess.
+     */
+    data class Limits(val rateLimit: AiRateLimit) : AiEvent
 
     data class Delta(val text: String) : AiEvent
     data object Done : AiEvent
@@ -46,13 +58,62 @@ data class AiFailure(
     }
 }
 
-/** One callable model as the provider itself described it. */
-data class AiModel(
+/** 131072 -> "131K", 65536 -> "65K", 1000000 -> "1M". Zero stays blank: no ceiling is shown. */
+internal fun tokenLabel(n: Int): String = when {
+    n >= 1_000_000 -> "${n / 1_000_000}M"
+    n >= 1_000 -> "${n / 1_000}K"
+    else -> ""
+}
+
+/**
+ * One callable model, described by the provider itself.
+ *
+ * Everything except [id] comes from that provider's own `/models` reply, fetched with the user's
+ * key — never from a table in this app. Groq, for example, returns context_window,
+ * max_completion_tokens, input/output modalities, supported_features and pricing per model;
+ * Gemini returns inputTokenLimit/outputTokenLimit; Anthropic returns display_name only. Fields a
+ * provider does not publish stay at their defaults, and the UI hides what it does not have.
+ */
+data class AiModelInfo(
     val id: String,
-    val providerId: String,
-    val fetchedAtMs: Long = 0L,
+    val label: String = "",
+    val contextWindow: Int = 0,
+    val maxOutput: Int = 0,
+    val inputModalities: List<String> = emptyList(),
+    val outputModalities: List<String> = emptyList(),
+    val features: List<String> = emptyList(),
 ) {
-    /** Cheap presentation hint: reasoning/vision/lite families get a badge in the switcher. */
+    /** Text-in, text-out. Classifiers are text-in/text-out too, so [NON_CHAT_IDS] still applies. */
+    val isTextChat: Boolean
+        get() {
+            val out = outputModalities.ifEmpty { listOf("text") }
+            return out.any { it == "text" }
+        }
+
+    /** Context window as the app shows it ("131K"), or "" when the provider published none. */
+    val contextLabel: String
+        get() = tokenLabel(contextWindow)
+
+    /**
+     * One dim line under the model name with everything the provider's /models reply carried:
+     * context, max output, modalities and up to two capabilities. Parts the provider did not
+     * publish are dropped, so nothing here is invented.
+     */
+    val detailLine: String
+        get() = buildList {
+            contextLabel.takeIf { it.isNotEmpty() }?.let { add("%s ctx".format(it)) }
+            tokenLabel(maxOutput).takeIf { it.isNotEmpty() }?.let { add("%s out".format(it)) }
+            val input = inputModalities.joinToString("/")
+            val output = outputModalities.joinToString("/")
+            when {
+                input.isNotEmpty() && output.isNotEmpty() && input != output -> add("%s\u2192%s".format(input, output))
+                input.isNotEmpty() -> add(input)
+                output.isNotEmpty() -> add(output)
+            }
+            if (features.isNotEmpty()) add(features.take(2).joinToString(", "))
+        }.joinToString(" \u00b7 ")
+
+    /** Presentation hint computed from the id, because providers rarely label a model's class. */
     val family: String
         get() {
             val lower = id.lowercase()
@@ -64,6 +125,38 @@ data class AiModel(
                 else -> "chat"
             }
         }
+
+    fun encode(): String = buildString {
+        append(id.replace('\t', ' '))
+        append('\t').append(contextWindow)
+        append('\t').append(maxOutput)
+        append('\t').append(label.replace('\t', ' '))
+    }
+
+    companion object {
+        /** Model ids that can never chat, matched by provider-reported modality too. */
+        private val NON_CHAT_IDS = listOf(
+            "whisper", "orpheus", "guard", "safeguard", "embed", "tts", "dall-e", "moderation",
+            "rerank", "stable-diffusion", "flux", "aqa", "imagen", "veo", "audio", "transcribe",
+        )
+
+        fun decode(line: String): AiModelInfo? {
+            val parts = line.split('\t')
+            val id = parts.firstOrNull()?.trim().orEmpty()
+            if (id.isBlank()) return null
+            return AiModelInfo(
+                id = id,
+                contextWindow = parts.getOrNull(1)?.toIntOrNull() ?: 0,
+                maxOutput = parts.getOrNull(2)?.toIntOrNull() ?: 0,
+                label = parts.getOrNull(3).orEmpty(),
+            )
+        }
+
+        fun isChatId(id: String): Boolean {
+            val lower = id.lowercase()
+            return NON_CHAT_IDS.none { lower.contains(it) }
+        }
+    }
 }
 
 /** Rolling health of a provider, kept in memory for the switcher's status dots. */
@@ -75,4 +168,64 @@ data class ProviderHealth(
 ) {
     val isHealthy: Boolean get() = lastOkAtMs > 0L && lastOkAtMs > lastFailureAtMs
     val hasFailed: Boolean get() = lastFailure != null && lastFailureAtMs > lastOkAtMs
+}
+
+/**
+ * The provider's own accounting for one key, taken from response headers:
+ *
+ *   Groq / OpenAI   x-ratelimit-limit-requests, -remaining-requests, -reset-requests, -limit-tokens…
+ *   Anthropic       anthropic-ratelimit-requests-limit, -remaining, -reset, -tokens-remaining…
+ *   OpenRouter      x-ratelimit-limit, -remaining, -reset
+ *
+ * Everything is nullable because no provider publishes the full set, and showing a number a
+ * provider did not send would be exactly the kind of invented detail this type exists to avoid.
+ */
+data class AiRateLimit(
+    val providerId: String,
+    val requestsLimit: Int? = null,
+    val requestsRemaining: Int? = null,
+    val tokensLimit: Int? = null,
+    val tokensRemaining: Int? = null,
+    val resetInSec: Long? = null,
+    val atMs: Long = 0L,
+    /** Pool slot of the key that produced these headers, so quota can be shown per key. */
+    val keySlot: Int = -1,
+) {
+    val hasData: Boolean
+        get() = requestsLimit != null || requestsRemaining != null ||
+            tokensLimit != null || tokensRemaining != null
+
+    /** How long until the window resets, counting from the moment the headers arrived. */
+    fun resetRemainingSec(nowMs: Long = System.currentTimeMillis()): Long? {
+        val reset = resetInSec ?: return null
+        val elapsed = ((nowMs - atMs).coerceAtLeast(0L)) / 1000L
+        return reset - elapsed
+    }
+
+    /** "99/100 requests left · resets 14m" — only the parts the provider actually sent. */
+    fun summary(): String = buildString {
+        val limit = requestsLimit
+        val left = requestsRemaining
+        when {
+            left != null && limit != null -> append("$left/$limit requests left")
+            left != null -> append("$left requests left")
+            limit != null -> append("$limit requests per window")
+        }
+        if (tokensRemaining != null) {
+            if (isNotEmpty()) append(" · ")
+            append("${tokensRemaining} tokens left")
+        }
+        val reset = resetRemainingSec()
+        if (reset != null) {
+            if (isNotEmpty()) append(" · ")
+            append(
+                when {
+                    reset >= 3600 -> "resets in ${reset / 3600}h"
+                    reset >= 60 -> "resets in ${reset / 60}m"
+                    reset > 0 -> "resets in ${reset}s"
+                    else -> "window reset"
+                },
+            )
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package app.mythos.ai.data.wire
 
 import app.mythos.ai.domain.AiEvent
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
@@ -39,7 +40,19 @@ object OpenAiWire : AiWire {
             .put("model", model)
             .put("messages", messages)
             .put("stream", true)
-            .put("max_tokens", 2048)
+        // OpenAI retired `max_tokens` for its current models; Groq accepts the new name too.
+        if (spec.id == "OPENAI" || spec.id == "GROQ") {
+            body.put("max_completion_tokens", 2048)
+        } else {
+            body.put("max_tokens", 2048)
+        }
+        // gpt-oss on Groq is a reasoning model: at the default effort the thinking stream eats the
+        // reply budget and `content` comes back empty (verified against the live API — 16 tokens of
+        // budget produced 0 answer characters and finish_reason=length). Low effort answers in 18
+        // tokens instead of 54 and still returns the text.
+        if (spec.id == "GROQ" && model.contains("gpt-oss", ignoreCase = true)) {
+            body.put("reasoning_effort", "low")
+        }
 
         val builder = Request.Builder()
             .url("$base/chat/completions")
@@ -80,35 +93,51 @@ object OpenAiWire : AiWire {
         val choices = obj.optJSONArray("choices") ?: return null
         if (choices.length() == 0) return null // usage-only chunk
         val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: return null
-        val text = delta.optString("content")
+        // optString renders a JSON null as the four characters "null" (JSONObject.NULL.toString),
+        // so a reasoning or tool-call chunk whose content is null spliced "null" into the answer.
+        val text = (delta.opt("content") as? String).orEmpty()
         if (text.isEmpty()) null else AiEvent.Delta(text)
     }.getOrNull()
 
     override fun extractWholeBody(body: String): String = runCatching {
         val obj = JSONObject(body)
-        obj.optJSONArray("choices")?.optJSONObject(0)
-            ?.optJSONObject("message")?.optString("content").orEmpty()
+        (obj.optJSONArray("choices")?.optJSONObject(0)
+            ?.optJSONObject("message")?.opt("content") as? String).orEmpty()
     }.getOrDefault("")
 
-    override fun parseModels(raw: String): List<String> {
-        val ids = mutableListOf<String>()
+    /**
+     * Groq answers with a full model record (context_window, max_completion_tokens, modalities,
+     * features, pricing); plain OpenAI-compatible servers answer with `{"id": ...}` and nothing
+     * else. Both shapes land in [AiModelInfo], and unknown fields simply stay at their defaults.
+     */
+    override fun parseModels(raw: String): List<AiModelInfo> {
+        val out = mutableListOf<AiModelInfo>()
         runCatching {
-            if (raw.trimStart().startsWith("[")) {
-                val array = JSONArray(raw)
-                for (i in 0 until array.length()) {
-                    array.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let(ids::add)
-                }
+            val array = if (raw.trimStart().startsWith("[")) {
+                JSONArray(raw)
             } else {
                 val root = JSONObject(raw)
-                val data = root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
-                for (i in 0 until data.length()) {
-                    val item = data.optJSONObject(i) ?: continue
-                    val name = item.optString("id").ifBlank { item.optString("name") }
-                        .removePrefix("models/")
-                    if (name.isNotBlank()) ids.add(name)
-                }
+                root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
+            }
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val id = item.optString("id").ifBlank { item.optString("name") }
+                    .removePrefix("models/")
+                    .trim()
+                if (id.isBlank()) continue
+                out.add(
+                    AiModelInfo(
+                        id = id,
+                        label = item.optString("name").trim(),
+                        contextWindow = item.firstInt("context_window", "context_length", "max_context_length"),
+                        maxOutput = item.firstInt("max_completion_tokens", "max_output_length", "max_tokens"),
+                        inputModalities = item.stringList("input_modalities"),
+                        outputModalities = item.stringList("output_modalities"),
+                        features = item.stringList("supported_features"),
+                    ),
+                )
             }
         }
-        return ids
+        return out
     }
 }

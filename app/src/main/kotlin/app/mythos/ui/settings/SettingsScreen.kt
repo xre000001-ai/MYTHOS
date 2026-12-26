@@ -910,15 +910,7 @@ fun SettingsScreen(
                                     isTablet = isTablet,
                                     onClick = onOpenProfiles,
                                 )
-                                NuvioGroupDivider(isTablet = isTablet)
-                                NuvioNavigationRow(
-                                    title = "AI & API Keys",
-                                    description = "Bring your own key · Groq, Gemini, Z.ai, Cerebras and more",
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    accent = tokens.accent,
-                                    isTablet = isTablet,
-                                    onClick = onOpenAiProviders,
-                                )
+
                             }
                         }
                     }
@@ -1305,15 +1297,7 @@ fun SettingsScreen(
                                     isTablet = isTablet,
                                     onClick = onOpenLiveTv,
                                 )
-                                NuvioGroupDivider(isTablet = isTablet)
-                                NuvioNavigationRow(
-                                    title = "AI & API Keys",
-                                    description = "BYOK for the orb · models load from each provider automatically",
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    accent = tokens.accent,
-                                    isTablet = isTablet,
-                                    onClick = onOpenAiProviders,
-                                )
+
                             }
                         }
                     }
@@ -2477,6 +2461,20 @@ fun SettingsScreen(
                                     )
                                     if (idx < cloudSubs.lastIndex) NuvioGroupDivider(isTablet = isTablet)
                                 }
+                            }
+                        }
+                    }
+                    item(key = "integrations_ai") {
+                        NuvioSettingsSection(title = "AI & API Keys", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                NuvioNavigationRow(
+                                    title = "AI Providers",
+                                    description = "Groq, Gemini, Z.ai, Cerebras, OpenRouter, OpenAI, Claude — keys, models and usage for the orb.",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    accent = tokens.accent,
+                                    isTablet = isTablet,
+                                    onClick = onOpenAiProviders,
+                                )
                             }
                         }
                     }

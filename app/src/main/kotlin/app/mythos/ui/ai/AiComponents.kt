@@ -1,44 +1,56 @@
 package app.mythos.ui.ai
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mythos.R
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiProviders
 
 /** The panel's single accent, used for gradients, selection and the send button. */
 internal val AiAzure = Color(0xFF4FA8FF)
 internal val AiAzureDeep = Color(0xFF2F6BFF)
 internal val AiAccentBrush: Brush = Brush.linearGradient(listOf(AiAzure, AiAzureDeep))
-internal val AiOk = Color(0xFF34C759)
-internal val AiWarn = Color(0xFFFFB020)
+/**
+ * Status colours. On the dark surface these two hues are 7:1 and 8.4:1; the same values on a white
+ * surface are 2.2:1 and 1.8:1, i.e. unreadable. Same hue, darkened for light mode.
+ */
+internal val AiOk: Color
+    @Composable get() = if (isSystemInDarkTheme()) Color(0xFF34C759) else Color(0xFF12813D)
+
+internal val AiWarn: Color
+    @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFB020) else Color(0xFF8A5300)
+
+/**
+ * Provider accents are bright brand hues (#4FA8FF is 2.5:1 on white). Used as body text they need
+ * the same treatment: keep the hue, drop the brightness when the surface is light.
+ */
+internal fun Color.forText(dark: Boolean): Color =
+    if (dark) this else Color(red * 0.62f, green * 0.62f, blue * 0.62f, alpha)
 
 @Composable
 internal fun SparkOrb(modifier: Modifier = Modifier, size: Int = 34) {
@@ -49,41 +61,22 @@ internal fun SparkOrb(modifier: Modifier = Modifier, size: Int = 34) {
             .background(AiAccentBrush),
         contentAlignment = Alignment.Center,
     ) {
+        // Specular highlight. Without it the mark was a flat disc with a white dot in the middle,
+        // which reads as a record button rather than as the app's AI mark.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.38f), Color.Transparent),
+                    ),
+                ),
+        )
         Box(
             Modifier
                 .size((size / 3).dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.92f)),
-        )
-    }
-}
-
-@Composable
-internal fun SegmentedTab(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val weight by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "segmented",
-    )
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
-            .background(
-                if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f + 0.25f * weight)
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
         )
     }
 }
@@ -100,42 +93,61 @@ internal fun StatusDot(state: DotState, size: Int = 7) {
 
 internal enum class DotState { OK, WARN, IDLE }
 
+private val SELF_FRAMED_IDS = setOf(
+    AiProviders.GROQ.id,
+    AiProviders.ZAI.id,
+    AiProviders.CEREBRAS.id,
+)
+
 @Composable
 internal fun ProviderAvatar(spec: AiProviderSpec, size: Int = 34) {
     val accent = Color(spec.accent)
+    val logo = providerLogoRes(spec.id)
+    // Some marks are their own coloured tile with a white glyph inside (Groq, Z.ai, Cerebras).
+    // Tinting one of those flattened every white path to a single colour: the Z.ai logo came out
+    // as a solid green square with no glyph at all.
+    val selfFramed = spec.id in SELF_FRAMED_IDS
+
     Box(
         Modifier
             .size(size.dp)
             .clip(RoundedCornerShape((size / 3).dp))
-            .background(accent.copy(alpha = 0.16f)),
+            .background(if (selfFramed) Color.Transparent else accent.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            spec.shortLabel.take(1),
-            fontSize = (size / 2.2f).sp,
-            fontWeight = FontWeight.Bold,
-            color = accent,
-        )
+        if (logo != null) {
+            Image(
+                painter = painterResource(logo),
+                contentDescription = spec.label,
+                colorFilter = if (selfFramed) null else ColorFilter.tint(accent),
+                modifier = Modifier.size((size * if (selfFramed) 1f else 0.62f).dp),
+            )
+        } else {
+            Text(
+                spec.shortLabel.take(1),
+                fontSize = (size / 2.2f).sp,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+            )
+        }
     }
 }
 
-@Composable
-internal fun PillRow(
-    text: String,
-    accent: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    background: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(background)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-    ) {
-        Text(text, fontSize = 11.sp, maxLines = 1, color = accent)
-    }
+/**
+ * The provider's own mark, drawn from a vector drawable rather than a letter. Vendors that changed
+ * their mark only need their drawable replaced; unknown ids fall back to the initial.
+ */
+@DrawableRes
+private fun providerLogoRes(providerId: String): Int? = when (providerId.uppercase()) {
+    AiProviders.GROQ.id -> R.drawable.ic_provider_groq
+    AiProviders.GEMINI.id -> R.drawable.ic_provider_gemini
+    AiProviders.ZAI.id -> R.drawable.ic_provider_zai
+    AiProviders.OPENAI.id -> R.drawable.ic_provider_openai
+    AiProviders.ANTHROPIC.id -> R.drawable.ic_provider_anthropic
+    AiProviders.OPENROUTER.id -> R.drawable.ic_provider_openrouter
+    AiProviders.CEREBRAS.id -> R.drawable.ic_provider_cerebras
+    AiProviders.CUSTOM.id -> R.drawable.ic_provider_custom
+    else -> null
 }
 
 @Composable
@@ -143,13 +155,15 @@ internal fun PrimaryButton(
     label: String,
     accent: Color,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(accent)
-            .clickable(onClick = onClick)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -161,13 +175,15 @@ internal fun PrimaryButton(
 internal fun SecondaryButton(
     label: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
-            .clickable(onClick = onClick)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -196,39 +212,3 @@ internal fun Modifier.aiCard(
     )
     .padding(14.dp)
 
-@Composable
-internal fun KeyValueRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = 11.sp, maxLines = 1)
-    }
-}
-
-@Composable
-internal fun TinyDivider() {
-    Spacer(Modifier.height(10.dp))
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-    )
-    Spacer(Modifier.height(10.dp))
-}
-
-@Composable
-internal fun IconText(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    fontSize: Int = 11,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp), tint = tint)
-        Spacer(Modifier.width(6.dp))
-        Text(text, fontSize = fontSize.sp, color = tint)
-    }
-}

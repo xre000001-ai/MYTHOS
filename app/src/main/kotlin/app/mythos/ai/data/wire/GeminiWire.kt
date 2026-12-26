@@ -1,6 +1,7 @@
 package app.mythos.ai.data.wire
 
 import app.mythos.ai.domain.AiEvent
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
@@ -33,8 +34,20 @@ object GeminiWire : AiWire {
         system: String,
         turns: List<ChatTurn>,
     ): Request {
+        // Gemini rejects a conversation that does not begin with a user turn, and (like Anthropic)
+        // two turns of the same role in a row. A transcript being regenerated can hold both.
+        val repaired = mutableListOf<ChatTurn>()
+        turns.filter { it.text.isNotBlank() }.forEach { turn ->
+            val last = repaired.lastOrNull()
+            if (last != null && last.isUser == turn.isUser) {
+                repaired[repaired.lastIndex] = ChatTurn(turn.role, last.text + "\n\n" + turn.text)
+            } else {
+                repaired.add(turn)
+            }
+        }
+        while (repaired.isNotEmpty() && !repaired.first().isUser) repaired.removeAt(0)
         val contents = JSONArray()
-        turns.forEach { turn ->
+        repaired.forEach { turn ->
             contents.put(
                 JSONObject()
                     .put("role", if (turn.isUser) "user" else "model")
@@ -48,10 +61,8 @@ object GeminiWire : AiWire {
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))),
             )
         }
-        body.put(
-            "generationConfig",
-            JSONObject().put("maxOutputTokens", 2048).put("temperature", 0.7),
-        )
+        // Thinking-capable models spend the output budget on reasoning first; 2048 came back empty.
+        body.put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
         val bare = model.removePrefix("models/")
         return Request.Builder()
             .url("$base/models/$bare:streamGenerateContent?alt=sse")
@@ -86,7 +97,11 @@ object GeminiWire : AiWire {
             ?.let { parts ->
                 val builder = StringBuilder()
                 for (i in 0 until parts.length()) {
-                    builder.append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                    val part = parts.optJSONObject(i) ?: continue
+                    // Thinking models stream their reasoning as parts flagged thought=true; those
+                    // were being appended to the answer, so the user read the model's own notes.
+                    if (part.optBoolean("thought", false)) continue
+                    builder.append((part.opt("text") as? String).orEmpty())
                 }
                 if (builder.isNotEmpty()) return AiEvent.Delta(builder.toString())
             }
@@ -127,21 +142,32 @@ object GeminiWire : AiWire {
         }
     }.getOrDefault("")
 
-    override fun parseModels(raw: String): List<String> {
-        val ids = mutableListOf<String>()
+    /**
+     * Gemini publishes inputTokenLimit/outputTokenLimit/displayName per model and keeps image,
+     * embedding and video models in the same list, marked by supportedGenerationMethods.
+     */
+    override fun parseModels(raw: String): List<AiModelInfo> {
+        val out = mutableListOf<AiModelInfo>()
         runCatching {
-            val root = JSONObject(raw)
-            val models = root.optJSONArray("models") ?: return emptyList<String>()
+            val models = JSONObject(raw).optJSONArray("models") ?: return emptyList<AiModelInfo>()
             for (i in 0 until models.length()) {
                 val model = models.optJSONObject(i) ?: continue
                 val methods = model.optJSONArray("supportedGenerationMethods")
                 val canGenerate = methods == null ||
                     (0 until methods.length()).any { methods.optString(it) == "generateContent" }
                 if (!canGenerate) continue
-                val name = model.optString("name").removePrefix("models/")
-                if (name.isNotBlank()) ids.add(name)
+                val id = model.optString("name").removePrefix("models/").trim()
+                if (id.isBlank()) continue
+                out.add(
+                    AiModelInfo(
+                        id = id,
+                        label = model.optString("displayName").trim(),
+                        contextWindow = model.firstInt("inputTokenLimit"),
+                        maxOutput = model.firstInt("outputTokenLimit"),
+                    ),
+                )
             }
         }
-        return ids
+        return out
     }
 }

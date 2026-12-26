@@ -77,13 +77,14 @@ object AiProviders {
             "Copy the key (starts with gsk_). It is shown in full only once.",
             "No card needed — the free plan works immediately.",
         ),
-        freeNote = "Free: 10 RPM and 100 requests/day per model (~300/day across the three chat " +
-            "models). Whisper is separate: 100 requests, 2 hours of audio per day.",
+        freeNote = "Free per model: 30 requests/min, 1,000 requests/day, 8,000 tokens/min and " +
+            "200K tokens/day. The same limits apply to every key on the account, so a second key " +
+            "buys you a fresh window only while the first is rate limited.",
         defaultModel = "openai/gpt-oss-20b",
         suggestedModels = listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"),
-        modelHint = "openai/gpt-oss-20b",
+        modelHint = "Suggested: openai/gpt-oss-20b",
         accent = 0xFFF55036,
-        freeDailyLimit = 100,
+        freeDailyLimit = 1_000,
         speedLabel = "fastest",
     )
 
@@ -101,11 +102,12 @@ object AiProviders {
             "If the key is marked Unrestricted: Add restrictions → Restrict to Gemini API only.",
             "A brand-new key can take ~1 minute to activate; retry if the first call returns 401.",
         ),
-        freeNote = "Free: ~500 requests/day on 3.1-flash-lite and ~20/day on 3.8-flash. No card. " +
-            "Limits are per project — extra keys in the same project add no quota.",
-        defaultModel = "gemini-3.1-flash-lite",
-        suggestedModels = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-helium"),
-        modelHint = "gemini-3.1-flash-lite",
+        freeNote = "Free: ~500 requests/day on gemini-3.5-flash-lite (the default here) and " +
+            "~20/day on gemini-3.8-flash. No card needed. Limits are per project, so a second key " +
+            "from the same project adds no quota — only a key from another project does.",
+        defaultModel = "gemini-3.5-flash-lite",
+        suggestedModels = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"),
+        modelHint = "Suggested: gemini-3.5-flash-lite",
         trainingWarning = "On the free tier Google may use what you send to improve its products, " +
             "and human reviewers may read it. Don't send personal or sensitive data.",
         accent = 0xFF4285F4,
@@ -130,8 +132,9 @@ object AiProviders {
             "glm-4.5-flash (text) and glm-4.6v-flash (vision) are free as well. No card.",
         defaultModel = "glm-4.7-flash",
         suggestedModels = listOf("glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"),
-        modelHint = "glm-4.7-flash",
+        modelHint = "Suggested: glm-4.7-flash",
         accent = 0xFF10B981,
+        freeDailyLimit = 1_000,
         speedLabel = "balanced",
     )
 
@@ -215,7 +218,7 @@ object AiProviders {
             "and 1M tokens/day. Fastest inference of any provider here — usually first token in under a second.",
         defaultModel = "gpt-oss-120b",
         suggestedModels = listOf("gpt-oss-120b", "qwen-3.8-27b"),
-        modelHint = "gpt-oss-120b",
+        modelHint = "Suggested: gpt-oss-120b",
         accent = 0xFFFFA116,
         speedLabel = "instant",
     )

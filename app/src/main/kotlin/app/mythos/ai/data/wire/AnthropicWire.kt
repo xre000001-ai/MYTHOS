@@ -1,6 +1,7 @@
 package app.mythos.ai.data.wire
 
 import app.mythos.ai.domain.AiEvent
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
@@ -26,8 +27,20 @@ object AnthropicWire : AiWire {
         system: String,
         turns: List<ChatTurn>,
     ): Request {
+        // Anthropic requires strict user/assistant alternation starting with a user turn, while a
+        // chat transcript can hold two assistant turns in a row (retry after an error). Merge them.
+        val repaired = mutableListOf<ChatTurn>()
+        turns.filter { it.text.isNotBlank() }.forEach { turn ->
+            val last = repaired.lastOrNull()
+            if (last != null && last.role == turn.role) {
+                repaired[repaired.lastIndex] = ChatTurn(turn.role, last.text + "\n\n" + turn.text)
+            } else {
+                repaired.add(turn)
+            }
+        }
+        while (repaired.isNotEmpty() && repaired.first().role != "user") repaired.removeAt(0)
         val messages = JSONArray()
-        turns.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.text)) }
+        repaired.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.text)) }
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", 2048)
@@ -82,17 +95,18 @@ object AnthropicWire : AiWire {
         }
     }.getOrDefault("")
 
-    override fun parseModels(raw: String): List<String> {
-        val ids = mutableListOf<String>()
+    /** Anthropic publishes id and display_name only; context limits are not in this reply. */
+    override fun parseModels(raw: String): List<AiModelInfo> {
+        val out = mutableListOf<AiModelInfo>()
         runCatching {
-            val root = JSONObject(raw)
-            val data = root.optJSONArray("data") ?: return emptyList<String>()
+            val data = JSONObject(raw).optJSONArray("data") ?: return emptyList<AiModelInfo>()
             for (i in 0 until data.length()) {
                 val item = data.optJSONObject(i) ?: continue
-                val id = item.optString("id")
-                if (id.isNotBlank()) ids.add(id)
+                val id = item.optString("id").trim()
+                if (id.isBlank()) continue
+                out.add(AiModelInfo(id = id, label = item.optString("display_name").trim()))
             }
         }
-        return ids
+        return out
     }
 }

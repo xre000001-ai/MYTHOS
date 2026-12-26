@@ -11,21 +11,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +28,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,29 +41,39 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mythos.ai.AiChatViewModel
-import app.mythos.ai.AiSessionSummary
 import app.mythos.ai.AiUiState
 import app.mythos.ai.PickerStep
+import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.ProviderHealth
+import kotlinx.coroutines.delay
 
 /**
- * The orb's destination — deliberately small.
+ * The orb.
  *
- * One selector, one conversation, one place to switch:
- *   1. Tap the selector → pick a **provider**.
- *   2. Its models appear → pick a **model**.
- * Both steps happen inside this panel; nothing opens another screen and nothing is hidden behind a
- * second row of tabs. Keys are configured in Settings → AI & API keys, because keys are
- * configuration, not conversation.
+ * Three things, in this order: which provider, the conversation, and — next to Send — which model.
+ *
+ * There is no settings surface, no key prompt and no second screen: a provider only appears in the
+ * menu if its key was already added in Settings → Integrations → AI & API Keys. Selecting a
+ * provider immediately loads that provider's models; tapping the chip beside the message field
+ * chooses one.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MythosAiPanel(
     onDismiss: () -> Unit,
-    onOpenProviderSettings: () -> Unit = {},
     viewModel: AiChatViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // `notice` outranks every other status line, and dismissNotice() had no caller: after one save
+    // or one network check the header said "key saved" forever, even while an answer streamed.
+    LaunchedEffect(state.notice) {
+        if (state.notice != null) {
+            delay(6_000)
+            viewModel.dismissNotice()
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -77,58 +83,72 @@ fun MythosAiPanel(
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.95f)
-                .imePadding()
-                .navigationBarsPadding(),
+                .fillMaxHeight(0.92f)
+                // ModalBottomSheet already pads its own surface with BottomSheetDefaults.windowInsets,
+                // which includes the navigation bar. Adding navigationBarsPadding() here as well left
+                // the composer floating 24-48dp above the bottom edge on top of that inset.
+                .imePadding(),
         ) {
-            val wide = maxWidth >= 840.dp
             val compact = maxWidth < 600.dp
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 780.dp),
+            ) {
+                Header(state = state, onDismiss = onDismiss)
 
-            if (wide) {
-                Row(Modifier.fillMaxSize()) {
-                    Conversation(
-                        state = state,
-                        viewModel = viewModel,
-                        compact = false,
-                        onOpenSelector = viewModel::openProviderPicker,
-                        onOpenProviderSettings = onOpenProviderSettings,
-                        onDismiss = onDismiss,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        Modifier
-                            .width(360.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)),
-                    ) {
-                        Column(Modifier.padding(top = 12.dp)) {
-                            AiSelector(
-                                state = state,
-                                onPickProvider = { spec -> viewModel.openModelPicker(spec.id) },
-                                onPickModel = viewModel::chooseModel,
-                                onRefresh = { spec -> viewModel.refreshModels(spec) },
-                                onBack = viewModel::openProviderPicker,
-                                onClose = viewModel::closePicker,
-                                onOpenProviderSettings = onOpenProviderSettings,
-                            )
+                ProviderChip(
+                    spec = state.provider,
+                    enabled = state.keyed.isNotEmpty(),
+                    health = state.healthOf(state.providerId),
+                    open = state.pickerStep == PickerStep.PROVIDER,
+                    onClick = {
+                        if (state.pickerStep == PickerStep.PROVIDER) {
+                            viewModel.closePicker()
+                        } else {
+                            viewModel.openProviderPicker()
                         }
+                    },
+                )
+
+                AnimatedVisibility(visible = state.pickerStep == PickerStep.PROVIDER) {
+                    Column(Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+                        ProviderMenu(
+                            state = state,
+                            onPick = { spec ->
+                                // Switch only. The model list belongs to the chip beside Send.
+                                viewModel.selectProvider(spec)
+                                viewModel.closePicker()
+                            },
+                        )
                     }
                 }
-            } else {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .widthIn(max = 760.dp),
-                ) {
-                    Conversation(
+
+                Box(Modifier.weight(1f)) {
+                    AiChatTab(
                         state = state,
                         viewModel = viewModel,
                         compact = compact,
-                        onOpenSelector = viewModel::openProviderPicker,
-                        onOpenProviderSettings = onOpenProviderSettings,
-                        onDismiss = onDismiss,
-                        modifier = Modifier.fillMaxSize(),
+                        onOpenModelMenu = {
+                            if (state.pickerStep == PickerStep.MODEL) {
+                                viewModel.closePicker()
+                            } else {
+                                viewModel.openModelPicker(state.providerId)
+                            }
+                        },
+                        modelMenu = {
+                            // The lambda has no receiver of its own, so ColumnScope's
+                            // AnimatedVisibility would not resolve here. The Column both gives the
+                            // slot a scope and keeps the menu's padding.
+                            Column(Modifier.padding(horizontal = 10.dp)) {
+                                AnimatedVisibility(visible = state.pickerStep == PickerStep.MODEL) {
+                                    ModelMenu(
+                                        state = state,
+                                        onPick = { modelId -> viewModel.chooseModel(state.provider, modelId) },
+                                    )
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -137,234 +157,106 @@ fun MythosAiPanel(
 }
 
 @Composable
-private fun Conversation(
-    state: AiUiState,
-    viewModel: AiChatViewModel,
-    compact: Boolean,
-    onOpenSelector: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier) {
-        // Title row — one line, one close button.
-        Row(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SparkOrb(size = 30)
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f)) {
-                Text("MYTHOS AI", fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 0.3.sp)
-                Text(
-                    subtitle(state),
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton("History") { viewModel.setHistoryOpen(!state.historyOpen) }
-            TextButton("New") { viewModel.newChat() }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(17.dp))
-            }
-        }
-
-        // The single control that matters.
-        SelectorBar(
-            provider = state.provider.label,
-            model = state.model,
-            accent = Color(state.provider.accent),
-            keyed = state.keyConfigured,
-            open = state.pickerStep != PickerStep.CLOSED,
-            onClick = onOpenSelector,
-        )
-
-        AnimatedVisibility(visible = state.notice != null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 3.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(AiAzure.copy(alpha = 0.12f))
-                    .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(state.notice.orEmpty(), fontSize = 10.5.sp, modifier = Modifier.weight(1f))
-                IconButton(onClick = viewModel::dismissNotice, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(12.dp))
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = state.historyOpen) {
-            HistoryPanel(
-                state = state,
-                onOpen = viewModel::openChat,
-                onDelete = viewModel::deleteChat,
-                onNew = viewModel::newChat,
+private fun Header(state: AiUiState, onDismiss: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SparkOrb(size = 26)
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "MYTHOS AI",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                letterSpacing = 0.3.sp,
+            )
+            Text(
+                statusLine(state),
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-
-        // Inline picker: providers first, then that provider's models.
-        AnimatedVisibility(visible = state.pickerStep != PickerStep.CLOSED) {
-            AiSelector(
-                state = state,
-                onPickProvider = { spec -> viewModel.openModelPicker(spec.id) },
-                onPickModel = viewModel::chooseModel,
-                onRefresh = { spec -> viewModel.refreshModels(spec) },
-                onBack = viewModel::openProviderPicker,
-                onClose = viewModel::closePicker,
-                onOpenProviderSettings = onOpenProviderSettings,
-            )
-        }
-
-        Box(Modifier.weight(1f)) {
-            AiChatTab(
-                state = state,
-                viewModel = viewModel,
-                compact = compact,
-                onOpenSwitcher = onOpenSelector,
-                onOpenProviderSettings = onOpenProviderSettings,
-            )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(17.dp))
         }
     }
 }
 
-private fun subtitle(state: AiUiState): String {
-    val models = if (state.models.isNotEmpty()) " · ${state.models.size} models" else ""
+private fun statusLine(state: AiUiState): String {
+    // Anything the view model wanted to say (a failed send, a probe result, a refusal) outranks the
+    // idle status: it used to be written into state that no composable ever read.
+    state.notice?.takeIf { it.isNotBlank() }?.let { return it }
+    if (state.keyed.isEmpty()) return "no provider connected"
     val routed = state.routedVia?.takeIf { it != state.provider.label }
     return when {
-        routed != null -> "${state.provider.label}$models · via $routed"
-        state.sending -> "${state.provider.label}$models · thinking…"
-        else -> "${state.provider.label}$models"
+        state.sending -> "thinking…"
+        routed != null -> "answered via $routed"
+        else -> buildString {
+            append("${state.models.size} models")
+            // Context window of the selected model — a real number from the provider's reply.
+            val context = state.infoFor(state.providerId, state.model)?.contextLabel.orEmpty()
+            if (context.isNotEmpty()) append(" · $context ctx")
+            if (!state.isLive(state.providerId)) append(" · suggested")
+        }
     }
 }
 
 @Composable
-private fun TextButton(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-    ) {
-        Text(label, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun SelectorBar(
-    provider: String,
-    model: String,
-    accent: Color,
-    keyed: Boolean,
+private fun ProviderChip(
+    spec: AiProviderSpec,
+    enabled: Boolean,
     open: Boolean,
+    health: ProviderHealth,
     onClick: () -> Unit,
 ) {
+    val accent = Color(spec.accent)
     Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .padding(start = 14.dp, top = 6.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(50))
             .background(accent.copy(alpha = if (open) 0.18f else 0.12f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 10.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(if (keyed) DotState.OK else DotState.WARN, size = 7)
-        Spacer(Modifier.width(8.dp))
-        Text(provider, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            model.ifBlank { "select a model" },
-            fontSize = 11.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-            color = accent.copy(alpha = 0.85f),
-        )
-        Text(
-            if (open) "close" else "change",
-            fontSize = 10.sp,
-            color = accent.copy(alpha = 0.9f),
-        )
-    }
-}
-
-@Composable
-private fun HistoryPanel(
-    state: AiUiState,
-    onOpen: (Long) -> Unit,
-    onDelete: (Long) -> Unit,
-    onNew: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Saved chats", fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp)
-            Spacer(Modifier.width(6.dp))
-            Text("${state.sessions.size}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            SecondaryButton(label = "New", modifier = Modifier.width(56.dp)) { onNew() }
+        // Follow what actually happened to this provider, not "a key is stored".
+        val dotState = when {
+            !enabled -> DotState.IDLE
+            health.hasFailed -> DotState.WARN
+            health.isHealthy -> DotState.OK
+            else -> DotState.IDLE
         }
-        Spacer(Modifier.height(4.dp))
-        if (state.sessions.isEmpty()) {
-            Text(
-                "No saved chats yet.",
-                fontSize = 10.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 6.dp),
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().height(160.dp)) {
-                items(state.sessions, key = { it.id }) { session ->
-                    HistoryRow(
-                        session = session,
-                        active = session.id == state.activeSessionId,
-                        onOpen = { onOpen(session.id) },
-                        onDelete = { onDelete(session.id) },
-                    )
+        if (enabled) {
+            // The provider's own mark, so the chip shows which provider you are on without reading
+            // the word; the health dot rides on its corner instead of taking a slot of its own.
+            Box(Modifier.size(18.dp)) {
+                ProviderAvatar(spec, size = 18)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    StatusDot(dotState, size = 6)
                 }
             }
+            Spacer(Modifier.width(7.dp))
+        } else {
+            StatusDot(dotState, size = 6)
+            Spacer(Modifier.width(6.dp))
         }
-        Spacer(Modifier.height(4.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-    }
-}
-
-@Composable
-private fun HistoryRow(
-    session: AiSessionSummary,
-    active: Boolean,
-    onOpen: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 1.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (active) AiAzure.copy(alpha = 0.1f) else Color.Transparent)
-            .clickable(onClick = onOpen)
-            .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(session.title, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                "${session.messageCount} messages",
-                fontSize = 8.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onDelete, modifier = Modifier.size(22.dp)) {
-            Icon(
-                Icons.Rounded.Delete,
-                contentDescription = "Delete",
-                modifier = Modifier.size(12.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        // No drop-down triangle: the pill itself is the affordance, and the mark plus the name
+        // already say which provider is showing.
+        Text(
+            if (enabled) spec.label else "Select provider",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = accent,
+        )
     }
 }

@@ -10,8 +10,10 @@ import app.mythos.ai.data.StoredConversation
 import app.mythos.ai.data.StoredMessage
 import app.mythos.ai.domain.AiEvent
 import app.mythos.ai.domain.AiFailure
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiProviderSpec
 import app.mythos.ai.domain.AiProviders
+import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
 import app.mythos.ai.domain.ProviderHealth
 import app.mythos.ai.engine.AiChatEngine
@@ -63,12 +65,22 @@ data class AiUiState(
     val sending: Boolean = false,
     val notice: String? = null,
     val catalog: Map<String, List<String>> = emptyMap(),
+    /** The model the user picked on each provider, so switching away and back keeps it. */
+    val chosenModel: Map<String, String> = emptyMap(),
+    /** Per-model details exactly as the provider reported them, keyed by provider then model id. */
+    val catalogInfo: Map<String, Map<String, AiModelInfo>> = emptyMap(),
     val liveCatalog: Set<String> = emptySet(),
     val loading: Set<String> = emptySet(),
     val notes: Map<String, String> = emptyMap(),
     val keyed: Set<String> = emptySet(),
     val health: Map<String, ProviderHealth> = emptyMap(),
     val usage: Map<String, Int> = emptyMap(),
+    /** Requests today per key, keyed "PROVIDER#slot". Each key has its own quota. */
+    val keyUsage: Map<String, Int> = emptyMap(),
+    /** Quota the provider itself reported, keyed "PROVIDER#slot". */
+    val limits: Map<String, AiRateLimit> = emptyMap(),
+    /** A reachability probe is running; it must not borrow the composer's sending flag. */
+    val checkingNetwork: Boolean = false,
     val sessions: List<AiSessionSummary> = emptyList(),
     val activeSessionId: Long = 0L,
     val routedVia: String? = null,
@@ -80,22 +92,33 @@ data class AiUiState(
     val historyOpen: Boolean = false,
     /** Per-provider result line shown right next to the key field. */
     val keyMessages: Map<String, String> = emptyMap(),
+    /** Bumped on every add/replace/remove, so key rows re-read the store even when the count is unchanged. */
+    val keyRevision: Int = 0,
     /** True when that provider's key is keystore-encrypted (false = app-private fallback). */
     val keyEncrypted: Map<String, Boolean> = emptyMap(),
 ) {
     val provider: AiProviderSpec get() = AiProviders.byId(providerId)
+
     val models: List<String> get() = catalog[providerId].orEmpty()
     val keyConfigured: Boolean get() = keyed.contains(providerId)
     val failoverCount: Int get() = (keyed.size - 1).coerceAtLeast(0)
     val hasConversation: Boolean get() = messages.isNotEmpty()
 
     fun modelsFor(id: String): List<String> = catalog[id].orEmpty()
+    fun infoFor(providerId: String, modelId: String): AiModelInfo? = catalogInfo[providerId]?.get(modelId)
+    fun infoFor(modelId: String): AiModelInfo? = catalogInfo[providerId]?.get(modelId)
     fun isKeyed(id: String): Boolean = keyed.contains(id)
     fun isLoading(id: String): Boolean = loading.contains(id)
     fun isLive(id: String): Boolean = liveCatalog.contains(id)
     fun noteFor(id: String): String? = notes[id]
     fun healthOf(id: String): ProviderHealth = health[id] ?: ProviderHealth(id)
     fun usedToday(id: String): Int = usage[id] ?: 0
+    fun usedTodayByKey(id: String, slot: Int): Int = keyUsage["$id#$slot"] ?: 0
+    /** The freshest quota the provider reported for any of its keys. */
+    fun limitFor(id: String): AiRateLimit? =
+        limits.filterKeys { it.startsWith("$id#") }.values.maxByOrNull { it.atMs }
+
+    fun limitFor(id: String, slot: Int): AiRateLimit? = limits["$id#$slot"]
     fun keyMessageFor(id: String): String? = keyMessages[id]
     fun keyIsEncrypted(id: String): Boolean = keyEncrypted[id] ?: true
     fun dailyLimitFor(id: String): Int? = AiProviders.byId(id).freeDailyLimit
@@ -131,8 +154,18 @@ class AiChatViewModel @Inject constructor(
             val providerId = AiProviders.optional(extended?.aiProvider.orEmpty())?.id ?: AiProviders.GROQ.id
             val keyed = AiProviders.all.filter { keyStore.has(it.id) }.map { it.id }.toSet()
             val snapshot = AiProviders.all.associate { spec -> spec.id to catalog.models(spec) }
+            val infoSnapshot = AiProviders.all.associate { spec ->
+                spec.id to catalog.infos(spec).associateBy { it.id }
+            }
             val live = AiProviders.all.filter { catalog.isLive(it) }.map { it.id }.toSet()
             val usage = AiProviders.all.associate { it.id to usageStore.usedToday(it.id) }
+            val keyUsage = AiProviders.all
+                .flatMap { spec ->
+                    keyStore.keys(spec.id).indices.map { slot ->
+                        "${spec.id}#$slot" to usageStore.usedTodayFor(spec.id, slot)
+                    }
+                }
+                .toMap()
             val sessions = conversations.all().map {
                 AiSessionSummary(it.id, it.title.ifBlank { "Conversation" }, it.messages.size, it.updatedAt)
             }
@@ -147,8 +180,10 @@ class AiChatViewModel @Inject constructor(
                     customBaseUrl = extended?.aiCustomBaseUrl.orEmpty(),
                     keyed = keyed,
                     catalog = snapshot,
+                    catalogInfo = infoSnapshot,
                     liveCatalog = live,
                     usage = usage,
+                    keyUsage = keyUsage,
                     sessions = sessions,
                     activeSessionId = latest?.id ?: 0L,
                     messages = latest?.messages
@@ -161,6 +196,58 @@ class AiChatViewModel @Inject constructor(
             AiProviders.all
                 .filter { keyed.contains(it.id) && catalog.isStale(it) }
                 .forEach { spec -> refreshModels(spec, silent = true) }
+
+            watchKeys()
+        }
+    }
+
+    /**
+     * The orb and the Settings key screen are separate navigation entries with separate view models.
+     * Watching the store is what keeps them in agreement: save a key in Settings and the panel knows
+     * about it immediately, instead of stubbornly reporting "no provider connected".
+     */
+    private fun watchKeys() {
+        viewModelScope.launch {
+            keyStore.configured.collect { ids ->
+                val previous = _state.value.keyed
+                _state.update { current ->
+                    current.copy(
+                        keyed = ids,
+                        catalog = AiProviders.all.associate { spec -> spec.id to catalog.models(spec) },
+                        catalogInfo = AiProviders.all.associate { spec ->
+                            spec.id to catalog.infos(spec).associateBy { it.id }
+                        },
+                    )
+                }
+                if (ids != previous) {
+                    AiLog.add("keys changed · ${ids.size} provider(s) connected")
+                    ids.mapNotNull { AiProviders.optional(it) }
+                        .filter { catalog.isStale(it) }
+                        .forEach { spec -> refreshModels(spec, silent = true) }
+
+                    // The selected provider may have just lost its last key (or the first key may
+                    // have just been added). Move to a provider that is actually usable.
+                    val current = _state.value
+                    if (current.providerId !in ids) {
+                        val next = ids.mapNotNull { AiProviders.optional(it) }
+                            .minByOrNull { spec -> AiProviders.all.indexOf(spec) }
+                        if (next != null) {
+                            _state.update { st ->
+                                st.copy(
+                                    providerId = next.id,
+                                    // Same rule as selectProvider: keep the model this user chose
+                                    // for that provider instead of jumping to whatever sorts first.
+                                    model = st.chosenModel[next.id]
+                                        ?: catalog.models(next).firstOrNull()
+                                        ?: next.defaultModel,
+                                    routedVia = null,
+                                )
+                            }
+                            persistSelection()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -169,10 +256,16 @@ class AiChatViewModel @Inject constructor(
     fun selectProvider(spec: AiProviderSpec) {
         if (_state.value.providerId == spec.id) return
         val cached = _state.value.modelsFor(spec.id)
+        // Switching away and back used to reset the model to whatever sorts first, throwing away
+        // the choice the user made. The pick is remembered per provider now.
+        val remembered = _state.value.chosenModel[spec.id]
         _state.update {
             it.copy(
                 providerId = spec.id,
-                model = cached.firstOrNull() ?: spec.defaultModel,
+                model = when {
+                    remembered != null && (cached.isEmpty() || remembered in cached) -> remembered
+                    else -> cached.firstOrNull() ?: spec.defaultModel
+                },
                 notice = null,
             )
         }
@@ -185,6 +278,7 @@ class AiChatViewModel @Inject constructor(
             it.copy(
                 providerId = spec.id,
                 model = modelId,
+                chosenModel = it.chosenModel + (spec.id to modelId),
                 pickerStep = PickerStep.CLOSED,
                 pickerProviderId = "",
             )
@@ -228,7 +322,10 @@ class AiChatViewModel @Inject constructor(
     fun saveKey(spec: AiProviderSpec, value: String): Boolean {
         val ok = keyStore.put(spec.id, value)
         if (!ok) {
-            _state.update { it.copy(notice = "Could not save the key — this device's keystore failed.") }
+            val reason = "Could not save the key — this device's keystore failed."
+            _state.update {
+                it.copy(notice = reason, keyMessages = it.keyMessages + (spec.id to reason))
+            }
             return false
         }
         val hasKey = keyStore.has(spec.id)
@@ -237,6 +334,7 @@ class AiChatViewModel @Inject constructor(
             current.copy(
                 keyed = if (hasKey) current.keyed + spec.id else current.keyed - spec.id,
                 catalog = if (hasKey) current.catalog else current.catalog - spec.id,
+                catalogInfo = if (hasKey) current.catalogInfo else current.catalogInfo - spec.id,
                 liveCatalog = if (hasKey) current.liveCatalog else current.liveCatalog - spec.id,
                 keyEncrypted = current.keyEncrypted + (spec.id to encrypted),
                 keyMessages = current.keyMessages + (
@@ -247,6 +345,7 @@ class AiChatViewModel @Inject constructor(
                     }
                     ),
                 notice = if (hasKey) "${spec.label}: key saved" else "${spec.label}: key removed",
+                keyRevision = current.keyRevision + 1,
             )
         }
         AiLog.add("key ${if (hasKey) "saved" else "removed"} · ${spec.label}")
@@ -257,6 +356,106 @@ class AiChatViewModel @Inject constructor(
 
     fun removeKey(spec: AiProviderSpec) {
         saveKey(spec, "")
+    }
+
+    // --- key pool ---------------------------------------------------------------------------
+
+    /** Every key stored for a provider, active one first. */
+    /** Which slot the engine will use first (the key that last answered). */
+    fun activeSlotFor(providerId: String): Int = keyStore.activeSlot(providerId)
+
+    fun keysFor(providerId: String): List<String> = keyStore.keys(providerId)
+
+    fun keyCountFor(providerId: String): Int = keyStore.keyCount(providerId)
+
+    /** Adds another key to a provider that already has one; the first key stays active. */
+    fun addKey(spec: AiProviderSpec, value: String): Boolean {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return false
+        if (keyStore.keys(spec.id).any { it == trimmed }) {
+            _state.update {
+                it.copy(
+                    keyMessages = it.keyMessages + (spec.id to "That key is already saved."),
+                    notice = "${spec.label}: key already saved",
+                )
+            }
+            return false
+        }
+        if (keyStore.keyCount(spec.id) >= AiKeyStore.MAX_KEYS_PER_PROVIDER) {
+            _state.update {
+                it.copy(
+                    keyMessages = it.keyMessages + (
+                        spec.id to "Pool is full — ${AiKeyStore.MAX_KEYS_PER_PROVIDER} keys is the maximum."
+                        ),
+                    notice = "${spec.label}: key pool is full",
+                )
+            }
+            return false
+        }
+        val ok = keyStore.addKey(spec.id, trimmed)
+        if (!ok) {
+            _state.update {
+                it.copy(
+                    keyMessages = it.keyMessages + (spec.id to "Could not store that key on this device."),
+                    notice = "${spec.label}: key not stored",
+                )
+            }
+            return false
+        }
+        _state.update { current ->
+            current.copy(
+                keyed = keyStore.configured.value,
+                keyMessages = current.keyMessages + (spec.id to
+                    "Key added ✓ — ${keyStore.keyCount(spec.id)} keys ready"),
+                notice = "${spec.label}: key added",
+                keyRevision = current.keyRevision + 1,
+            )
+        }
+        AiLog.add("key added · ${spec.label} · now ${keyStore.keyCount(spec.id)}")
+        if (catalog.isStale(spec)) refreshModels(spec, silent = true)
+        return true
+    }
+
+    fun removeKeyAt(spec: AiProviderSpec, index: Int) {
+        keyStore.removeKeyAt(spec.id, index)
+        // The store renumbers the surviving keys, so their counters have to be renumbered too.
+        usageStore.remapAfterRemoval(spec.id, index)
+        val remaining = keyStore.keyCount(spec.id)
+        if (remaining == 0) catalog.clear(spec)
+        _state.update { current ->
+            current.copy(
+                keyed = keyStore.configured.value,
+                catalog = if (remaining == 0) current.catalog - spec.id else current.catalog,
+                catalogInfo = if (remaining == 0) current.catalogInfo - spec.id else current.catalogInfo,
+                liveCatalog = if (remaining == 0) current.liveCatalog - spec.id else current.liveCatalog,
+                // Quota is stored per slot, so it has to shift with the keys exactly like the usage
+                // counters do — otherwise key 2 wears key 3's "N left" after a removal.
+                limits = run {
+                    val kept = LinkedHashMap<String, AiRateLimit>()
+                    current.limits.forEach { (key, limit) ->
+                        if (!key.startsWith("${spec.id}#")) {
+                            kept[key] = limit
+                            return@forEach
+                        }
+                        when (val slot = key.substringAfterLast('#').toIntOrNull()) {
+                            null -> kept[key] = limit
+                            index -> Unit // this key is gone
+                            in (index + 1)..Int.MAX_VALUE -> kept["${spec.id}#${slot - 1}"] = limit
+                            else -> kept[key] = limit
+                        }
+                    }
+                    kept
+                },
+                keyUsage = current.keyUsage.filterKeys { !it.startsWith("${spec.id}#") } +
+                    (0 until remaining).associate { slot ->
+                        "${spec.id}#$slot" to usageStore.usedTodayFor(spec.id, slot)
+                    },
+                keyMessages = current.keyMessages + (spec.id to
+                    if (remaining == 0) "All keys removed" else "Key removed · $remaining left"),
+                keyRevision = current.keyRevision + 1,
+            )
+        }
+        AiLog.add("key removed · ${spec.label} · $remaining left")
     }
 
     // --- catalogue ------------------------------------------------------------------------
@@ -282,6 +481,9 @@ class AiChatViewModel @Inject constructor(
                         current.copy(
                             loading = current.loading - spec.id,
                             catalog = current.catalog + (spec.id to ids),
+                            catalogInfo = current.catalogInfo + (
+                                spec.id to catalog.infos(spec).associateBy { it.id }
+                                ),
                             liveCatalog = current.liveCatalog + spec.id,
                             notes = current.notes + (spec.id to "${spec.label}: ${ids.size} models"),
                             keyMessages = current.keyMessages + (spec.id to "${ids.size} models ready ✓"),
@@ -319,13 +521,25 @@ class AiChatViewModel @Inject constructor(
                 _state.update { it.copy(notice = "${spec.label}: add a key first.") }
                 return@launch
             }
-            _state.update { it.copy(sending = true, notice = "Testing ${spec.label}…") }
-            val effectiveModel = model.ifBlank { _state.value.modelsFor(spec.id).firstOrNull().orEmpty() }
+            // Not `sending`: that turns the composer's send button into Stop, and Stop cancels
+            // chatJob, which has nothing to do with this probe.
+            _state.update {
+                it.copy(loading = it.loading + spec.id, notice = "Testing ${spec.label}…")
+            }
+            val effectiveModel = model
+                .ifBlank { if (catalog.isLive(spec)) _state.value.modelsFor(spec.id).firstOrNull().orEmpty() else "" }
                 .ifBlank { spec.defaultModel }
             val result = engine.probe(spec, effectiveKey, effectiveModel, _state.value.customBaseUrl)
+            engine.lastRateLimit()?.let { limit ->
+                val slot = keyStore.slotOf(spec.id, effectiveKey)
+                val stamped = limit.copy(keySlot = slot)
+                _state.update { current ->
+                    current.copy(limits = current.limits + ("${limit.providerId}#$slot" to stamped))
+                }
+            }
             val message = result.fold(
                 onSuccess = {
-                    recordUsage(spec.id)
+                    recordUsage(spec.id, keyStore.slotOf(spec.id, effectiveKey))
                     _state.update { current ->
                         current.copy(health = current.health + (spec.id to ProviderHealth(spec.id, lastOkAtMs = now())))
                     }
@@ -345,18 +559,34 @@ class AiChatViewModel @Inject constructor(
                     text
                 },
             )
-            _state.update { it.copy(sending = false, notice = message) }
+            // `notice` alone was invisible: nothing in the UI renders it. The row shows keyMessages,
+            // so the probe result has to land there as well.
+            _state.update {
+                it.copy(
+                    loading = it.loading - spec.id,
+                    notice = message,
+                    keyMessages = it.keyMessages + (spec.id to message),
+                )
+            }
             bumpLog()
         }
     }
 
     fun runNetworkCheck() {
+        if (_state.value.checkingNetwork) return
         viewModelScope.launch {
-            _state.update { it.copy(sending = true, notice = "Checking reachability…") }
-            val lines = engine.networkCheck()
-            lines.forEach { AiLog.add(it) }
-            bumpLog()
-            _state.update { it.copy(sending = false, notice = "Network check finished — see Diagnostics.") }
+            // Not `sending`: that turns the composer's send button into Stop, and Stop only cancels
+            // a chat turn. A reachability probe has nothing to do with either.
+            _state.update { it.copy(checkingNetwork = true, notice = "Checking reachability…") }
+            try {
+                val lines = engine.networkCheck()
+                lines.forEach { AiLog.add(it) }
+                bumpLog()
+            } finally {
+                _state.update {
+                    it.copy(checkingNetwork = false, notice = "Network check finished — see Diagnostics.")
+                }
+            }
         }
     }
 
@@ -429,6 +659,28 @@ class AiChatViewModel @Inject constructor(
         _state.update { it.copy(sessions = emptyList(), messages = emptyList(), activeSessionId = 0L) }
     }
 
+    /**
+     * The provider is billed — and rate limited — for the whole transcript on every message. Groq's
+     * free tier allows 8,000 tokens per minute, so pasting an entire long chat into each request is
+     * how a working setup turns into a permanent 429. Keep the most recent turns that fit a modest
+     * character budget and always keep the newest one.
+     */
+    private fun trimmedHistory(messages: List<AiMessage>): List<ChatTurn> {
+        val budget = 12_000
+        val kept = ArrayDeque<ChatTurn>()
+        var used = 0
+        for (message in messages.asReversed()) {
+            val cost = message.text.length + 8
+            if (kept.isNotEmpty() && used + cost > budget) break
+            kept.addFirst(ChatTurn(message.role, message.text))
+            used += cost
+        }
+        // A transcript that starts with an assistant turn is rejected by Anthropic and confused by
+        // everyone else.
+        while (kept.isNotEmpty() && kept.first().role != "user") kept.removeFirst()
+        return kept.toList()
+    }
+
     private fun persistConversation() {
         val current = _state.value
         val visible = current.messages.filter { it.error == null && it.text.isNotBlank() }
@@ -452,14 +704,14 @@ class AiChatViewModel @Inject constructor(
 
     // --- chat -----------------------------------------------------------------------------
 
-    fun send(text: String) {
+    /** Returns true when the message was actually queued, so the composer only clears a real send. */
+    fun send(text: String): Boolean {
         val prompt = text.trim()
-        if (prompt.isEmpty() || _state.value.sending) return
-        if (_state.value.keyed.isEmpty()) {
-            _state.update { it.copy(notice = "Add an API key first — Settings → AI providers & keys.") }
-            return
-        }
+        if (prompt.isEmpty() || _state.value.sending) return false
+        // No keyed provider: the send button is inert. The panel never talks about keys.
+        if (_state.value.keyed.isEmpty()) return false
         runTurn(prompt, appendUser = true)
+        return true
     }
 
     /** Re-runs the last user message, replacing the failed or unwanted answer. */
@@ -477,8 +729,9 @@ class AiChatViewModel @Inject constructor(
         val userMessage = AiMessage(nextId++, "user", prompt)
         val assistant = AiMessage(nextId++, "assistant", "", streaming = true)
         val base = if (appendUser) _state.value.messages + userMessage else _state.value.messages
-        val history = (base + if (appendUser) emptyList() else listOf(userMessage))
-            .filter { it.error == null }
+        // `base` already ends with the user turn in both paths; re-adding it sent the prompt twice
+        // to the provider on a regenerate.
+        val history = base.filter { it.error == null }
 
         _state.update {
             it.copy(
@@ -491,11 +744,18 @@ class AiChatViewModel @Inject constructor(
         }
 
         chatJob = viewModelScope.launch {
-            val turns = history.map { ChatTurn(it.role, it.text) }
+            // Every exit path — success, a thrown exception, a cancelled job — has to clear
+            // `sending`, or the composer stays dead until the app is restarted.
+            try {
+            val turns = trimmedHistory(history)
             var accumulated = ""
             var failure: AiFailure? = null
             var answeredBy: String? = null
-            var lastRoute: Pair<String, String>? = null
+            var lastRoute: AiEvent.Route? = null
+            var usageCounted = false
+            // One state write per token meant one full Markdown re-parse per token. 60 ms is still
+            // far smoother than the stream and turns a 30-token burst into a handful of frames.
+            var lastUiPushMs = 0L
 
             engine.chat(
                 preferredProviderId = spec.id,
@@ -506,9 +766,9 @@ class AiChatViewModel @Inject constructor(
             ).collect { event ->
                 when (event) {
                     is AiEvent.Route -> {
-                        lastRoute = event.providerId to event.model
+                        lastRoute = event
                         accumulated = ""
-                        recordUsage(event.providerId)
+                        usageCounted = false
                         updateAssistant(assistant.id, "", streaming = true, error = null)
                     }
                     is AiEvent.Failover -> {
@@ -527,22 +787,48 @@ class AiChatViewModel @Inject constructor(
                         }
                     }
                     is AiEvent.Delta -> {
+                        if (!usageCounted) {
+                            // Only a route that actually produced text spends quota.
+                            lastRoute?.let { route -> recordUsage(route.providerId, route.keySlot) }
+                            usageCounted = true
+                        }
                         accumulated += event.text
-                        answeredBy = lastRoute?.first
-                        updateAssistant(assistant.id, accumulated, streaming = true, error = null)
+                        answeredBy = lastRoute?.providerId
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastUiPushMs >= 60L) {
+                            lastUiPushMs = nowMs
+                            updateAssistant(assistant.id, accumulated, streaming = true, error = null)
+                        }
+                    }
+                    is AiEvent.Limits -> _state.update { current ->
+                        val limit = event.rateLimit
+                        val slot = if (limit.keySlot >= 0) {
+                            limit.keySlot
+                        } else {
+                            keyStore.activeSlot(limit.providerId)
+                        }
+                        current.copy(limits = current.limits + ("${limit.providerId}#$slot" to limit))
                     }
                     is AiEvent.Failure -> failure = event.failure
                     AiEvent.Done -> Unit
                 }
             }
 
+            // Text arrived and then the stream failed. The bubble used to be marked complete, so a
+            // half answer looked like a whole one and the provider's error vanished.
+            val problem = failure
+            if (problem != null && accumulated.isNotBlank()) {
+                accumulated += "\n\n— reply cut short: " + problem.message
+                _state.update { it.copy(notice = "reply cut short — see Diagnostics") }
+            }
+
             val route = lastRoute
             if (failure == null && accumulated.isNotBlank() && route != null) {
-                val specUsed = AiProviders.byId(route.first)
+                val specUsed = AiProviders.byId(route.providerId)
                 _state.update { current ->
                     current.copy(
                         providerId = specUsed.id,
-                        model = route.second,
+                        model = route.model,
                         routedVia = specUsed.label,
                         health = current.health + (specUsed.id to ProviderHealth(specUsed.id, lastOkAtMs = now())),
                     )
@@ -557,9 +843,16 @@ class AiChatViewModel @Inject constructor(
                 error = if (accumulated.isBlank()) (failure?.message ?: "No reply.") else null,
                 routeLabel = answeredBy?.let { AiProviders.byId(it).shortLabel },
             )
-            _state.update { it.copy(sending = false) }
-            persistConversation()
-            bumpLog()
+            } finally {
+                _state.update { current ->
+                    current.copy(
+                        sending = false,
+                        messages = current.messages.map { if (it.streaming) it.copy(streaming = false) else it },
+                    )
+                }
+                persistConversation()
+                bumpLog()
+            }
         }
     }
 
@@ -577,7 +870,11 @@ class AiChatViewModel @Inject constructor(
 
     fun clearChat() {
         chatJob?.cancel()
-        _state.update { it.copy(messages = emptyList(), sending = false, routedVia = null) }
+        // activeSessionId has to go too: persistConversation() saves under it, so keeping it made
+        // the first message of a "new" chat overwrite the conversation that was open before.
+        _state.update {
+            it.copy(messages = emptyList(), sending = false, routedVia = null, activeSessionId = 0L)
+        }
     }
 
     private fun updateAssistant(
@@ -600,10 +897,13 @@ class AiChatViewModel @Inject constructor(
         }
     }
 
-    private fun recordUsage(providerId: String) {
-        usageStore.record(providerId)
+    private fun recordUsage(providerId: String, slot: Int) {
+        usageStore.record(providerId, slot)
         _state.update { current ->
-            current.copy(usage = current.usage + (providerId to usageStore.usedToday(providerId)))
+            current.copy(
+                usage = current.usage + (providerId to usageStore.usedToday(providerId)),
+                keyUsage = current.keyUsage + ("$providerId#$slot" to usageStore.usedTodayFor(providerId, slot)),
+            )
         }
     }
 

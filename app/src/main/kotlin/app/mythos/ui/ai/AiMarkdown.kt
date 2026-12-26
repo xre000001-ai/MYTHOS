@@ -1,6 +1,7 @@
 package app.mythos.ui.ai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,9 +56,23 @@ internal fun AiMarkdown(
     text: String,
     color: Color,
     modifier: Modifier = Modifier,
-    isUser: Boolean = false,
 ) {
     val blocks = remember(text) { MarkdownParser.parse(text) }
+    // Inline spans are expensive and the block list is already memoised, but these were rebuilt on
+    // every frame — during streaming that is a full parse of the whole answer per token. One
+    // AnnotatedString per block, recomputed only when the text or the colour actually changes.
+    val bodies = remember(text, color) {
+        blocks.map { block ->
+            when (block) {
+                is MdBlock.Paragraph -> MarkdownParser.inline(block.text, color)
+                is MdBlock.Bullet -> MarkdownParser.inline(block.text, color)
+                is MdBlock.Numbered -> MarkdownParser.inline(block.text, color)
+                is MdBlock.Quote -> MarkdownParser.inline(block.text, color)
+                is MdBlock.Heading -> MarkdownParser.inline(block.text, color, heading = true)
+                else -> null
+            }
+        }
+    }
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
             when (block) {
@@ -65,7 +80,7 @@ internal fun AiMarkdown(
                 is MdBlock.Heading -> {
                     if (index > 0) Spacer(Modifier.height(6.dp))
                     Text(
-                        text = MarkdownParser.inline(block.text, color, heading = true),
+                        text = bodies[index] ?: AnnotatedString(block.text),
                         fontSize = (18 - block.level).toFloat().coerceAtLeast(13.5f).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = color,
@@ -75,12 +90,12 @@ internal fun AiMarkdown(
                 }
                 is MdBlock.Bullet -> MarkedLine(
                     marker = "•",
-                    body = MarkdownParser.inline(block.text, color),
+                    body = bodies[index] ?: AnnotatedString(block.text),
                     color = color,
                 )
                 is MdBlock.Numbered -> MarkedLine(
                     marker = "${block.index}.",
-                    body = MarkdownParser.inline(block.text, color),
+                    body = bodies[index] ?: AnnotatedString(block.text),
                     color = color,
                 )
                 is MdBlock.Quote -> Row(Modifier.padding(vertical = 2.dp)) {
@@ -92,7 +107,7 @@ internal fun AiMarkdown(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        MarkdownParser.inline(block.text, color),
+                        bodies[index] ?: AnnotatedString(block.text),
                         fontSize = 13.sp,
                         fontStyle = FontStyle.Italic,
                         color = color.copy(alpha = 0.85f),
@@ -109,11 +124,10 @@ internal fun AiMarkdown(
                 is MdBlock.Paragraph -> {
                     if (index > 0) Spacer(Modifier.height(5.dp))
                     Text(
-                        text = MarkdownParser.inline(block.text, color),
+                        text = bodies[index] ?: AnnotatedString(block.text),
                         fontSize = 13.5.sp,
                         lineHeight = 19.5.sp,
                         color = color,
-                        fontWeight = if (isUser) FontWeight.Normal else FontWeight.Normal,
                     )
                 }
             }
@@ -138,19 +152,25 @@ private fun MarkedLine(marker: String, body: AnnotatedString, color: Color) {
 private fun CodeBlock(language: String, code: String) {
     var copied by remember(code) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
+    // These four colours were hardcoded for a dark theme; in light mode the block stayed dark with
+    // pale text floating in it.
+    val dark = isSystemInDarkTheme()
+    val blockBg = if (dark) Color(0xFF0E1420) else Color(0xFFF1F4F9)
+    val blockLabel = if (dark) Color(0xFF8AA0BD) else Color(0xFF5A6B82)
+    val blockText = if (dark) Color(0xFFD7E3F4) else Color(0xFF1B2430)
     Box(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF0E1420)),
+            .background(blockBg),
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     language.ifBlank { "code" }.lowercase(),
                     fontSize = 9.sp,
-                    color = Color(0xFF8AA0BD),
+                    color = blockLabel,
                     fontFamily = FontFamily.Monospace,
                 )
                 Spacer(Modifier.weight(1f))
@@ -169,12 +189,12 @@ private fun CodeBlock(language: String, code: String) {
                         if (copied) Icons.Rounded.Done else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy code",
                         modifier = Modifier.size(11.dp),
-                        tint = Color(0xFF8AA0BD),
+                        tint = blockLabel,
                     )
                     Text(
                         if (copied) "copied" else "copy",
                         fontSize = 9.sp,
-                        color = Color(0xFF8AA0BD),
+                        color = blockLabel,
                     )
                 }
             }
@@ -184,7 +204,7 @@ private fun CodeBlock(language: String, code: String) {
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
-                color = Color(0xFFD7E3F4),
+                color = blockText,
             )
         }
     }

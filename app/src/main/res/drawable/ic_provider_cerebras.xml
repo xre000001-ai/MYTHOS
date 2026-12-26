@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- evenOdd matters: the mark is a wafer with a square cut out of it. With the default
+         nonZero rule the inner subpath fills with the same colour and the logo is a plain square. -->
+    <path android:fillColor="#FFA116"
+        android:fillType="evenOdd"
+        android:pathData="M7.8,3.4h8.4a4.4,4.4 0,0 1,4.4 4.4v8.4a4.4,4.4 0,0 1,-4.4 4.4H7.8a4.4,4.4 0,0 1,-4.4 -4.4V7.8a4.4,4.4 0,0 1,4.4 -4.4zM10,8.4h4a1.6,1.6 0,0 1,1.6 1.6v4a1.6,1.6 0,0 1,-1.6 1.6h-4a1.6,1.6 0,0 1,-1.6 -1.6v-4A1.6,1.6 0,0 1,10 8.4z" />
+</vector>

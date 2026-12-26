@@ -1,10 +1,12 @@
 package app.mythos.ai.data.wire
 
 import app.mythos.ai.domain.AiEvent
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
 import app.mythos.ai.domain.ChatTurn
 import okhttp3.Request
+import org.json.JSONObject
 
 /**
  * Everything protocol specific lives behind this interface: how a chat request is shaped, how a
@@ -35,7 +37,7 @@ interface AiWire {
     /** For gateways that ignore `stream:true` and hand back a single JSON body. */
     fun extractWholeBody(body: String): String
 
-    fun parseModels(raw: String): List<String>
+    fun parseModels(raw: String): List<AiModelInfo>
 }
 
 object AiWires {
@@ -46,11 +48,56 @@ object AiWires {
     }
 }
 
-internal const val USER_AGENT = "MYTHOS-Android/2.1.0"
-internal const val ANTHROPIC_VERSION = "2026-10-21"
+internal const val USER_AGENT = "MYTHOS-Android"
+internal const val ANTHROPIC_VERSION = "2023-06-01"
 
-/** Model ids that are definitely not chat models, so they never clutter the picker. */
-internal val NON_CHAT_MARKERS = listOf(
-    "whisper", "orpheus", "guard", "embed", "tts", "dall-e", "moderation",
-    "rerank", "stable-diffusion", "flux", "aqa", "imagen", "veo", "audio", "transcribe",
-)
+/**
+ * Reads a JSON array of strings, tolerating absence. Provider replies differ: Groq publishes
+ * input_modalities/output_modalities, OpenAI omits them, gateways send null.
+ */
+internal fun JSONObject.stringList(key: String): List<String> {
+    val array = optJSONArray(key) ?: return emptyList()
+    val out = mutableListOf<String>()
+    for (i in 0 until array.length()) {
+        // optString(i) renders JSONObject.NULL as "null", which then appeared as a modality.
+        val value = (array.opt(i) as? String)?.trim().orEmpty()
+        if (value.isNotEmpty()) out.add(value.lowercase())
+    }
+    return out
+}
+
+/** First non-zero int out of [keys], for providers that rename the same field per model family. */
+internal fun JSONObject.firstInt(vararg keys: String): Int {
+    for (key in keys) {
+        val value = optInt(key, 0)
+        if (value > 0) return value
+    }
+    return 0
+}
+
+/**
+ * Parses a Go-style duration as the rate-limit headers use it: "14m24s", "667ms", "1s", "20ms",
+ * or a bare number of seconds. Returns null rather than 0 so "unknown" and "zero" stay different.
+ */
+internal fun parseDurationSeconds(raw: String?): Long? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    if (text.all { it.isDigit() }) return text.toLongOrNull()
+    var totalMs = 0.0
+    var index = 0
+    while (index < text.length) {
+        val numberStart = index
+        while (index < text.length && (text[index].isDigit() || text[index] == '.')) index++
+        val number = text.substring(numberStart, index).toDoubleOrNull() ?: return null
+        val unitStart = index
+        while (index < text.length && !text[index].isDigit()) index++
+        when (text.substring(unitStart, index).trim()) {
+            "ms" -> totalMs += number
+            "s" -> totalMs += number * 1000
+            "m" -> totalMs += number * 60_000
+            "h" -> totalMs += number * 3_600_000
+            else -> return null
+        }
+    }
+    return (totalMs / 1000.0).toLong()
+}

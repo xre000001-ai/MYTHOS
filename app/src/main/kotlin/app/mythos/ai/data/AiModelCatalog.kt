@@ -1,7 +1,7 @@
 package app.mythos.ai.data
 
 import android.content.Context
-import app.mythos.ai.data.wire.NON_CHAT_MARKERS
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiProviderSpec
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -10,11 +10,14 @@ import javax.inject.Singleton
 /**
  * The device-side model catalogue.
  *
- * Every list here came from the provider's own `/models` endpoint and is cached, so the picker opens
- * instantly on the next launch instead of showing an empty sheet while a request spins. A cache is
- * considered stale after [TTL_MS] and is refreshed in the background the next time the panel opens.
+ * Every record here came from the provider's own `/models` endpoint, fetched with the user's key —
+ * including the per-model details (context window, output budget, modalities, features) that Groq
+ * and Gemini publish. Nothing is invented: a provider that publishes nothing but ids gets records
+ * with just an id, and the UI hides the fields it does not have.
  *
- * Nothing secret is persisted: only model ids and the timestamp of the fetch.
+ * The cache exists so the picker opens instantly instead of showing an empty sheet while a request
+ * spins. It is considered stale after [TTL_MS] and refreshed in the background the next time the
+ * panel opens. Only model ids and numbers are persisted — never a key.
  */
 @Singleton
 class AiModelCatalog @Inject constructor(
@@ -28,7 +31,7 @@ class AiModelCatalog @Inject constructor(
     }
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val memory = HashMap<String, List<String>>()
+    private val memory = HashMap<String, List<AiModelInfo>>()
     private val stamps = HashMap<String, Long>()
     private val lock = Any()
 
@@ -37,19 +40,44 @@ class AiModelCatalog @Inject constructor(
     }
 
     private fun preload() {
+        val loaded = HashMap<String, List<AiModelInfo>>()
         prefs.all.forEach { (key, value) ->
             when {
+                key.startsWith("meta_") -> {
+                    val providerId = key.removePrefix("meta_")
+                    val infos = (value as? String).orEmpty()
+                        .split(SEPARATOR)
+                        .mapNotNull { AiModelInfo.decode(it) }
+                    if (infos.isNotEmpty()) loaded[providerId] = infos
+                }
                 key.startsWith("ids_") -> {
-                    val ids = (value as? String).orEmpty().split(SEPARATOR).filter { it.isNotBlank() }
-                    if (ids.isNotEmpty()) memory[key.removePrefix("ids_")] = ids
+                    // Cache written by an older build: ids only, no details.
+                    val providerId = key.removePrefix("ids_")
+                    if (loaded[providerId] == null) {
+                        val ids = (value as? String).orEmpty()
+                            .split(SEPARATOR)
+                            .filter { it.isNotBlank() }
+                        if (ids.isNotEmpty()) loaded[providerId] = ids.map { AiModelInfo(it) }
+                    }
                 }
                 key.startsWith("at_") -> (value as? Long)?.let { stamps[key.removePrefix("at_")] = it }
             }
         }
+        memory.putAll(loaded)
     }
 
+    /** Ids only, for the places that just need a list of names. Falls back to built-in hints. */
     fun models(spec: AiProviderSpec): List<String> = synchronized(lock) {
-        memory[spec.id].orEmpty().ifEmpty { spec.suggestedModels }
+        memory[spec.id].orEmpty().map { it.id }.ifEmpty { spec.suggestedModels }
+    }
+
+    /** The provider's own records, empty until it has answered once. */
+    fun infos(spec: AiProviderSpec): List<AiModelInfo> = synchronized(lock) {
+        memory[spec.id].orEmpty()
+    }
+
+    fun info(spec: AiProviderSpec, modelId: String): AiModelInfo? = synchronized(lock) {
+        memory[spec.id]?.firstOrNull { it.id == modelId }
     }
 
     /** True when the provider answered at least once, so suggestions are not mistaken for live data. */
@@ -62,16 +90,18 @@ class AiModelCatalog @Inject constructor(
         System.currentTimeMillis() - at > TTL_MS
     }
 
-    fun store(spec: AiProviderSpec, ids: List<String>) {
-        val curated = curate(spec, ids)
+    fun store(spec: AiProviderSpec, infos: List<AiModelInfo>) {
+        val curated = curate(spec, infos)
         if (curated.isEmpty()) return
+        val now = System.currentTimeMillis()
         synchronized(lock) {
             memory[spec.id] = curated
-            stamps[spec.id] = System.currentTimeMillis()
+            stamps[spec.id] = now
         }
         prefs.edit()
-            .putString("ids_${spec.id}", curated.joinToString(SEPARATOR))
-            .putLong("at_${spec.id}", System.currentTimeMillis())
+            .putString("ids_${spec.id}", curated.joinToString(SEPARATOR) { it.id })
+            .putString("meta_${spec.id}", curated.joinToString(SEPARATOR) { it.encode() })
+            .putLong("at_${spec.id}", now)
             .apply()
     }
 
@@ -80,7 +110,11 @@ class AiModelCatalog @Inject constructor(
             memory.remove(spec.id)
             stamps.remove(spec.id)
         }
-        prefs.edit().remove("ids_${spec.id}").remove("at_${spec.id}").apply()
+        prefs.edit()
+            .remove("ids_${spec.id}")
+            .remove("meta_${spec.id}")
+            .remove("at_${spec.id}")
+            .apply()
     }
 
     fun clearAll() {
@@ -92,20 +126,21 @@ class AiModelCatalog @Inject constructor(
     }
 
     /**
-     * Drops the ids that can never chat (speech, embeddings, moderation, image models) and floats the
-     * family the provider defaults to to the top, so the first entry is always a sane choice.
+     * Keeps only models that can hold a conversation: provider-reported output modality plus the
+     * well-known ids that are speech, transcription, embeddings or classifiers. The family the
+     * provider defaults to floats to the top, exact default first.
      */
-    fun curate(spec: AiProviderSpec, ids: List<String>): List<String> {
+    fun curate(spec: AiProviderSpec, infos: List<AiModelInfo>): List<AiModelInfo> {
         val preferred = spec.defaultModel.substringBeforeLast('-').ifBlank { spec.defaultModel }
-        return ids
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .filterNot { id -> NON_CHAT_MARKERS.any { id.lowercase().contains(it) } }
+        return infos
+            .filter { it.id.isNotBlank() }
+            .filter { AiModelInfo.isChatId(it.id) }
+            .filter { it.isTextChat }
+            .distinctBy { it.id }
             .sortedWith(
-                compareByDescending<String> {
-                    preferred.isNotBlank() && it.startsWith(preferred, ignoreCase = true)
-                }.thenBy { it.lowercase() },
+                compareByDescending<AiModelInfo> { it.id.equals(spec.defaultModel, ignoreCase = true) }
+                    .thenByDescending { preferred.isNotBlank() && it.id.startsWith(preferred, ignoreCase = true) }
+                    .thenBy { it.id.lowercase() },
             )
     }
 }

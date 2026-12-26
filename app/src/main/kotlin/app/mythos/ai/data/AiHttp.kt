@@ -3,10 +3,13 @@ package app.mythos.ai.data
 import app.mythos.ai.AiLog
 import app.mythos.ai.data.wire.AiWire
 import app.mythos.ai.data.wire.AiWires
+import app.mythos.ai.data.wire.parseDurationSeconds
 import app.mythos.ai.data.wire.USER_AGENT
 import app.mythos.ai.domain.AiEvent
+import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +43,14 @@ class AiHttp @Inject constructor() {
         const val MODEL_LIST_TIMEOUT_S = 45L
     }
 
+    /**
+     * Last quota snapshot seen on any response. Chat turns deliver theirs through [AiEvent.Limits];
+     * this exists so a one-shot call (the Test button) can report it as well.
+     */
+    @Volatile
+    var lastRateLimit: AiRateLimit? = null
+        private set
+
     private val streamClient: OkHttpClient = OkHttpClient.Builder()
         .cache(null)
         .dns(Dns.SYSTEM)
@@ -62,7 +73,7 @@ class AiHttp @Inject constructor() {
         spec: AiProviderSpec,
         apiKey: String,
         baseUrl: String,
-    ): Result<List<String>> = withContext(Dispatchers.IO) {
+    ): Result<List<AiModelInfo>> = withContext(Dispatchers.IO) {
         runCatching {
             if (apiKey.isBlank()) throw IllegalStateException("No API key set.")
             if (baseUrl.isBlank()) throw IllegalStateException("No base URL set.")
@@ -79,15 +90,15 @@ class AiHttp @Inject constructor() {
                         "${spec.label}: model list rejected (HTTP ${response.code}). ${describeBody(raw)}",
                     )
                 }
-                val ids = wire.parseModels(raw).distinct()
-                AiLog.add("   ${ids.size} models parsed")
-                if (ids.isEmpty()) {
+                val infos = wire.parseModels(raw).distinctBy { it.id }
+                AiLog.add("   ${infos.size} models parsed")
+                if (infos.isEmpty()) {
                     throw IllegalStateException(
                         "${spec.label}: the key works but no models came back. " +
                             "Raw reply: ${raw.replace('\n', ' ').take(SNIPPET)}",
                     )
                 }
-                ids
+                infos
             }
         }
     }
@@ -131,6 +142,14 @@ class AiHttp @Inject constructor() {
                         contentType.substringBefore(';'),
                 )
 
+                // The provider's own quota accounting travels in the headers, on refusals too — a
+                // 429 is exactly when "0 of 100 left, resets in 14m" is worth showing.
+                rateLimitFrom(spec, response.headers)?.let { limit ->
+                    lastRateLimit = limit
+                    AiLog.add("   quota: ${limit.summary()}")
+                    emit(AiEvent.Limits(limit))
+                }
+
                 if (!response.isSuccessful) {
                     val raw = response.body?.string().orEmpty()
                     AiLog.add("   ${raw.replace('\n', ' ').take(SNIPPET)}")
@@ -164,6 +183,7 @@ class AiHttp @Inject constructor() {
                 val source = body.source()
                 var produced = false
                 var chunks = 0
+                var midFailure: AiFailure? = null
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     if (line.isBlank() || line.startsWith("event:") || line.startsWith(":")) continue
@@ -180,9 +200,16 @@ class AiHttp @Inject constructor() {
                             produced = true
                             emit(event)
                         }
-                        is AiEvent.Failure -> emit(event)
+                        // A provider can send an error frame in the middle of a stream. It used to be
+                        // swallowed and replaced by the generic "no text" message below, so the only
+                        // record of what actually went wrong was thrown away.
+                        is AiEvent.Failure -> {
+                            midFailure = event.failure
+                            emit(event)
+                        }
                         else -> Unit
                     }
+                    if (midFailure != null) break
                     if (payload.contains("\"message_stop\"") ||
                         payload.contains("\"interaction.completed\"") ||
                         payload.contains("\"finishReason\"")
@@ -191,13 +218,16 @@ class AiHttp @Inject constructor() {
                         return@use
                     }
                 }
-                AiLog.add("   stream closed after $chunks chunks (text=$produced)")
-                if (!produced) {
+                AiLog.add(
+                    "   stream closed after $chunks chunks (text=$produced, error=${midFailure != null})",
+                )
+                if (!produced && midFailure == null) {
                     emit(AiEvent.Failure(AiFailure(
                         AiFailure.Kind.SERVER,
-                        "${spec.label}: connected, but the model sent no text.",
+                        "${spec.label}: connected, but the model returned no text — it may have spent " +
+                            "the whole reply budget on reasoning.",
                     )))
-                } else {
+                } else if (produced) {
                     emit(AiEvent.Done)
                 }
             }
@@ -228,6 +258,52 @@ class AiHttp @Inject constructor() {
         }.getOrElse { error ->
             "fail  $host  ${error.javaClass.simpleName}: ${error.message}"
         }
+    }
+
+    /**
+     * Reads the quota the provider published on this response. Three naming schemes cover every
+     * provider in the app; anything missing stays null so the UI never prints a number nobody sent.
+     */
+    private fun rateLimitFrom(spec: AiProviderSpec, headers: okhttp3.Headers): AiRateLimit? {
+        fun intOf(vararg names: String): Int? = names
+            .firstNotNullOfOrNull { name -> headers.get(name)?.trim()?.toIntOrNull() }
+
+        fun secondsOf(vararg names: String): Long? = names
+            .firstNotNullOfOrNull { name -> parseDurationSeconds(headers.get(name)) }
+
+        val limit = intOf(
+            "x-ratelimit-limit-requests",
+            "anthropic-ratelimit-requests-limit",
+            "x-ratelimit-limit",
+        )
+        val remaining = intOf(
+            "x-ratelimit-remaining-requests",
+            "anthropic-ratelimit-requests-remaining",
+            "x-ratelimit-remaining",
+        )
+        val tokenLimit = intOf(
+            "x-ratelimit-limit-tokens",
+            "anthropic-ratelimit-tokens-limit",
+        )
+        val tokensRemaining = intOf(
+            "x-ratelimit-remaining-tokens",
+            "anthropic-ratelimit-tokens-remaining",
+        )
+        val reset = secondsOf(
+            "x-ratelimit-reset-requests",
+            "anthropic-ratelimit-requests-reset",
+            "x-ratelimit-reset",
+        )
+        val snapshot = AiRateLimit(
+            providerId = spec.id,
+            requestsLimit = limit,
+            requestsRemaining = remaining,
+            tokensLimit = tokenLimit,
+            tokensRemaining = tokensRemaining,
+            resetInSec = reset,
+            atMs = System.currentTimeMillis(),
+        )
+        return snapshot.takeIf { it.hasData }
     }
 
     private fun describeBody(raw: String): String {

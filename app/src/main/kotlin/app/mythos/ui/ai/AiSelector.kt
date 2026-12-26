@@ -1,12 +1,9 @@
 package app.mythos.ui.ai
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,22 +16,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,278 +33,200 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.ai.AiUiState
-import app.mythos.ai.PickerStep
 import app.mythos.ai.domain.AiProviderSpec
 import app.mythos.ai.domain.AiProviders
 
 /**
- * The whole switching flow, in one surface, in two steps.
+ * The provider menu: **only** providers that already have a key.
  *
- * Step 1 — **which provider**. Step 2 — **which of that provider's models**. Nothing else is on
- * screen, nothing navigates away, and the conversation behind it never scrolls or reloads.
+ * A provider without a key is not a choice, so it is not listed. That is the whole rule — the orb
+ * never asks for keys, it only lets you pick between the ones you configured in
+ * Settings → Integrations → AI & API Keys.
  */
 @Composable
-internal fun AiSelector(
+internal fun ProviderMenu(
     state: AiUiState,
-    onPickProvider: (AiProviderSpec) -> Unit,
-    onPickModel: (AiProviderSpec, String) -> Unit,
-    onRefresh: (AiProviderSpec) -> Unit,
-    onBack: () -> Unit,
-    onClose: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
+    onPick: (AiProviderSpec) -> Unit,
 ) {
-    when (state.pickerStep) {
-        PickerStep.PROVIDER -> ProviderStep(
-            state = state,
-            onPickProvider = onPickProvider,
-            onClose = onClose,
-            onOpenProviderSettings = onOpenProviderSettings,
-        )
+    val available = AiProviders.all.filter { state.isKeyed(it.id) }
 
-        PickerStep.MODEL -> ModelStep(
-            state = state,
-            spec = AiProviders.byId(state.pickerProviderId),
-            onPickModel = onPickModel,
-            onRefresh = onRefresh,
-            onBack = onBack,
-            onClose = onClose,
-            onOpenProviderSettings = onOpenProviderSettings,
-        )
-
-        PickerStep.CLOSED -> Unit
-    }
-}
-
-// --- step 1: providers ------------------------------------------------------------------------
-
-@Composable
-private fun ProviderStep(
-    state: AiUiState,
-    onPickProvider: (AiProviderSpec) -> Unit,
-    onClose: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
-) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Choose provider", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(15.dp))
-            }
-        }
-        Spacer(Modifier.height(4.dp))
+        Text(
+            "Provider",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+        )
 
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-            items(AiProviders.all, key = { it.id }) { spec ->
-                val keyed = state.isKeyed(spec.id)
+        if (available.isEmpty()) {
+            Text(
+                "No provider connected yet.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp),
+            )
+            return@Column
+        }
+
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 264.dp)) {
+            items(available, key = { it.id }) { spec ->
+                val accent = Color(spec.accent)
+                val selected = spec.id == state.providerId
                 val models = state.modelsFor(spec.id)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 1.5.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (spec.id == state.providerId) {
-                                Color(spec.accent).copy(alpha = 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                            },
-                        )
-                        .clickable { onPickProvider(spec) }
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                        .padding(vertical = 1.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (selected) accent.copy(alpha = 0.13f) else Color.Transparent)
+                        .clickable { onPick(spec) }
+                        .padding(horizontal = 9.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ProviderAvatar(spec, size = 28)
-                    Spacer(Modifier.width(9.dp))
+                    ProviderAvatar(spec, size = 24)
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                spec.label,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (spec.id == state.providerId) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                            if (spec.id == state.providerId) {
-                                Spacer(Modifier.width(6.dp))
-                                Text("in use", fontSize = 8.5.sp, color = Color(spec.accent))
-                            }
-                        }
+                        Text(
+                            spec.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
                         Text(
                             when {
-                                !keyed -> "No API key — tap to see how to add one"
-                                models.isNotEmpty() -> "${models.size} models"
-                                else -> "Key saved · loading models"
+                                state.isLoading(spec.id) -> "loading models…"
+                                models.isEmpty() -> "no models fetched yet"
+                                state.isLive(spec.id) -> "${models.size} models"
+                                else -> "${models.size} suggested"
                             },
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (state.isLoading(spec.id)) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(11.dp),
-                            strokeWidth = 1.4.dp,
-                            color = Color(spec.accent),
+                            modifier = Modifier.size(10.dp),
+                            strokeWidth = 1.3.dp,
+                            color = accent,
                         )
-                        Spacer(Modifier.width(6.dp))
+                    } else if (selected) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = accent,
+                        )
                     }
-                    StatusDot(if (keyed) DotState.OK else DotState.IDLE, size = 6)
                 }
             }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onOpenProviderSettings)
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                "Add or change API keys in Settings",
-                fontSize = 10.5.sp,
-                color = AiAzure,
-            )
         }
     }
 }
 
-// --- step 2: models ---------------------------------------------------------------------------
-
+/** The model menu for the provider that is currently selected. */
 @Composable
-private fun ModelStep(
+internal fun ModelMenu(
     state: AiUiState,
-    spec: AiProviderSpec,
-    onPickModel: (AiProviderSpec, String) -> Unit,
-    onRefresh: (AiProviderSpec) -> Unit,
-    onBack: () -> Unit,
-    onClose: () -> Unit,
-    onOpenProviderSettings: () -> Unit,
+    onPick: (String) -> Unit,
 ) {
-    var query by remember(spec.id) { mutableStateOf("") }
-    val accent = Color(spec.accent)
-    val keyed = state.isKeyed(spec.id)
-    val models = state.modelsFor(spec.id)
-    val filtered = remember(models, query) {
-        if (query.isBlank()) models else models.filter { it.contains(query, ignoreCase = true) }
-    }
-
+    // Providers do return the same id twice (mirrored aliases); a lazy list with a duplicate key
+    // throws at runtime, so the menu lists each model once.
+    val models = remember(state.providerId, state.catalog) { state.models.distinct() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Providers", modifier = Modifier.size(15.dp))
-            }
-            Spacer(Modifier.width(2.dp))
-            Text("${spec.shortLabel} models", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Spacer(Modifier.width(7.dp))
-            if (state.isLoading(spec.id)) {
-                CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.4.dp, color = accent)
-            } else if (models.isNotEmpty()) {
-                Text("${models.size}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(
+                state.provider.shortLabel + " model" +
+                    if (state.isLive(state.providerId)) "" else " · suggested, not fetched with your key",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 2.dp),
+            )
             Spacer(Modifier.weight(1f))
-            if (keyed) {
-                IconButton(onClick = { onRefresh(spec) }, modifier = Modifier.size(26.dp)) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = "Reload",
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(15.dp))
+            if (state.isLoading(state.providerId)) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(10.dp),
+                    strokeWidth = 1.3.dp,
+                    color = Color(state.provider.accent),
+                )
             }
         }
+        Spacer(Modifier.height(4.dp))
 
-        Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Search ${spec.shortLabel} models", fontSize = 12.sp) },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(15.dp))
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(11.dp),
-        )
-        Spacer(Modifier.height(6.dp))
-
-        when {
-            !keyed -> NotReadyBox(
-                text = "${spec.label} has no API key yet. Add one in Settings → AI & API keys, " +
-                    "then this list fills itself.",
-                accent = accent,
-                onClick = onOpenProviderSettings,
+        if (models.isEmpty()) {
+            Text(
+                if (state.isLoading(state.providerId)) {
+                    "Fetching models…"
+                } else {
+                    state.provider.modelHint
+                },
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
             )
+            return@Column
+        }
 
-            filtered.isEmpty() && state.isLoading(spec.id) -> NotReadyBox(
-                text = "Asking ${spec.label} which models this key can use…",
-                accent = accent,
-                onClick = {},
-            )
-
-            filtered.isEmpty() -> NotReadyBox(
-                text = state.noteFor(spec.id) ?: "No models cached yet — tap reload.",
-                accent = accent,
-                onClick = { onRefresh(spec) },
-            )
-
-            else -> LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                contentPadding = PaddingValues(bottom = 4.dp),
-            ) {
-                items(filtered, key = { it }) { id ->
-                    val selected = state.providerId == spec.id && state.model == id
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 1.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) accent.copy(alpha = 0.13f) else Color.Transparent)
-                            .clickable { onPickModel(spec, id) }
-                            .padding(horizontal = 9.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+        val accent = Color(state.provider.accent)
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+            items(models, key = { it }) { id ->
+                val selected = state.model == id
+                // Context window, straight from the provider's /models reply. Blank for providers
+                // that do not publish it (Anthropic), so nothing is invented.
+                val info = state.infoFor(id)
+                val detail = info?.detailLine.orEmpty()
+                // "GPT OSS 20B" is what the provider calls it; the id is only for people who need it.
+                val title = info?.label?.takeIf { it.isNotBlank() } ?: id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 1.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) accent.copy(alpha = 0.13f) else Color.Transparent)
+                        .clickable { onPick(id) }
+                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            id,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
+                            title,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
+                            color = if (selected) accent.forText(isSystemInDarkTheme())
+                            else MaterialTheme.colorScheme.onSurface,
                         )
-                        if (selected) {
-                            Icon(
-                                Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = accent,
+                        if (detail.isNotEmpty()) {
+                            Text(
+                                detail,
+                                fontSize = 9.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            )
+                        }
+                        if (title != id) {
+                            Text(
+                                id,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             )
                         }
                     }
+                    if (selected) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = accent,
+                        )
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun NotReadyBox(text: String, accent: Color, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(11.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 12.dp),
-    ) {
-        Text(text, fontSize = 10.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

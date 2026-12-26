@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MYTHOS AI — UI as the code draws it</title>
+<style>
+  :root{
+    --page:#06080b; --page-text:#e9eef7; --page-dim:#8b97a8;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; padding:30px 22px 60px;
+    background:radial-gradient(1200px 600px at 50% -10%, #16202e 0%, var(--page) 60%);
+    color:var(--page-text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1{font-size:20px;font-weight:700;margin:0 0 6px;letter-spacing:.2px;}
+  .sub{font-size:13px;line-height:1.5;color:var(--page-dim);max-width:900px;margin:0 0 26px;}
+  .sub b{color:#cfdae8;font-weight:600;}
+  .stage{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;align-items:flex-start;}
+  .col{width:360px;}
+  .cap{margin-top:10px;font-size:12px;line-height:1.45;color:var(--page-dim);}
+  .cap b{color:#dfe8f4;font-weight:600;display:block;margin-bottom:2px;font-size:12.5px;}
+  .phone{
+    width:360px;height:760px;border-radius:32px;position:relative;overflow:hidden;
+    border:1px solid rgba(255,255,255,.09);
+    box-shadow:0 30px 70px -30px rgba(0,0,0,.9), inset 0 0 0 1px rgba(255,255,255,.02);
+  }
+  /* theme tokens — values mirrored from the Compose code */
+  .dark{
+    --surface:#101318; --on:#E7ECF5; --onv:#96A3B6;
+    --var:rgba(255,255,255,.07); --outline:rgba(255,255,255,.13);
+    --card:rgba(255,255,255,.024); --cardborder:rgba(255,255,255,.055);
+    --ok:#34C759; --warn:#FFB020;
+    --block:#0E1420; --blocklabel:#8AA0BD; --blocktext:#D7E3F4;
+    --field:rgba(255,255,255,.03); --fieldborder:rgba(255,255,255,.16);
+    --behind:#05070a;
+  }
+  .light{
+    --surface:#FBFCFE; --on:#101419; --onv:#5B6675;
+    --var:rgba(17,21,27,.07); --outline:rgba(17,21,27,.16);
+    --card:rgba(17,21,27,.028); --cardborder:rgba(17,21,27,.07);
+    --ok:#12813D; --warn:#8A5300;
+    --block:#F1F4F9; --blocklabel:#5A6B82; --blocktext:#1B2430;
+    --field:rgba(17,21,27,.03); --fieldborder:rgba(17,21,27,.2);
+    --behind:#dfe6ef;
+  }
+  .screen{position:absolute;inset:0;background:var(--surface);color:var(--on);}
+  .statusbar{height:26px;display:flex;align-items:center;justify-content:space-between;
+    padding:0 16px;font-size:10.5px;font-weight:600;color:var(--on);opacity:.85;}
+  /* ── sheet ─────────────────────────────────────────────── */
+  .behind{position:absolute;inset:0;background:var(--behind);}
+  .scrim{position:absolute;inset:0;background:#000;opacity:.55;}
+  .sheet{
+    position:absolute;left:0;right:0;bottom:0;height:92%;
+    background:var(--surface);border-radius:28px 28px 0 0;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  .handle{width:32px;height:4px;border-radius:2px;background:var(--outline);margin:10px auto 4px;flex:0 0 auto;}
+  .hd{display:flex;align-items:center;padding:2px 6px 0 14px;flex:0 0 auto;}
+  .orb{border-radius:50%;background:linear-gradient(135deg,rgba(255,255,255,.40),rgba(255,255,255,0) 58%),linear-gradient(140deg,#4FA8FF,#2F6BFF);
+    display:flex;align-items:center;justify-content:center;flex:0 0 auto;
+    box-shadow:0 0 14px -4px rgba(79,168,255,.75);}
+  .orb i{display:block;background:rgba(255,255,255,.92);border-radius:50%;}
+  .hd .ttl{font-size:13px;font-weight:700;letter-spacing:.3px;line-height:1.15;}
+  .hd .st{font-size:9.5px;color:var(--onv);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .x{-webkit-appearance:none;border:0;background:transparent;color:var(--on);
+    width:30px;height:30px;display:flex;align-items:center;justify-content:center;
+    font-size:17px;line-height:1;cursor:default;border-radius:50%;}
+  /* provider chip */
+  .pchip{display:inline-flex;align-items:center;margin:6px 0 2px 14px;border-radius:50px;
+    padding:6px 12px 6px 10px;align-self:flex-start;flex:0 0 auto;}
+  .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;}
+  .pchip .plogo{position:relative;width:18px;height:18px;display:inline-flex;margin-right:7px;flex:0 0 auto;align-items:center;justify-content:center;}
+  .pchip .plogo .hd2{position:absolute;right:-1px;bottom:-1px;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--surface);}
+  .mchip .mlogo{display:inline-flex;align-items:center;margin-right:5px;flex:0 0 auto;}
+  .pchip .lab{font-size:11.5px;font-weight:500;margin-left:6px;}
+  /* transcript */
+  .chat{flex:1 1 auto;overflow:hidden;padding:6px 14px;display:flex;flex-direction:column;
+    justify-content:flex-end;gap:6px;}
+  .msg{display:flex;flex-direction:column;max-width:88%;width:fit-content;}
+  .msg.me{align-self:flex-end;align-items:flex-end;}
+  .msg.ai{align-self:flex-start;align-items:flex-start;}
+  .bub{max-width:100%;padding:10px 13px;font-size:13.5px;line-height:19.5px;}
+  .bub.me{background:linear-gradient(140deg,#4FA8FF,#2F6BFF);color:#fff;
+    border-radius:18px 18px 6px 18px;}
+  .bub.ai{background:var(--var);border-radius:18px 18px 18px 6px;color:var(--on);}
+  .via{font-size:9px;color:var(--onv);opacity:.8;padding-left:4px;margin-top:3px;}
+  .md p{margin:0 0 7px;}
+  .md p:last-child{margin-bottom:0;}
+  .md ol{margin:0;padding-left:17px;}
+  .md li{margin-bottom:3px;}
+  .code{margin:4px 0;border-radius:10px;background:var(--block);padding:10px;}
+  .code .chead{display:flex;align-items:center;justify-content:space-between;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:9px;color:var(--blocklabel);}
+  .code pre{margin:6px 0 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:11.5px;line-height:16px;color:var(--blocktext);white-space:pre-wrap;}
+  .empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:0 24px;}
+  .empty .q{font-size:15px;color:var(--onv);margin-top:12px;}
+  .thinking{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--onv);}
+  .spin{width:11px;height:11px;border-radius:50%;border:1.5px solid rgba(79,168,255,.25);
+    border-top-color:#4FA8FF;flex:0 0 auto;}
+  /* model menu sits directly above the composer */
+  .menu{padding:0 24px 6px;flex:0 0 auto;}
+  .menu .mh{font-size:9.5px;font-weight:500;color:var(--onv);padding-left:2px;}
+  .mrow{display:flex;align-items:center;gap:8px;border-radius:10px;padding:8px 9px;margin-top:2px;}
+  .mrow .mcol{flex:1 1 auto;min-width:0;}
+  .mrow .mt{font-size:12px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .mrow .md2{font-size:9.5px;color:var(--onv);opacity:.75;line-height:1.35;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;}
+  .mrow .mid{font-size:9.5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    color:var(--onv);opacity:.8;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .mrow .tick{font-size:13px;line-height:1;flex:0 0 auto;}
+  /* composer */
+  .composer{display:flex;align-items:flex-end;gap:6px;padding:0 8px 10px 12px;flex:0 0 auto;}
+  .field{flex:1 1 auto;min-height:44px;border-radius:22px;border:1px solid var(--fieldborder);
+    background:var(--field);display:flex;align-items:center;padding:0 14px;
+    font-size:13.5px;color:var(--onv);}
+  .mchip{height:44px;border-radius:22px;display:flex;align-items:center;padding:0 10px;gap:1px;
+    max-width:136px;flex:0 0 auto;}
+  .mchip span{font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .send{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(140deg,#4FA8FF,#2F6BFF);flex:0 0 auto;box-shadow:0 0 18px -6px rgba(79,168,255,.85);}
+  .send.dim{opacity:.4;}
+  .send svg{width:18px;height:18px;}
+  /* ── providers screen ─────────────────────────────────── */
+  .pwrap{padding:0 14px;display:flex;flex-direction:column;height:100%;}
+  .top{display:flex;align-items:center;padding-top:8px;gap:4px;}
+  .top .back{width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-size:18px;}
+  .top .ttl{font-size:16.5px;font-weight:600;}
+  .top .st{font-size:10.5px;color:var(--onv);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .rbtn{font-size:12px;font-weight:500;color:var(--onv);background:rgba(255,255,255,.075);
+    border-radius:12px;padding:11px 12px;white-space:nowrap;}
+  .light .rbtn{background:rgba(17,21,27,.07);}
+  .intro{font-size:10.5px;line-height:15px;color:var(--onv);margin:8px 2px 8px;}
+  .plist{flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;gap:8px;}
+  .card{border-radius:18px;background:var(--card);border:1px solid var(--cardborder);padding:14px;}
+  .chead2{display:flex;align-items:center;gap:9px;}
+  .avatar{width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+    font-size:13px;font-weight:700;flex:0 0 auto;}
+  .av{border-radius:10px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;}
+  .av svg{display:block;}
+  .cname{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;}
+  .csub{font-size:10px;color:var(--onv);}
+  .tag{font-size:9px;font-weight:700;letter-spacing:.2px;border-radius:50px;padding:2px 6px;}
+  .krow{display:flex;align-items:center;padding:2px 0;gap:7px;}
+  .krow .kn{font-size:10px;font-weight:600;}
+  .krow .kv{font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    color:var(--onv);flex:1 1 auto;}
+  .krow .ks{font-size:10px;}
+  .krow .kx{width:36px;height:36px;display:flex;align-items:center;justify-content:center;
+    font-size:15px;color:var(--onv);border-radius:10px;}
+  .tfield{margin-top:8px;border:1px solid var(--fieldborder);border-radius:11px;background:var(--field);
+    padding:8px 12px;display:flex;align-items:center;justify-content:space-between;}
+  .tfield .fl{font-size:10.5px;color:var(--onv);}
+  .tfield .ph{font-size:11px;color:var(--onv);opacity:.75;margin-top:1px;}
+  .btnrow{display:flex;gap:7px;margin-top:8px;align-items:center;}
+  .pbtn{flex:1 1 auto;border-radius:12px;padding:11px 0;text-align:center;font-size:12px;
+    font-weight:600;color:#fff;}
+  .pbtn.off{opacity:.45;}
+  .sbtn{border-radius:12px;padding:11px 0;text-align:center;font-size:12px;font-weight:500;
+    color:var(--onv);background:rgba(255,255,255,.075);}
+  .light .sbtn{background:rgba(17,21,27,.07);}
+  .usage{display:flex;align-items:center;gap:8px;margin-top:6px;}
+  .usage .u{font-size:9.5px;color:var(--onv);flex:1 1 auto;}
+  .usage .lnk{font-size:9.5px;}
+  .diag{flex:0 0 auto;border-radius:18px;background:var(--card);border:1px solid var(--cardborder);
+    padding:13px;display:flex;align-items:center;margin-bottom:10px;}
+  .diag .dt{font-size:13px;font-weight:600;}
+  .diag .dn{font-size:10.5px;color:var(--onv);margin-left:7px;}
+  .note{font-size:11px;color:var(--page-dim);margin-top:34px;line-height:1.6;max-width:900px;}
+  .note code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;color:#b9c7d8;}
+</style>
+</head>
+<body>
+
+<h1>MYTHOS AI — the UI as the code draws it</h1>
+<p class="sub">
+  Every frame below is built from the current branch (<b>627aee7</b>): the copy strings, the font
+  sizes (sp → px 1:1 on a 360dp screen), the dp paddings, the radii and the colours are the ones in
+  <b>MythosAiPanel.kt</b>, <b>AiChatTab.kt</b>, <b>AiSelector.kt</b>, <b>AiProvidersScreen.kt</b> and
+  <b>AiComponents.kt</b>. This is a reconstruction, not a screenshot — the build is CI-only, so no
+  emulator. Provider logos are the app&#8217;s own vector drawables, converted path-for-path from
+  <b>res/drawable/ic_provider_*.xml</b> and drawn the way <b>ProviderAvatar</b> draws them.
+</p>
+
+<div class="stage">
+
+  <!-- ─────────── 1. orb, empty ─────────── -->
+  <div class="col">
+    <div class="phone dark">
+      <div class="screen">
+        <div class="behind"></div><div class="scrim"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="hd">
+            <div class="orb" style="width:26px;height:26px;"><i style="width:8.6px;height:8.6px;"></i></div>
+            <div style="width:9px;"></div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">MYTHOS AI</div>
+              <div class="st">4 models · 131K ctx</div>
+            </div>
+            <button class="x">✕</button>
+          </div>
+          <div class="pchip" style="background:rgba(245,80,54,.12);"><span class="plogo"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg><span class="hd2" style="background:var(--ok);"></span></span><span class="lab" style="color:#F55036;">Groq</span></div>
+          <div class="empty">
+            <div class="orb" style="width:40px;height:40px;"><i style="width:13px;height:13px;"></i></div>
+            <div class="q">How can I help?</div>
+          </div>
+          <div class="composer">
+            <div class="field">Message MYTHOS…</div>
+            <div class="mchip" style="background:rgba(245,80,54,.14);"><span class="mlogo"><svg viewBox="0 0 33.0 33.0" width="16.0" height="16.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span>
+              <span style="color:#F55036;">GPT OSS 20B</span>
+            </div>
+            <div class="send">
+              <svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4l17.4-8.4L3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>1 · Orb, connected, empty chat</b>
+      Header: 26dp orb, “MYTHOS AI” 13sp bold, status 9.5sp. Provider chip is a 50-radius pill in the
+      provider accent at 12%: the provider’s own mark at 18dp, the health dot on its corner, “Groq” 11.5sp — no drop-down triangle. Composer: field 44dp/22 radius, model
+      chip max 136dp with the provider’s mark at 16dp and its own model name, 44dp send orb.</div>
+  </div>
+
+  <!-- ─────────── 2. conversation + model list ─────────── -->
+  <div class="col">
+    <div class="phone dark">
+      <div class="screen">
+        <div class="behind"></div><div class="scrim"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="hd">
+            <div class="orb" style="width:26px;height:26px;"><i style="width:8.6px;height:8.6px;"></i></div>
+            <div style="width:9px;"></div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">MYTHOS AI</div>
+              <div class="st">answered via Groq</div>
+            </div>
+            <button class="x">✕</button>
+          </div>
+          <div class="pchip" style="background:rgba(245,80,54,.12);"><span class="plogo"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg><span class="hd2" style="background:var(--ok);"></span></span><span class="lab" style="color:#F55036;">Groq</span></div>
+          <div class="chat">
+            <div class="msg me"><div class="bub me">Which model am I talking to, and how much context does it have?</div></div>
+            <div class="msg ai">
+              <div class="bub ai md">
+                <p>You are on <b>GPT OSS 20B</b>, served by Groq.</p>
+                <ol>
+                  <li>Context window: <b>131,072</b> tokens</li>
+                  <li>Max output: <b>65,536</b> tokens</li>
+                  <li>Modalities: text in, text out</li>
+                </ol>
+                <p>Both numbers come from Groq’s own <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;">/models</span> reply, fetched with your key.</p>
+              </div>
+              <div class="via">via Groq</div>
+            </div>
+          </div>
+          <!-- the fix: the model list is drawn right above the composer -->
+          <div class="menu">
+            <div class="mh">Groq model</div>
+            <div class="mrow" style="background:rgba(245,80,54,.13);">
+              <div class="mcol">
+                <div class="mt" style="font-weight:600;color:#F55036;">GPT OSS 20B</div>
+                <div class="md2">131K ctx · 65K out · text · tools, json_mode</div>
+                <div class="mid">openai/gpt-oss-20b</div>
+              </div>
+              <div class="tick" style="color:#F55036;">✓</div>
+            </div>
+            <div class="mrow">
+              <div class="mcol">
+                <div class="mt">GPT OSS 120B</div>
+                <div class="md2">131K ctx · 65K out · text · tools, json_mode</div>
+                <div class="mid">openai/gpt-oss-120b</div>
+              </div>
+            </div>
+            <div class="mrow">
+              <div class="mcol">
+                <div class="mt">Qwen/Qwen3.8-27B</div>
+                <div class="md2">131K ctx · 16K out · text/image→text · tools, json_mode</div>
+                <div class="mid">qwen/qwen3.8-27b</div>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message MYTHOS…</div>
+            <div class="mchip" style="background:rgba(245,80,54,.14);"><span class="mlogo"><svg viewBox="0 0 33.0 33.0" width="16.0" height="16.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span>
+              <span style="color:#F55036;">GPT OSS 20B</span>
+            </div>
+            <div class="send">
+              <svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4l17.4-8.4L3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>2 · Answer + model list, in the right place</b>
+      User bubble: accent gradient, 13.5sp, 18/6 corner. Assistant bubble: surfaceVariant at 55%,
+      Markdown at 13.5/19.5. “via Groq” 9sp. The model list now opens <b>directly above the composer</b>
+      — the chip that opened it — each row showing provider name, the details its key published, and
+      the raw id. This is the change from <code style="font-size:10.5px;color:#b9c7d8;">c5f0475</code>.</div>
+  </div>
+
+  <!-- ─────────── 3. providers screen ─────────── -->
+  <div class="col">
+    <div class="phone dark">
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span>▮▮▮ ⌁</span></div>
+        <div class="pwrap">
+          <div class="top">
+            <div class="back">←</div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">AI &amp; API keys</div>
+              <div class="st">1 connected · keys never leave this phone</div>
+            </div>
+            <div class="rbtn">Refresh models</div>
+          </div>
+          <div class="intro">Add a key for any provider. A second key only adds quota when it comes from a
+            different account or project — Groq, OpenAI and OpenRouter count limits per account, so two
+            keys from one account share one window. Gemini counts per project. Free options: Groq,
+            Gemini, Z.ai, OpenRouter, Cerebras trial.</div>
+          <div class="plist">
+            <div class="card" style="border-color:rgba(245,80,54,.45);border-width:1.5px;">
+              <div class="chead2">
+                <div class="av" style="width:30px;height:30px;background:transparent;"><svg viewBox="0 0 33.0 33.0" width="30.0" height="30.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></div>
+                <div style="flex:1 1 auto;min-width:0;">
+                  <div class="cname">Groq</div>
+                  <div class="csub">4 models from your key</div>
+                </div>
+                <span class="dot" style="width:7px;height:7px;background:var(--ok);"></span>
+              </div>
+              <div style="margin-top:8px;">
+                <div class="krow">
+                  <span class="kn" style="color:#F55036;">Key 1</span>
+                  <span class="kv">gsk_••••••ZIJPK</span>
+                  <span class="ks" style="color:var(--ok);">in use · 99 left</span>
+                  <span class="kx">✕</span>
+                </div>
+                <div class="krow">
+                  <span class="kn" style="color:#F55036;">Key 2</span>
+                  <span class="kv">gsk_••••••8qLm</span>
+                  <span class="ks" style="color:var(--warn);">standby</span>
+                  <span class="kx">✕</span>
+                </div>
+              </div>
+              <div class="tfield">
+                <div>
+                  <div class="fl">API key (gsk_…)</div>
+                  <div class="ph">Paste another key to add it to the pool</div>
+                </div>
+                <div style="font-size:15px;color:var(--onv);">👁</div>
+              </div>
+              <div class="btnrow">
+                <div class="pbtn off" style="background:#F55036;">Add another key</div>
+                <div class="sbtn" style="width:64px;">Test</div>
+                <div class="sbtn" style="width:72px;">Reload</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;margin-top:6px;">
+                <span style="font-size:12px;color:var(--ok);">✓</span>
+                <span style="font-size:10px;line-height:14px;color:var(--ok);">4 models ready ✓</span>
+              </div>
+              <div class="usage">
+                <div class="u">remaining unknown — no quota headers · ≈1000/day per key (2 keys) · 4 sent from this phone</div>
+                <div class="lnk" style="color:#F55036;">where to get the key</div>
+                <div class="lnk" style="color:#F55036;">↗</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="chead2">
+                <div class="av" style="width:30px;height:30px;background:#0EA5E91f;"><svg viewBox="0 0 24.0 24.0" width="18.6" height="18.6"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z" fill="#0EA5E9"/></svg></div>
+                <div style="flex:1 1 auto;min-width:0;">
+                  <div class="cname">OpenAI <span class="tag" style="background:rgba(255,176,32,.16);color:var(--warn);">BILLING</span></div>
+                  <div class="csub">No key yet</div>
+                </div>
+                <span class="dot" style="width:7px;height:7px;background:var(--outline);"></span>
+              </div>
+            </div>
+          </div>
+          <div class="diag">
+            <span class="dt">Diagnostics</span><span class="dn">12 entries</span>
+            <span style="flex:1 1 auto;"></span><span style="font-size:12px;color:var(--onv);">↗</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>3 · Settings → AI &amp; API keys</b>
+      Back arrow and title now clear the status bar. Per-key rows: slot number, masked key, and
+      <b>the slot that is actually in use</b> (not row 0) with that key’s own remaining quota. “Add
+      another key” is dimmed at 45% because the field is empty — it used to look live and do nothing.
+      Usage line says “remaining unknown” whenever the provider sent no headers.</div>
+  </div>
+
+  <!-- ─────────── 4. light theme ─────────── -->
+  <div class="col">
+    <div class="phone light">
+      <div class="screen">
+        <div class="behind"></div><div class="scrim" style="opacity:.32;"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="hd">
+            <div class="orb" style="width:26px;height:26px;"><i style="width:8.6px;height:8.6px;"></i></div>
+            <div style="width:9px;"></div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">MYTHOS AI</div>
+              <div class="st">2 models · 4K ctx</div>
+            </div>
+            <button class="x">✕</button>
+          </div>
+          <div class="pchip" style="background:rgba(66,133,244,.12);"><span class="plogo"><span style="display:flex;align-items:center;justify-content:center;width:18.0px;height:18.0px;border-radius:6.0px;background:#2E6FD91f;"><svg viewBox="0 0 24.0 24.0" width="11.2" height="11.2"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#2E6FD9"/></svg></span><span class="hd2" style="background:var(--ok);"></span></span><span class="lab" style="color:#2E6FD9;">Google Gemini</span></div>
+          <div class="chat">
+            <div class="msg me"><div class="bub me">Give me the retry helper as a function.</div></div>
+            <div class="msg ai">
+              <div class="bub ai md">
+                <p>Here it is — exponential backoff, no dependencies.</p>
+                <div class="code">
+                  <div class="chead"><span>kotlin</span><span>⧉ copy</span></div>
+<pre>suspend fun &lt;T&gt; retry(times: Int = 3, block: suspend () -> T): T {
+    var last: Throwable? = null
+    repeat(times) { i ->
+        runCatching { return block() }
+            .onFailure { last = it; delay(200L shl i) }
+    }
+    throw last ?: IllegalStateException()
+}</pre>
+                </div>
+                <p style="color:var(--warn);font-size:13px;">Note: 20 requests/day left on this model.</p>
+              </div>
+              <div class="via">via Google Gemini</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message MYTHOS…</div>
+            <div class="mchip" style="background:rgba(66,133,244,.14);"><span class="mlogo"><span style="display:flex;align-items:center;justify-content:center;width:16.0px;height:16.0px;border-radius:5.3px;background:#2E6FD91f;"><svg viewBox="0 0 24.0 24.0" width="9.9" height="9.9"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#2E6FD9"/></svg></span></span>
+              <span style="color:#2E6FD9;">Gemini 3.5 Flash-Lite</span>
+            </div>
+            <div class="send">
+              <svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4l17.4-8.4L3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>4 · Light theme, after this round</b>
+      Code blocks follow the theme (<code style="font-size:10.5px;">#F1F4F9</code> / <code style="font-size:10.5px;">#1B2430</code>).
+      Status and warning colours are darkened: <code style="font-size:10.5px;">#12813D</code> 4.96:1 and
+      <code style="font-size:10.5px;">#8A5300</code> 6.4:1 on white, where <code style="font-size:10.5px;">#34C759</code>
+      was 2.2:1. Provider accent text goes through <code style="font-size:10.5px;">forText()</code>.</div>
+  </div>
+
+  <!-- ─────────── 5. no provider connected ─────────── -->
+  <div class="col">
+    <div class="phone dark">
+      <div class="screen">
+        <div class="behind"></div><div class="scrim"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="hd">
+            <div class="orb" style="width:26px;height:26px;"><i style="width:8.6px;height:8.6px;"></i></div>
+            <div style="width:9px;"></div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">MYTHOS AI</div>
+              <div class="st">no provider connected</div>
+            </div>
+            <button class="x">✕</button>
+          </div>
+          <div class="pchip" style="background:rgba(245,80,54,.12);opacity:.55;">
+            <span class="dot" style="background:var(--outline);"></span>
+            <span class="lab" style="color:#F55036;">Select provider</span>
+          </div>
+          <div class="empty">
+            <div class="orb" style="width:40px;height:40px;opacity:.55;"><i style="width:13px;height:13px;"></i></div>
+            <div class="q">How can I help?</div>
+          </div>
+          <div class="composer">
+            <div class="field">Message MYTHOS…</div>
+            <div class="mchip" style="background:rgba(245,80,54,.14);"><span class="mlogo"><svg viewBox="0 0 33.0 33.0" width="16.0" height="16.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span>
+              <span style="color:#F55036;opacity:.7;">model</span>
+            </div>
+            <div class="send dim">
+              <svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4l17.4-8.4L3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>5 · Zero providers — the honest dead end</b>
+      Exactly what the code renders for a first-run user: status reads “no provider connected”, the
+      chip is disabled and greyed, the send orb is at 40% and untappable, and there is nothing on the
+      panel that leads anywhere. Requirement 3 bans key talk near the orb, so the entry point has to
+      live outside it. This is the design problem still open (review §2.3).</div>
+  </div>
+
+
+  <!-- ─────────── 6. provider menu, real logos ─────────── -->
+  <div class="col">
+    <div class="phone dark">
+      <div class="screen">
+        <div class="behind"></div><div class="scrim"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="hd">
+            <div class="orb" style="width:26px;height:26px;"><i style="width:8.6px;height:8.6px;"></i></div>
+            <div style="width:9px;"></div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">MYTHOS AI</div>
+              <div class="st">4 models · 131K ctx</div>
+            </div>
+            <button class="x">✕</button>
+          </div>
+          <div class="pchip" style="background:rgba(245,80,54,.18);"><span class="plogo"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg><span class="hd2" style="background:var(--ok);"></span></span><span class="lab" style="color:#F55036;">Groq</span></div>
+          <div class="menu" style="padding:0 14px 6px;"><div class="mrow" style="background:#F5503621;"><div class="av" style="width:24px;height:24px;background:transparent;"><svg viewBox="0 0 33.0 33.0" width="24.0" height="24.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></div><div class="mcol"><div class="mt" style="font-weight:600;color:#F55036">Groq</div><div class="md2">4 models</div></div><div class="tick" style="color:#F55036;">✓</div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:#4285F41f;"><svg viewBox="0 0 24.0 24.0" width="14.9" height="14.9"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#4285F4"/></svg></div><div class="mcol"><div class="mt" style="">Google Gemini</div><div class="md2">6 models</div></div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:transparent;"><svg viewBox="0 0 30.0 30.0" width="24.0" height="24.0"><path d="M24.51,28.51H5.49c-2.21,0 -4,-1.79 -4,-4V5.49c0,-2.21 1.79,-4 4,-4h19.03c2.21,0 4,1.79 4,4v19.03c0,2.2 -1.79,3.99 -4,3.99z" fill="#10B981"/><path d="M15.47,7.1l-1.3,1.85c-0.2,0.29 -0.54,0.47 -0.9,0.47h-7.1V7.09z" fill="#FFFFFF"/><path d="M14.53,22.91l1.31,-1.86c0.2,-0.29 0.54,-0.47 0.9,-0.47h7.09v2.33z" fill="#FFFFFF"/></svg></div><div class="mcol"><div class="mt" style="">Z.ai (GLM)</div><div class="md2">3 models</div></div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:#0EA5E91f;"><svg viewBox="0 0 24.0 24.0" width="14.9" height="14.9"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z" fill="#0EA5E9"/></svg></div><div class="mcol"><div class="mt" style="">OpenAI</div><div class="md2">no models fetched yet</div></div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:#D977571f;"><svg viewBox="0 0 24.0 24.0" width="14.9" height="14.9"><path d="M17.3041,3.541h-3.6718l6.696,16.918H24zM6.6959,3.541L0,20.459h3.7442l1.3693,-3.5527h7.0052l1.3693,3.5528h3.7442L10.5363,3.5409zM6.3247,13.7641l2.2914,-5.9456 2.2914,5.9456z" fill="#D97757"/></svg></div><div class="mcol"><div class="mt" style="">Anthropic Claude</div><div class="md2">no models fetched yet</div></div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:#8B5CF61f;"><svg viewBox="0 0 24.0 24.0" width="14.9" height="14.9"><path d="M16.778,1.844v1.919q-0.569,-0.026 -1.138,-0.032 -0.708,-0.008 -1.415,0.037c-1.93,0.126 -4.023,0.728 -6.149,2.237 -2.911,2.066 -2.731,1.95 -4.14,2.75 -0.396,0.223 -1.342,0.574 -2.185,0.798 -0.841,0.225 -1.753,0.333 -1.751,0.333v4.229s0.768,0.108 1.61,0.333c0.842,0.224 1.789,0.575 2.185,0.799 1.41,0.798 1.228,0.683 4.14,2.75 2.126,1.509 4.22,2.11 6.148,2.236 0.88,0.058 1.716,0.041 2.555,0.005v1.918l7.222,-4.168 -7.222,-4.17v2.176c-0.86,0.038 -1.611,0.065 -2.278,0.021 -1.364,-0.09 -2.417,-0.357 -3.979,-1.465 -2.244,-1.593 -2.866,-2.027 -3.68,-2.508 0.889,-0.518 1.449,-0.906 3.822,-2.59 1.56,-1.109 2.614,-1.377 3.978,-1.466 0.667,-0.044 1.418,-0.017 2.278,0.02v2.176L24,6.014z" fill="#8B5CF6"/></svg></div><div class="mcol"><div class="mt" style="">OpenRouter</div><div class="md2">12 models</div></div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:transparent;"><svg viewBox="0 0 24.0 24.0" width="24.0" height="24.0"><path fill-rule="evenodd" d="M7.8,3.4h8.4a4.4,4.4 0,0 1,4.4 4.4v8.4a4.4,4.4 0,0 1,-4.4 4.4H7.8a4.4,4.4 0,0 1,-4.4 -4.4V7.8a4.4,4.4 0,0 1,4.4 -4.4zM10,8.4h4a1.6,1.6 0,0 1,1.6 1.6v4a1.6,1.6 0,0 1,-1.6 1.6h-4a1.6,1.6 0,0 1,-1.6 -1.6v-4A1.6,1.6 0,0 1,10 8.4z" fill="#FFA116"/></svg></div><div class="mcol"><div class="mt" style="">Cerebras</div><div class="md2">2 suggested</div></div></div><div class="mrow" style=""><div class="av" style="width:24px;height:24px;background:#64748B1f;"><svg viewBox="0 0 24.0 24.0" width="14.9" height="14.9"><path d="M9,3h1.8v2.2H9zM13.2,3h1.8v2.2h-1.8zM6.5,5h11v7a5.5,5.5 0,0 1,-11 0zM11.1,17.5h1.8V21h-1.8z" fill="#64748B"/></svg></div><div class="mcol"><div class="mt" style="">Custom endpoint</div><div class="md2">no models fetched yet</div></div></div></div>
+          <div class="chat"></div>
+          <div class="composer">
+            <div class="field">Message MYTHOS…</div>
+            <div class="mchip" style="background:rgba(245,80,54,.14);"><span class="mlogo"><svg viewBox="0 0 33.0 33.0" width="16.0" height="16.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span>
+              <span style="color:#F55036;">GPT OSS 20B</span>
+            </div>
+            <div class="send">
+              <svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4l17.4-8.4L3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>6 · Provider menu — the real marks</b>
+      Each logo is the vector drawable that ships in
+      <code style="font-size:10.5px;">res/drawable/ic_provider_*.xml</code>, lifted straight out of the
+      XML. Groq, Z.ai and Cerebras carry their own coloured tile and are drawn whole; the rest are
+      tinted with the provider accent inside a 16% accent tile, which is what
+      <code style="font-size:10.5px;">ProviderAvatar</code> does. Z.ai used to render as a solid green
+      square — its white glyph was being tinted away (fixed in
+      <code style="font-size:10.5px;">f208494</code>).</div>
+  </div>
+
+
+  <!-- ─────────── 7. cut short ─────────── -->
+  <div class="col">
+    <div class="phone dark">
+      <div class="screen">
+        <div class="behind"></div><div class="scrim"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="hd">
+            <div class="orb" style="width:26px;height:26px;"><i style="width:8.6px;height:8.6px;"></i></div>
+            <div style="width:9px;"></div>
+            <div style="flex:1 1 auto;min-width:0;">
+              <div class="ttl">MYTHOS AI</div>
+              <div class="st">reply cut short — see Diagnostics</div>
+            </div>
+            <button class="x">✕</button>
+          </div>
+          <div class="pchip" style="background:rgba(245,80,54,.12);"><span class="plogo"><svg viewBox="0 0 33.0 33.0" width="18.0" height="18.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg><span class="hd2" style="background:var(--warn);"></span></span><span class="lab" style="color:#F55036;">Groq</span></div>
+          <div class="chat">
+            <div class="msg me"><div class="bub me">Explain how the retry ladder picks a provider.</div></div>
+            <div class="msg ai">
+              <div class="bub ai md">
+                <p>The ladder starts with the provider you are looking at, then walks every other
+                provider that holds a key, free tiers first. Within one provider it tries your model,
+                then that provider&#8217;s default, then the first live ids it returned —</p>
+                <p style="color:var(--onv);">— reply cut short: Groq: connection failed
+                (SocketTimeoutException: timeout)</p>
+              </div>
+              <div class="via">via Groq</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message MYTHOS…</div>
+            <div class="mchip" style="background:rgba(245,80,54,.14);"><span class="mlogo"><svg viewBox="0 0 33.0 33.0" width="16.0" height="16.0"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#F43E01"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></span>
+              <span style="color:#F55036;">GPT OSS 20B</span>
+            </div>
+            <div class="send">
+              <svg viewBox="0 0 24 24" fill="#fff"><path d="M3.4 20.4l17.4-8.4L3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>7 · An answer that died mid-stream</b>
+      New in this round: the text that arrived is kept and the bubble ends with
+      <b>— reply cut short: &lt;reason&gt;</b>, the reason being the provider&#8217;s own error rather
+      than a generic one. Before, the bubble was marked complete and the failure disappeared; the
+      header notice repeats it for six seconds, then clears itself.</div>
+  </div>
+
+</div>
+
+<p class="note">
+  <b>What is not in these frames:</b> the diagnostics log body, the “where to get the key” steps
+  expansion (it lists the free tier notes and the first six model ids), the streaming/stop states,
+  and the Custom endpoint card with its Base URL field. <b>Provider tabs along the top edge do not
+  exist in the code at all</b> — requirement 2 is still un-met; the chip is what there is.
+</p>
+
+</body>
+</html>
