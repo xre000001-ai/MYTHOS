@@ -213,12 +213,54 @@ class CatalogOrganizerTest {
     }
 
     @Test
+    fun bulkSwitches_turnEverythingOnAndOffWithoutTouchingOtherSettings() {
+        val keys = listOf(c1.key, c2.key, c3.key)
+        val base = CatalogOrganizationConfig(hiddenKeys = setOf(c2.key))
+
+        val titlesOff = CatalogOrganizer.setAllTitles(keys, false, base)
+        assertThat(titlesOff.hiddenTitleKeys).containsExactly(c1.key, c2.key, c3.key)
+        assertThat(titlesOff.hiddenLabelKeys).isEmpty()
+        assertThat(titlesOff.hiddenKeys).containsExactly(c2.key)
+
+        val titlesOn = CatalogOrganizer.setAllTitles(keys, true, titlesOff)
+        assertThat(titlesOn.hiddenTitleKeys).isEmpty()
+
+        val namesOff = CatalogOrganizer.setAllLabels(keys, false, base)
+        assertThat(namesOff.hiddenLabelKeys).containsExactly(c1.key, c2.key, c3.key)
+        assertThat(namesOff.hiddenTitleKeys).isEmpty()
+
+        val heroAll = CatalogOrganizer.setAllHeroSources(keys, true, base)
+        assertThat(CatalogOrganizer.heroSources(heroAll)).containsExactly(c1.key, c2.key, c3.key)
+        val heroNone = CatalogOrganizer.setAllHeroSources(keys, false, heroAll)
+        assertThat(CatalogOrganizer.heroSources(heroNone)).isEmpty()
+        // A blank key never enters the pool.
+        assertThat(CatalogOrganizer.heroSources(CatalogOrganizer.setAllHeroSources(listOf("", "  "), true, base))).isEmpty()
+    }
+
+    @Test
+    fun decode_carriesTheOldSingleHeroKeyForward() {
+        val legacy = """{"heroSourceKey":"a::series::pop","hiddenKeys":["a::movie::top"]}"""
+        val decoded = CatalogOrganizer.decode(legacy)
+        assertThat(CatalogOrganizer.heroSources(decoded)).containsExactly("a::series::pop")
+        // A config that already has the new set wins over the legacy single key.
+        val both = CatalogOrganizer.decode(
+            """{"heroSourceKey":"old::key","heroSourceKeys":["a::movie::top"]}""",
+        )
+        assertThat(CatalogOrganizer.heroSources(both)).containsExactly("a::movie::top")
+    }
+
+    @Test
     fun catalogHeading_isCatalogNamePlusTypeOnOneLine() {
         assertThat(CatalogOrganizer.catalogHeading("Trending", "series")).isEqualTo("Trending Series")
         assertThat(CatalogOrganizer.catalogHeading("Trending", "movie")).isEqualTo("Trending Movies")
         assertThat(CatalogOrganizer.catalogHeading("Popular", "anime")).isEqualTo("Popular Anime")
         // No name at all still yields a readable heading.
         assertThat(CatalogOrganizer.catalogHeading("", "series")).isEqualTo("Series")
+        // A name that already says what it holds is not doubled up.
+        assertThat(CatalogOrganizer.catalogHeading("Netflix Movies", "movie")).isEqualTo("Netflix Movies")
+        assertThat(CatalogOrganizer.catalogHeading("Popular Series", "series")).isEqualTo("Popular Series")
+        assertThat(CatalogOrganizer.catalogHeading("Trending Shows", "series")).isEqualTo("Trending Shows")
+        assertThat(CatalogOrganizer.catalogHeading("Latest Anime", "anime")).isEqualTo("Latest Anime")
     }
 
     @Test

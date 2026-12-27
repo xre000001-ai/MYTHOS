@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -1078,18 +1079,22 @@ fun SettingsScreen(
                                     SegmentedSettingBlock("Hero Style", HeroStyle.entries, prefs.heroStyle, { it.label }) { viewModel.setHeroStyle(it) }
                                     // How many titles the billboard is allowed to rotate through. The
                                     // old build always took six, with no way to ask for fewer or more.
+                                    val storedHeroItems = CatalogOrganizer.heroItemLimit(prefs.catalogConfig)
                                     SegmentedSettingBlock(
                                         "Titles in Rotation",
-                                        listOf(3, 4, 6, 8, 10, 12),
-                                        CatalogOrganizer.heroItemLimit(prefs.catalogConfig),
+                                        // Whatever is stored stays selectable, so a value clamped from
+                                        // an old config never leaves the track with nothing lit.
+                                        (listOf(3, 4, 5, 6, 8, 10, 12) + storedHeroItems).distinct().sorted(),
+                                        storedHeroItems,
                                         { "$it" },
                                     ) { v -> viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroItemLimit = v)) }
                                     ToggleRow("Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
                                     if (prefs.heroAutoAdvance) {
+                                        val storedAdvance = CatalogOrganizer.heroAdvanceSeconds(prefs.catalogConfig)
                                         SegmentedSettingBlock(
                                             "Advance Every",
-                                            listOf(3, 5, 7, 10, 15),
-                                            CatalogOrganizer.heroAdvanceSeconds(prefs.catalogConfig),
+                                            (listOf(3, 5, 7, 10, 15) + storedAdvance).distinct().sorted(),
+                                            storedAdvance,
                                             { "${it}s" },
                                         ) { v -> viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroAdvanceSeconds = v)) }
                                     }
@@ -1634,19 +1639,62 @@ fun SettingsScreen(
                                             }
 
                                             val bulkKeys = filteredCatalogs.map { it.key }
+                                            // Every per-catalog switch, with its all-on / all-off pair
+                                            // beside it: one catalog at a time, or the whole list at once.
+                                            BulkSwitchRow(
+                                                title = "Catalogs on Home",
+                                                allOn = bulkKeys.isNotEmpty() && bulkKeys.none { it in prefs.catalogConfig.hiddenKeys },
+                                                onAllOn = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.showAll(bulkKeys, prefs.catalogConfig))
+                                                    cacheNotice = "Shown ${bulkKeys.size} catalog(s)."
+                                                },
+                                                onAllOff = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.hideAll(bulkKeys, prefs.catalogConfig))
+                                                    cacheNotice = "Hidden ${bulkKeys.size} catalog(s). Hidden catalogs stay searchable."
+                                                },
+                                            )
+                                            BulkSwitchRow(
+                                                title = "Row titles",
+                                                allOn = bulkKeys.isNotEmpty() && bulkKeys.none { it in prefs.catalogConfig.hiddenTitleKeys },
+                                                onAllOn = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.setAllTitles(bulkKeys, true, prefs.catalogConfig))
+                                                    cacheNotice = "Row titles on for ${bulkKeys.size} catalog(s)."
+                                                },
+                                                onAllOff = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.setAllTitles(bulkKeys, false, prefs.catalogConfig))
+                                                    cacheNotice = "Row titles off for ${bulkKeys.size} catalog(s)."
+                                                },
+                                            )
+                                            BulkSwitchRow(
+                                                title = "Names under posters",
+                                                allOn = bulkKeys.isNotEmpty() && bulkKeys.none { it in prefs.catalogConfig.hiddenLabelKeys },
+                                                onAllOn = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.setAllLabels(bulkKeys, true, prefs.catalogConfig))
+                                                    cacheNotice = "Poster names on for ${bulkKeys.size} catalog(s)."
+                                                },
+                                                onAllOff = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.setAllLabels(bulkKeys, false, prefs.catalogConfig))
+                                                    cacheNotice = "Poster names off for ${bulkKeys.size} catalog(s)."
+                                                },
+                                            )
+                                            BulkSwitchRow(
+                                                title = "Hero pool",
+                                                allOn = bulkKeys.isNotEmpty() &&
+                                                    CatalogOrganizer.heroSources(prefs.catalogConfig).containsAll(bulkKeys),
+                                                onAllOn = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.setAllHeroSources(bulkKeys, true, prefs.catalogConfig))
+                                                    cacheNotice = "All ${bulkKeys.size} catalog(s) feed the hero."
+                                                },
+                                                onAllOff = {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.setAllHeroSources(bulkKeys, false, prefs.catalogConfig))
+                                                    cacheNotice = "Hero is back on automatic selection."
+                                                },
+                                            )
                                             FlowRow(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
-                                                BulkActionChip(label = "Show All", icon = Icons.Rounded.Visibility) {
-                                                    viewModel.saveCatalogConfig(CatalogOrganizer.showAll(bulkKeys, prefs.catalogConfig))
-                                                    cacheNotice = "Shown ${bulkKeys.size} catalog(s)."
-                                                }
-                                                BulkActionChip(label = "Hide All", icon = Icons.Rounded.VisibilityOff) {
-                                                    viewModel.saveCatalogConfig(CatalogOrganizer.hideAll(bulkKeys, prefs.catalogConfig))
-                                                    cacheNotice = "Hidden ${bulkKeys.size} catalog(s). Hidden catalogs stay searchable."
-                                                }
                                                 if (
                                                     prefs.catalogConfig.orderedKeys.isNotEmpty() ||
                                                     prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
@@ -1697,7 +1745,10 @@ fun SettingsScreen(
                                         if (ref.supportsSearch) add("Search")
                                         if (ref.requiresExtra) add("Filter")
                                     }.joinToString(" · ")
-                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                    NuvioSettingsCard(
+                                        surfaceColor = tokens.surfaceColor,
+                                        modifier = Modifier.animateItem(),
+                                    ) {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -3856,15 +3907,27 @@ private fun CatalogPillToggle(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
+    // Easing the colours keeps a tap from feeling like a jump cut.
+    val bg by animateColorAsState(
+        targetValue = if (on) accent.copy(alpha = 0.18f) else MythosColors.Mist,
+        animationSpec = tween(160),
+        label = "pillBg",
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (on) accent.copy(alpha = 0.55f) else MythosColors.HairlineSubtle,
+        animationSpec = tween(160),
+        label = "pillStroke",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (on) accent else MythosColors.TextMuted,
+        animationSpec = tween(160),
+        label = "pillFg",
+    )
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (on) accent.copy(alpha = 0.18f) else MythosColors.Mist)
-            .border(
-                0.75.dp,
-                if (on) accent.copy(alpha = 0.55f) else MythosColors.HairlineSubtle,
-                CircleShape,
-            )
+            .background(bg)
+            .border(0.75.dp, stroke, CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3874,7 +3937,7 @@ private fun CatalogPillToggle(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (on) accent else MythosColors.TextMuted,
+                tint = fg,
                 modifier = Modifier.size(13.dp),
             )
         }
@@ -3884,9 +3947,41 @@ private fun CatalogPillToggle(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
             ),
-            color = if (on) accent else MythosColors.TextMuted,
+            color = fg,
             maxLines = 1,
         )
+    }
+}
+
+/**
+ * "All on / All off" for one per-catalog switch, on the same line as its name, so the bulk switches
+ * read as a small table instead of a row of loose chips.
+ */
+@Composable
+private fun BulkSwitchRow(
+    title: String,
+    allOn: Boolean,
+    onAllOn: () -> Unit,
+    onAllOff: () -> Unit,
+) {
+    val accent = LocalMythosTokens.current.accent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            color = Color.White.copy(alpha = 0.92f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        CatalogPillToggle(label = "All on", on = allOn, accent = accent, onClick = onAllOn)
+        CatalogPillToggle(label = "All off", on = !allOn, accent = accent, onClick = onAllOff)
     }
 }
 
@@ -3904,11 +3999,21 @@ private fun HeroSourceRow(
     icon: ImageVector = Icons.Rounded.ViewCarousel,
     onToggle: () -> Unit,
 ) {
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.10f) else Color.Transparent,
+        animationSpec = tween(160),
+        label = "heroRowBg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) accent else Color.White.copy(alpha = 0.34f),
+        animationSpec = tween(160),
+        label = "heroRowIcon",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
-            .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
+            .background(rowBg)
             .padding(
                 horizontal = if (isTablet) 18.dp else 14.dp,
                 vertical = if (isTablet) 12.dp else 11.dp,
@@ -3919,7 +4024,7 @@ private fun HeroSourceRow(
         Icon(
             imageVector = if (selected) Icons.Rounded.CheckCircle else icon,
             contentDescription = null,
-            tint = if (selected) accent else Color.White.copy(alpha = 0.34f),
+            tint = iconTint,
             modifier = Modifier.size(18.dp),
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {

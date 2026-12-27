@@ -3,6 +3,9 @@ package app.mythos.core.model
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 data class CatalogRef(
@@ -317,6 +320,28 @@ object CatalogOrganizer {
     fun labelShown(key: String, config: CatalogOrganizationConfig): Boolean =
         key.isBlank() || key !in config.hiddenLabelKeys
 
+    /** Every row heading on or off in one press — the bulk counterpart of [toggleTitle]. */
+    fun setAllTitles(keys: List<String>, on: Boolean, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
+        val scope = keys.filter { it.isNotBlank() }.toSet()
+        return config.copy(
+            hiddenTitleKeys = if (on) config.hiddenTitleKeys - scope else config.hiddenTitleKeys + scope,
+        )
+    }
+
+    /** Every poster name under every card in these catalogs on or off at once. */
+    fun setAllLabels(keys: List<String>, on: Boolean, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
+        val scope = keys.filter { it.isNotBlank() }.toSet()
+        return config.copy(
+            hiddenLabelKeys = if (on) config.hiddenLabelKeys - scope else config.hiddenLabelKeys + scope,
+        )
+    }
+
+    /** Put every catalog in the hero pool, or empty it back to automatic selection. */
+    fun setAllHeroSources(keys: List<String>, on: Boolean, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
+        val scope = keys.filter { it.isNotBlank() }.toSet()
+        return config.copy(heroSourceKeys = if (on) scope else emptySet())
+    }
+
     fun toggleLabel(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
         config.copy(
             hiddenLabelKeys = if (key in config.hiddenLabelKeys) {
@@ -369,11 +394,23 @@ object CatalogOrganizer {
         else -> type.replaceFirstChar { it.uppercase() }
     }
 
-    /** The one-line catalog heading: catalog name followed by what it holds. */
+    /**
+     * The one-line catalog heading: catalog name followed by what it holds.
+     *
+     * Addons name their own catalogs freely ("Trending", "Netflix Movies", "Popular Series"), so the
+     * type is only appended when the name does not already say it — otherwise the row would read
+     * "Netflix Movies Movies".
+     */
     fun catalogHeading(name: String, type: String): String {
         val clean = name.trim()
         val label = typeLabel(type)
-        return if (clean.isEmpty()) label else "$clean $label"
+        if (clean.isEmpty()) return label
+        val lower = clean.lowercase()
+        val saysIt = lower.endsWith(label.lowercase()) ||
+            // "Films" / "Shows" / the raw addon type word count too.
+            (label == "Movies" && (lower.endsWith("movie") || lower.endsWith("film"))) ||
+            (label == "Series" && (lower.endsWith("show") || lower.endsWith("serie")))
+        return if (saysIt) clean else "$clean $label"
     }
 
     fun clampMaxItems(raw: Int): Int = when {
@@ -391,9 +428,19 @@ object CatalogOrganizer {
         if (clean.isEmpty()) return CatalogOrganizationConfig()
         return runCatching {
             val decoded = codec.decodeFromString<CatalogOrganizationConfig>(clean)
+            // The hero source was a single key before it became a set. A config written by an older
+            // build must keep the catalog the user chose instead of quietly falling back to automatic.
+            val legacyHero = runCatching {
+                Json.parseToJsonElement(clean).jsonObject["heroSourceKey"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull()?.trim().orEmpty()
             decoded.copy(
                 orderedKeys = decoded.orderedKeys.distinct(),
                 maxItemsPerRail = clampMaxItems(decoded.maxItemsPerRail),
+                heroSourceKeys = if (decoded.heroSourceKeys.isEmpty() && legacyHero.isNotEmpty()) {
+                    setOf(legacyHero)
+                } else {
+                    decoded.heroSourceKeys
+                },
                 heroItemLimit = clampHeroItems(decoded.heroItemLimit),
                 heroAdvanceSeconds = clampHeroSeconds(decoded.heroAdvanceSeconds),
             )

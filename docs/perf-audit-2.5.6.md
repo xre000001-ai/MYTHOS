@@ -255,3 +255,31 @@ the rails already in memory and skip the network entirely.
 **Tests.** Multi-select add/remove, blank-key clears, `heroItemLimit`/`heroAdvanceSeconds` clamping plus
 their survive-decode behaviour, `catalogHeading` for series/movies/anime/blank-name, and
 `resetOrganization` restoring the defaults.
+
+## Round 8 — bulk switches, easing, and the hero key that had to survive an upgrade
+
+**Bulk on/off.** Every per-catalog switch now has its all-at-once counterpart in Settings → Catalogs, on
+one line with its name: *Catalogs on Home*, *Row titles*, *Names under posters*, *Hero pool*, each with
+**All on / All off** (the pill that matches the current state is filled). Backed by
+`CatalogOrganizer.setAllTitles` / `setAllLabels` / `setAllHeroSources`, which scope to the catalogs
+currently visible in the filter — so "all" means "all the rows you are looking at", not a hidden
+global. `All off` on the hero pool returns to automatic selection.
+
+**Upgrade safety found on the way.** The hero source changed from a single `heroSourceKey` to a
+`heroSourceKeys` set. `decode` now reads the legacy single key out of the JSON before Kotlin's
+`ignoreUnknownKeys` throws it away and folds it into the set — without this, anyone who had pointed the
+billboard at a catalog in the 2.5.6 build would silently be back on automatic after updating.
+
+**Design + smoothness.**
+- `CatalogPillToggle` eases its fill, border and text colour over 160 ms instead of snapping, and
+  `HeroSourceRow` does the same with its row tint and check mark.
+- Catalog cards animate their placement (`Modifier.animateItem()`), so reordering with Up/Down/Top/Bottom
+  and filtering glide instead of jumping.
+- The bulk switches are a two-column table (label | All on | All off) rather than chips of varying width,
+  which is what made that block read as unordered.
+- Rotation and speed tracks now always include the stored value, so a value clamped from an old config
+  can never leave a segmented track with nothing selected.
+
+**Tests.** `setAllTitles` / `setAllLabels` / `setAllHeroSources` (including "other settings untouched",
+blank keys excluded, and off→on round trip), plus `decode` folding the legacy hero key forward and
+preferring the new set when both are present.
