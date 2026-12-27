@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.mythos.core.designsystem.components.mythosDockClearance
 import app.mythos.core.designsystem.theme.MythosTheme
 import app.mythos.core.network.DynamicDohResolver
 import app.mythos.core.preferences.MythosAppPreferences
@@ -118,6 +119,13 @@ class MainActivity : ComponentActivity() {
                 catalogAccentUnderline = prefs.catalogAccentUnderline,
                 appFont = prefs.extended.appFont,
                 appLanguage = prefs.extended.appLanguage,
+                // The dock is tunable, so the room every list leaves for it is measured from those
+                // settings instead of being a 132dp guess that a tall bar quietly outgrew.
+                dockClearance = mythosDockClearance(
+                    pillHeight = prefs.extended.navDockHeightDp.dp,
+                    orbSize = prefs.extended.navOrbSizeDp.dp,
+                    orbLift = prefs.extended.navOrbLiftDp.dp,
+                ),
             ) {
                 var pendingCrashLog by remember {
                     mutableStateOf(MythosCrashLog.readPendingCrash(this@MainActivity))

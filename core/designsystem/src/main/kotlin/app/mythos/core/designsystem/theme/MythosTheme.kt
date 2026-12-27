@@ -59,6 +59,13 @@ data class MythosLayoutSpec(
     val widthDp: Int = 412,
     val heightDp: Int = 915,
     val widthClass: MythosWidthClass = MythosWidthClass.COMPACT,
+    /**
+     * How much room the bottom dock takes, measured from the dock's own settings rather than
+     * assumed. The dock is tunable — an 84dp bar under a 96dp orb with a 30dp lift is 134dp before
+     * the navigation inset, so a fixed 132dp put the last row of every list behind it at exactly
+     * the settings the settings screen invites.
+     */
+    val dockClearanceDp: Float = 132f,
 ) {
     val isLandscape: Boolean get() = widthDp > heightDp
     val isMediumOrWider: Boolean get() = widthClass != MythosWidthClass.COMPACT
@@ -136,11 +143,11 @@ data class MythosLayoutSpec(
      * last row of a list sitting under it.
      */
     val bottomContentPadding: Dp
-        get() = 132.dp
+        get() = dockClearanceDp.dp.coerceAtLeast(132.dp)
 }
 
 @Composable
-fun rememberMythosLayoutSpec(): MythosLayoutSpec {
+fun rememberMythosLayoutSpec(dockClearance: Dp = 132.dp): MythosLayoutSpec {
     val cfg = LocalConfiguration.current
     val w = cfg.screenWidthDp
     val h = cfg.screenHeightDp
@@ -149,8 +156,13 @@ fun rememberMythosLayoutSpec(): MythosLayoutSpec {
         w >= 600 -> MythosWidthClass.MEDIUM
         else -> MythosWidthClass.COMPACT
     }
-    return androidx.compose.runtime.remember(w, h, cls) {
-        MythosLayoutSpec(widthDp = w, heightDp = h, widthClass = cls)
+    return androidx.compose.runtime.remember(w, h, cls, dockClearance) {
+        MythosLayoutSpec(
+            widthDp = w,
+            heightDp = h,
+            widthClass = cls,
+            dockClearanceDp = dockClearance.value,
+        )
     }
 }
 
@@ -555,9 +567,10 @@ fun MythosTheme(
     catalogAccentUnderline: Boolean = false,
     appFont: AppFontOption = AppFontOption.DEFAULT,
     appLanguage: AppLanguageOption = AppLanguageOption.ENGLISH,
+    dockClearance: Dp = 132.dp,
     content: @Composable () -> Unit,
 ) {
-    val layout = rememberMythosLayoutSpec()
+    val layout = rememberMythosLayoutSpec(dockClearance)
     val tokens = androidx.compose.runtime.remember(
         accentTheme,
         backgroundMode,

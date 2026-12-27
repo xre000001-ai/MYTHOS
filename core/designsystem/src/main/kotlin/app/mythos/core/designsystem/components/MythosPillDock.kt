@@ -139,7 +139,7 @@ fun MythosPillDock(
     // How far the pills are pushed down to make room for an orb that pokes out above them. A sunken
     // orb (negative lift) needs none of that, and the ball is placed from its own top edge instead.
     val liftPad = orbLift.coerceAtLeast(0.dp)
-    val ring = 11.dp
+    val ring = DockRing
     // Tall enough for the pills, or for a large orb that hangs below them — whichever is more. The
     // ring is part of the ball's box, so it is part of the height: without it a 96dp orb was drawn
     // 11dp past the bottom of the dock, over the gesture bar and cut by anything that clips.
@@ -433,4 +433,26 @@ private fun DrawScope.drawDockOrb(ballSize: Float, tone: DockOrbTone) {
             style = Stroke(width = r * 0.30f),
         )
     }
+}
+
+// ── geometry shared with the screens ─────────────────────────────────────────────────────────────
+
+/** Padding the dock draws above and below itself (vertical = 10dp, both sides). */
+private val DockOuterPadding = 10.dp
+
+/** The halo around the orb. Part of its box, so part of the dock's height. */
+private val DockRing = 11.dp
+
+/**
+ * How tall the dock really is, for screens that have to keep their last row clear of it.
+ *
+ * The same arithmetic as [MythosPillDock] — the pills with their lift, or the orb hanging below
+ * them, whichever is taller — plus the dock's own padding and an allowance for the navigation bar.
+ * The defaults come to 125dp, under the 132dp every screen already reserved, so nothing moves until
+ * a slider moves it.
+ */
+fun mythosDockClearance(pillHeight: Dp = 64.dp, orbSize: Dp = 64.dp, orbLift: Dp = 17.dp): Dp {
+    val liftPad = orbLift.coerceAtLeast(0.dp)
+    val content = maxOf(liftPad + pillHeight, liftPad - orbLift + orbSize + DockRing)
+    return content + DockOuterPadding * 2 + 24.dp
 }

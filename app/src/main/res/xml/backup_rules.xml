@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="mythos_secrets.xml" />
+    <exclude domain="sharedpref" path="mythos_ai_keys_v1.xml" />
+    <!-- Keys that the KeyStore refused to encrypt are kept here in cleartext as a last resort;
+         a cloud backup of this file would be the one copy of a credential with no device lock
+         in front of it. -->
+    <exclude domain="sharedpref" path="mythos_ai_keys_plain_v1.xml" />
     <exclude domain="file" path="datastore/mythos_prefs.preferences_pb" />
 </full-backup-content>
