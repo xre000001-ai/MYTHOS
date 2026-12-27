@@ -71,6 +71,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -626,7 +628,15 @@ fun HomeScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxHeight()
-                                                            .fillMaxWidth(if (prefs.heroAutoAdvance) heroProgress.value else 1f)
+                                                            .fillMaxWidth()
+                                                            // The progress read lives in the draw phase. Read in
+                                                            // composition, a 5.5s auto-advance recomposed and
+                                                            // re-laid-out the entire hero banner sixty times a
+                                                            // second — for a 22dp dot.
+                                                            .graphicsLayer {
+                                                                scaleX = if (prefs.heroAutoAdvance) heroProgress.value else 1f
+                                                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                                            }
                                                             .clip(CircleShape)
                                                             .background(Color.White),
                                                     )
@@ -708,7 +718,13 @@ fun HomeScreen(
                                                         Box(
                                                             modifier = Modifier
                                                                 .fillMaxHeight()
-                                                                .fillMaxWidth(if (prefs.heroAutoAdvance) heroProgress.value else 1f)
+                                                                .fillMaxWidth()
+                                                                // Same read, draw phase: see the note on the
+                                                                // wide-billboard dots above.
+                                                                .graphicsLayer {
+                                                                    scaleX = if (prefs.heroAutoAdvance) heroProgress.value else 1f
+                                                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                                                }
                                                                 .clip(CircleShape)
                                                                 .background(Color.White),
                                                         )
