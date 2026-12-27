@@ -19,7 +19,10 @@ import app.mythos.ai.domain.ProviderHealth
 import app.mythos.ai.engine.AiChatEngine
 import app.mythos.core.preferences.MythosPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import app.mythos.ai.data.WebResearch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,6 +99,10 @@ data class AiUiState(
     val keyRevision: Int = 0,
     /** True when that provider's key is keystore-encrypted (false = app-private fallback). */
     val keyEncrypted: Map<String, Boolean> = emptyMap(),
+    /** Read the live web before answering. On by default: the model alone cannot know today. */
+    val webResearch: Boolean = true,
+    /** A search is in flight, so the panel can say so instead of looking frozen. */
+    val researching: Boolean = false,
 ) {
     val provider: AiProviderSpec get() = AiProviders.byId(providerId)
 
@@ -151,6 +158,7 @@ class AiChatViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             val extended = runCatching { repo.preferences.first().extended }.getOrNull()
+            val webResearch = extended?.aiWebResearch ?: true
             val providerId = AiProviders.optional(extended?.aiProvider.orEmpty())?.id ?: AiProviders.GROQ.id
             val keyed = AiProviders.all.filter { keyStore.has(it.id) }.map { it.id }.toSet()
             val snapshot = AiProviders.all.associate { spec -> spec.id to catalog.models(spec) }
@@ -178,6 +186,7 @@ class AiChatViewModel @Inject constructor(
                         ?: snapshot[providerId]?.firstOrNull()
                         ?: AiProviders.byId(providerId).defaultModel,
                     customBaseUrl = extended?.aiCustomBaseUrl.orEmpty(),
+                    webResearch = webResearch,
                     keyed = keyed,
                     catalog = snapshot,
                     catalogInfo = infoSnapshot,
@@ -800,6 +809,18 @@ class AiChatViewModel @Inject constructor(
         return true
     }
 
+    /**
+     * Web research on or off, remembered in the same preferences the provider and model are kept
+     * in, so it survives the panel closing.
+     */
+    fun toggleWebResearch() {
+        val next = !_state.value.webResearch
+        _state.update { it.copy(webResearch = next) }
+        viewModelScope.launch {
+            runCatching { repo.updateExtended { extended -> extended.copy(aiWebResearch = next) } }
+        }
+    }
+
     /** Re-runs the last user message, replacing the failed or unwanted answer. */
     fun regenerate() {
         val messages = _state.value.messages
@@ -834,7 +855,22 @@ class AiChatViewModel @Inject constructor(
         chatJob = viewModelScope.launch {
             // Every exit path — success, a thrown exception, a cancelled job — has to clear
             // `sending`, or the composer stays dead until the app is restarted.
+            var researchBlock = ""
             try {
+            // The live web, read here rather than asked for: the providers this app talks to are
+            // chat completions with no tools, so the model could not look anything up on its own.
+            // Best-effort by design — a search that fails leaves the answer exactly as it was.
+            if (_state.value.webResearch && WebResearch.worth(prompt)) {
+                _state.update { it.copy(researching = true) }
+                val bundle = runCatching {
+                    withContext(Dispatchers.IO) { WebResearch.look(prompt) }
+                }.getOrNull()
+                _state.update { it.copy(researching = false) }
+                researchBlock = bundle?.asPromptBlock().orEmpty()
+                if (researchBlock.isNotEmpty()) {
+                    AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
+                }
+            }
             val turns = trimmedHistory(history)
             var accumulated = ""
             var failure: AiFailure? = null
@@ -850,7 +886,7 @@ class AiChatViewModel @Inject constructor(
                 preferredProviderId = spec.id,
                 preferredModel = _state.value.model,
                 customBaseUrl = _state.value.customBaseUrl,
-                system = SYSTEM_PROMPT,
+                system = SYSTEM_PROMPT + researchBlock,
                 turns = turns,
             ).collect { event ->
                 when (event) {
@@ -997,6 +1033,9 @@ class AiChatViewModel @Inject constructor(
             current.copy(
                 messages = current.messages.map { if (it.streaming) it.copy(streaming = false) else it },
                 sending = false,
+                // A stop during the search has to clear this too, or the panel keeps saying it is
+                // reading the web for a request that no longer exists.
+                researching = false,
             )
         }
         persistConversation()

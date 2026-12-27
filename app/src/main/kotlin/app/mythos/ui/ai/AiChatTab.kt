@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -93,10 +95,24 @@ internal fun AiChatTab(
         if (state.messages.isNotEmpty()) listState.scrollToItem(0)
     }
 
+    // Sending is an instruction to look at the answer, so a turn the reader typed always brings the
+    // transcript back to the newest message — even when they had scrolled up to re-read something.
+    // The length is what makes this fire on a resumed chat too, not only on a fresh send.
+    val userTurns = state.messages.count { it.isUser }
+    LaunchedEffect(userTurns) {
+        if (userTurns == 0) return@LaunchedEffect
+        // The bubble is measured in the frame *after* this effect starts; jumping before that lands
+        // short by the height of the new message, which is why the newest answer sat below the fold.
+        withFrameNanos { }
+        listState.scrollToItem(0)
+    }
+
     LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
-        // reverseLayout, so item 0 is the newest. Only follow the stream while the reader is still
-        // at the bottom; scrolling up mid-answer used to be impossible.
+        // reverseLayout, so item 0 is the newest. A stream that is merely arriving follows only
+        // while the reader is still near the bottom; scrolling up mid-answer used to be impossible
+        // and it must not drag the screen out from under someone reading further up.
         if (state.messages.isNotEmpty() && listState.firstVisibleItemIndex <= 1) {
+            withFrameNanos { }
             listState.scrollToItem(0)
         }
     }
@@ -151,6 +167,15 @@ internal fun AiChatTab(
             )
             Spacer(Modifier.width(6.dp))
 
+            // The switch sits where the question is typed, not three screens away in settings: a
+            // question that needs the live web is decided at the keyboard.
+            WebResearchChip(
+                enabled = state.webResearch,
+                busy = state.researching,
+                onClick = { viewModel.toggleWebResearch() },
+            )
+            Spacer(Modifier.width(6.dp))
+
             ModelChip(
                 // A narrow chip cannot show "qwen/qwen3.8-27b"; the provider's own name fits.
                 label = state.infoFor(state.model)?.label?.takeIf { it.isNotBlank() }
@@ -194,6 +219,39 @@ internal fun AiChatTab(
                 )
             }
         }
+    }
+}
+
+/**
+ * The web-research switch: a globe, lit while the assistant reads the live web before answering.
+ * It spins-ish while a fetch is in flight — the ring around it turns — so a two-second search does
+ * not read as the app having frozen.
+ */
+@Composable
+private fun WebResearchChip(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val tint = if (enabled) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (enabled) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(30.dp),
+                strokeWidth = 1.6.dp,
+                color = accent,
+            )
+        }
+        Icon(
+            Icons.Rounded.TravelExplore,
+            contentDescription = if (enabled) "Web research on" else "Web research off",
+            tint = tint,
+            modifier = Modifier.size(19.dp),
+        )
     }
 }
 

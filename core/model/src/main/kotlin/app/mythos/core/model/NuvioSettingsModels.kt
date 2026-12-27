@@ -389,6 +389,11 @@ data class NuvioExtendedSettings(
     val aiAnthropicKey: String = "",
     val aiOpenRouterKey: String = "",
     val aiCustomBaseUrl: String = "",
+    /**
+     * Let the assistant read the live web before it answers: the app fetches the pages itself, so
+     * it works on every provider rather than only the ones that offer a search tool.
+     */
+    val aiWebResearch: Boolean = true,
     val aiCustomKey: String = "",
     /**
      * Provider and model used by search, kept apart from the panel's own choice: reading a rough

@@ -1,0 +1,318 @@
+package app.mythos.ai.data
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Live web context for the assistant.
+ *
+ * The chat completion calls this app makes have no tools and no browsing — every provider is asked
+ * only to write text — so a question about something that happened last week used to be answered
+ * from the model's training data alone, with no way to check. This fetches, on the device, what the
+ * open web says right now and hands it to the model as context. Because it runs here rather than
+ * inside a provider, it works the same on Groq, Gemini, Z.ai, Cerebras, Mistral, OpenRouter and any
+ * custom OpenAI-compatible server.
+ *
+ * It is deliberately small: one search, three pages, a couple of thousand characters each, all with
+ * short timeouts. The point is grounding, not crawling — and a slow search must never hold the
+ * answer hostage, which is why everything is best-effort and returns null on any trouble.
+ */
+object WebResearch {
+
+    /** How many pages to open. Three fills the context without drowning the model. */
+    private const val MAX_PAGES = 3
+
+    /** Characters kept per page, roughly 350 words. */
+    private const val MAX_CHARS = 1800
+
+    /** Bytes read off a page. Enough for any article, too little for an accidental download. */
+    private const val MAX_BYTES = 700_000L
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    // A plain browser user agent. Both DuckDuckGo endpoints serve their lite HTML to this and a
+    // challenge page to anything that looks like a bot.
+    private const val UA =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/124.0.0.0 Mobile Safari/537.36"
+
+    /** One page that was opened, trimmed to the part worth reading. */
+    data class Source(val title: String, val url: String, val text: String)
+
+    data class Bundle(val query: String, val sources: List<Source>) {
+        /**
+         * The context block that goes into the system prompt. Sources are numbered and their URLs
+         * spelled out, so the model can cite them and the reader can check them.
+         */
+        fun asPromptBlock(): String {
+            if (sources.isEmpty()) return ""
+            return buildString {
+                append("\n\n---\n")
+                append("Live web research, fetched just now for this question. ")
+                append("Use it as the current facts; prefer it to your training data where they disagree, ")
+                append("and cite the pages by their URLs.\n")
+                sources.forEachIndexed { index, source ->
+                    append("\n[${index + 1}] ${source.title}\n")
+                    append("${source.url}\n")
+                    append(source.text.trim()).append('\n')
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a question is worth researching. A greeting, a coding question or a two-word command
+     * is answered faster and better without a search, and every search spends the reader's time.
+     */
+    fun worth(query: String): Boolean {
+        val text = query.trim()
+        if (text.length < 12) return false
+        if (text.startsWith("/")) return false
+        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.size < 3) return false
+        val lower = text.lowercase()
+        if (SMALL_TALK.any { lower.trim(' ', '?', '!', '.') == it }) return false
+        return true
+    }
+
+    private val SMALL_TALK = setOf(
+        "hi", "hey", "hello", "yo", "thanks", "thank you", "ok", "okay", "cool", "nice",
+        "good morning", "good night", "how are you", "who are you", "what can you do",
+    )
+
+    /**
+     * Search, then open the top results. Returns null when nothing usable came back.
+     *
+     * Two sources, in order, because a search engine that answers a browser will happily decide a
+     * phone is a robot: the open web first, and when that comes back empty — blocked, offline, a
+     * challenge page — the encyclopaedia, which has an API made for exactly this and no key to ask
+     * for. A question the web cannot answer at all returns null and the model answers unaided,
+     * which is how it behaved before any of this existed.
+     */
+    suspend fun look(query: String): Bundle? {
+        val hits = runCatching { search(query) }.getOrDefault(emptyList())
+        val fromWeb = hits.take(MAX_PAGES).mapNotNull { hit ->
+            runCatching { read(hit) }.getOrNull()
+        }
+        if (fromWeb.isNotEmpty()) return Bundle(query, fromWeb)
+        val fromWiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
+        return if (fromWiki.isEmpty()) null else Bundle(query, fromWiki)
+    }
+
+    private data class Hit(val title: String, val url: String)
+
+    // ── search ────────────────────────────────────────────────────────────────────────────────
+
+    private fun search(query: String): List<Hit> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        // The no-JavaScript HTML endpoint. It answers with a challenge page on a bad day, which is
+        // why the result list is allowed to come back empty instead of being trusted blindly.
+        val html = fetch("https://html.duckduckgo.com/html/?q=$encoded") ?: return emptyList()
+        val hits = parseResults(html)
+        return if (hits.isNotEmpty()) hits else parseBareLinks(html)
+    }
+
+    /**
+     * Every result is an `<a>` whose class says so, and the attributes come in either order, so the
+     * class is looked for inside the tag rather than being pinned to one position in a pattern.
+     */
+    private fun parseResults(html: String): List<Hit> {
+        val out = mutableListOf<Hit>()
+        val seen = mutableSetOf<String>()
+        ANCHOR.findAll(html).forEach { match ->
+            val tag = match.value.substringBefore('>')
+            if (!tag.contains("result__a", true) && !tag.contains("result-link", true)) return@forEach
+            val href = HREF.find(tag)?.groupValues?.get(1) ?: return@forEach
+            val url = cleanUrl(decode(href)) ?: return@forEach
+            val title = strip(match.groupValues[1]).trim()
+            if (url.isBlank() || title.isBlank()) return@forEach
+            if (!seen.add(url)) return@forEach
+            out += Hit(title, url)
+        }
+        return out
+    }
+
+    /** Last resort inside the search page: any outbound link that is not the engine's own chrome. */
+    private fun parseBareLinks(html: String): List<Hit> {
+        val out = mutableListOf<Hit>()
+        val seen = mutableSetOf<String>()
+        ANCHOR.findAll(html).forEach { match ->
+            val tag = match.value.substringBefore('>')
+            val href = HREF.find(tag)?.groupValues?.get(1) ?: return@forEach
+            val url = cleanUrl(decode(href)) ?: return@forEach
+            if (SKIP_HOSTS.any { url.contains(it) }) return@forEach
+            val title = strip(match.groupValues[1]).trim()
+            if (title.length < 4) return@forEach
+            if (!seen.add(url)) return@forEach
+            out += Hit(title, url)
+        }
+        return out
+    }
+
+    // ── the encyclopaedia ────────────────────────────────────────────────────────────────────
+
+    /**
+     * Wikipedia's own search and plain-text extracts: no key, no bot wall, and an article that is
+     * a paragraph of prose rather than a page of markup to be stripped.
+     */
+    private fun wikipedia(query: String): List<Source> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val searchJson = fetch(
+            "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3" +
+                "&format=json&formatversion=2&srsearch=$encoded",
+        ) ?: return emptyList()
+        val titles = runCatching {
+            val hits = org.json.JSONObject(searchJson)
+                .getJSONObject("query").getJSONArray("search")
+            (0 until hits.length()).mapNotNull { index ->
+                hits.optJSONObject(index)?.optString("title")?.takeIf { it.isNotBlank() }
+            }
+        }.getOrDefault(emptyList())
+        if (titles.isEmpty()) return emptyList()
+
+        return titles.take(2).mapNotNull { title ->
+            val page = URLEncoder.encode(title.replace(' ', '_'), "UTF-8")
+            val url = "https://en.wikipedia.org/wiki/$page"
+            val json = fetch(
+                "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1" +
+                    "&redirects=1&format=json&formatversion=2&titles=$page",
+            ) ?: return@mapNotNull null
+            val text = runCatching {
+                org.json.JSONObject(json).getJSONObject("query").getJSONArray("pages")
+                    .optJSONObject(0)?.optString("extract").orEmpty()
+            }.getOrDefault("")
+            val body = text.replace(Regex("\n{3,}"), "\n\n").trim()
+            if (body.length < 200) null else Source(title, url, body.take(MAX_CHARS).trim())
+        }
+    }
+
+    /**
+     * DuckDuckGo wraps every result in a redirect: `//duckduckgo.com/l/?uddg=<encoded target>`.
+     * The target is what the page actually is, so it is unwrapped here; a link that still has no
+     * host after unwrapping is dropped rather than handed to the fetcher.
+     */
+    private fun cleanUrl(raw: String): String? {
+        var url = raw.trim()
+        if (url.startsWith("//")) url = "https:$url"
+        val marker = url.indexOf("uddg=")
+        if (marker >= 0) {
+            val rest = url.substring(marker + 5).substringBefore('&')
+            url = decode(rest)
+        }
+        if (!url.startsWith("http")) return null
+        if (SKIP_HOSTS.any { url.contains(it) }) return null
+        return url
+    }
+
+    private val SKIP_HOSTS = listOf(
+        "duckduckgo.com", "google.com/url", "bing.com", "doubleclick", "adservice",
+        "/y.js", "javascript:", "#",
+    )
+
+    // ── reading ──────────────────────────────────────────────────────────────────────────────
+
+    private fun read(hit: Hit): Source? {
+        val html = fetch(hit.url) ?: return null
+        if (looksLikeChallenge(html)) return null
+        val body = readable(html)
+        if (body.length < 200) return null
+        return Source(hit.title, hit.url, body.take(MAX_CHARS).trim())
+    }
+
+    private fun fetch(url: String): String? = runCatching {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA)
+            .header("Accept", "text/html,application/xhtml+xml")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val body = response.body ?: return@use null
+            // A page measured in megabytes is not a source, it is a mistake; the head of it is all
+            // that is read, so a video site cannot pull the whole file into memory.
+            val source = body.source()
+            source.request(MAX_BYTES)
+            val buffer = source.buffer
+            if (buffer.size > MAX_BYTES) buffer.readUtf8(MAX_BYTES) else buffer.readUtf8()
+        }
+    }.getOrNull()
+
+    private fun looksLikeChallenge(html: String): Boolean {
+        val lower = html.lowercase()
+        return lower.contains("captcha") || lower.contains("are you a robot") ||
+            lower.contains("unusual traffic")
+    }
+
+    /**
+     * Everything that is not prose is cut before the tags are stripped: scripts and styles would
+     * otherwise contribute their source code to the context, and nav/footer chrome is repeated on
+     * every page and says nothing.
+     */
+    private fun readable(html: String): String {
+        var text = html
+        CUT_BLOCKS.forEach { regex -> text = regex.replace(text, " ") }
+        BLOCK_BREAK.replace(text, "\n")
+        text = TAG.replace(text, " ")
+        text = unescape(text)
+        return text
+            .lineSequence()
+            .map { it.replace(HSPACE, " ").trim() }
+            .filter { it.length > 40 }
+            .joinToString("\n")
+            .replace(MULTI_NEWLINE, "\n\n")
+    }
+
+    private fun strip(html: String): String = unescape(TAG.replace(html, " ")).trim()
+
+    private fun decode(value: String): String =
+        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+
+    private fun unescape(text: String): String = text
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
+        .replace("&#x27;", "'")
+
+    /** One anchor at a time, tag and label apart: the attributes arrive in no fixed order. */
+    private val ANCHOR = Regex(
+        """<a\s[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    private val HREF = Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    private val CUT_BLOCKS = listOf(
+        Regex("""<script[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<style[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<noscript[^>]*>.*?</noscript>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<svg[^>]*>.*?</svg>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<nav[^>]*>.*?</nav>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<footer[^>]*>.*?</footer>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL)),
+    )
+
+    private val BLOCK_BREAK = Regex(
+        """</(p|div|li|h[1-6]|tr|section|article|br)>|<br\s*/?>""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val TAG = Regex("""<[^>]+>""")
+    private val HSPACE = Regex("""[ \t\u00A0]+""")
+    private val MULTI_NEWLINE = Regex("""\n{3,}""")
+}
