@@ -1770,7 +1770,7 @@ fun SettingsScreen(
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 CatalogPillToggle(
                                                     label = "Row title",
@@ -3847,11 +3847,6 @@ private fun HubStatusChip(
     )
 }
 
-@Composable
-/**
- * One catalog (or "Automatic") in the hero pool picker: a full-width row that reads as a switch,
- * with the check mark filled in the accent when the catalog feeds the billboard.
- */
 /** A per-catalog switch drawn as a pill: filled in the accent when on, quiet outline when off. */
 @Composable
 private fun CatalogPillToggle(
@@ -3895,6 +3890,10 @@ private fun CatalogPillToggle(
     }
 }
 
+/**
+ * One catalog (or "Automatic") in the hero pool picker: a full-width row that reads as a switch,
+ * with the check mark filled in the accent when the catalog feeds the billboard.
+ */
 @Composable
 private fun HeroSourceRow(
     title: String,
@@ -3945,6 +3944,7 @@ private fun HeroSourceRow(
     }
 }
 
+@Composable
 private fun BulkActionChip(
     label: String,
     icon: ImageVector,
