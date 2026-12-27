@@ -107,6 +107,7 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CollectionTileShape
 import app.mythos.core.model.CwCardStyle
@@ -1032,6 +1033,8 @@ fun HomeScreen(
                 )
                 AddonCatalogRail(
                     rail = rail,
+                    // Settings → Catalogs, per catalog: the row stays, the heading goes.
+                    hideTitle = !CatalogOrganizer.titleShown(rail.sourceKey, prefs.catalogConfig),
                     showAccentUnderline = prefs.catalogAccentUnderline,
                     landscape = resolvedRailShape == CollectionTileShape.WIDE,
                     forceSquare = resolvedRailShape == CollectionTileShape.SQUARE,
@@ -1417,6 +1420,7 @@ private fun HeroSecondaryButton(
 @Composable
 private fun AddonCatalogRail(
     rail: CatalogRail,
+    hideTitle: Boolean = false,
     showAccentUnderline: Boolean,
     landscape: Boolean,
     forceSquare: Boolean = false,
@@ -1461,7 +1465,7 @@ private fun AddonCatalogRail(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (isTopRanked) {
+            if (isTopRanked && !hideTitle) {
                 Box(
                     modifier = Modifier
                         .size(6.dp)
@@ -1470,6 +1474,11 @@ private fun AddonCatalogRail(
                 )
             }
             Column(modifier = Modifier.weight(1f, fill = false)) {
+                if (hideTitle) {
+                    // Nothing above the posters: the row is recognisable from its art, and this is
+                    // the setting that buys back the vertical space the heading was taking.
+                    return@Column
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

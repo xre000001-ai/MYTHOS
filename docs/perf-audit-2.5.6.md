@@ -111,3 +111,37 @@ It cannot see your device. Frame times, GC pauses and GPU cost need a trace
 (`adb shell gpu_profile`/Perfetto) on the phone where it stutters. Every claim above is a statement
 about the code, not about a frame. If a specific screen still feels slow, the useful next step is to
 name the screen and the gesture — that narrows it to one composable and one measurement.
+
+## Round 4 — catalog parity with Nuvio (titles, hero source)
+
+Two gaps the user named, both now real per-catalog settings rather than fixed behaviour.
+
+**1. A row's heading can be turned off, per catalog.**
+- `CatalogOrganizationConfig.hiddenTitleKeys` holds the muted catalogs; `CatalogOrganizer.titleShown(key, cfg)`
+  answers `key.isBlank() || key !in hiddenTitleKeys`, so rails with no catalog behind them
+  (Continue Watching, Top 10) always keep their heading — there is no catalog key to press.
+- `CatalogRail.sourceKey` was added because the previous identity on a rail, `railId`, is
+  `"${addon.id}_${type}_${catalogId}"` (uniqueness only) while every settings map keys on
+  `CatalogOrganizer.keyOf` = `"addonId::type::catalogId"`. Set in `InstalledAddonRepository` (rail build)
+  and in `HomeViewModel` for the TMDB-upgraded preset rail and the custom rails.
+- `HomeScreen.AddonCatalogRail(hideTitle = …)` skips the accent dot, the title and the subtitle and
+  returns from the header `Column` early; the posters, the See All chip and the row spacing stay.
+- `DiscoverScreen` applies the same predicate with `keyOf(section.addonId, section.mediaType,
+  section.catalogId)`, so a catalog muted on Home is not re-titled on Discover.
+
+**2. The hero billboard can be pointed at any catalog.**
+- `CatalogOrganizationConfig.heroSourceKey`; `heroSource(cfg)` trims it, `toggleHeroSource` selects and
+  re-pressing the active key clears it back to Automatic.
+- `HomeViewModel.selectHeroes(rails, cfg)` narrows the pool to `rails.filter { it.sourceKey == chosen }`
+  and — importantly — `ifEmpty { rails }`. A stored choice whose addon is temporarily disabled or whose
+  catalog did not come back in this batch therefore falls back to the old scoring instead of emptying
+  the billboard. All four call sites pass the config (`_catalogConfig.value` inside
+  `scheduleTmdbCatalogExtras`, where `cfg` is not in scope).
+
+**Settings surface.** Each catalog row in Settings → Catalogs now carries `Title on/off` and `Hero`
+(`Hero ✓` when it is the source); a card above the footnotes names the current hero source in accent and
+explains that pressing the chosen catalog again returns to Automatic; the Reset chip's visibility test
+and its notice both cover the two new fields; `resetOrganization` clears them.
+
+**Verified.** `kotlinc` parse gate clean on all five touched Kotlin files; capitalised-symbol scan shows
+only enum entries, `java.lang.System` and same-package types — no new imports are missing.

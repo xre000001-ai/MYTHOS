@@ -9,6 +9,7 @@ import app.mythos.core.database.WatchProgressDao
 import app.mythos.core.database.WatchProgressEntity
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
+import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CustomCatalogSpec
@@ -230,8 +231,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun selectHeroes(rails: List<CatalogRail>): List<MediaItem> {
-        val heroSourceItems = rails.flatMap { it.items }
+    private fun selectHeroes(
+        rails: List<CatalogRail>,
+        config: CatalogOrganizationConfig = CatalogOrganizationConfig(),
+    ): List<MediaItem> {
+        // A catalog the reader picked feeds the hero on its own. When that catalog is not in this
+        // batch — a refresh that has not reached it yet, a disabled addon — the old pool is used
+        // instead of an empty billboard, so the choice can never blank Home.
+        val chosen = CatalogOrganizer.heroSource(config)
+        val pool = if (chosen.isEmpty()) rails else rails.filter { it.sourceKey == chosen }.ifEmpty { rails }
+        val heroSourceItems = pool.flatMap { it.items }
             .distinctBy { it.id }
             .distinctBy {
                 (it.backdropUrl?.takeIf { u -> ArtworkPolicy.hasRealBackdrop(u, it.posterUrl) } ?: it.posterUrl)
@@ -274,7 +283,7 @@ class HomeViewModel @Inject constructor(
                     shownSnapshot = true
                     railSources = snap.railSources
                     snap.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
-                    val snapHeroes = withContext(Dispatchers.Default) { selectHeroes(snap.rails) }
+                    val snapHeroes = withContext(Dispatchers.Default) { selectHeroes(snap.rails, cfg) }
                     _state.value = HomeUiState(
                         loading = false,
                         installedAddonCount = snap.installedCount,
@@ -303,7 +312,7 @@ class HomeViewModel @Inject constructor(
                         if (gen == refreshGeneration) {
                             railSources = partial.railSources
                             partial.rails.forEach { rail -> rawOffsets[rail.id] = rail.items.size }
-                            val nextHeroes = withContext(Dispatchers.Default) { selectHeroes(partial.rails) }
+                            val nextHeroes = withContext(Dispatchers.Default) { selectHeroes(partial.rails, cfg) }
                             if (gen != refreshGeneration) return@withContext
                             val curHeroes = _state.value.heroes
                             val curHasBackdrop = curHeroes.any { ArtworkPolicy.hasRealBackdrop(it.backdropUrl, it.posterUrl) }
@@ -337,7 +346,7 @@ class HomeViewModel @Inject constructor(
             // Strict addon-only Home by default: rails come 100% from user-installed addon catalogs
             // unless the user explicitly opted into separate TMDB upgraded/custom catalogs in Settings.
             val styledRails = result.rails
-            val heroes = withContext(Dispatchers.Default) { selectHeroes(styledRails) }
+            val heroes = withContext(Dispatchers.Default) { selectHeroes(styledRails, cfg) }
 
             _state.value = HomeUiState(
                 loading = false,
@@ -383,6 +392,7 @@ class HomeViewModel @Inject constructor(
                         title = preset.title,
                         subtitle = preset.subtitle,
                         items = items,
+                        sourceKey = preset.key,
                     )
                 }
             }
@@ -395,6 +405,7 @@ class HomeViewModel @Inject constructor(
                         title = spec.name,
                         subtitle = "Custom · ${spec.kind.label}",
                         items = items,
+                        sourceKey = spec.railKey,
                     )
                 }
             }
@@ -402,7 +413,11 @@ class HomeViewModel @Inject constructor(
             _state.update { cur ->
                 val addonOnly = cur.rails.filterNot { it.id.startsWith("tmdb_up::") || it.id.startsWith("tmdb_custom::") }
                 val merged = addonOnly + extraRails
-                val nextHeroes = if (cur.heroes.isEmpty()) selectHeroes(merged) else cur.heroes
+                val nextHeroes = if (cur.heroes.isEmpty()) {
+                    selectHeroes(merged, _catalogConfig.value)
+                } else {
+                    cur.heroes
+                }
                 cur.copy(rails = merged, heroes = nextHeroes)
             }
         }

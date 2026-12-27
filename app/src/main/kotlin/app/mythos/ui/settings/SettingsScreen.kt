@@ -1542,13 +1542,15 @@ fun SettingsScreen(
                                                 if (
                                                     prefs.catalogConfig.orderedKeys.isNotEmpty() ||
                                                     prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
-                                                    prefs.catalogConfig.customNames.isNotEmpty()
+                                                    prefs.catalogConfig.customNames.isNotEmpty() ||
+                                                    prefs.catalogConfig.hiddenTitleKeys.isNotEmpty() ||
+                                                    prefs.catalogConfig.heroSourceKey.isNotEmpty()
                                                 ) {
                                                     BulkActionChip(label = "Reset Order", icon = Icons.Rounded.Refresh) {
                                                         viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
                                                         catalogFilterQuery = ""
                                                         catalogAddonFilter = null
-                                                        cacheNotice = "Catalog order, visibility & names reset."
+                                                        cacheNotice = "Catalog order, visibility, titles, hero & names reset."
                                                     }
                                                 }
                                             }
@@ -1575,6 +1577,8 @@ fun SettingsScreen(
                                     val isFirst = globalIdx <= 0
                                     val isLast = globalIdx >= allCatalogKeys.lastIndex
                                     val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
+                                    val titleOn = CatalogOrganizer.titleShown(ref.key, prefs.catalogConfig)
+                                    val isHeroSource = prefs.catalogConfig.heroSourceKey.trim() == ref.key
                                     val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
                                     val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
                                     val badges = buildList {
@@ -1680,6 +1684,27 @@ fun SettingsScreen(
                                                     renameCatalogDraft = prefs.catalogConfig.customNames[ref.key] ?: ref.originalName
                                                     renamingCatalog = ref
                                                 }
+                                                // The heading of this row, on Home and anywhere else it
+                                                // is drawn. The row keeps its posters either way.
+                                                CatalogOrderButton(
+                                                    label = if (titleOn) "Title on" else "Title off",
+                                                    enabled = true,
+                                                ) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.toggleTitle(ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
+                                                // Which catalog feeds the billboard at the top of Home.
+                                                // One at a time; pressing the chosen one hands the choice
+                                                // back to the app.
+                                                CatalogOrderButton(
+                                                    label = if (isHeroSource) "Hero ✓" else "Hero",
+                                                    enabled = true,
+                                                ) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.toggleHeroSource(ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1687,9 +1712,45 @@ fun SettingsScreen(
                             }
 
                             if (orderedCatalogs.isNotEmpty()) {
+                                item(key = "catalogs_hero_note") {
+                                    val heroKey = prefs.catalogConfig.heroSourceKey.trim()
+                                    val heroName = if (heroKey.isEmpty()) {
+                                        "Automatic — the best artwork from every catalog"
+                                    } else {
+                                        orderedCatalogs.firstOrNull { it.key == heroKey }
+                                            ?.let { CatalogOrganizer.resolveTitle(it, prefs.catalogConfig) }
+                                            ?: "Automatic — the chosen catalog is no longer installed"
+                                    }
+                                    NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = cardPad, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Text(
+                                                "Hero billboard",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MythosColors.TextMuted,
+                                            )
+                                            Text(
+                                                heroName,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (heroKey.isEmpty()) Color.White else tokens.accent,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                "Press Hero on any catalog row above to draw the top of Home from it. Press it again to go back to Automatic.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MythosColors.TextMuted,
+                                            )
+                                        }
+                                    }
+                                }
                                 item(key = "catalogs_sync_note") {
                                     Text(
-                                        "Changes sync immediately to Home and Discover. Disabled addons keep their saved position, and hidden catalogs remain searchable in Search.",
+                                        "Changes sync immediately to Home and Discover. Disabled addons keep their saved position, and hidden catalogs remain searchable in Search. A row whose title is off keeps its posters — only the heading goes.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
                                         modifier = Modifier.padding(horizontal = 6.dp),

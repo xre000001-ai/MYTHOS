@@ -2191,6 +2191,13 @@ fun DiscoverScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
+                                    // The same per-catalog switch Home honours: a row whose heading was
+                                    // turned off in Settings → Catalogs is not re-titled here either.
+                                    val sectionTitleOn = CatalogOrganizer.titleShown(
+                                        CatalogOrganizer.keyOf(section.addonId, section.mediaType, section.catalogId),
+                                        prefs.catalogConfig,
+                                    )
+                                    if (sectionTitleOn) {
                                     NetflixBadge(
                                         label = section.addonName,
                                         backgroundColor = tokens.accent.copy(alpha = 0.20f),
@@ -2207,6 +2214,7 @@ fun DiscoverScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
                                     )
+                                    }
                                 }
                                 Text(
                                     text = "See All",

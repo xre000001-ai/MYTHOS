@@ -734,6 +734,9 @@ class InstalledAddonRepository @Inject constructor(
                                             subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
                                             posterShape = dominantPosterShapeOf(trimmed),
                                             items = trimmed,
+                                            // railId is built for uniqueness; this is the identity
+                                            // the catalog settings screen writes against.
+                                            sourceKey = ref.key,
                                         )
                                     }
                                 },

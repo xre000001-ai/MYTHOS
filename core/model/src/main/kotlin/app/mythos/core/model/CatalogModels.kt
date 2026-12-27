@@ -29,6 +29,16 @@ data class CatalogOrganizationConfig(
     val showTopTenRail: Boolean = true,
     val heroBackdropsOnly: Boolean = false,
     val maxItemsPerRail: Int = 0, // 0 = All, otherwise 10 / 15 / 20
+    /**
+     * Catalogs whose row is drawn without a heading. The row itself stays — this is for people who
+     * know what the row is and want the wall of posters to start at the top of the screen.
+     */
+    val hiddenTitleKeys: Set<String> = emptySet(),
+    /**
+     * The catalog the hero billboard is built from. Blank keeps the old behaviour: the app scores
+     * everything it has and shows the best six.
+     */
+    val heroSourceKey: String = "",
 )
 
 @Serializable
@@ -275,7 +285,34 @@ object CatalogOrganizer {
     }
 
     fun resetOrganization(config: CatalogOrganizationConfig): CatalogOrganizationConfig =
-        config.copy(orderedKeys = emptyList(), hiddenKeys = emptySet(), customNames = emptyMap())
+        config.copy(
+            orderedKeys = emptyList(),
+            hiddenKeys = emptySet(),
+            customNames = emptyMap(),
+            hiddenTitleKeys = emptySet(),
+            heroSourceKey = "",
+        )
+
+    /** A row's heading is on unless that catalog was muted. Rails with no catalog behind them
+     *  (Continue Watching) always keep theirs. */
+    fun titleShown(key: String, config: CatalogOrganizationConfig): Boolean =
+        key.isBlank() || key !in config.hiddenTitleKeys
+
+    fun toggleTitle(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
+        config.copy(
+            hiddenTitleKeys = if (key in config.hiddenTitleKeys) {
+                config.hiddenTitleKeys - key
+            } else {
+                config.hiddenTitleKeys + key
+            },
+        )
+
+    /** One catalog feeds the hero. Asking for the one already chosen hands the choice back to the
+     *  app rather than to nothing. */
+    fun toggleHeroSource(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
+        config.copy(heroSourceKey = if (config.heroSourceKey.trim() == key) "" else key)
+
+    fun heroSource(config: CatalogOrganizationConfig): String = config.heroSourceKey.trim()
 
     fun clampMaxItems(raw: Int): Int = when {
         raw <= 0 -> 0

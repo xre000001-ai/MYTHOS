@@ -141,4 +141,70 @@ class CatalogOrganizerTest {
         assertThat(roundTrip.first()).isEqualTo("Query 1")
         assertThat(CatalogOrganizer.decodeRecentSearches("{bad")).isEmpty()
     }
+    @Test
+    fun toggleTitle_hidesThenShowsTheSameRail() {
+        val base = CatalogOrganizationConfig()
+        assertThat(CatalogOrganizer.titleShown(c1.key, base)).isTrue()
+
+        val hidden = CatalogOrganizer.toggleTitle(c1.key, base)
+        assertThat(hidden.hiddenTitleKeys).containsExactly(c1.key)
+        assertThat(CatalogOrganizer.titleShown(c1.key, hidden)).isFalse()
+        // Other catalogs and the other settings are untouched.
+        assertThat(CatalogOrganizer.titleShown(c2.key, hidden)).isTrue()
+        assertThat(hidden.hiddenKeys).isEmpty()
+        assertThat(hidden.orderedKeys).isEmpty()
+
+        val shown = CatalogOrganizer.toggleTitle(c1.key, hidden)
+        assertThat(shown.hiddenTitleKeys).isEmpty()
+        assertThat(CatalogOrganizer.titleShown(c1.key, shown)).isTrue()
+    }
+
+    @Test
+    fun titleShown_blankKeyAlwaysTrue() {
+        // Rails that belong to no catalog (Continue Watching, Top 10) have no key to turn off.
+        val cfg = CatalogOrganizationConfig(hiddenTitleKeys = setOf("", c1.key))
+        assertThat(CatalogOrganizer.titleShown("", cfg)).isTrue()
+        assertThat(CatalogOrganizer.titleShown("   ", cfg)).isTrue()
+        assertThat(CatalogOrganizer.titleShown(c1.key, cfg)).isFalse()
+    }
+
+    @Test
+    fun toggleHeroSource_selectsOneThenClearsBackToAutomatic() {
+        val base = CatalogOrganizationConfig()
+        assertThat(CatalogOrganizer.heroSource(base)).isEmpty()
+
+        val chosen = CatalogOrganizer.toggleHeroSource(c1.key, base)
+        assertThat(CatalogOrganizer.heroSource(chosen)).isEqualTo(c1.key)
+
+        // Choosing another catalog replaces the choice rather than adding a second one.
+        val other = CatalogOrganizer.toggleHeroSource(c3.key, chosen)
+        assertThat(CatalogOrganizer.heroSource(other)).isEqualTo(c3.key)
+        assertThat(CatalogOrganizer.heroSource(other)).isNotEqualTo(c1.key)
+
+        val cleared = CatalogOrganizer.toggleHeroSource(c3.key, other)
+        assertThat(CatalogOrganizer.heroSource(cleared)).isEmpty()
+    }
+
+    @Test
+    fun toggleHeroSource_blankKeyClears() {
+        val chosen = CatalogOrganizationConfig(heroSourceKey = c1.key)
+        assertThat(CatalogOrganizer.heroSource(CatalogOrganizer.toggleHeroSource("", chosen))).isEmpty()
+    }
+
+    @Test
+    fun resetOrganization_clearsTitlesAndHero() {
+        val cfg = CatalogOrganizationConfig(
+            orderedKeys = listOf(c3.key, c1.key),
+            hiddenKeys = setOf(c2.key),
+            customNames = mapOf(c1.key to "Mine"),
+            hiddenTitleKeys = setOf(c1.key, c2.key),
+            heroSourceKey = c3.key,
+        )
+        val reset = CatalogOrganizer.resetOrganization(cfg)
+        assertThat(reset.orderedKeys).isEmpty()
+        assertThat(reset.hiddenKeys).isEmpty()
+        assertThat(reset.customNames).isEmpty()
+        assertThat(reset.hiddenTitleKeys).isEmpty()
+        assertThat(reset.heroSourceKey).isEmpty()
+    }
 }

@@ -135,6 +135,12 @@ data class CatalogRail(
     val style: RailStyle = RailStyle.POSTER,
     val posterShape: PosterShape = PosterShape.POSTER,
     val items: List<MediaItem>,
+    /**
+     * The catalog this rail came from, as `CatalogOrganizer.keyOf(...)`, or blank for a rail the app
+     * invents itself (Continue Watching, the TMDB presets). Per-catalog settings — title on or off,
+     * and which catalog feeds the hero — are stored against this key.
+     */
+    val sourceKey: String = "",
 )
 
 @Serializable
