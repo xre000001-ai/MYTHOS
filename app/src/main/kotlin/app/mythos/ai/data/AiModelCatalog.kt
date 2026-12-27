@@ -67,8 +67,19 @@ class AiModelCatalog @Inject constructor(
     }
 
     /** Ids only, for the places that just need a list of names. Falls back to built-in hints. */
+    /**
+     * The models this app can actually send a message to.
+     *
+     * The catalogue keeps every model the provider returned — an image or embedding model is a real
+     * thing with a real price — but every list the UI and the ladder read goes through here, and a
+     * model that cannot answer a chat turn is not a choice in a chat picker. That was the whole of
+     * "the tool models cannot chat": they were offered, chosen, and silent.
+     */
     fun models(spec: AiProviderSpec): List<String> = synchronized(lock) {
-        memory[spec.id].orEmpty().map { it.id }.ifEmpty { spec.suggestedModels }
+        val all = memory[spec.id].orEmpty()
+        if (all.isEmpty()) return spec.suggestedModels
+        val chat = all.filter { it.isTextChat }.map { it.id }
+        chat.ifEmpty { all.map { it.id } }
     }
 
     /** The provider's own records, empty until it has answered once. */

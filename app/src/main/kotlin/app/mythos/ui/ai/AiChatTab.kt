@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -154,23 +155,24 @@ internal fun AiChatTab(
 
         modelMenu()
 
-        // Composer: message field, model picker, send.
-        Row(
+        // Composer: the message field gets the whole width, and the controls sit under it. Three
+        // chips beside the field left it 160dp wide on a phone, so a two-word question wrapped and
+        // the panel felt like a toolbar with a text box in the corner.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Bottom,
+                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
         ) {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Message MYTHOS…", fontSize = 13.5.sp) },
-                maxLines = 5,
+                maxLines = 6,
                 shape = RoundedCornerShape(22.dp),
             )
-            Spacer(Modifier.width(6.dp))
-
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
             // The switch sits where the question is typed, not three screens away in settings: a
             // question that needs the live web is decided at the keyboard.
             WebResearchChip(
@@ -191,7 +193,7 @@ internal fun AiChatTab(
                     onOpenModelMenu()
                 },
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.weight(1f))
 
             Box(
                 modifier = Modifier
@@ -221,6 +223,7 @@ internal fun AiChatTab(
                     tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
+            }
             }
         }
     }
@@ -317,7 +320,9 @@ private fun Bubble(
     // fillMaxWidth(0.88f) forced EVERY bubble to 88% of the transcript, so "OK" arrived in a
     // full-width slab and short answers looked like paragraphs. The cap is now a maximum.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cap = maxWidth * 0.88f
+        // An answer gets the width it needs — tables and code were being folded into 88% of the
+        // transcript for no reason. A question stays narrower, because it is short by nature.
+        val cap = if (isUser) maxWidth * 0.88f else maxWidth
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
@@ -342,6 +347,10 @@ private fun Bubble(
                 )
                 .padding(horizontal = 13.dp, vertical = 10.dp),
         ) {
+            // Nothing in a Compose Text is selectable unless it is wrapped in one of these, so an
+            // answer could not be long-pressed, selected or copied at all — only the whole message
+            // through the button.
+            SelectionContainer {
             when {
                 message.error != null -> Text(
                     message.error,
@@ -372,6 +381,7 @@ private fun Bubble(
                 )
 
                 else -> AiMarkdown(text = message.text, color = MaterialTheme.colorScheme.onSurface)
+            }
             }
         }
         // What an answer can be turned into: copied, or asked again. Regenerate has been sitting

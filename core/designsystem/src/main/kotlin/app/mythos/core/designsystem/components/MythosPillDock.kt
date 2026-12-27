@@ -151,9 +151,11 @@ fun MythosPillDock(
 
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            // Clamped so the pill never stretches across a tablet or a foldable's inner screen.
+            // widthIn FIRST, then fillMaxWidth. The other way round, fillMaxWidth had already
+            // fixed the width to the parent's, so widthIn could not shrink it — which is why the
+            // bar ran the full width of a phone in landscape and of a tablet.
             .widthIn(max = maxWidth)
+            .fillMaxWidth()
             .padding(horizontal = sideMargin, vertical = 10.dp),
         contentAlignment = Alignment.TopCenter,
     ) {

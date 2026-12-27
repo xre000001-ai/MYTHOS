@@ -145,7 +145,7 @@ internal fun AiMarkdown(
                 is MdBlock.Image -> ImageBlock(url = block.url, alt = block.alt, color = color, linkColor = linkColor)
 
                 // A URL alone on its own line is not a paragraph, it is a destination.
-                is MdBlock.LinkCard -> LinkCard(url = block.url, linkColor = linkColor)
+                is MdBlock.LinkCard -> LinkCard(url = block.url, linkColor = linkColor, color = color)
 
                 is MdBlock.Paragraph -> {
                     if (index > 0) Spacer(Modifier.height(5.dp))
@@ -255,6 +255,13 @@ private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color)
     // A picture this app drew itself lives in its own storage: there is no page to open for it, and
     // printing a /data/user/0 path under it would be noise.
     val local = url.startsWith("file:") || url.startsWith("/")
+    // A dead host used to leave an empty 90dp hole where a poster should be, which reads as the app
+    // failing to load rather than the picture being gone. The URL is shown instead, tappable.
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed && !local) {
+        LinkCard(url = url, linkColor = linkColor, color = color)
+        return
+    }
     Column(Modifier.padding(vertical = 6.dp)) {
         Box(
             Modifier
@@ -273,6 +280,7 @@ private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color)
                 contentDescription = alt.ifBlank { "Image from the answer" },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 320.dp),
                 contentScale = ContentScale.FillWidth,
+                onError = { failed = true },
             )
         }
         if (alt.isNotBlank()) {
@@ -293,7 +301,13 @@ private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color)
 
 /** A URL on its own line: the domain, and an arrow that leaves the app. */
 @Composable
-private fun LinkCard(url: String, linkColor: Color) {
+private fun LinkCard(url: String, linkColor: Color, color: Color) {
+    // A card for something that is actually a picture is a picture. The AI layer pastes poster
+    // URLs, and a row of links where posters were offered is not what was asked for.
+    if (MarkdownParser.isImageUrl(url)) {
+        ImageBlock(url = url, alt = "", color = color, linkColor = linkColor)
+        return
+    }
     val uriHandler = LocalUriHandler.current
     val shape = RoundedCornerShape(10.dp)
     val host = remember(url) {
@@ -473,6 +487,16 @@ internal object MarkdownParser {
         """^!\[([^\]]*)\]\(\s*([^)\s]+?)(?:\s+["'][^"']*["'])?\s*\)$""",
     )
 
+    /**
+     * A line that is one markdown *link* whose target is a picture — `[A Christmas Story](https://…jpg)`.
+     * Models write posters this way as often as they write `![]()`; rendering it as a link meant the
+     * reader got a list of titles instead of the pictures that were being offered.
+     */
+    private val imageLink = Regex(
+        """^\[([^\]]*)\]\(\s*(https?://\S+?\.(?:png|jpe?g|gif|webp|avif|bmp)(?:\?\S*)?)\s*\)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** A bare image URL on its own line: same picture, no markdown around it. */
     private val imageUrl = Regex(
         """^(https?://\S+\.(?:png|jpe?g|gif|webp|avif|bmp))(\?\S*)?$""",
@@ -481,6 +505,14 @@ internal object MarkdownParser {
     /** A whole line that is one URL. */
     private val urlLine = Regex("""^(https?://[^\s]+)$""")
     private val heading = Regex("""^(#{1,6})\s+(.*)$""")
+
+    /** True when a URL names a picture, by extension. Used by the parser and by the linker. */
+    fun isImageUrl(url: String): Boolean = IMAGE_SUFFIX.containsMatchIn(url.substringBefore('?'))
+
+    private val IMAGE_SUFFIX = Regex(
+        """\.(?:png|jpe?g|gif|webp|avif|bmp)$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun parse(source: String): List<MdBlock> {
         val blocks = mutableListOf<MdBlock>()
@@ -559,6 +591,12 @@ internal object MarkdownParser {
                 imageUrl.matches(trimmed) -> {
                     flushParagraph()
                     blocks.add(MdBlock.Image("", trimmed))
+                }
+
+                imageLink.matches(trimmed) -> {
+                    flushParagraph()
+                    val match = imageLink.find(trimmed)!!
+                    blocks.add(MdBlock.Image(match.groupValues[1].trim(), match.groupValues[2].trim()))
                 }
 
                 // A link the model pasted on its own line was previously swallowed into the
