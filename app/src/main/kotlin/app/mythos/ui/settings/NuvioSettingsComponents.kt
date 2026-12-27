@@ -615,7 +615,6 @@ internal fun NuvioSettingsSection(
 internal fun NuvioPageHeader(
     title: String,
     subtitle: String,
-    surfaceColor: Color,
     isTablet: Boolean,
     onBack: () -> Unit,
 ) {
@@ -697,7 +696,8 @@ internal fun NuvioProfileCard(
                 modifier = Modifier
                     .size(avatarSize)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(profileColor, profileColor.copy(alpha = 0.65f)))),
+                    .background(Brush.linearGradient(listOf(profileColor, profileColor.copy(alpha = 0.65f))))
+                    .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -737,7 +737,6 @@ internal fun NuvioNavigationRow(
     title: String,
     description: String?,
     icon: ImageVector,
-    accent: Color,
     isTablet: Boolean,
     enabled: Boolean = true,
     badge: String? = null,
@@ -867,7 +866,9 @@ internal fun NuvioSidebarItem(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    val bg = if (selected) Color.White.copy(alpha = 0.09f) else Color.Transparent
+    // The accent used to be collected here and thrown away, so the sidebar ignored the user's
+    // chosen accent entirely while every other selected state in Settings honoured it.
+    val bg = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent
     val fg = if (selected) Color.White else Color.White.copy(alpha = 0.54f)
     Row(
         modifier = Modifier
@@ -883,7 +884,7 @@ internal fun NuvioSidebarItem(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) Color.White else fg,
+            tint = if (selected) accent else fg,
             modifier = Modifier.size(18.dp),
         )
         Text(
@@ -1014,7 +1015,7 @@ internal fun AppearanceThemeSelector(
 }
 
 @Composable
-internal fun NuvioSettingsFooter(accent: Color) {
+internal fun NuvioSettingsFooter() {
     Text(
         text = "MYTHOS · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
         style = MaterialTheme.typography.labelSmall.copy(

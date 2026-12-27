@@ -177,3 +177,38 @@ results, Library grid, Collection folders, Details collection / More Like This r
 
 **Tests.** `toggleLabel` round-trip, its independence from the heading switch, `labelShown` for a blank
 key, and `resetOrganization` clearing `hiddenLabelKeys`.
+
+## Round 6 — full pre-release audit
+
+A repo-wide hunt for the bug class round 5 exposed: **a parameter is declared, a value is passed in at
+every call site, and the function never reads it.** Three scanners were built for it (a settings-field
+usage map over the `*Settings` model classes, and two variants of a brace-matching parameter-usage
+walk), because name-based grep cannot tell a read from a declaration.
+
+**Settings layer — clean.** Every `NuvioExtendedSettings` field except `exportedFromVersion` (backup
+metadata, written on export) has a consumer outside the settings screens. Nothing else was dead.
+
+**UI components — eight real dead parameters, two of them missing features.**
+
+| Where | Dead parameter | Consequence | Fix |
+|---|---|---|---|
+| `NuvioStreamCard` | `isBest` | the ranked best stream looked identical to the rest | `BEST` chip on the best row |
+| `NuvioSidebarItem` | `accent` | tablet settings sidebar ignored the chosen accent while every other selected state honoured it | accent-tinted selected pill + accent icon |
+| `NuvioProfileCard` | `accent` | no accent anywhere on the profile card | accent ring on the avatar |
+| `NuvioNavigationRow` (45 call sites) | `accent` | none — API lie | parameter removed |
+| `NuvioPageHeader` | `surfaceColor` | none — API lie | parameter removed |
+| `NuvioPanelTabBar` (3 sites) | `accent` | none — the selected pill is intentionally solid white | parameter removed |
+| `NuvioSettingsFooter` (3 sites) | `accent` | none — the footer is deliberately muted | parameter removed |
+| `TabletStreamsLayout` | `episodeThumbUrl` | none — the tablet left pane deliberately shows the title logo instead of an episode still | parameter removed |
+
+`TabletStreamsLayout` is worth a note: the unused parameter was not a bug but a decision, and a
+parameter that documents a behaviour the layout does not have is a trap for the next reader, so it was
+deleted rather than commented.
+
+**Other classes checked, nothing found:** `collectAsState()` without a lifecycle (0 uses in `ui/`), empty
+`onClick`/`onValueChange` handlers in settings (the single hit is the player panel's tap-swallowing
+`clickable`, which is intentional), `TODO(`/`FIXME`/`NotImplementedError` in shipped code (0), and
+`strip`-added formatting damage (verified: declarations and the 45 call sites keep their one-argument-
+per-line layout).
+
+**Verified before tagging:** `kotlinc` parse gate clean on all seven touched files.

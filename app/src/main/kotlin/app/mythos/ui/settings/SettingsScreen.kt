@@ -777,7 +777,6 @@ fun SettingsScreen(
                         title = cat.localizedTitle(strings),
                         description = cat.description,
                         icon = cat.icon,
-                        accent = tokens.accent,
                         isTablet = isTablet,
                         badge = statusBadge,
                         onClick = { navigateTo(cat) },
@@ -845,7 +844,6 @@ fun SettingsScreen(
                 NuvioPageHeader(
                     title = activeCat.localizedTitle(strings),
                     subtitle = pageBreadcrumb(activeCat),
-                    surfaceColor = tokens.surfaceColor,
                     isTablet = isTablet,
                     onBack = { navigateBack() },
                 )
@@ -889,7 +887,6 @@ fun SettingsScreen(
                                     title = "Installed Addons & Catalogs",
                                     description = "$activeAddonCount addons · $shownCatalogCount visible catalogs",
                                     icon = Icons.Rounded.Extension,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenAddons,
                                 )
@@ -898,7 +895,6 @@ fun SettingsScreen(
                                     title = "Manage Profiles",
                                     description = "${profiles.size} profile${if (profiles.size == 1) "" else "s"} on this device",
                                     icon = Icons.Rounded.People,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenProfiles,
                                 )
@@ -994,7 +990,6 @@ fun SettingsScreen(
                                     title = "Home Layout",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_HOME),
                                     icon = Icons.Rounded.Home,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_HOME) },
                                 )
@@ -1003,7 +998,6 @@ fun SettingsScreen(
                                     title = "Continue Watching",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_CW),
                                     icon = Icons.Rounded.ViewStream,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_CW) },
                                 )
@@ -1012,7 +1006,6 @@ fun SettingsScreen(
                                     title = "Poster Card Style",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_POSTER),
                                     icon = SettingsCategory.LAYOUT_POSTER.icon,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_POSTER) },
                                 )
@@ -1044,7 +1037,6 @@ fun SettingsScreen(
                                     title = "Streams & Badges",
                                     description = "Custom stream badge rules, background mode and sorting.",
                                     icon = Icons.Rounded.AutoAwesome,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.STREAMS, fromLayoutStreams = true) },
                                 )
@@ -1053,7 +1045,6 @@ fun SettingsScreen(
                                     title = "Detail Page",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_DETAILS),
                                     icon = Icons.Rounded.Tune,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_DETAILS) },
                                 )
@@ -1062,7 +1053,6 @@ fun SettingsScreen(
                                     title = "Navigation Bar",
                                     description = dynamicSummary(SettingsCategory.LAYOUT_NAV),
                                     icon = Icons.Rounded.ViewCarousel,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.LAYOUT_NAV) },
                                 )
@@ -1262,7 +1252,6 @@ fun SettingsScreen(
                                     title = "Search & Discover",
                                     description = dynamicSummary(SettingsCategory.SEARCH),
                                     icon = Icons.Rounded.Search,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.SEARCH) },
                                 )
@@ -1276,7 +1265,6 @@ fun SettingsScreen(
                                     title = "Addons",
                                     description = "$activeAddonCount installed addon${if (activeAddonCount == 1) "" else "s"} · Manage Stremio v3 addons",
                                     icon = Icons.Rounded.Extension,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenAddons,
                                 )
@@ -1285,7 +1273,6 @@ fun SettingsScreen(
                                     title = "JS Plugins",
                                     description = "Nuvio QuickJS scraper repositories & local providers",
                                     icon = Icons.Rounded.Code,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenPlugins,
                                 )
@@ -1294,7 +1281,6 @@ fun SettingsScreen(
                                     title = "Live TV",
                                     description = "Open IPTV playlists, Xtream & Stalker providers.",
                                     icon = Icons.Rounded.LiveTv,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenLiveTv,
                                 )
@@ -1309,7 +1295,6 @@ fun SettingsScreen(
                                     title = "Catalogs",
                                     description = dynamicSummary(SettingsCategory.CATALOGS),
                                     icon = Icons.Rounded.ViewCarousel,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.CATALOGS) },
                                 )
@@ -1318,7 +1303,6 @@ fun SettingsScreen(
                                     title = "Collections",
                                     description = dynamicSummary(SettingsCategory.COLLECTIONS),
                                     icon = SettingsCategory.COLLECTIONS.icon,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.COLLECTIONS) },
                                 )
@@ -1925,7 +1909,6 @@ fun SettingsScreen(
                                         title = sub.title,
                                         description = sub.description,
                                         icon = sub.icon,
-                                        accent = tokens.accent,
                                         isTablet = isTablet,
                                         badge = badge,
                                         onClick = { navigateTo(sub) },
@@ -1951,7 +1934,6 @@ fun SettingsScreen(
                                         title = sub.title,
                                         description = sub.description,
                                         icon = sub.icon,
-                                        accent = tokens.accent,
                                         isTablet = isTablet,
                                         badge = badge,
                                         onClick = { navigateTo(sub) },
@@ -1993,7 +1975,6 @@ fun SettingsScreen(
                                         title = sub.title,
                                         description = sub.description,
                                         icon = sub.icon,
-                                        accent = tokens.accent,
                                         isTablet = isTablet,
                                         badge = badge,
                                         onClick = { navigateTo(sub) },
@@ -2527,7 +2508,6 @@ fun SettingsScreen(
                                         title = sub.title,
                                         description = sub.description,
                                         icon = sub.icon,
-                                        accent = tokens.accent,
                                         isTablet = isTablet,
                                         badge = badge,
                                         onClick = { navigateTo(sub) },
@@ -2544,7 +2524,6 @@ fun SettingsScreen(
                                     title = "AI Providers",
                                     description = "Groq, Gemini, Z.ai, Cerebras, OpenRouter, OpenAI, Claude — keys, models and usage for the orb.",
                                     icon = Icons.Rounded.AutoAwesome,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = onOpenAiProviders,
                                 )
@@ -2571,7 +2550,6 @@ fun SettingsScreen(
                                         title = sub.title,
                                         description = sub.description,
                                         icon = sub.icon,
-                                        accent = tokens.accent,
                                         isTablet = isTablet,
                                         badge = badge,
                                         onClick = { navigateTo(sub) },
@@ -2939,7 +2917,6 @@ fun SettingsScreen(
                                     title = "Clear Subtitle & Image Cache",
                                     description = "Currently using $cacheSizeLabel",
                                     icon = Icons.Rounded.DeleteSweep,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = {
                                         ioScope.launch {
@@ -2974,7 +2951,6 @@ fun SettingsScreen(
                                     title = "Clear Metadata Cache",
                                     description = "Clears HTTP response cache, Home snapshots, and cached artwork.",
                                     icon = Icons.Rounded.DeleteSweep,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = {
                                         ioScope.launch {
@@ -3002,7 +2978,6 @@ fun SettingsScreen(
                                     title = "Reset All Preferences",
                                     description = "Keep installed addons and watch history.",
                                     icon = Icons.Rounded.Refresh,
-                                    accent = Color(0xFFFF6B6B),
                                     isTablet = isTablet,
                                     onClick = { showResetConfirm = true },
                                 )
@@ -3016,7 +2991,6 @@ fun SettingsScreen(
                                     title = "Debug Logs",
                                     description = if (crashLogText != null) "Crash report available — tap to inspect, copy or clear." else "No logs captured on this device.",
                                     icon = Icons.Rounded.BugReport,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { navigateTo(SettingsCategory.DEBUG_LOGS) },
                                 )
@@ -3025,7 +2999,6 @@ fun SettingsScreen(
                                     title = "Quick Crash Popup",
                                     description = if (crashLogText != null) "Open crash report dialog." else "No crash recorded.",
                                     icon = Icons.Rounded.BugReport,
-                                    accent = tokens.accent,
                                     isTablet = isTablet,
                                     onClick = { showCrashLogDialog = true },
                                 )
@@ -3242,7 +3215,6 @@ fun SettingsScreen(
                                                                 title = cat.localizedTitle(strings),
                                                                 description = pageBreadcrumb(cat),
                                                                 icon = cat.icon,
-                                                                accent = tokens.accent,
                                                                 isTablet = true,
                                                                 onClick = { navigateTo(cat) },
                                                             )
@@ -3262,7 +3234,7 @@ fun SettingsScreen(
                                         }
                                     }
                                     if (selectedGroup == SettingsGroup.SYSTEM) {
-                                        item(key = "tablet_footer") { NuvioSettingsFooter(accent = tokens.accent) }
+                                        item(key = "tablet_footer") { NuvioSettingsFooter() }
                                     }
                                 }
                             }
@@ -3445,7 +3417,6 @@ fun SettingsScreen(
                                                     title = cat.localizedTitle(strings),
                                                     description = pageBreadcrumb(cat),
                                                     icon = cat.icon,
-                                                    accent = tokens.accent,
                                                     isTablet = false,
                                                     onClick = { navigateTo(cat) },
                                                 )
@@ -3468,7 +3439,7 @@ fun SettingsScreen(
                             }
                             if (phoneFilterGroup == null || phoneFilterGroup == SettingsGroup.SYSTEM) {
                                 item(key = "phone_footer") {
-                                    NuvioSettingsFooter(accent = tokens.accent)
+                                    NuvioSettingsFooter()
                                 }
                             }
                         }

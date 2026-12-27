@@ -548,7 +548,6 @@ internal fun NuvioNotificationsContent(
                     title = "Send Test Notification",
                     description = if (ext.episodeReleaseAlertsEnabled) "Post a local test notification now." else "Notifications are currently disabled above — tap to test anyway.",
                     icon = Icons.Rounded.Notifications,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -716,7 +715,6 @@ internal fun NuvioBackupSection(
                 title = "Export Settings (JSON)",
                 description = "Save a portable backup file to device storage.",
                 icon = Icons.Rounded.Upload,
-                accent = accent,
                 isTablet = isTablet,
                 onClick = { exportLauncher.launch("mythos-settings-v${BuildConfig.VERSION_NAME}.json") },
             )
@@ -725,7 +723,6 @@ internal fun NuvioBackupSection(
                 title = "Paste Settings (JSON)",
                 description = "Paste an exported MYTHOS settings backup directly from clipboard.",
                 icon = Icons.Rounded.ContentPaste,
-                accent = accent,
                 isTablet = isTablet,
                 onClick = { showPasteBackup = true },
             )
@@ -734,7 +731,6 @@ internal fun NuvioBackupSection(
                 title = "Import Settings (File)",
                 description = "Restore settings from a JSON backup file on storage.",
                 icon = Icons.Rounded.Download,
-                accent = accent,
                 isTablet = isTablet,
                 onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             )
@@ -762,7 +758,6 @@ internal fun NuvioDebugLogsContent(
                     title = "Copy Logs to Clipboard",
                     description = if (hasCrash) "Copy captured crash report (${crashLogText?.length ?: 0} chars)." else "No crash report captured yet.",
                     icon = Icons.Rounded.ContentCopy,
-                    accent = accent,
                     isTablet = isTablet,
                     enabled = hasCrash,
                     onClick = {
@@ -775,7 +770,6 @@ internal fun NuvioDebugLogsContent(
                     title = "Clear Logs",
                     description = if (hasCrash) "Delete stored local crash report." else "Nothing to clear.",
                     icon = Icons.Rounded.DeleteSweep,
-                    accent = Color(0xFFFF6B6B),
                     isTablet = isTablet,
                     enabled = hasCrash,
                     onClick = {
@@ -948,7 +942,6 @@ internal fun NuvioAboutContent(
                     description = updateSummary
                         ?: "Current version v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}) · ${ext.updateChannel.label} channel",
                     icon = Icons.Rounded.Update,
-                    accent = accent,
                     isTablet = isTablet,
                     enabled = !checkingUpdate,
                     badge = updateStatusBadge,
@@ -1005,7 +998,6 @@ internal fun NuvioAboutContent(
                     title = "What's New",
                     description = "Changes in MYTHOS v${BuildConfig.VERSION_NAME}.",
                     icon = Icons.Rounded.History,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = { showChangelog = true },
                 )
@@ -1014,7 +1006,6 @@ internal fun NuvioAboutContent(
                     title = "Privacy Policy",
                     description = "Learn how MYTHOS handles your data locally.",
                     icon = Icons.Rounded.Shield,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = { showPrivacy = true },
                 )
@@ -1023,7 +1014,6 @@ internal fun NuvioAboutContent(
                     title = "Licenses & Attribution",
                     description = "Open-source libraries and FFmpeg attribution.",
                     icon = Icons.Rounded.Description,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = { showLicenses = true },
                 )
@@ -1032,13 +1022,12 @@ internal fun NuvioAboutContent(
                     title = "Playback Stack",
                     description = "NuvioTV Media3 1.8.0 (FFmpeg/AV1/IAMF/MPEG-H/libass) + MPV 0.2.2",
                     icon = Icons.Rounded.OpenInNew,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = { onNotice("MYTHOS v${BuildConfig.VERSION_NAME} · Media3 1.8.0 + MPV 0.2.2") },
                 )
             }
         }
-        NuvioSettingsFooter(accent = accent)
+        NuvioSettingsFooter()
     }
 }
 

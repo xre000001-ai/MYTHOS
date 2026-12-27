@@ -383,7 +383,6 @@ internal fun NuvioCollectionsContent(
                     title = "Create Collection",
                     description = "${collections.size} collection(s), $totalFolders folder(s) saved locally.",
                     icon = Icons.Rounded.Add,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = {
                         editingCollection = MythosCollectionSpec(
@@ -397,7 +396,6 @@ internal fun NuvioCollectionsContent(
                     title = "Add Nuvio Starter Pack",
                     description = "Adds \"Streaming & Studios\" with all 11 official Nuvio TMDB presets (Netflix, HBO, Disney+, Marvel, Pixar, etc.).",
                     icon = Icons.Rounded.AutoAwesome,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = {
                         val starter = NuvioCollectionCodec.buildStarterPresetCollection()
@@ -547,7 +545,6 @@ internal fun NuvioCollectionsContent(
                     title = strings.pasteJson,
                     description = "Paste Nuvio or MYTHOS JSON with live validation before importing.",
                     icon = Icons.Rounded.ContentPaste,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = { showPasteJsonDialog = true },
                 )
@@ -556,7 +553,6 @@ internal fun NuvioCollectionsContent(
                     title = "Copy Nuvio JSON",
                     description = if (collections.isEmpty()) "No collections to copy." else "Copy ${collections.size} collection(s) in exact Nuvio format.",
                     icon = Icons.Rounded.ContentCopy,
-                    accent = accent,
                     isTablet = isTablet,
                     enabled = collections.isNotEmpty(),
                     onClick = {
@@ -573,7 +569,6 @@ internal fun NuvioCollectionsContent(
                     title = "Export Collections (JSON)",
                     description = "Save collections in exact NuvioMobile-Enhanced schema.",
                     icon = Icons.Rounded.Upload,
-                    accent = accent,
                     isTablet = isTablet,
                     enabled = collections.isNotEmpty(),
                     onClick = { exportLauncher.launch("nuvio-collections.json") },
@@ -583,7 +578,6 @@ internal fun NuvioCollectionsContent(
                     title = "Import Collections (File)",
                     description = "Pick a Nuvio or MYTHOS JSON file from storage.",
                     icon = Icons.Rounded.Download,
-                    accent = accent,
                     isTablet = isTablet,
                     onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 )

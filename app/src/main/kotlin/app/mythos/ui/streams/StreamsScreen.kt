@@ -894,7 +894,6 @@ fun StreamsScreen(
                 showTitle = showTitle,
                 episodeTitle = episodeTitle,
                 episodeOverview = matchedEpisode?.overview.orEmpty(),
-                episodeThumbUrl = episodeThumbUrl,
                 seasonNumber = effectiveSeason,
                 episodeNumber = effectiveEpisode,
                 resumePositionMs = resumePositionMs,
@@ -1174,7 +1173,6 @@ private fun TabletStreamsLayout(
     showTitle: String,
     episodeTitle: String,
     episodeOverview: String,
-    episodeThumbUrl: String?,
     seasonNumber: Int?,
     episodeNumber: Int?,
     resumePositionMs: Long?,
@@ -2026,6 +2024,25 @@ private fun NuvioStreamCard(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                // `isBest` was computed for every row and never drawn, so the top-ranked stream
+                // looked exactly like the rest.
+                if (isBest) {
+                    Text(
+                        text = "BEST",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                        ),
+                        color = accent,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(accent.copy(alpha = 0.16f))
+                            .border(0.6.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
                 Text(
                     text = titleText,
                     style = MaterialTheme.typography.bodyMedium.copy(

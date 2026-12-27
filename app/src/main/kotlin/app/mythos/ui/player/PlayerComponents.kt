@@ -1479,7 +1479,6 @@ internal fun NuvioCapsuleSeekbar(
 internal fun NuvioPanelTabBar(
     tabs: List<String>,
     selectedIndex: Int,
-    accent: Color,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {

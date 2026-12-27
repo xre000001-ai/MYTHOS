@@ -2723,7 +2723,6 @@ fun PlayerScreen(
             NuvioPanelTabBar(
                 tabs = listOf("Tracks", "Sound"),
                 selectedIndex = audioPanelTab,
-                accent = tokens.accent,
                 onSelect = { audioPanelTab = it },
             )
             if (audioPanelTab == 0) {
@@ -2861,7 +2860,6 @@ fun PlayerScreen(
             NuvioPanelTabBar(
                 tabs = listOf("Tracks", "Style", "Sync"),
                 selectedIndex = subPanelTab,
-                accent = tokens.accent,
                 onSelect = { subPanelTab = it },
             )
             when (subPanelTab) {
@@ -3196,7 +3194,6 @@ fun PlayerScreen(
             NuvioPanelTabBar(
                 tabs = listOf("Engine", "Tools"),
                 selectedIndex = enginePanelTab,
-                accent = tokens.accent,
                 onSelect = { enginePanelTab = it },
             )
             Column(
