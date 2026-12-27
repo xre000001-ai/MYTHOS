@@ -16,7 +16,10 @@ import app.mythos.ai.domain.AiProviders
 import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
@@ -166,6 +169,13 @@ class AiHttp @Inject constructor(
         val startedAt = System.currentTimeMillis()
         val call = streamClient.newCall(request)
 
+        // Stop, a 12 s search ceiling, leaving the screen — all of them cancel this coroutine while
+        // `execute()` is blocked on the socket. Without this hook the socket stays open until the
+        // provider finishes writing, which it bills for: the answer keeps being generated for a
+        // reader who has already walked away. Cancelling the call closes the connection, and the
+        // provider stops generating.
+        val cancelOnExit = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+
         try {
             call.execute().use { response ->
                 val contentType = response.header("Content-Type").orEmpty()
@@ -304,10 +314,15 @@ class AiHttp @Inject constructor(
                 "${spec.label}: connection failed (${io.javaClass.simpleName}: ${io.message ?: "no route"}).",
             )))
         } finally {
+            cancelOnExit?.dispose()
             call.cancel()
         }
     }.flowOn(Dispatchers.IO)
         .catch { throwable ->
+            // A cancelled turn is not a failed turn. Reporting "connection failed (IOException:
+            // Canceled)" after the reader pressed Stop put an error bubble under a message they
+            // had deliberately stopped.
+            if (throwable is CancellationException) throw throwable
             AiLog.add("✕ ${throwable.javaClass.simpleName}: ${throwable.message}")
             emit(AiEvent.Failure(AiFailure(AiFailure.Kind.UNKNOWN, throwable.message ?: "Unknown error")))
         }
@@ -421,8 +436,12 @@ class AiHttp @Inject constructor(
 
         AiLog.add("→ IMAGE ${request.url.host}${request.url.encodedPath}  $model")
         val startedAt = System.currentTimeMillis()
+        val call = imageClient.newCall(request)
+        // Same rule as the chat stream: if the turn is cancelled, the call goes with it. A picture
+        // nobody is waiting for is a picture nobody should be billed for.
+        val cancelOnExit = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
         try {
-            imageClient.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 AiLog.add("← ${response.code}  ${System.currentTimeMillis() - startedAt} ms  image")
                 rateLimitFrom(spec, response.headers)?.let { lastRateLimit = it }
@@ -454,6 +473,8 @@ class AiHttp @Inject constructor(
                     "${spec.label}: the picture request failed (${io.javaClass.simpleName}: ${io.message ?: "no route"}).",
                 ),
             )
+        } finally {
+            cancelOnExit?.dispose()
         }
     }
 

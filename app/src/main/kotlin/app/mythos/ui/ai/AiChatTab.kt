@@ -21,7 +21,6 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -159,11 +158,16 @@ internal fun AiChatTab(
                     // a list row: 12dp between turns, and the bubbles keep their own padding.
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    itemsIndexed(state.messages.reversed(), key = { _, message -> message.id }) { index, message ->
-                        // Index 0 is the newest turn: only that one can be asked again, because
-                        // regenerating a message from ten turns ago would silently delete the rest.
+                    // Reverse layout draws the list bottom-up, so index 0 is the newest turn. Reading
+                    // it back to front is done here instead of through `messages.reversed()`, which
+                    // copied the whole transcript on every streamed token — an allocation and a walk
+                    // of every message, 16 times a second, for as long as the answer ran.
+                    val last = state.messages.lastIndex
+                    items(count = state.messages.size, key = { index -> state.messages[last - index].id }) { index ->
+                        // Only the newest turn can be asked again: regenerating a message from ten
+                        // turns ago would silently delete everything after it.
                         Bubble(
-                            message = message,
+                            message = state.messages[last - index],
                             isNewest = index == 0,
                             busy = state.sending,
                             onRegenerate = { viewModel.regenerate() },

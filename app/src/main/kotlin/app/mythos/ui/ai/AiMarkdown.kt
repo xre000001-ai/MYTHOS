@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -71,25 +72,20 @@ internal fun AiMarkdown(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val blocks = remember(text) { MarkdownParser.parse(text) }
+    val memo = remember { MarkdownMemo() }
+    // Streaming used to re-parse the entire answer for every delta — a full line scan per token,
+    // on the main thread, while the reader was trying to scroll. The parser already flushes
+    // paragraphs, lists, quotes and tables at blank lines, so a document is exactly its
+    // blank-line-separated chunks side by side. Parsing per chunk and remembering each chunk means
+    // a push costs the new tail and nothing else.
+    val blocks = memo.blocks(text)
     // A link inside a bubble has to look like a link: the old pass underlined the label and threw
     // the URL away, so a source the model cited could be read but never opened.
     val linkColor = if (isSystemInDarkTheme()) Color(0xFF7CC0FF) else Color(0xFF0B5FBF)
     // Inline spans are expensive and the block list is already memoised, but these were rebuilt on
     // every frame — during streaming that is a full parse of the whole answer per token. One
     // AnnotatedString per block, recomputed only when the text or the colours actually change.
-    val bodies = remember(text, color, linkColor) {
-        blocks.map { block ->
-            when (block) {
-                is MdBlock.Paragraph -> MarkdownParser.inline(block.text, color, link = linkColor)
-                is MdBlock.Bullet -> MarkdownParser.inline(block.text, color, link = linkColor)
-                is MdBlock.Numbered -> MarkdownParser.inline(block.text, color, link = linkColor)
-                is MdBlock.Quote -> MarkdownParser.inline(block.text, color, link = linkColor)
-                is MdBlock.Heading -> MarkdownParser.inline(block.text, color, heading = true, link = linkColor)
-                else -> null
-            }
-        }
-    }
+    val bodies = blocks.map { block -> memo.span(block, color, linkColor) }
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
             when (block) {
@@ -514,6 +510,44 @@ internal object MarkdownParser {
         RegexOption.IGNORE_CASE,
     )
 
+    /**
+     * Splits a document where [parse] would already be finished with what came before: a blank
+     * line, outside a fenced block.
+     *
+     * This is not a guess about the markdown. `parse` flushes its paragraph on a blank line, ends a
+     * table at one, and reads a fenced block as a single unit, so parsing the chunks and joining the
+     * results is the same list of blocks as parsing the whole. That identity is what makes
+     * [MarkdownMemo] safe: it caches chunks, not prefixes.
+     */
+    fun split(source: String): List<String> {
+        val text = source.replace("\r\n", "\n")
+        if (text.isEmpty()) return emptyList()
+        val out = ArrayList<String>(8)
+        val current = StringBuilder()
+        var fence: String? = null
+        for (line in text.split("\n")) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                val marker = trimmed.take(3)
+                val open = fence
+                fence = when {
+                    open == null -> marker
+                    trimmed.startsWith(open) -> null
+                    else -> open
+                }
+            }
+            current.append(line).append('\n')
+            // A blank line ends the chunk only when no fence is open: code may contain as many
+            // blank lines as it likes and must stay in one piece.
+            if (fence == null && trimmed.isEmpty()) {
+                out.add(current.toString())
+                current.setLength(0)
+            }
+        }
+        if (current.isNotEmpty()) out.add(current.toString())
+        return out
+    }
+
     fun parse(source: String): List<MdBlock> {
         val blocks = mutableListOf<MdBlock>()
         val paragraph = StringBuilder()
@@ -787,4 +821,65 @@ internal object MarkdownParser {
     /** Nested emphasis inside a run is rare; strip its markers but keep the words. */
     private fun parseNested(inner: String, color: Color): String =
         inner.replace("***", "").replace("**", "").replace("~~", "")
+}
+
+/**
+ * Parse and span reuse for one bubble.
+ *
+ * During streaming the text grows by a few characters every 60 ms, and both halves of rendering —
+ * the block parse and the inline styling — used to be redone for the whole answer each time. The
+ * parser terminates a paragraph, list, quote and table at a blank line, so the document is exactly
+ * its blank-line-separated chunks concatenated; each chunk is parsed once and kept. The newest
+ * chunk is the only one that grows, so the cost of a push falls from the length of the answer to
+ * the length of its last paragraph.
+ *
+ * The cache dies with the bubble, so a long conversation cannot accumulate anything.
+ */
+internal class MarkdownMemo {
+
+    private var lastText = ""
+    private var lastBlocks: List<MdBlock> = emptyList()
+    private val chunks = Lru<String, List<MdBlock>>(96)
+    private val spans = Lru<SpanKey, AnnotatedString>(192)
+
+    /** The blocks of this text, reusing everything that has not changed. */
+    fun blocks(text: String): List<MdBlock> {
+        if (text == lastText) return lastBlocks
+        val fresh = ArrayList<MdBlock>(lastBlocks.size + 4)
+        for (chunk in MarkdownParser.split(text)) {
+            fresh.addAll(chunks[chunk] ?: MarkdownParser.parse(chunk).also { chunks[chunk] = it })
+        }
+        lastText = text
+        lastBlocks = fresh
+        return fresh
+    }
+
+    /**
+     * The styled line for one block, or null when the block is drawn without inline styling.
+     *
+     * Keyed on the block's own content and the two colours, so a table that did not change is not
+     * re-scanned when the paragraph under it grows.
+     */
+    fun span(block: MdBlock, color: Color, link: Color): AnnotatedString? {
+        val key = SpanKey(block, color.toArgb(), link.toArgb())
+        spans[key]?.let { return it }
+        val built = when (block) {
+            is MdBlock.Heading -> MarkdownParser.inline(block.text, color, heading = true, link = link)
+            is MdBlock.Paragraph -> MarkdownParser.inline(block.text, color, link = link)
+            is MdBlock.Bullet -> MarkdownParser.inline(block.text, color, link = link)
+            is MdBlock.Numbered -> MarkdownParser.inline(block.text, color, link = link)
+            is MdBlock.Quote -> MarkdownParser.inline(block.text, color, link = link)
+            // Rules, code, tables, pictures and link cards are drawn without inline styling.
+            else -> return null
+        }
+        spans[key] = built
+        return built
+    }
+
+    private data class SpanKey(val block: MdBlock, val color: Int, val link: Int)
+
+    /** Small access-ordered map: the work set is one bubble, and eviction only costs a re-parse. */
+    private class Lru<K, V>(private val capacity: Int) : LinkedHashMap<K, V>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>): Boolean = size > capacity
+    }
 }

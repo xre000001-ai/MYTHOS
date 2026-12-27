@@ -14,11 +14,14 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.1.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
-[![Media3](https://img.shields.io/badge/Media3-1.5.1-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
+[![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
+[![Version](https://img.shields.io/badge/version-2.5.8-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
-[Architecture](ARCHITECTURE.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
+[Architecture](ARCHITECTURE.md) · [AI Design](docs/ai-design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
+
+**[⬇ Download the latest APK](https://github.com/xre000001-ai/MYTHOS/releases/latest)** — `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`, `universal`, and `.aab`, with `SHA256SUMS.txt` and a ProGuard `mapping.txt` beside them.
 
 </div>
 
@@ -58,6 +61,22 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 - Instant **Discover** search with floating translucent genre chips and adaptive poster grids
 - **Details View** with full-width Play/Resume CTA, borderless icon action row, 1–10 star rating, and sortable **Episode Navigator**
 - **4 Accent Themes** — Obsidian Vermilion, Champagne Cinema, Arctic Titanium, Emerald Noir
+
+### Assistant (bring your own key)
+- **No account, no server of ours** — the assistant calls the provider *your* key belongs to, so nobody but you and that provider sees a message
+- **Providers** — Groq, Google Gemini, OpenAI, Anthropic, OpenRouter, Mistral, Cerebras, Z.ai and any OpenAI-compatible base URL, with real provider marks and a per-provider multi-key ring that fails over on a bad key
+- **Model selection** — the picker lists only providers that have a key, and only chat models the provider itself returned for that key
+- **Streaming answers** with Markdown: headings, lists, tables, fenced code with copy, inline links, link cards, generated images, selectable text
+- **Live web research** — a question worth looking up is grounded in the open web (plus an encyclopaedia fallback) and cited by URL; a follow-up on the same subject reuses what was already read instead of paying for it twice
+- **AI search row** — a sentence becomes real catalogue titles, resolved through your own addons; nothing the addons cannot open is ever drawn as a card
+- **Zero idle spend** — Stop cancels the request itself, a stopped turn is not retried, a query that failed is not re-asked by typing, and the history is trimmed to the model's own context window before the first attempt
+- **Diagnostics** — a live request log (method, host, status, ms, token counts) so a failure can be read instead of guessed at
+
+### Library, Catalogs & Hero
+- **Per-catalog switches** — every catalog row keeps its own **Posters / Landscape / Off** pick, plus bulk **all on / all off**
+- **Dedicated Hero page in Settings** — choose which catalogs feed the hero, how many slides, and every other hero control; not limited to a single source
+- **One-line catalog headings** — the heading is the catalog name plus its type, never the addon name twice
+- **Display-only changes stay display-only** — toggling a catalog never triggers a refetch of the home screen
 
 ### Media3 Playback & Audio DSP Engine
 - **Gesture Controls** — left vertical swipe for Brightness, right vertical swipe for **Volume + Boost (up to 200%)**, horizontal swipe-to-seek (toggleable)
@@ -126,7 +145,8 @@ Read the full comparison matrix in [docs/REVERSE_ENGINEERING_NOTES.md](docs/REVE
 ### Prerequisites
 - **Android Studio Ladybug / Meerkat** or newer
 - **JDK 21** (Temurin / OpenJDK)
-- **Android SDK 35** (minSdk 26)
+- **Android SDK 36** (`compileSdk 36`, `minSdk 26`, `targetSdk 36`)
+- **AGP 8.13.2**, **Kotlin 2.3.0**, **Compose BOM 2025.02.00**
 - **Node.js 20+** (optional, for the interactive web preview)
 
 ### Build the Android APK Locally
@@ -183,9 +203,32 @@ MYTHOS/
 │   ├── casting/             # Cast/DLNA abstraction & external player intent handoff
 │   └── downloads/           # Offline queue manager
 ├── preview-web/             # Interactive React + Vite + Tailwind web showcase
-├── docs/                    # Architecture notes, Plugin Spec, original cinema assets
+├── docs/                    # Architecture notes, AI design, audits, Plugin Spec, assets (index: docs/README.md)
 └── .github/                 # CI & Release APK workflows, issue/PR templates, Dependabot
 ```
+
+---
+
+## Documentation
+
+| Document | What is in it |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
+| [docs/README.md](docs/README.md) | Index of every document in `docs/` |
+| [docs/ai-design-review.md](docs/ai-design-review.md) | How the assistant is put together: engine, ladder, keys, storage, UI |
+| [docs/audit-2.5.8.md](docs/audit-2.5.8.md) | Round-9 full-app audit: what was measured, what was fixed, what was left alone and why |
+| [docs/perf-audit-2.5.6.md](docs/perf-audit-2.5.6.md) | Performance audit log for rounds 4–8 |
+| [docs/research-live-subtitles-sttai.md](docs/research-live-subtitles-sttai.md) | Research memo: live subtitles / speech-to-text integration |
+| [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md) | Declarative addon manifest protocol |
+| [docs/REVERSE_ENGINEERING_NOTES.md](docs/REVERSE_ENGINEERING_NOTES.md) | Clean-room provenance and license comparison |
+
+---
+
+## Version
+
+Current: **2.5.8** (`versionCode 287`). Every release is built by `.github/workflows/release.yml` on a
+`v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
+mapping are attached to the GitHub Release.
 
 ---
 

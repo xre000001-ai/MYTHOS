@@ -792,7 +792,7 @@ class DiscoverViewModel @Inject constructor(
      * returned, and an answer that came from nowhere would sit in the middle of those sections
      * with no addon to belong to.
      */
-    private fun startAiSearch(query: String, settle: Boolean = true) {
+    private fun startAiSearch(query: String, settle: Boolean = true, force: Boolean = !settle) {
         val clean = query.trim()
         // Two characters are a title, not a question: the assistant has nothing to add, and the
         // row would cost a request and a wait to say so.
@@ -802,10 +802,11 @@ class DiscoverViewModel @Inject constructor(
             return
         }
         val current = _aiSearch.value
-        // Same query, already answered (or answering): nothing to re-ask.
-        if (current.query == clean &&
-            (current.running || current.items.isNotEmpty() || current.suggestions.isNotEmpty())
-        ) {
+        // Same query, already asked once: nothing to re-ask. That covers answered, still answering,
+        // and *failed* — a query that came back with a 429 or a timeout is not retried by every
+        // settle of the same text, because each retry is another request paid for and the answer
+        // would be the same. Only a deliberate act asks again: Retry, or a new model.
+        if (!force && current.query == clean) {
             return
         }
         aiJob?.cancel()

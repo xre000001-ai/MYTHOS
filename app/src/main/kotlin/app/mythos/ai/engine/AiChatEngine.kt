@@ -95,6 +95,48 @@ class AiChatEngine @Inject constructor(
         return ceiling.coerceAtMost(headroom)
     }
 
+    /**
+     * The history that actually fits inside this model's window.
+     *
+     * The panel keeps a generous history — roughly 12k tokens — because most modern models have far
+     * more room than that. A small model does not. Sending it the whole history is the worst of both
+     * outcomes: a strict gateway rejects the request with a 400 that costs a round trip, and the
+     * ladder then walks to the next model or provider and pays for the *same long prompt again*.
+     * Trimming to the window first means the first attempt is a valid one, and the oldest turns —
+     * the ones a model forgets first anyway — are the ones that go.
+     *
+     * Only a catalogue that states a window is trusted here. Unknown models keep the full history,
+     * because guessing a limit low is how context silently disappears.
+     */
+    private fun fitTurns(
+        spec: AiProviderSpec,
+        model: String,
+        system: String,
+        turns: List<ChatTurn>,
+    ): List<ChatTurn> {
+        if (turns.size <= 1) return turns
+        val info = catalog.info(spec, model) ?: return turns
+        val window = info.contextWindow.takeIf { it > 0 } ?: return turns
+        val output = info.maxOutput.takeIf { it > 0 } ?: 1024
+        // Room for the prompt: the window, less the answer's ceiling, less the chat template the
+        // server wraps around every turn (128 tokens), at ~4 characters per token.
+        val budget = ((window - output - 128).coerceAtLeast(1024)) * 4
+        // The question being asked is never the part that gets dropped.
+        val question = turns.lastOrNull { it.isUser } ?: return turns
+        var used = system.length + question.text.length
+        val kept = ArrayDeque<ChatTurn>()
+        kept.addFirst(question)
+        for (turn in turns.asReversed()) {
+            if (turn === question) continue
+            if (used + turn.text.length > budget) break
+            kept.addFirst(turn)
+            used += turn.text.length
+        }
+        // A history opening on an assistant line is rejected by stricter providers; drop those.
+        while (kept.size > 1 && !kept.first().isUser) kept.removeFirst()
+        return kept.toList()
+    }
+
     fun baseUrlFor(spec: AiProviderSpec, customBaseUrl: String): String =
         if (spec.userSuppliedBaseUrl) customBaseUrl.trim().trimEnd('/') else spec.baseUrl
 
@@ -223,15 +265,23 @@ class AiChatEngine @Inject constructor(
                             "model. Pick a text model to talk, or an image model to draw.",
                     )
 
-                    else -> http.stream(
-                        spec = spec,
-                        apiKey = key,
-                        model = model,
-                        baseUrl = base,
-                        system = system,
-                        turns = turns,
-                        maxOutput = answerRoomFor(spec, model, system, turns),
-                    ).collect { event ->
+                    else -> run {
+                        // Trimmed for *this* model, not for the largest one in the catalogue: the
+                        // first attempt should be a request that can succeed.
+                        val fitted = fitTurns(spec, model, system, turns)
+                        if (fitted.size < turns.size) {
+                            AiLog.add("   history trimmed for $model: ${turns.size} → ${fitted.size} turns")
+                        }
+                        http.stream(
+                            spec = spec,
+                            apiKey = key,
+                            model = model,
+                            baseUrl = base,
+                            system = system,
+                            turns = fitted,
+                            maxOutput = answerRoomFor(spec, model, system, fitted),
+                        )
+                    }.collect { event ->
                         when (event) {
                             is AiEvent.Delta -> {
                                 produced = true
@@ -340,6 +390,9 @@ class AiChatEngine @Inject constructor(
             baseUrl = baseUrl.ifBlank { baseUrlFor(spec, "") },
             system = "Reply with exactly: OK",
             turns = listOf(ChatTurn("user", "ping")),
+            // A test is a handshake, not a conversation: sixteen tokens is enough for "OK" and it
+            // caps what a chatty model can bill for proving that a key works.
+            maxOutput = 16,
         ).collect { event ->
             when (event) {
                 is AiEvent.Delta -> reply.append(event.text)

@@ -882,7 +882,11 @@ class AiChatViewModel @Inject constructor(
             // The live web, read here rather than asked for: the providers this app talks to are
             // chat completions with no tools, so the model could not look anything up on its own.
             // Best-effort by design — a search that fails leaves the answer exactly as it was.
-            if (_state.value.webResearch && WebResearch.worth(prompt)) {
+            // A follow-up in the same conversation does not pay for the web twice. The pages
+            // fetched for the previous question are already part of the history the model is
+            // reading, so re-fetching and re-appending them spends quota to say the same thing
+            // again. A question about something else still gets its own search.
+            if (_state.value.webResearch && WebResearch.worth(prompt) && !sameTopicAsLastLook(prompt)) {
                 _state.update { it.copy(researching = true) }
                 val bundle = runCatching {
                     withContext(Dispatchers.IO) { WebResearch.look(prompt) }
@@ -890,11 +894,15 @@ class AiChatViewModel @Inject constructor(
                 _state.update { it.copy(researching = false) }
                 researchBlock = bundle?.asPromptBlock().orEmpty()
                 if (researchBlock.isNotEmpty()) {
+                    lastLookQuery = prompt
                     AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
                 }
             }
             val turns = trimmedHistory(history)
-            var accumulated = ""
+            // A StringBuilder, not `accumulated += delta`: string concatenation copies the whole
+            // answer on every delta, so a long reply costs the square of its length in memory
+            // traffic — the one place where a stream of tokens could still make the panel stutter.
+            var accumulated = StringBuilder()
             var failure: AiFailure? = null
             var lastRoute: AiEvent.Route? = null
         // What the provider said it ran, when it said anything.
@@ -918,7 +926,7 @@ class AiChatViewModel @Inject constructor(
 
                     is AiEvent.Route -> {
                         lastRoute = event
-                        accumulated = ""
+                        accumulated = StringBuilder()
                         usageCounted = false
                         updateAssistant(assistant.id, "", streaming = true, error = null)
                     }
@@ -943,7 +951,7 @@ class AiChatViewModel @Inject constructor(
                             lastRoute?.let { route -> recordUsage(route.providerId, route.keySlot) }
                             usageCounted = true
                         }
-                        accumulated += event.text
+                        accumulated.append(event.text)
                         val nowMs = System.currentTimeMillis()
                         // Re-parsing the answer is linear in its length, so the same 60ms between
                         // pushes costs four times as much at 20KB as it did at 5KB — and past a few
@@ -952,7 +960,12 @@ class AiChatViewModel @Inject constructor(
                         val pushEveryMs = if (accumulated.length > 8_000) 150L else 60L
                         if (nowMs - lastUiPushMs >= pushEveryMs) {
                             lastUiPushMs = nowMs
-                            updateAssistant(assistant.id, accumulated, streaming = true, error = null)
+                            updateAssistant(
+                                assistant.id,
+                                accumulated.toString(),
+                                streaming = true,
+                                error = null,
+                            )
                         }
                     }
                     is AiEvent.Limits -> _state.update { current ->
@@ -990,7 +1003,7 @@ class AiChatViewModel @Inject constructor(
             // half answer looked like a whole one and the provider's error vanished.
             val problem = failure
             if (problem != null && accumulated.isNotBlank()) {
-                accumulated += "\n\n— reply cut short: " + problem.message
+                accumulated.append("\n\n— reply cut short: ").append(problem.message)
                 _state.update { it.copy(notice = "reply cut short — see Diagnostics") }
             }
 
@@ -1030,7 +1043,7 @@ class AiChatViewModel @Inject constructor(
 
             updateAssistant(
                 id = assistant.id,
-                text = accumulated,
+                text = accumulated.toString(),
                 streaming = false,
                 error = if (accumulated.isBlank()) {
                     val picked = _state.value.infoFor(spec.id, requestedModel)
@@ -1079,6 +1092,32 @@ class AiChatViewModel @Inject constructor(
         persistConversation()
     }
 
+    /**
+     * What the last live lookup in this conversation was about.
+     *
+     * Only used to stop a follow-up from paying for the same pages twice — never to decide what the
+     * model is allowed to know.
+     */
+    private var lastLookQuery: String = ""
+
+    private fun sameTopicAsLastLook(prompt: String): Boolean {
+        val last = lastLookQuery
+        if (last.isBlank()) return false
+        val before = significantWords(last)
+        val now = significantWords(prompt)
+        if (now.isEmpty() || before.isEmpty()) return false
+        val shared = now.count { it in before }
+        // Half the words in common reads as "still the same subject"; the topic has moved on when
+        // most of them are new, and then a fresh search is the honest thing to do.
+        return shared * 2 >= now.size
+    }
+
+    private fun significantWords(text: String): Set<String> =
+        text.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length > 3 && it !in STOP_WORDS }
+            .toSet()
+
     fun clearChat() {
         chatJob?.cancel()
         // activeSessionId has to go too: persistConversation() saves under it, so keeping it made
@@ -1086,6 +1125,8 @@ class AiChatViewModel @Inject constructor(
         _state.update {
             it.copy(messages = emptyList(), sending = false, routedVia = null, activeSessionId = 0L)
         }
+        // A new conversation is a new subject: the previous lookup must not silence its search.
+        lastLookQuery = ""
     }
 
     private fun updateAssistant(
@@ -1156,5 +1197,18 @@ class AiChatViewModel @Inject constructor(
                 "and fenced code blocks with a language tag. " +
                 "Never invent a URL or an image address; only link what you know exists. " +
                 "If you do not know something, say so plainly."
+
+        /**
+         * Words that say how a question is asked rather than what it is about. They are ignored
+         * when deciding whether a follow-up is still on the same subject.
+         */
+        val STOP_WORDS = setOf(
+            "what", "when", "where", "which", "whose", "whom", "that", "this", "these", "those",
+            "there", "their", "them", "then", "than", "with", "from", "have", "has", "had",
+            "does", "did", "will", "would", "could", "should", "about", "into", "also", "just",
+            "like", "some", "more", "most", "much", "many", "very", "your", "yours", "tell",
+            "please", "give", "make", "know", "want", "need", "been", "being", "were", "was",
+            "are", "and", "the", "for", "you", "can", "how", "why", "who", "all", "any", "not",
+        )
     }
 }

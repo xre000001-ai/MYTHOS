@@ -51,6 +51,35 @@ object WebResearch {
     /** The whole job — search, then three pages — gets this long and no longer. */
     private const val DEADLINE_MS = 4_000L
 
+    /**
+     * Research is a cost, not a free extra: three pages of text sit in the system prompt and are
+     * paid for again on every turn that carries them. The answer to "what is the latest iPhone"
+     * does not change inside one conversation, so a bundle that was fetched a minute ago is handed
+     * back instead of fetched and paid for a second time. Ten minutes keeps it current; eight
+     * entries is more than one conversation ever needs.
+     */
+    private const val CACHE_TTL_MS = 10 * 60 * 1000L
+    private const val CACHE_SIZE = 8
+
+    private val cache = object : LinkedHashMap<String, Pair<Long, Bundle>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, Bundle>>) =
+            size > CACHE_SIZE
+    }
+
+    private fun cached(query: String): Bundle? = synchronized(cache) {
+        val hit = cache[query.lowercase().trim()] ?: return null
+        if (System.currentTimeMillis() - hit.first > CACHE_TTL_MS) {
+            cache.remove(query.lowercase().trim())
+            null
+        } else {
+            hit.second
+        }
+    }
+
+    private fun remember(query: String, bundle: Bundle) {
+        synchronized(cache) { cache[query.lowercase().trim()] = System.currentTimeMillis() to bundle }
+    }
+
     // A plain browser user agent. Both DuckDuckGo endpoints serve their lite HTML to this and a
     // challenge page to anything that looks like a bot.
     private const val UA =
@@ -110,7 +139,14 @@ object WebResearch {
      * for. A question the web cannot answer at all returns null and the model answers unaided,
      * which is how it behaved before any of this existed.
      */
-    suspend fun look(query: String): Bundle? = withTimeoutOrNull(DEADLINE_MS) {
+    suspend fun look(query: String): Bundle? {
+        // A fresh copy settles it: no search, no fetch, no wait, and no second copy of the same
+        // three pages going into the prompt.
+        cached(query)?.let { return it }
+        return research(query)?.also { remember(query, it) }
+    }
+
+    private suspend fun research(query: String): Bundle? = withTimeoutOrNull(DEADLINE_MS) {
         val hits = runCatching { search(query) }.getOrDefault(emptyList())
         // The pages are read at the same time, not one after another. Three sequential fetches put
         // the whole budget behind the slowest-to-open host, so a single slow page spent the deadline
