@@ -1,5 +1,9 @@
 package app.mythos.ai.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -45,7 +49,7 @@ object WebResearch {
         .build()
 
     /** The whole job — search, then three pages — gets this long and no longer. */
-    private const val DEADLINE_MS = 5_500L
+    private const val DEADLINE_MS = 4_000L
 
     // A plain browser user agent. Both DuckDuckGo endpoints serve their lite HTML to this and a
     // challenge page to anything that looks like a bot.
@@ -108,8 +112,15 @@ object WebResearch {
      */
     suspend fun look(query: String): Bundle? = withTimeoutOrNull(DEADLINE_MS) {
         val hits = runCatching { search(query) }.getOrDefault(emptyList())
-        val fromWeb = hits.take(MAX_PAGES).mapNotNull { hit ->
-            runCatching { read(hit) }.getOrNull()
+        // The pages are read at the same time, not one after another. Three sequential fetches put
+        // the whole budget behind the slowest-to-open host, so a single slow page spent the deadline
+        // on its own and the answer started with nothing; in parallel the cost is the slowest page
+        // instead of their sum. Order is kept, because the first result should still read first.
+        val fromWeb = coroutineScope {
+            hits.take(MAX_PAGES)
+                .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
+                .awaitAll()
+                .filterNotNull()
         }
         if (fromWeb.isNotEmpty()) return@withTimeoutOrNull Bundle(query, fromWeb)
         val fromWiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())

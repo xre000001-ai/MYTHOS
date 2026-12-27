@@ -945,7 +945,12 @@ class AiChatViewModel @Inject constructor(
                         }
                         accumulated += event.text
                         val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastUiPushMs >= 60L) {
+                        // Re-parsing the answer is linear in its length, so the same 60ms between
+                        // pushes costs four times as much at 20KB as it did at 5KB — and past a few
+                        // thousand words nobody is reading the newest character the frame it lands.
+                        // The long tail gets a slower clock instead of a heavier frame.
+                        val pushEveryMs = if (accumulated.length > 8_000) 150L else 60L
+                        if (nowMs - lastUiPushMs >= pushEveryMs) {
                             lastUiPushMs = nowMs
                             updateAssistant(assistant.id, accumulated, streaming = true, error = null)
                         }

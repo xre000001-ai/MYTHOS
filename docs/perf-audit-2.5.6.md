@@ -65,3 +65,49 @@ recomposition, no relayout. Both hero layouts (wide billboard and portrait) had 
 Nothing here is a guess about behaviour that was not read: each row is the result of reading the
 call site. What is *not* proven is frame time on a device — that needs a systrace, and it is the one
 thing this pass cannot do from here.
+
+---
+
+# Second pass — latency, and everything that was checked and found sound
+
+The first pass was about frames. This one was about the other half of "slow": waiting.
+
+## Fixed: web research opened its pages one after another
+
+`WebResearch.look` read the top three results **sequentially**. Three fetches in series put the whole
+budget behind their *sum*: three hosts at 1.4s each finished at 4.2s and produced one source, and a
+single slow host could spend the entire deadline by itself and return nothing — the answer then
+started with no research at all, having waited for it.
+
+The three reads now happen at the same time, `async(Dispatchers.IO)` per hit, `awaitAll()` to keep
+the result order. The cost became the slowest page instead of their sum, and the deadline came down
+from 5.5s to 4.0s because it no longer has to accommodate a queue.
+
+## Fixed: the same 60ms between stream pushes got more expensive as the answer grew
+
+Every push re-parses the whole answer through the markdown parser. At 5KB that is cheap; at 20KB it
+is four times the work at the same rate, which is exactly when the panel is under the most pressure.
+The interval is now 60ms up to 8KB and 150ms beyond it — by then nobody is reading a 20KB answer one
+character at a time, and the newest frame no longer costs a full re-parse of the whole reply.
+
+## Checked, sound, with the reason
+
+| Suspect | Verdict |
+|---|---|
+| Blocking network on the main thread | none — `WebResearch.look`, addon fetches, DB and file work all sit in `withContext(Dispatchers.IO)`; no `runBlocking`, no `Thread.sleep` |
+| Sequential addon fetching (the classic N×latency waterfall) | `InstalledAddonRepository` already uses `Semaphore` + `Channel` + `coroutineScope`, and emits sections through `onPartial` as each addon answers — Home renders progressively, not at the end |
+| Slider dragging writing to DataStore every frame | every slider in Settings and the player commits on `onValueChangeFinished` with a local draft; the dock sliders say so in a comment |
+| A preference write recomposing the whole app | `prefs` is collected once at the root, but nothing on a browsing/playback path writes to it — watch progress goes to Room, player UI state to its own prefs file |
+| Coil work | explicit `size()` on every request, 200MB disk cache, dedicated dispatcher; identical requests compare equal so `AsyncImage` does not reload |
+| Startup | `Application.onCreate` does one network callback and Coil config; the splash has a 600ms hard deadline so a slow prefs read cannot hold it |
+| Compiler warnings as a bug signal (the CI log) | 38 warnings across 137 files: 15 `Icons.Rounded.*` deprecations, the rest "unnecessary safe call". No *"condition is always true"*, no *"unreachable code"*, no *"variable is never used"* — the classes that usually mark a real logic slip |
+| Player state machine | `send`/`stop`/`regenerate` clear `sending` on every exit path including cancellation, persist in `finally`, cancel the previous job before starting a new one, and generation-count the results |
+| Search pipeline | debounce 220ms on typing only; a retry or a re-pick fires immediately; in-flight requests are cancelled and generation-stamped so a slow answer cannot overwrite a newer one |
+| Hero trailer player | created in `remember(url)`, released in `DisposableEffect`, gated on visibility *and* lifecycle — it does not keep decoding off-screen |
+
+## What this pass could not do
+
+It cannot see your device. Frame times, GC pauses and GPU cost need a trace
+(`adb shell gpu_profile`/Perfetto) on the phone where it stutters. Every claim above is a statement
+about the code, not about a frame. If a specific screen still feels slow, the useful next step is to
+name the screen and the gesture — that narrows it to one composable and one measurement.
