@@ -145,3 +145,35 @@ and its notice both cover the two new fields; `resetOrganization` clears them.
 
 **Verified.** `kotlinc` parse gate clean on all five touched Kotlin files; capitalised-symbol scan shows
 only enum entries, `java.lang.System` and same-package types — no new imports are missing.
+
+## Round 5 — the name under the poster (root cause: a dead parameter)
+
+The complaint was that the show name below each poster is missing and there is no switch for it.
+Both halves were true, and they had one cause.
+
+**Root cause.** `MythosPosterCard` (`core/designsystem/.../MythosComponents.kt`) declared
+`hideLabel: Boolean = false` and **never read it** — the value was collected at eleven call sites and
+discarded, and the composable drew no text below the artwork at all. So `posterHideLabels`
+("Hide labels" in Settings → Posters) was a no-op: turning it on changed nothing, and turning it *off*
+could not bring a label back because there was no label to bring back. Folders and the Continue
+Watching rail had their own captions, which is why the loss was visible only on catalog rows.
+
+**Fix.** The card now wraps its artwork in a `Column` and draws the title under it — 11.5sp, medium
+weight, one line with ellipsis, `TextSecondary`, 6dp above, 2dp side inset — and that block is gated on
+`!hideLabel && title.isNotBlank()`. The `Box` keeps `.fillMaxWidth().aspectRatio(...)`, so the artwork
+geometry is unchanged and only the card's height grows by the label. Every rail, grid and search row
+that uses the shared card gets the label at once (Home rails, Discover sections and AI rows, Search
+results, Library grid, Collection folders, Details collection / More Like This rails).
+
+**Two switches, because both questions are real.**
+- Global: Settings → Posters, now labelled **"Names under posters"** — a positively-worded switch bound
+  to `!posterHideLabels`, with the per-catalog pointer in its subtitle (a switch whose label says
+  "Hide labels" while the user is hunting for how to *turn labels on* is a discoverability bug).
+- Per catalog: `CatalogOrganizationConfig.hiddenLabelKeys` + `labelShown` / `toggleLabel`, surfaced as
+  **Names on / Names off** on each catalog row in Settings → Catalogs, next to Row title on/off and Hero.
+  Wired as `hideLabel = prefs.extended.posterHideLabels || !labelShown(rail.sourceKey, …)` on Home rails
+  and, with `keyOf(section…)`, on Discover section cards. `resetOrganization` clears it; the Reset chip's
+  visibility test and its notice both include it.
+
+**Tests.** `toggleLabel` round-trip, its independence from the heading switch, `labelShown` for a blank
+key, and `resetOrganization` clearing `hiddenLabelKeys`.

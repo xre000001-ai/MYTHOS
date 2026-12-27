@@ -1544,13 +1544,14 @@ fun SettingsScreen(
                                                     prefs.catalogConfig.hiddenKeys.isNotEmpty() ||
                                                     prefs.catalogConfig.customNames.isNotEmpty() ||
                                                     prefs.catalogConfig.hiddenTitleKeys.isNotEmpty() ||
+                                                    prefs.catalogConfig.hiddenLabelKeys.isNotEmpty() ||
                                                     prefs.catalogConfig.heroSourceKey.isNotEmpty()
                                                 ) {
                                                     BulkActionChip(label = "Reset Order", icon = Icons.Rounded.Refresh) {
                                                         viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
                                                         catalogFilterQuery = ""
                                                         catalogAddonFilter = null
-                                                        cacheNotice = "Catalog order, visibility, titles, hero & names reset."
+                                                        cacheNotice = "Catalog order, visibility, titles, poster names, hero & renames reset."
                                                     }
                                                 }
                                             }
@@ -1578,6 +1579,7 @@ fun SettingsScreen(
                                     val isLast = globalIdx >= allCatalogKeys.lastIndex
                                     val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
                                     val titleOn = CatalogOrganizer.titleShown(ref.key, prefs.catalogConfig)
+                                    val namesOn = CatalogOrganizer.labelShown(ref.key, prefs.catalogConfig)
                                     val isHeroSource = prefs.catalogConfig.heroSourceKey.trim() == ref.key
                                     val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
                                     val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
@@ -1687,11 +1689,20 @@ fun SettingsScreen(
                                                 // The heading of this row, on Home and anywhere else it
                                                 // is drawn. The row keeps its posters either way.
                                                 CatalogOrderButton(
-                                                    label = if (titleOn) "Title on" else "Title off",
+                                                    label = if (titleOn) "Row title on" else "Row title off",
                                                     enabled = true,
                                                 ) {
                                                     viewModel.saveCatalogConfig(
                                                         CatalogOrganizer.toggleTitle(ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
+                                                // The show name under every poster in this row.
+                                                CatalogOrderButton(
+                                                    label = if (namesOn) "Names on" else "Names off",
+                                                    enabled = true,
+                                                ) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.toggleLabel(ref.key, prefs.catalogConfig),
                                                     )
                                                 }
                                                 // Which catalog feeds the billboard at the top of Home.
@@ -1750,7 +1761,7 @@ fun SettingsScreen(
                                 }
                                 item(key = "catalogs_sync_note") {
                                     Text(
-                                        "Changes sync immediately to Home and Discover. Disabled addons keep their saved position, and hidden catalogs remain searchable in Search. A row whose title is off keeps its posters — only the heading goes.",
+                                        "Changes sync immediately to Home and Discover. Disabled addons keep their saved position, and hidden catalogs remain searchable in Search. A row whose title is off keeps its posters — only the heading goes; names off hides the show name under each poster.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
                                         modifier = Modifier.padding(horizontal = 6.dp),

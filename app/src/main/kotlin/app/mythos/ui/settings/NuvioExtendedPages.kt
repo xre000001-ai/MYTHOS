@@ -320,7 +320,13 @@ internal fun NuvioPosterCustomizationContent(
                     }
                 }
                 NuvioPlainDivider(isTablet = isTablet)
-                NuvioSwitchRow("Hide labels", "Show artwork only without title text below cards.", ext.posterHideLabels, accent, isTablet) { v -> onUpdate { it.copy(posterHideLabels = v) } }
+                NuvioSwitchRow(
+                    "Names under posters",
+                    "The show or film name under each card. Off = artwork only. Per-catalog control is in Settings → Catalogs → Names on/off.",
+                    !ext.posterHideLabels,
+                    accent,
+                    isTablet,
+                ) { v -> onUpdate { it.copy(posterHideLabels = !v) } }
                 NuvioPlainDivider(isTablet = isTablet)
                 NuvioSwitchRow("Always backdrop with logo for landscape", "Overlay title clearlogos on landscape posters.", ext.landscapeBackdropWithLogo, accent, isTablet) { v -> onUpdate { it.copy(landscapeBackdropWithLogo = v) } }
                 NuvioPlainDivider(isTablet = isTablet)

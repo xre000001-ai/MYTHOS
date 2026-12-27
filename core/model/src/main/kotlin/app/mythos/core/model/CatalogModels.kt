@@ -34,6 +34,8 @@ data class CatalogOrganizationConfig(
      * know what the row is and want the wall of posters to start at the top of the screen.
      */
     val hiddenTitleKeys: Set<String> = emptySet(),
+    /** Catalogs whose *card labels* — the show name under each poster — are turned off. */
+    val hiddenLabelKeys: Set<String> = emptySet(),
     /**
      * The catalog the hero billboard is built from. Blank keeps the old behaviour: the app scores
      * everything it has and shows the best six.
@@ -290,6 +292,7 @@ object CatalogOrganizer {
             hiddenKeys = emptySet(),
             customNames = emptyMap(),
             hiddenTitleKeys = emptySet(),
+            hiddenLabelKeys = emptySet(),
             heroSourceKey = "",
         )
 
@@ -297,6 +300,20 @@ object CatalogOrganizer {
      *  (Continue Watching) always keep theirs. */
     fun titleShown(key: String, config: CatalogOrganizationConfig): Boolean =
         key.isBlank() || key !in config.hiddenTitleKeys
+
+    /** The show name under a poster is on unless that catalog muted it. Rails with no catalog keep
+     *  theirs, same rule as the heading. */
+    fun labelShown(key: String, config: CatalogOrganizationConfig): Boolean =
+        key.isBlank() || key !in config.hiddenLabelKeys
+
+    fun toggleLabel(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
+        config.copy(
+            hiddenLabelKeys = if (key in config.hiddenLabelKeys) {
+                config.hiddenLabelKeys - key
+            } else {
+                config.hiddenLabelKeys + key
+            },
+        )
 
     fun toggleTitle(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
         config.copy(

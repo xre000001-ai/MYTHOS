@@ -928,136 +928,156 @@ fun MythosPosterCard(
     val cleanLogo = remember(logoUrl) { logoUrl?.trim()?.takeIf { it.isNotEmpty() } }
     val useLogoOverlay = landscape && showLogoOverlay && !cleanLogo.isNullOrBlank() && !logoFailed
 
-    Box(
-        modifier = modifier
-            .aspectRatio(aspectRatioOverride ?: if (landscape) 16f / 9f else 2f / 3f)
-            .netflixPress(onClick = onClick)
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF1D1D27), Color(0xFF0C0C11)),
-                ),
-            )
-            .mythosCardDepth(
-                shape = shape,
-                enabled = cardDepthEnabled,
-                edge = cardDepthEdge,
-                sheen = cardDepthSheen,
-                coverage = cardDepthCoverage,
-            ),
-    ) {
-        if (showImage && imageRequest != null) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(
-                    0f,
-                    when {
-                        landscape && loadedIsPortrait -> -1.0f
-                        landscape -> -0.92f
-                        else -> -0.75f
-                    },
-                ),
-                onSuccess = { state ->
-                    if (landscape) {
-                        val im = state.result.image
-                        if (im.width > 0 && im.height > 0) {
-                            loadedIsPortrait = im.height > im.width
-                        }
-                    }
-                },
-                onError = {
-                    if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
-                        useRawFallback = true
-                    } else {
-                        imageFailed = true
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MythosColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // Landscape mode shows clearlogo overlay ONLY when the user enabled it and a clearlogo exists.
-        // Never stamp text titles on top of clean landscape poster artwork.
-        if (landscape && showImage && useLogoOverlay) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.55f to Color.Black.copy(alpha = 0.28f),
-                            1f to Color.Black.copy(alpha = 0.64f),
-                        ),
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatioOverride ?: if (landscape) 16f / 9f else 2f / 3f)
+                .netflixPress(onClick = onClick)
+                .clip(shape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1D1D27), Color(0xFF0C0C11)),
                     ),
-            )
-            val upgradedCardLogo = remember(cleanLogo) { ImageUrlUpgrader.upgradeLogo(cleanLogo) }
-            val logoReq = remember(upgradedCardLogo) {
-                upgradedCardLogo?.let {
-                    ImageRequest.Builder(context).data(it).size(512, 192).precision(Precision.INEXACT).build()
+                )
+                .mythosCardDepth(
+                    shape = shape,
+                    enabled = cardDepthEnabled,
+                    edge = cardDepthEdge,
+                    sheen = cardDepthSheen,
+                    coverage = cardDepthCoverage,
+                ),
+        ) {
+            if (showImage && imageRequest != null) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(
+                        0f,
+                        when {
+                            landscape && loadedIsPortrait -> -1.0f
+                            landscape -> -0.92f
+                            else -> -0.75f
+                        },
+                    ),
+                    onSuccess = { state ->
+                        if (landscape) {
+                            val im = state.result.image
+                            if (im.width > 0 && im.height > 0) {
+                                loadedIsPortrait = im.height > im.width
+                            }
+                        }
+                    },
+                    onError = {
+                        if (!useRawFallback && rawUrl != null && rawUrl != upgradedUrl) {
+                            useRawFallback = true
+                        } else {
+                            imageFailed = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MythosColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            AsyncImage(
-                model = logoReq,
-                contentDescription = title,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.BottomStart,
-                onError = { logoFailed = true },
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(0.68f)
-                    .height(34.dp)
-                    .padding(start = 10.dp, bottom = 8.dp),
-            )
-        }
 
-        if (inLibraryBadge) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(22.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.74f))
-                    .border(0.6.dp, tokens.accent.copy(alpha = 0.75f), RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bookmark,
-                    contentDescription = "In Library",
-                    tint = tokens.accent,
-                    modifier = Modifier.size(13.dp),
+            // Landscape mode shows clearlogo overlay ONLY when the user enabled it and a clearlogo exists.
+            // Never stamp text titles on top of clean landscape poster artwork.
+            if (landscape && showImage && useLogoOverlay) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.55f to Color.Black.copy(alpha = 0.28f),
+                                1f to Color.Black.copy(alpha = 0.64f),
+                            ),
+                        ),
+                )
+                val upgradedCardLogo = remember(cleanLogo) { ImageUrlUpgrader.upgradeLogo(cleanLogo) }
+                val logoReq = remember(upgradedCardLogo) {
+                    upgradedCardLogo?.let {
+                        ImageRequest.Builder(context).data(it).size(512, 192).precision(Precision.INEXACT).build()
+                    }
+                }
+                AsyncImage(
+                    model = logoReq,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomStart,
+                    onError = { logoFailed = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.68f)
+                        .height(34.dp)
+                        .padding(start = 10.dp, bottom = 8.dp),
                 )
             }
+
+            if (inLibraryBadge) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.74f))
+                        .border(0.6.dp, tokens.accent.copy(alpha = 0.75f), RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bookmark,
+                        contentDescription = "In Library",
+                        tint = tokens.accent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+
+            if (topEndOverlay != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                ) {
+                    topEndOverlay()
+                }
+            }
         }
 
-        if (topEndOverlay != null) {
-            Box(
+        // The show / film name under the artwork. This is the label the "names under posters"
+        // switches control: the global one in Settings → Posters, and the per-catalog one in
+        // Settings → Catalogs. One line, so a rail's rhythm never shifts between cards.
+        if (!hideLabel && title.isNotBlank()) {
+            Text(
+                text = title,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MythosColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
-            ) {
-                topEndOverlay()
-            }
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, start = 2.dp, end = 2.dp),
+            )
         }
     }
 }

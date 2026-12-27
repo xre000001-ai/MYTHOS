@@ -1035,6 +1035,8 @@ fun HomeScreen(
                     rail = rail,
                     // Settings → Catalogs, per catalog: the row stays, the heading goes.
                     hideTitle = !CatalogOrganizer.titleShown(rail.sourceKey, prefs.catalogConfig),
+                    hideLabels = prefs.extended.posterHideLabels ||
+                        !CatalogOrganizer.labelShown(rail.sourceKey, prefs.catalogConfig),
                     showAccentUnderline = prefs.catalogAccentUnderline,
                     landscape = resolvedRailShape == CollectionTileShape.WIDE,
                     forceSquare = resolvedRailShape == CollectionTileShape.SQUARE,
@@ -1421,6 +1423,7 @@ private fun HeroSecondaryButton(
 private fun AddonCatalogRail(
     rail: CatalogRail,
     hideTitle: Boolean = false,
+    hideLabels: Boolean = false,
     showAccentUnderline: Boolean,
     landscape: Boolean,
     forceSquare: Boolean = false,
@@ -1559,7 +1562,7 @@ private fun AddonCatalogRail(
                     cardDepthSheen = ext.cardDepthSheen,
                     cardDepthCoverage = ext.cardDepthCoverage,
                     inLibraryBadge = inLib,
-                    hideLabel = ext.posterHideLabels,
+                    hideLabel = hideLabels,
                     logoUrl = item.logoUrl,
                     showLogoOverlay = ext.landscapeBackdropWithLogo,
                     onClick = { onItemClick(item) },

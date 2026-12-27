@@ -2299,7 +2299,12 @@ fun DiscoverScreen(
                                         cardDepthEdge = prefs.extended.cardDepthEdge,
                                         cardDepthSheen = prefs.extended.cardDepthSheen,
                                         cardDepthCoverage = prefs.extended.cardDepthCoverage,
-                                        hideLabel = prefs.extended.posterHideLabels,
+                                        // Same per-catalog switch as the section heading above.
+                                        hideLabel = prefs.extended.posterHideLabels ||
+                                            !CatalogOrganizer.labelShown(
+                                                CatalogOrganizer.keyOf(section.addonId, section.mediaType, section.catalogId),
+                                                prefs.catalogConfig,
+                                            ),
                                         logoUrl = item.logoUrl,
                                         showLogoOverlay = prefs.extended.landscapeBackdropWithLogo,
                                         onClick = { openResult(item) },

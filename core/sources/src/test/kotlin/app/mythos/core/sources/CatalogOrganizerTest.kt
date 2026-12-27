@@ -198,6 +198,7 @@ class CatalogOrganizerTest {
             hiddenKeys = setOf(c2.key),
             customNames = mapOf(c1.key to "Mine"),
             hiddenTitleKeys = setOf(c1.key, c2.key),
+            hiddenLabelKeys = setOf(c3.key),
             heroSourceKey = c3.key,
         )
         val reset = CatalogOrganizer.resetOrganization(cfg)
@@ -205,6 +206,31 @@ class CatalogOrganizerTest {
         assertThat(reset.hiddenKeys).isEmpty()
         assertThat(reset.customNames).isEmpty()
         assertThat(reset.hiddenTitleKeys).isEmpty()
+        assertThat(reset.hiddenLabelKeys).isEmpty()
         assertThat(reset.heroSourceKey).isEmpty()
+    }
+
+    @Test
+    fun toggleLabel_hidesThenShowsTheNamesUnderPosters() {
+        val base = CatalogOrganizationConfig()
+        assertThat(CatalogOrganizer.labelShown(c1.key, base)).isTrue()
+
+        val off = CatalogOrganizer.toggleLabel(c1.key, base)
+        assertThat(off.hiddenLabelKeys).containsExactly(c1.key)
+        assertThat(CatalogOrganizer.labelShown(c1.key, off)).isFalse()
+        // Independent of the heading switch and of other catalogs.
+        assertThat(CatalogOrganizer.titleShown(c1.key, off)).isTrue()
+        assertThat(CatalogOrganizer.labelShown(c2.key, off)).isTrue()
+
+        val on = CatalogOrganizer.toggleLabel(c1.key, off)
+        assertThat(on.hiddenLabelKeys).isEmpty()
+        assertThat(CatalogOrganizer.labelShown(c1.key, on)).isTrue()
+    }
+
+    @Test
+    fun labelShown_blankKeyAlwaysTrue() {
+        val cfg = CatalogOrganizationConfig(hiddenLabelKeys = setOf(c1.key))
+        assertThat(CatalogOrganizer.labelShown("", cfg)).isTrue()
+        assertThat(CatalogOrganizer.labelShown(c1.key, cfg)).isFalse()
     }
 }
