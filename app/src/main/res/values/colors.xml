@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="mythos_void">#FF060608</color>
+    <!-- Launcher icon ground: the coral the helmet mark sits on. -->
+    <color name="mythos_icon_coral">#FFEC554B</color>
 </resources>

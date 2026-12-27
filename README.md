@@ -16,7 +16,7 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
-[![Version](https://img.shields.io/badge/version-2.5.9-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.6.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 [Architecture](ARCHITECTURE.md) · [AI Design](docs/ai/design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
@@ -44,9 +44,11 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 ## Zero-Box Visual Showcase
 
 <div align="center">
-  <img src="docs/screenshots/home_desktop.jpg" alt="MYTHOS Home Theater UI" width="49%" />
-  <img src="docs/screenshots/home_mobile.jpg" alt="MYTHOS Mobile Android Preview" width="49%" />
+  <img src="docs/screenshots/home_desktop.jpg" alt="MYTHOS Home Theater UI" width="100%" />
   <br />
+  <sub>Home — cinematic hero, Trending rails and the floating glass dock.</sub>
+  <br /><br />
+  <img src="docs/screenshots/home_mobile.jpg" alt="MYTHOS Mobile Android Preview" width="32%" />
   <img src="docs/screenshots/smart_streams.jpg" alt="MYTHOS Smart Stream Ranker" width="32%" />
   <img src="docs/screenshots/player_dsp.jpg" alt="MYTHOS Player Audio DSP & Subtitles" width="32%" />
   <img src="docs/screenshots/livetv_epg.jpg" alt="MYTHOS Live TV & EPG" width="32%" />
@@ -229,7 +231,8 @@ MYTHOS/
 
 ## Version
 
-Current: **2.5.9** (`versionCode 288`), unreleased — the last published build is [2.5.8](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.5.8). Every release is built by `.github/workflows/release.yml` on a
+Current: **2.6.0** (`versionCode 289`) — new launcher identity (the helmet mark), refreshed store art
+and the 2.5.9 feature set. Last published build: [2.6.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.6.0). Every release is built by `.github/workflows/release.yml` on a
 `v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
 mapping are attached to the GitHub Release.
 
