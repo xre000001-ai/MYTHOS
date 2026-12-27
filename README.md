@@ -220,6 +220,8 @@ MYTHOS/
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
 | [docs/README.md](docs/README.md) | Index of every document in `docs/` |
+| [docs/BRAND.md](docs/BRAND.md) | The brand mark: palette, icon geometry, asset map |
+| [docs/audits/audit-2.6.0.md](docs/audits/audit-2.6.0.md) | Round-11 audit: helmet brand identity, art refresh, release verification |
 | [docs/ai/design-review.md](docs/ai/design-review.md) | How the assistant is put together: engine, ladder, keys, storage, UI |
 | [docs/audits/audit-2.5.8.md](docs/audits/audit-2.5.8.md) | Round-9 full-app audit: what was measured, what was fixed, what was left alone and why |
 | [docs/audits/perf-audit-2.5.6.md](docs/audits/perf-audit-2.5.6.md) | Performance audit log for rounds 4–8 |

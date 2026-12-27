@@ -11,6 +11,7 @@ it was built. Every document here is in English.
 | [../ARCHITECTURE.md](../ARCHITECTURE.md) | Module responsibilities, threading, state flows |
 | [PLUGIN_SPEC.md](PLUGIN_SPEC.md) | The declarative addon manifest protocol |
 | [design-preview.html](design-preview.html) | A browser walk through the whole UI, no APK needed |
+| [BRAND.md](BRAND.md) | The brand mark: palette, icon geometry, asset map |
 
 ## The assistant
 
@@ -27,6 +28,7 @@ alone.
 
 | Document | Covers |
 | --- | --- |
+| [audits/audit-2.6.0.md](audits/audit-2.6.0.md) | Round 11: helmet brand identity, launcher icon set, art refresh, release verification |
 | [audits/audit-2.5.8.md](audits/audit-2.5.8.md) | Round 9: full-app audit, assistant token spend, streaming smoothness |
 | [audits/perf-audit-2.5.6.md](audits/perf-audit-2.5.6.md) | Rounds 4–8: catalogs, hero, transitions, playback |
 | [audits/audit-2.5.6.md](audits/audit-2.5.6.md) | 2.5.6 bug hunt |
