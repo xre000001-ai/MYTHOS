@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,10 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -74,7 +70,6 @@ import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.NuvioExtendedSettings
 import app.mythos.core.sources.remote.CustomStreamBadgeRules
-import app.mythos.core.sources.remote.StreamBadgeGroup
 import app.mythos.core.sources.remote.StreamBadgeRule
 import app.mythos.data.BadgePackCache
 import app.mythos.data.CachedBadgePackEntry

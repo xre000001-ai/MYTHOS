@@ -11,16 +11,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,7 +53,6 @@ import app.mythos.ui.ai.AiAzure
 import app.mythos.ui.ai.AiModelPickerSheet
 import app.mythos.ui.ai.MythosAiPanel
 import app.mythos.core.designsystem.theme.LocalMythosTokens
-import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.data.ActivePlaybackSession
 import app.mythos.data.PlaybackSessionStore

@@ -59,20 +59,15 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.core.designsystem.theme.LocalMythosLayout
@@ -168,45 +163,6 @@ fun NetflixBadge(
             .border(0.6.dp, borderColor, RoundedCornerShape(4.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
-}
-
-/**
- * Sculptural editorial rank numeral for MYTHOS curated "Top" catalog rail.
- */
-@Composable
-fun TopTenRankNumeral(
-    rank: Int,
-    fontSize: TextUnit = 88.sp,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = LocalMythosTokens.current
-    val baseStyle = TextStyle(
-        fontWeight = FontWeight.Black,
-        fontSize = fontSize,
-        lineHeight = fontSize,
-        letterSpacing = (-4).sp,
-    )
-    Box(modifier = modifier, contentAlignment = Alignment.BottomCenter) {
-        Text(
-            text = "$rank",
-            style = baseStyle.copy(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.92f),
-                        tokens.accent.copy(alpha = 0.56f),
-                        Color(0xFF141822),
-                    ),
-                ),
-            ),
-        )
-        Text(
-            text = "$rank",
-            style = baseStyle.copy(
-                color = Color.White.copy(alpha = 0.72f),
-                drawStyle = Stroke(width = 2.4f, join = StrokeJoin.Round),
-            ),
-        )
-    }
 }
 
 /**
@@ -441,27 +397,6 @@ fun DetailsLoadingSkeleton(modifier: Modifier = Modifier) {
             Box(modifier = Modifier.fillMaxWidth(0.84f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(brush))
             Box(modifier = Modifier.fillMaxWidth(0.62f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(brush))
         }
-    }
-}
-
-/**
- * Subtle section card container for grouped Settings & management screens.
- */
-@Composable
-fun ObsidianSectionCard(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val tokens = LocalMythosTokens.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(tokens.surfaceColor)
-            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(16.dp))
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        content()
     }
 }
 

@@ -16,10 +16,10 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
-[![Version](https://img.shields.io/badge/version-2.5.8-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.5.9-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
-[Architecture](ARCHITECTURE.md) · [AI Design](docs/ai-design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
+[Architecture](ARCHITECTURE.md) · [AI Design](docs/ai/design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
 
 **[⬇ Download the latest APK](https://github.com/xre000001-ai/MYTHOS/releases/latest)** — `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`, `universal`, and `.aab`, with `SHA256SUMS.txt` and a ProGuard `mapping.txt` beside them.
 
@@ -33,7 +33,8 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 
 - **True OLED Void (`#060608`)** — edge-to-edge full-bleed artwork blending seamlessly into pitch black with multi-stop directional scrims.
 - **Dynamic Ambient Tinting** — hero color mood softly bleeds into the canvas as you swipe.
-- **Translucent Floating Pill Dock** — optional **Glass UI** (`Off` / `Dark` / `Balanced` / `Vivid`) backed by Android 12+ `RenderEffect` blur.
+- **Translucent Floating Pill Dock** — soft translucent dock that floats over the artwork instead of boxing it in
+- **Liquid Glass Effects** — `Off` / `Dark` / `Balanced` / `Vivid` strength for the player's floating controls (shape and layout never move, only the glass)
 - **Typography-First Hierarchy** — razor-sharp weight contrast and 2dp hairline progress strips instead of boxed metadata badges.
 
 > **Important:** MYTHOS is a **neutral, bring-your-own-source media player**. It does not host, bundle, index, or link to copyrighted media, nor does it include DRM circumvention. Users connect their own local files, self-hosted Jellyfin/WebDAV servers, open M3U/XMLTV playlists, or HTTPS addon manifests.
@@ -93,7 +94,7 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 - **Live TV & EPG** — RFC-style **EXTM3U / M3U8 parser** (`tvg-id`, `tvg-logo`, `group-title`, `url-tvg`, `#EXTVLCOPT`), **Xtream Codes API** client, and streaming **XMLTV pull-parser** (`.xml` & `.xml.gz`). Live dock tab auto-appears only when configured
 - **Self-Hosted Remotes** — **Jellyfin** REST client & **WebDAV** `PROPFIND` scanner
 - **Sandboxed Addon Manifests** — strict declarative HTTPS JSON protocol (`docs/PLUGIN_SPEC.md`) with zero arbitrary code execution
-- **Casting & Offline** — Google Cast / DLNA abstraction, external player intent handoff, and offline download queue orchestrator
+- **Offline & Handoff** — offline download queue orchestrator, and an external-player handoff (`ACTION_VIEW` chooser) for anything this app cannot decode itself
 
 ### Profiles & Insights
 - Multi-profile Room database with PIN / **BiometricPrompt** lock support
@@ -102,28 +103,26 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 
 ---
 
-## Architecture (10 Modules)
+## Architecture (9 Modules)
 
 ```mermaid
 flowchart TB
     APP[":app (Compose UI + Navigation + Hilt)"]
-    DS[":core:designsystem (Zero-Box OLED + GlassSurface)"]
+    DS[":core:designsystem (Zero-Box OLED + Hero Scrim + Dock)"]
     PREF[":core:preferences (DataStore)"]
     DB[":core:database (Room v1)"]
     PLAYER[":core:player (Media3 ExoPlayer + AudioDSP + PiP)"]
     SOURCES[":core:sources (Ranker + M3U + XMLTV + Jellyfin + WebDAV + Addon)"]
-    CAST[":core:casting (Cast/DLNA + External Intent)"]
     DL[":core:downloads (Queue / WorkManager)"]
     NET[":core:network (Ktor + OkHttp + TMDB)"]
     MODEL[":core:model (Pure Kotlin Domain)"]
 
-    APP --> DS & PREF & DB & PLAYER & SOURCES & CAST & DL & NET & MODEL
+    APP --> DS & PREF & DB & PLAYER & SOURCES & DL & NET & MODEL
     DS --> MODEL
     PREF --> MODEL
     DB --> MODEL
     PLAYER --> MODEL
     SOURCES --> NET & MODEL
-    CAST --> MODEL
     DL --> MODEL
     NET --> MODEL
 ```
@@ -191,19 +190,23 @@ npm run dev
 
 ```text
 MYTHOS/
-├── app/                     # Jetpack Compose app shell, Navigation, 7 feature screens, launcher icons
+├── app/                     # Jetpack Compose app shell: navigation, feature screens, AI panel, launcher icons
+│   └── libs/                # Vendored AARs — libass, FFmpeg/AV1/MPEG-H decoders, ExoPlayer (see app/libs/README.md)
 ├── core/
 │   ├── model/               # Pure Kotlin domain models
-│   ├── designsystem/        # Zero-Box OLED theme, GlassSurface, HeroScrim, FloatingNavDock
+│   ├── designsystem/        # Zero-Box OLED theme, hero scrim, floating nav dock, shared components
 │   ├── preferences/         # DataStore user preferences
 │   ├── database/            # Room v1 entities & DAOs
 │   ├── network/             # Ktor / OkHttp + neutral TMDB client
 │   ├── sources/             # SmartStreamRanker, M3U/XMLTV/Xtream, Jellyfin, WebDAV, Addon + JUnit tests
 │   ├── player/              # Media3 ExoPlayer, AudioDspEngine, Sync-by-Ear, MediaSessionService
-│   ├── casting/             # Cast/DLNA abstraction & external player intent handoff
 │   └── downloads/           # Offline queue manager
 ├── preview-web/             # Interactive React + Vite + Tailwind web showcase
-├── docs/                    # Architecture notes, AI design, audits, Plugin Spec, assets (index: docs/README.md)
+├── docs/                    # Index in docs/README.md
+│   ├── ai/                  # Assistant design notes and design drawings
+│   ├── audits/              # Audit and performance logs, one per round
+│   ├── nav-dock/            # Navigation dock history
+│   └── assets/, screenshots/  # Images used by this README (not shipped in the APK)
 └── .github/                 # CI & Release APK workflows, issue/PR templates, Dependabot
 ```
 
@@ -215,9 +218,9 @@ MYTHOS/
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
 | [docs/README.md](docs/README.md) | Index of every document in `docs/` |
-| [docs/ai-design-review.md](docs/ai-design-review.md) | How the assistant is put together: engine, ladder, keys, storage, UI |
-| [docs/audit-2.5.8.md](docs/audit-2.5.8.md) | Round-9 full-app audit: what was measured, what was fixed, what was left alone and why |
-| [docs/perf-audit-2.5.6.md](docs/perf-audit-2.5.6.md) | Performance audit log for rounds 4–8 |
+| [docs/ai/design-review.md](docs/ai/design-review.md) | How the assistant is put together: engine, ladder, keys, storage, UI |
+| [docs/audits/audit-2.5.8.md](docs/audits/audit-2.5.8.md) | Round-9 full-app audit: what was measured, what was fixed, what was left alone and why |
+| [docs/audits/perf-audit-2.5.6.md](docs/audits/perf-audit-2.5.6.md) | Performance audit log for rounds 4–8 |
 | [docs/research-live-subtitles-sttai.md](docs/research-live-subtitles-sttai.md) | Research memo: live subtitles / speech-to-text integration |
 | [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md) | Declarative addon manifest protocol |
 | [docs/REVERSE_ENGINEERING_NOTES.md](docs/REVERSE_ENGINEERING_NOTES.md) | Clean-room provenance and license comparison |
@@ -226,7 +229,7 @@ MYTHOS/
 
 ## Version
 
-Current: **2.5.8** (`versionCode 287`). Every release is built by `.github/workflows/release.yml` on a
+Current: **2.5.9** (`versionCode 288`), unreleased — the last published build is [2.5.8](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.5.8). Every release is built by `.github/workflows/release.yml` on a
 `v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
 mapping are attached to the GitHub Release.
 

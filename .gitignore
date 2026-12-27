@@ -26,3 +26,9 @@ preview-web/dist/
 .DS_Store
 Thumbs.db
 *.log
+
+# Build caches & local state
+.kotlin/
+*.hprof
+preview-web/.vite/
+preview-web/*.tsbuildinfo

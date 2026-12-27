@@ -4277,17 +4277,6 @@ private fun ByoKeyField(
     }
 }
 
-
-@Composable
-private fun SettingSectionLabel(title: String) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp),
-        color = MythosColors.TextMuted,
-        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
-    )
-}
-
 @Composable
 private fun SettingRow(title: String, value: String, showDivider: Boolean = true, onClick: (() -> Unit)? = null) {
     Column(modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(top = 13.dp)) {

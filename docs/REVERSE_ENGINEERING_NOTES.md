@@ -16,12 +16,12 @@ Because **GPL v3.0** and **Vega Noncommercial Share-Alike 1.0** have **mutually 
 | Capability | Concept Observed in Nuvio Enhanced | Concept Observed in Vega App | MYTHOS Clean-Room Design (`app.mythos`) |
 | --- | --- | --- | --- |
 | **Core Stack** | Kotlin + Compose Multiplatform + `libass`/`MPVKit` | React Native + Expo + NativeWind + `react-native-video` | Pure Native Android **Kotlin 2.1 + Jetpack Compose + Media3 1.5.1** (smallest APK, zero JS bridge overhead) |
-| **Visual Language** | Full-bleed hero, dynamic tint, experimental frosted glass | Dark streaming layout, bottom sheets, TV nav | **Zero-Box OLED `#060608`** — zero card borders, floating translucent pill dock, API 31+ `RenderEffect` blur |
+| **Visual Language** | Full-bleed hero, dynamic tint, experimental frosted glass | Dark streaming layout, bottom sheets, TV nav | **Zero-Box OLED `#060608`** — zero card borders, floating translucent pill dock, glass strength on the player controls |
 | **Smart Stream Selection** | Hardware decode, HDR, RAM, data-saver & audio-lang ranking | Provider aggregation & external downloader | Pure JVM **`SmartStreamRanker`** + `DeviceCapabilityProbe` with transparent `ScoreFactor` explanations & JUnit tests |
 | **Audio & Subtitles** | Volume boost >100%, Night Mode (+6/+10/+15 dB), per-line sub bg, outline blur, Sync-by-Ear | Embedded track switching on Cast | **`AudioDspEngine`** (`LoudnessEnhancer` + `DynamicsProcessing`) + **`SubtitleSyncCalculator`** |
 | **Live TV & EPG** | M3U, Xtream, Stalker, XMLTV `.xml`/`.xml.gz` | General network stream playback | **`M3uParser`**, **`XtreamClient`**, streaming **`XmltvParser`** (DRM key-bypass directives intentionally omitted) |
-| **Remote / Local Sources** | WebDAV, addon catalogs, cloud poster grouping | Local, WebDAV, Plex, Jellyfin, sandboxed user scripts | Unified **`MythosSourceAdapter`** + `JellyfinClient`, `WebDavClient`, HTTPS JSON-only **`AddonManifestClient`** |
-| **Casting & Handoff** | External Android player chooser | Google Cast / DLNA + remuxer | **`CastManager`** interface + external player `Intent.ACTION_VIEW` chooser |
+| **Remote / Local Sources** | WebDAV, addon catalogs, cloud poster grouping | Local, WebDAV, Plex, Jellyfin, sandboxed user scripts | `JellyfinClient`, `WebDavClient`, HTTPS JSON-only **`AddonManifestClient`** |
+| **Handoff** | External Android player chooser | Google Cast / DLNA + remuxer | external player `Intent.ACTION_VIEW` chooser (`ExternalPlayerLauncher`) |
 | **Profiles & Privacy** | Multi-profile, PIN/Biometric, Taste DNA, Private Viewing | Watchlist & Trakt/AniList/MAL | Room v1 schema, BiometricPrompt permission, Taste DNA chart, `privateViewing` & `shouldMarkWatched` guard |
 | **Build & Release** | Gradle flavors + AltStore/GitHub releases | GitHub Actions draft builds | Automated `.github/workflows/ci.yml` + tagged `.github/workflows/release.yml` with SHA-256 checksums |
 

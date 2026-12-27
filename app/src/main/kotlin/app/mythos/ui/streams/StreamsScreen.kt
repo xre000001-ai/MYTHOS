@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -122,7 +121,6 @@ import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.Episode
-import app.mythos.core.model.HdrFormat
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.MetaBackgroundMode
@@ -131,8 +129,6 @@ import app.mythos.core.model.RankedStream
 import app.mythos.core.model.StreamAutoSelectMode
 import app.mythos.core.model.StreamBadgePosition
 import app.mythos.core.model.StreamCandidate
-import app.mythos.core.model.VideoCodec
-import app.mythos.core.model.VideoResolution
 import app.mythos.core.preferences.MythosAppPreferences
 import app.mythos.core.sources.remote.AddonExternalLink
 import app.mythos.ui.details.DetailsUiState
@@ -2634,14 +2630,6 @@ private fun findLastUsedItemIndex(
         }
     }
     return null
-}
-
-private fun parseBadgeColor(colorHex: String, fallback: Color): Color {
-    val clean = colorHex.trim()
-    if (clean.isEmpty()) return fallback
-    return runCatching {
-        Color(android.graphics.Color.parseColor(if (clean.startsWith("#")) clean else "#$clean"))
-    }.getOrDefault(fallback)
 }
 
 private fun Long.toPlaybackClock(): String {

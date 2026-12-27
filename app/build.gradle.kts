@@ -15,8 +15,8 @@ android {
         applicationId = "app.mythos.media"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 287
-        versionName = "2.5.8"
+        versionCode = 288
+        versionName = "2.5.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -164,7 +164,6 @@ dependencies {
     implementation(project(":core:network"))
     implementation(project(":core:sources"))
     implementation(project(":core:player"))
-    implementation(project(":core:casting"))
     implementation(project(":core:downloads"))
 
     implementation(libs.androidx.core.ktx)

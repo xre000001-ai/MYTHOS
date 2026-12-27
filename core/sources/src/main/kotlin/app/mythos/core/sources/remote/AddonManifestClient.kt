@@ -52,51 +52,6 @@ class AddonHttpException(
 ) : IllegalStateException(message)
 
 @Serializable
-data class StremioManifestBehaviorHintsDto(
-    val configurable: Boolean = false,
-    val configurationRequired: Boolean = false,
-    val p2p: Boolean = false,
-)
-
-@Serializable
-data class StremioManifestDto(
-    val id: String,
-    val name: String,
-    val version: String = "1.0.0",
-    val description: String = "",
-    val logo: String? = null,
-    val background: String? = null,
-    val types: List<String> = emptyList(),
-    val idPrefixes: List<String> = emptyList(),
-    val resources: List<JsonElement> = emptyList(),
-    val catalogs: List<StremioCatalogDto> = emptyList(),
-    val behaviorHints: StremioManifestBehaviorHintsDto? = null,
-)
-
-@Serializable
-data class StremioCatalogDto(
-    val id: String,
-    val type: String,
-    val name: String = "",
-    val extra: List<StremioCatalogExtraDto> = emptyList(),
-    val extraSupported: List<String> = emptyList(),
-    val extraRequired: List<String> = emptyList(),
-    val genres: List<String> = emptyList(),
-)
-
-@Serializable
-data class StremioCatalogExtraDto(
-    val name: String,
-    val isRequired: Boolean = false,
-    val options: List<String> = emptyList(),
-)
-
-@Serializable
-data class AddonCatalogResponse(
-    val metas: List<AddonMetaDto> = emptyList(),
-)
-
-@Serializable
 data class AddonMetaEnvelope(
     val meta: AddonMetaDto? = null,
 )
@@ -212,11 +167,6 @@ data class AddonStreamDto(
     val resolution: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val behaviorHints: AddonStreamBehaviorHintsDto? = null,
-    val subtitles: List<AddonSubtitleDto> = emptyList(),
-)
-
-@Serializable
-data class AddonSubtitlesResponse(
     val subtitles: List<AddonSubtitleDto> = emptyList(),
 )
 

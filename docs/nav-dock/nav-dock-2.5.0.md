@@ -67,4 +67,4 @@ The ball is wider than the gap at most settings, so it sits over the pills' inne
 much, so a caption can never end up under the orb.
 
 There is a live preview of the whole thing, with the same geometry, at
-`docs/preview-nav-dock-2.5.0.html`.
+`docs/nav-dock/preview-nav-dock-2.5.0.html`.

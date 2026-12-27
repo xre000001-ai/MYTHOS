@@ -116,8 +116,9 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
-import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.model.ArtworkPolicy
+import app.mythos.core.model.GlassUiIntensity
 import app.mythos.core.model.NextEpisodeInfo
 import app.mythos.core.model.PlayerBarAlignment
 import app.mythos.core.model.PlayerToolbarLayout
@@ -139,17 +140,33 @@ internal val PlayerGlassRimColor = Color.White.copy(alpha = 0.22f)
 internal val PlayerBaseTrackColor = Color.White.copy(alpha = 0.24f)
 internal val PlayerBufferedTrackColor = Color.White.copy(alpha = 0.44f)
 
+/**
+ * The player's floating controls, in the strength chosen in Appearance → Liquid Glass Effects.
+ *
+ * BALANCED is byte-for-byte the shipped look (the three alphas below are the original constants).
+ * DARK and VIVID move only those alphas — never the shape, the rim width or the layout — so the
+ * setting can change how the glass reads without moving a single control. OFF draws no glass at
+ * all, which is what "Liquid Glass Effects: off" promises.
+ */
+@Composable
 internal fun Modifier.nuvioPlayerGlass(
     shape: Shape,
     enabled: Boolean,
     tint: Color = PlayerGlassSurfaceTint,
     rim: Boolean = true,
 ): Modifier {
-    if (!enabled) return this
+    val level = LocalMythosTokens.current.glassIntensity
+    if (!enabled || level == GlassUiIntensity.OFF) return this
+    val (backingAlpha, tintAlpha, rimAlpha) = when (level) {
+        GlassUiIntensity.OFF -> Triple(0f, 0f, 0f)
+        GlassUiIntensity.DARK -> Triple(0.58f, 0.05f, 0.16f)
+        GlassUiIntensity.BALANCED -> Triple(0.42f, 0.08f, 0.22f)
+        GlassUiIntensity.VIVID -> Triple(0.30f, 0.14f, 0.30f)
+    }
     val base = clip(shape)
-        .background(PlayerGlassDarkBacking, shape)
-        .background(tint, shape)
-    return if (rim) base.border(0.75.dp, PlayerGlassRimColor, shape) else base
+        .background(PlayerGlassDarkBacking.copy(alpha = backingAlpha), shape)
+        .background(tint.copy(alpha = tintAlpha), shape)
+    return if (rim) base.border(0.75.dp, PlayerGlassRimColor.copy(alpha = rimAlpha), shape) else base
 }
 
 /**

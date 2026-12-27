@@ -297,11 +297,11 @@ What changed is the title's own page.
 Tap → the questions. Hold → which provider and which model answers; providers without a key are
 absent, and a key whose model list was never fetched is refreshed as the sheet opens.
 
-Drawings: `docs/title-page-ai-2.4.9.html` / `.png` — the unchanged dock, the sheet, the two-step
+Drawings: `docs/ai/design/title-page-ai-2.4.9.html` — the unchanged dock, the sheet, the two-step
 picker, from the same numbers as the code.
 
 A live preview — tap the orb, tap a chip, or type your own and press Enter, and the panel answers
-with a mock stream — is `docs/preview-ask-ai-2.4.9.html`.
+with a mock stream — is `docs/ai/design/ask-ai-2.4.9.html`.
 
 Downloads are still reached from the stream list. Reverting the action row is one block.
 
@@ -343,7 +343,7 @@ rather than looked at:
 
 | Defect | Where | Fix |
 |---|---|---|
-| the scrim swallowed taps and did nothing, so the sheet could not be dismissed by touching outside it | `preview-ask-ai-2.4.9.html` | scrim click closes whatever is open, like `onDismissRequest` |
+| the scrim swallowed taps and did nothing, so the sheet could not be dismissed by touching outside it | `ask-ai-2.4.9.html` | scrim click closes whatever is open, like `onDismissRequest` |
 | the ✕ lived inside step one, so step two had no way to close at all | same | the ✕ sits above both steps, as it does in `AiModelPickerSheet` |
 | model rows had no handler: picking a model did nothing | same | a row sets the pick, ticks itself, closes the sheet |
 | every provider's step two listed **Groq's** models | same | `MODELS` per provider; Gemini offers Gemini's ids |

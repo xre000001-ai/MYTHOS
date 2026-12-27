@@ -1,22 +1,24 @@
 # Documentation index
 
-Everything that explains how MYTHOS is built, why it is built that way, and what was measured.
+Everything that explains how MYTHOS is built, why it is built that way, and what was measured while
+it was built. Every document here is in English.
 
 ## Start here
 
 | Document | Read it for |
 | --- | --- |
-| [../README.md](../README.md) | What the app is, features, build and release |
+| [../README.md](../README.md) | What the app is, features, build, release, downloads |
 | [../ARCHITECTURE.md](../ARCHITECTURE.md) | Module responsibilities, threading, state flows |
 | [PLUGIN_SPEC.md](PLUGIN_SPEC.md) | The declarative addon manifest protocol |
+| [design-preview.html](design-preview.html) | A browser walk through the whole UI, no APK needed |
 
 ## The assistant
 
 | Document | Read it for |
 | --- | --- |
-| [ai-design-review.md](ai-design-review.md) | Engine, provider ladder, keys, storage, UI, and the rules it follows |
-| [ai-web-research-2.5.1.md](ai-web-research-2.5.1.md) | How live web research works and what it may claim |
-| [search-model-picker-2.4.9.html](search-model-picker-2.4.9.html) | Search provider/model picker, as designed |
+| [ai/design-review.md](ai/design-review.md) | Engine, provider ladder, keys, storage, UI, and the rules it follows |
+| [ai/web-research-2.5.1.md](ai/web-research-2.5.1.md) | How live web research works and what it may claim |
+| [ai/design/](ai/design/) | Design drawings, as self-contained HTML pages: `ai-tab-designs`, `chat-table`, `chat-media-2.4.6`, `search-model-picker-2.4.9`, `title-page-ai-2.4.9`, `unified-search-ai-2.4.9`, `ask-ai-2.4.9`, `ai-keys` |
 
 ## Audits and performance
 
@@ -25,26 +27,20 @@ alone.
 
 | Document | Covers |
 | --- | --- |
-| [audit-2.5.8.md](audit-2.5.8.md) | Round 9: full-app audit, assistant token spend, streaming smoothness |
-| [perf-audit-2.5.6.md](perf-audit-2.5.6.md) | Rounds 4–8: catalogs, hero, transitions, playback |
-| [audit-2.5.6.md](audit-2.5.6.md) | 2.5.6 bug hunt |
-| [audit-2.5.5.md](audit-2.5.5.md) | 2.5.5 bug hunt |
-| [debug-pass-2.5.1.md](debug-pass-2.5.1.md) | 2.5.1 debug pass |
-| [REVISION-2.4.9.md](REVISION-2.4.9.md) | 2.4.9 revision notes |
+| [audits/audit-2.5.8.md](audits/audit-2.5.8.md) | Round 9: full-app audit, assistant token spend, streaming smoothness |
+| [audits/perf-audit-2.5.6.md](audits/perf-audit-2.5.6.md) | Rounds 4–8: catalogs, hero, transitions, playback |
+| [audits/audit-2.5.6.md](audits/audit-2.5.6.md) | 2.5.6 bug hunt |
+| [audits/audit-2.5.5.md](audits/audit-2.5.5.md) | 2.5.5 bug hunt |
+| [audits/debug-pass-2.5.1.md](audits/debug-pass-2.5.1.md) | 2.5.1 debug pass |
+| [audits/revision-2.4.9.md](audits/revision-2.4.9.md) | 2.4.9 revision notes |
 
-## Navigation, settings, design
+## Navigation and settings
 
 | Document | Read it for |
 | --- | --- |
-| [nav-dock-2.5.0.md](nav-dock-2.5.0.md) | Floating pill dock, first version |
-| [nav-dock-2.5.2.md](nav-dock-2.5.2.md) | Dock refinements |
-| [nav-dock-2.5.3.md](nav-dock-2.5.3.md) | Dock, current behaviour |
-| [ai-tab-designs.html](ai-tab-designs.html) | Assistant tab design directions |
-| [chat-table.html](chat-table.html) | Table rendering in chat |
-| [chat-media-2.4.6.html](chat-media-2.4.6.html) | Images and links in chat |
-| [title-page-ai-2.4.9.html](title-page-ai-2.4.9.html) | Title page with the AI orb |
-| [unified-search-ai-2.4.9.html](unified-search-ai-2.4.9.html) | AI row inside unified search |
-| [ui-preview.html](ui-preview.html) | General UI preview |
+| [nav-dock/nav-dock-2.5.0.md](nav-dock/nav-dock-2.5.0.md) | Floating pill dock, first version (with a browser preview) |
+| [nav-dock/nav-dock-2.5.2.md](nav-dock/nav-dock-2.5.2.md) | Dock refinements |
+| [nav-dock/nav-dock-2.5.3.md](nav-dock/nav-dock-2.5.3.md) | Dock, current behaviour |
 
 ## Research
 
@@ -60,5 +56,5 @@ alone.
 
 ## Assets
 
-`assets/` holds the banner and icon; `screenshots/` holds the images used by the README. Neither is
-part of the APK.
+`assets/` holds the banner and the launcher icon used by the README; `screenshots/` holds the images
+used by the README. Neither is part of the APK.

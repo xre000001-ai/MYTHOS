@@ -2,12 +2,10 @@ package app.mythos.ui.player
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.media.AudioManager
-import androidx.core.net.toUri
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -136,7 +134,6 @@ import app.mythos.core.model.BufferProfile
 import app.mythos.core.model.DecoderMode
 import app.mythos.core.model.DecoderPriorityMode
 import app.mythos.core.model.InternalPlayerEngine
-import app.mythos.core.model.MpvHardwareDecodeMode
 import app.mythos.core.model.NightModeLevel
 import app.mythos.core.model.PlayerToolbarButton
 import app.mythos.core.model.PlayerToolbarLayout
