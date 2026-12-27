@@ -1041,7 +1041,8 @@ internal fun NuvioAboutContent(
 internal fun <T> NuvioChipGroup(
     title: String,
     options: List<T>,
-    selected: T,
+    // Nullable: a set of numbers that matches none of the options must not light one of them up.
+    selected: T?,
     labelOf: (T) -> String,
     accent: Color,
     showDivider: Boolean = true,

@@ -139,8 +139,10 @@ fun MythosPillDock(
     // orb (negative lift) needs none of that, and the ball is placed from its own top edge instead.
     val liftPad = orbLift.coerceAtLeast(0.dp)
     val ring = 11.dp
-    // Tall enough for the pills, or for a large orb that hangs below them — whichever is more.
-    val contentHeight = maxOf(liftPad + pillHeight, liftPad - orbLift + orbSize)
+    // Tall enough for the pills, or for a large orb that hangs below them — whichever is more. The
+    // ring is part of the ball's box, so it is part of the height: without it a 96dp orb was drawn
+    // 11dp past the bottom of the dock, over the gesture bar and cut by anything that clips.
+    val contentHeight = maxOf(liftPad + pillHeight, liftPad - orbLift + orbSize + ring)
     // The ball is wider than the gap at most settings, so it sits over the pills' inner edges. The
     // tabs are inset by that overlap, or a caption ends up under the orb the moment either is
     // pushed: at orb 78 over a 58 gap that was 10dp on each side.

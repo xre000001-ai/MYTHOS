@@ -1233,6 +1233,7 @@ fun SettingsScreen(
                                 accent = tokens.accent,
                                 isTablet = isTablet,
                                 surfaceColor = tokens.surfaceColor,
+                                showLiveTv = prefs.showLiveTvInDock,
                                 onUpdate = viewModel::updateExtended,
                             )
                             Spacer(Modifier.height(12.dp))

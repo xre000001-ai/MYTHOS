@@ -70,13 +70,17 @@ private enum class DockPreset(
     companion object {
         val ALL = DockPreset.entries.toList()
 
-        /** The preset the current numbers came from, or Standard when they are hand-tuned. */
-        fun matching(settings: NuvioExtendedSettings): DockPreset = ALL.firstOrNull {
+        /**
+         * The preset the current numbers came from, or null when they are hand-tuned. It used to
+         * fall back to Standard, which meant a bar tuned by hand claimed to be Standard and the
+         * only chip that was lit was the one that had never been chosen.
+         */
+        fun matching(settings: NuvioExtendedSettings): DockPreset? = ALL.firstOrNull {
             it.heightDp == settings.navDockHeightDp &&
                 it.orbDp == settings.navOrbSizeDp &&
                 it.gapDp == settings.navDockGapDp &&
                 it.widthPercent == settings.navDockWidthPercent
-        } ?: STANDARD
+        }
     }
 }
 
@@ -97,6 +101,8 @@ internal fun NavDockTuningCard(
     accent: Color,
     isTablet: Boolean,
     surfaceColor: Color,
+    /** Whether the real dock carries a Live TV tab, so the preview shows the bar it will draw. */
+    showLiveTv: Boolean,
     onUpdate: ((NuvioExtendedSettings) -> NuvioExtendedSettings) -> Unit,
 ) {
     val pad = if (isTablet) 20.dp else 16.dp
@@ -105,7 +111,7 @@ internal fun NavDockTuningCard(
     NuvioSettingsCard(surfaceColor = surfaceColor) {
         Column(modifier = Modifier.padding(horizontal = pad, vertical = 10.dp)) {
 
-            DockPreview(ext = ext, accent = accent)
+            DockPreview(ext = ext, accent = accent, showLiveTv = showLiveTv)
 
             // One tap to the answer most people want: the bar in portrait is a tall, full-width
             // thing, and getting it out of the way should not be seven sliders.
@@ -276,15 +282,19 @@ internal fun NavDockTuningCard(
  * draws, with nothing to navigate to.
  */
 @Composable
-private fun DockPreview(ext: NuvioExtendedSettings, accent: Color) {
-    val sample = remember {
-        listOf(
-            DockDestination("preview_home", "Home", Icons.Rounded.Home),
-            DockDestination("preview_search", "Search", Icons.Rounded.Search),
-            DockDestination("preview_live", "Live", Icons.Rounded.LiveTv),
-            DockDestination("preview_library", "Library", Icons.Rounded.Bookmark),
-            DockDestination("preview_settings", "Settings", Icons.Rounded.Settings),
-        )
+private fun DockPreview(ext: NuvioExtendedSettings, accent: Color, showLiveTv: Boolean) {
+    // The same five tabs the nav host builds, minus Live TV when it is switched off: a preview that
+    // always shows a tab the real bar does not have is a preview of a different bar.
+    val sample = remember(showLiveTv) {
+        buildList {
+            add(DockDestination("preview_home", "Home", Icons.Rounded.Home))
+            add(DockDestination("preview_search", "Search", Icons.Rounded.Search))
+            if (showLiveTv) {
+                add(DockDestination("preview_live", "Live", Icons.Rounded.LiveTv))
+            }
+            add(DockDestination("preview_library", "Library", Icons.Rounded.Bookmark))
+            add(DockDestination("preview_settings", "Settings", Icons.Rounded.Settings))
+        }
     }
     Column(modifier = Modifier.padding(bottom = 4.dp)) {
         Row(
