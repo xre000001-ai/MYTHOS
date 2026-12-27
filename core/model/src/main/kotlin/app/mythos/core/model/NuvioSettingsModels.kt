@@ -363,6 +363,23 @@ data class NuvioExtendedSettings(
     // === Layout: Navigation Bar ===
     /** Translucent glass pills instead of solid black ones. */
     val navDockTransparent: Boolean = false,
+    /**
+     * The bar's own measurements, all in dp, all with the values the dock was drawn at before these
+     * were adjustable. Nothing has to be migrated: an install that never opens this screen reads
+     * exactly the dock it had.
+     */
+    val navDockHeightDp: Int = 64,
+    val navOrbSizeDp: Int = 64,
+    /** How far the orb's top edge rises above the pills. Negative sinks it into the bar. */
+    val navOrbLiftDp: Int = 17,
+    val navDockGapDp: Int = 52,
+    /** Share of the width the bar occupies, 70..100 percent. This is what stops it stretching edge
+     *  to edge on a tall phone. */
+    val navDockWidthPercent: Int = 100,
+    val navDockCornerDp: Int = 15,
+    val navDockLabels: Boolean = true,
+    /** Index into DockOrbTone.ALL. */
+    val navOrbToneIndex: Int = 0,
 
     // === AI (opened from the dock orb) ===
     val aiProvider: String = "OPENAI",

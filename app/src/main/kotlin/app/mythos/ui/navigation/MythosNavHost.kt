@@ -48,6 +48,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.DockOrbTone
 import app.mythos.core.designsystem.components.MythosPillDock
 import app.mythos.ui.ai.AiProvidersScreen
 import app.mythos.ai.AiChatViewModel
@@ -551,6 +552,16 @@ fun MythosNavHost(
                 onSelect = { navigateTab(it) },
                 onCenterAction = { showAiSheet = true },
                 transparent = prefs.extended.navDockTransparent,
+                // Everything the Navigation Bar screen can change. The defaults are this dock as it
+                // was before the screen existed, so an untouched install draws the same bar.
+                pillHeight = prefs.extended.navDockHeightDp.dp,
+                orbSize = prefs.extended.navOrbSizeDp.dp,
+                orbLift = prefs.extended.navOrbLiftDp.dp,
+                gap = prefs.extended.navDockGapDp.dp,
+                cornerRadius = prefs.extended.navDockCornerDp.dp,
+                widthFraction = prefs.extended.navDockWidthPercent / 100f,
+                labels = prefs.extended.navDockLabels,
+                orbTone = DockOrbTone.byIndex(prefs.extended.navOrbToneIndex),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()

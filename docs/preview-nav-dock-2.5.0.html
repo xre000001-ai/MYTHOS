@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MYTHOS 2.5.0 — Navigation bar, live</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;background:#07080B;color:#E8ECF4;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+       display:flex;gap:44px;padding:44px 40px 64px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+  h1{font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:#8A94A6;font-weight:600;margin:0 0 18px}
+
+  /* ── phone ─────────────────────────────────────────────── */
+  .phone{position:relative;width:390px;height:800px;border-radius:46px;background:
+      radial-gradient(120% 70% at 50% 0%, #1a2433 0%, #0a0d13 45%, #06070a 100%);
+      border:1px solid rgba(255,255,255,.10);overflow:hidden;flex:none;
+      box-shadow:0 40px 90px rgba(0,0,0,.65)}
+  .status{position:absolute;top:14px;left:0;right:0;display:flex;justify-content:space-between;
+      padding:0 26px;font-size:11px;color:#98A2B3;letter-spacing:.04em}
+  .page{position:absolute;inset:0;padding:96px 26px 0}
+  .page h2{margin:0;font-size:26px;letter-spacing:-.5px;font-weight:700}
+  .page .meta{margin-top:6px;font-size:11px;color:#8E98AB}
+  .page p{margin-top:12px;font-size:12.5px;color:#AEB8C8;line-height:1.6}
+  .rows{margin-top:22px;display:grid;gap:8px}
+  .rows div{height:44px;border-radius:12px;background:rgba(255,255,255,.045);border:.7px solid rgba(255,255,255,.06)}
+
+  /* ── the dock ──────────────────────────────────────────── */
+  .dockwrap{position:absolute;left:0;right:0;bottom:0;padding:0 15px 26px;display:flex;justify-content:center}
+  .dock{position:relative;width:100%}
+  .pills{display:flex;align-items:flex-start}
+  .pill{flex:1;display:flex;align-items:center;justify-content:space-evenly;padding:0 8px;
+        background:#000;box-shadow:0 14px 26px rgba(0,0,0,.5)}
+  .pill.solid{border:.7px solid transparent}
+  .pill.glass{background:rgba(0,0,0,.42);border:.7px solid rgba(255,255,255,.16);backdrop-filter:blur(9px)}
+  .pill.left{border-radius:999px 0 0 999px}
+  .pill.right{border-radius:0 999px 999px 0}
+  .tab{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:5px 0;border-radius:18px}
+  .tab svg{width:20px;height:20px;display:block}
+  .tab span{font-size:9px;font-weight:600;letter-spacing:.01em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tab.on{color:#fff}
+  .tab.off{color:rgba(255,255,255,.62)}
+  .orb{position:absolute;left:50%;transform:translateX(-50%);border-radius:999px}
+  .orb::after{content:"";position:absolute;inset:0;border-radius:999px;
+      background:radial-gradient(circle at 32% 26%, rgba(255,255,255,.85) 0%, rgba(255,255,255,.18) 22%, transparent 44%);}
+  .orb .rim{position:absolute;inset:-1.5px;border-radius:999px;border:1.5px solid rgba(255,255,255,.92)}
+
+  /* ── panel ─────────────────────────────────────────────── */
+  .panel{width:430px;flex:none}
+  .card{background:linear-gradient(180deg,#161A22,#11141A);border:.7px solid rgba(255,255,255,.10);
+        border-radius:20px;padding:16px 18px 20px}
+  .label{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 6px}
+  .label b{font-weight:600;font-size:13.5px}
+  .label i{font-style:normal;font-size:11.5px;color:#4FA8FF;font-variant-numeric:tabular-nums}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+  .chip{padding:7px 13px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;
+        background:rgba(255,255,255,.06);border:.7px solid rgba(255,255,255,.10);color:#C6CEDC;user-select:none}
+  .chip:hover{background:rgba(255,255,255,.10)}
+  .chip.sel{background:rgba(79,168,255,.16);border-color:rgba(79,168,255,.55);color:#8CC6FF}
+  .swatches{display:flex;gap:10px;margin-top:6px;flex-wrap:wrap}
+  .sw{width:30px;height:30px;border-radius:999px;cursor:pointer;border:1px solid rgba(255,255,255,.18)}
+  .sw.sel{border:2px solid #fff}
+  input[type=range]{-webkit-appearance:none;width:100%;height:4px;border-radius:9px;background:rgba(255,255,255,.14);margin:10px 0 4px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:999px;background:#4FA8FF;cursor:pointer}
+  .toggle{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
+  .switch{width:44px;height:26px;border-radius:999px;background:rgba(255,255,255,.14);position:relative;cursor:pointer;transition:background .18s}
+  .switch.on{background:#4FA8FF}
+  .switch i{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:999px;background:#fff;transition:left .18s}
+  .switch.on i{left:21px}
+  .reset{margin-top:18px;display:inline-block;padding:9px 16px;border-radius:999px;font-size:12.5px;font-weight:600;
+         background:rgba(255,255,255,.08);border:.7px solid rgba(255,255,255,.16);cursor:pointer}
+  .note{margin-top:14px;font-size:11.5px;color:#8A94A6}
+  .k{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#9FB4CE;background:rgba(255,255,255,.06);
+     padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+
+<div>
+  <h1>MYTHOS 2.5.0 · navigation bar, live</h1>
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>▮▮▮ ⌁</span></div>
+    <div class="page">
+      <h2>Dune: Part Two</h2>
+      <div class="meta">★ 8.5 · 2024 · 2h 46m · Sci-Fi</div>
+      <p>Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family.</p>
+      <div class="rows"><div></div><div></div><div></div></div>
+    </div>
+
+    <div class="dockwrap">
+      <div class="dock" id="dock">
+        <div class="pills" id="pills"></div>
+        <div class="orb" id="orb">
+          <div class="rim"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="card">
+    <div class="label"><b>Quick Size</b><i id="presetName">Standard</i></div>
+    <div class="chips" id="presets"></div>
+
+    <div class="label"><b>Orb Colour</b><i id="toneName">Azure</i></div>
+    <div class="swatches" id="swatches"></div>
+
+    <div class="label"><b>Orb Size</b><i id="vOrb">64 dp</i></div>
+    <input type="range" id="orb" min="40" max="96" step="1" value="64">
+
+    <div class="label"><b>Orb Lift</b><i id="vLift">17 dp</i></div>
+    <input type="range" id="lift" min="-12" max="30" step="1" value="17">
+
+    <div class="label"><b>Bar Height</b><i id="vHeight">64 dp</i></div>
+    <input type="range" id="height" min="48" max="84" step="1" value="64">
+
+    <div class="label"><b>Bar Width</b><i id="vWidth">100 %</i></div>
+    <input type="range" id="width" min="70" max="100" step="1" value="100">
+
+    <div class="label"><b>Gap Around Orb</b><i id="vGap">52 dp</i></div>
+    <input type="range" id="gap" min="30" max="80" step="1" value="52">
+
+    <div class="label"><b>Corner Radius</b><i id="vCorner">15 dp</i></div>
+    <input type="range" id="corner" min="0" max="28" step="1" value="15">
+
+    <div class="toggle"><b>Captions Under Icons</b><div class="switch on" id="labels"><i></i></div></div>
+
+    <div class="reset" id="reset">Reset to the dock as it shipped</div>
+    <div class="note">This is the same geometry the code runs: <span class="k">height = max(pad + barHeight, pad − lift + orbSize)</span>, the ball placed from its own top edge so a big orb overflows the bar instead of being squashed into it.</div>
+  </div>
+</div>
+
+<script>
+const TONES = [
+  ['Azure', '#0F86F9'], ['Violet', '#7C5CFF'], ['Emerald', '#10B981'], ['Amber', '#F59E0B'],
+  ['Rose', '#F43F5E'], ['Cyan', '#06B6D4'], ['Graphite', '#64748B'], ['Mono', '#E2E8F0']
+];
+const PRESETS = {
+  Minimal:  { height: 48, orb: 44, gap: 40, width: 82 },
+  Compact:  { height: 52, orb: 52, gap: 44, width: 90 },
+  Standard: { height: 64, orb: 64, gap: 52, width: 100 },
+  Large:    { height: 74, orb: 78, gap: 58, width: 100 }
+};
+const TABS = [
+  { name: 'Home',     on: true,  d: 'M12 3.2 3 10v10.8h6V14h6v6.8h6V10z' },
+  { name: 'Search',   on: false, d: 'M10.5 3a7.5 7.5 0 1 0 4.55 13.45l4 4 1.4-1.4-4-4A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z' },
+  { name: 'Live',     on: false, d: 'M4 6h16v10H4zM8 4h8v2H8zm4 12.5v2.5h-3v1h6v-1h-3v-2.5z' },
+  { name: 'Library',  on: false, d: 'M6 3h12v18l-6-4-6 4z' },
+  { name: 'Settings', on: false, d: 'M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zM12 2l1.4 2.5 2.8-.6.6 2.8L19.3 8l-1.3 2.6 1.3 2.6-2.5 1.3-.6 2.8-2.8-.6L12 19l-1.4-2.3-2.8.6-.6-2.8L4.7 13l1.3-2.4-1.3-2.6 2.5-1.3.6-2.8 2.8.6z' }
+];
+
+const state = { height: 64, orb: 64, lift: 17, gap: 52, width: 100, corner: 15, labels: true, tone: 0 };
+
+const pillsEl = document.getElementById('pills');
+const orbEl = document.getElementById('orb');
+
+function hexToRgb(h){ const n = parseInt(h.slice(1), 16); return [n>>16 & 255, n>>8 & 255, n & 255]; }
+function mix(hex, target, t){
+  const a = hexToRgb(hex), b = hexToRgb(target);
+  return `rgb(${a.map((v,i)=>Math.round(v + (b[i]-v)*t)).join(',')})`;
+}
+
+function renderPills(){
+  const half = Math.ceil(TABS.length / 2);
+  const left = TABS.slice(0, half), right = TABS.slice(half);
+  const shape = (side) => {
+    const r = state.corner;
+    return side === 'left'
+      ? `border-radius:999px ${r}px ${r}px 999px`
+      : `border-radius:${r}px 999px 999px ${r}px`;
+  };
+  // The ball is wider than the gap, so it sits over the pills' inner edges: keep the tabs clear of it.
+  const overlap = Math.max(0, (state.orb - state.gap) / 2);
+  const pill = (tabs, side) => `
+    <div class="pill glass ${side}" style="height:${state.height}px;${shape(side)};${side === 'left' ? `padding-right:${8 + overlap}px` : `padding-left:${8 + overlap}px`}">
+      ${tabs.map(t => `
+        <div class="tab ${t.on ? 'on' : 'off'}">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="${t.d}"/></svg>
+          ${state.labels ? `<span>${t.name}</span>` : ''}
+        </div>`).join('')}
+    </div>`;
+  pillsEl.innerHTML = pill(left, 'left') + `<div style="width:${state.gap}px;flex:none"></div>` + pill(right, 'right');
+  // pills start `pad` down, where pad = max(0, lift)
+  const pad = Math.max(0, state.lift);
+  pillsEl.style.paddingTop = pad + 'px';
+  pillsEl.style.width = state.width + '%';
+  pillsEl.style.margin = '0 auto';
+}
+
+function renderOrb(){
+  const pad = Math.max(0, state.lift);
+  const size = state.orb;
+  const top = pad - state.lift;                 // ball top inside the content box
+  const height = Math.max(pad + state.height, pad - state.lift + size);
+  const base = TONES[state.tone][1];
+  orbEl.style.width = size + 'px';
+  orbEl.style.height = size + 'px';
+  orbEl.style.top = top + 'px';
+  orbEl.style.background = `radial-gradient(circle at 32% 26%,
+      ${mix(base, '#FFFFFF', .62)} 0%, ${mix(base, '#FFFFFF', .34)} 22%, ${base} 44%,
+      ${mix(base, '#03060F', .42)} 62%, ${mix(base, '#03060F', .76)} 85%, ${mix(base, '#03060F', .94)} 100%)`;
+  orbEl.style.boxShadow = '0 10px 22px rgba(0,0,0,.55)';
+  document.getElementById('dock').style.height = height + 'px';
+  // the dock sits over the page, its own content box decides the height
+  document.getElementById('dock').style.paddingBottom = '0px';
+}
+
+function renderControls(){
+  document.getElementById('presets').innerHTML = Object.keys(PRESETS).map(name => {
+    const p = PRESETS[name];
+    const sel = p.height === state.height && p.orb === state.orb && p.gap === state.gap && p.width === state.width;
+    return `<div class="chip ${sel ? 'sel' : ''}" data-preset="${name}">${name}</div>`;
+  }).join('');
+  document.getElementById('presetName').textContent =
+    Object.keys(PRESETS).find(n => { const p = PRESETS[n];
+      return p.height === state.height && p.orb === state.orb && p.gap === state.gap && p.width === state.width; }) || 'Custom';
+  document.getElementById('swatches').innerHTML = TONES.map(([name, hex], i) =>
+    `<div class="sw ${i === state.tone ? 'sel' : ''}" data-tone="${i}" style="background:${hex}" title="${name}"></div>`).join('');
+  document.getElementById('toneName').textContent = TONES[state.tone][0];
+  document.getElementById('vOrb').textContent = state.orb + ' dp';
+  document.getElementById('vLift').textContent = state.lift + ' dp';
+  document.getElementById('vHeight').textContent = state.height + ' dp';
+  document.getElementById('vWidth').textContent = state.width + ' %';
+  document.getElementById('vGap').textContent = state.gap + ' dp';
+  document.getElementById('vCorner').textContent = state.corner + ' dp';
+  document.getElementById('labels').classList.toggle('on', state.labels);
+  for (const key of ['orb','lift','height','width','gap','corner']) {
+    document.getElementById(key).value = state[key];
+  }
+}
+
+function render(){ renderPills(); renderOrb(); renderControls(); }
+
+document.getElementById('presets').addEventListener('click', (e) => {
+  const name = e.target.dataset.preset;
+  if (!name) return;
+  Object.assign(state, PRESETS[name]);
+  render();
+});
+document.getElementById('swatches').addEventListener('click', (e) => {
+  const i = e.target.dataset.tone;
+  if (i === undefined) return;
+  state.tone = Number(i); render();
+});
+document.getElementById('labels').addEventListener('click', () => { state.labels = !state.labels; render(); });
+document.getElementById('reset').addEventListener('click', () => {
+  Object.assign(state, PRESETS.Standard, { lift: 17, corner: 15, labels: true, tone: 0 });
+  render();
+});
+for (const key of ['orb','lift','height','width','gap','corner']) {
+  document.getElementById(key).addEventListener('input', (e) => {
+    state[key] = Number(e.target.value);
+    renderPills(); renderOrb();
+    // only the numbers change while dragging; the chips re-evaluate on release
+    document.getElementById('v' + key[0].toUpperCase() + key.slice(1)).textContent =
+      state[key] + (key === 'width' ? ' %' : ' dp');
+  });
+  document.getElementById(key).addEventListener('change', render);
+}
+
+render();
+</script>
+</body>
+</html>

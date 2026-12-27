@@ -111,6 +111,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mythos.core.designsystem.components.DockOrbTone
 import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -552,7 +553,7 @@ fun SettingsScreen(
         SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
         SettingsCategory.LAYOUT_POSTER -> "${ext.effectiveGlobalPosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
         SettingsCategory.LAYOUT_DETAILS -> "Icon row ${if (prefs.iconActionRow) "on" else "off"} · Download ${if (prefs.showDownloadButton) "on" else "off"}"
-        SettingsCategory.LAYOUT_NAV -> "${if (prefs.extended.navDockTransparent) "Transparent" else "Solid"} dock · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
+        SettingsCategory.LAYOUT_NAV -> "${if (prefs.extended.navDockTransparent) "Transparent" else "Solid"} dock · ${prefs.extended.navDockWidthPercent}% wide · orb ${prefs.extended.navOrbSizeDp}dp ${DockOrbTone.byIndex(prefs.extended.navOrbToneIndex).label} · Live TV tab ${if (prefs.showLiveTvInDock) "shown" else "hidden"}"
         SettingsCategory.CONTENT_DISCOVERY -> "Manage search, addons, Live TV and home catalogs."
         SettingsCategory.SEARCH -> "${prefs.searchGroupingMode.label} · ${prefs.discoverDefaultLayout.label}${if (prefs.recentSearchesEnabled) " · ${prefs.recentSearches.size} recent" else " · History off"}"
         SettingsCategory.CATALOGS -> "$shownCatalogCount visible / ${orderedCatalogs.size} catalogs · ${prefs.customCatalogs.size} custom"
@@ -1227,17 +1228,25 @@ fun SettingsScreen(
                 SettingsCategory.LAYOUT_NAV -> {
                     item(key = "layout_nav_0") {
                         NuvioSettingsSection(title = "Navigation Bar", isTablet = isTablet) {
+                            NavDockTuningCard(
+                                ext = ext,
+                                accent = tokens.accent,
+                                isTablet = isTablet,
+                                surfaceColor = tokens.surfaceColor,
+                                onUpdate = viewModel::updateExtended,
+                            )
+                            Spacer(Modifier.height(12.dp))
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     // One dock for every device — no top bar, no side rail, no floating
-                                    // handle. The only choice left is the finish.
+                                    // handle. What is left is the finish, and the bar's own size.
                                     SegmentedSettingBlock(
                                         title = "Dock Finish",
                                         options = listOf(false, true), // solid, transparent
                                         selected = ext.navDockTransparent,
                                         labelOf = { transparent -> if (transparent) "Transparent" else "Solid" },
                                     ) { v -> viewModel.updateExtended { it.copy(navDockTransparent = v) } }
-                                    ToggleRow("Show Live TV Tab", prefs.showLiveTvInDock, showDivider = false) { viewModel.toggleLiveTvInDock(it) }
+                                    ToggleRow("Show Live TV Tab", prefs.showLiveTvInDock) { viewModel.toggleLiveTvInDock(it) }
                                 }
                             }
                         }

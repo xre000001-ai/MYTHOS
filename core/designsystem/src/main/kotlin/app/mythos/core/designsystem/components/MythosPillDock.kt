@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -44,6 +46,45 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Path
+
+/**
+ * The orb's colourway. The drawing is built from one base colour: the highlight is that colour
+ * mixed towards white, the depth towards black, so a tone is a single value and the orb still
+ * looks like a lit sphere rather than a flat disc.
+ */
+data class DockOrbTone(
+    val label: String,
+    val base: Long,
+    /**
+     * The six-stop ramp and the swirl tint, when a tone has to match a sphere that was drawn by
+     * hand before this existed. Empty means "derive it from [base]": the highlight mixed towards
+     * white, the depth towards black.
+     */
+    val ramp: List<Long> = emptyList(),
+) {
+    companion object {
+        // The shipped blue, stopped for stop, so defaulting to Azure draws the same sphere it drew
+        // before the colours were a setting.
+        val AZURE = DockOrbTone(
+            label = "Azure",
+            base = 0xFF0F86F9,
+            ramp = listOf(0xFF7CC2FF, 0xFF3BA0FC, 0xFF0F86F9, 0xFF0A63D8, 0xFF05307F, 0xFF01102E, 0xFFBEE6FF),
+        )
+        val ALL = listOf(
+            AZURE,
+            DockOrbTone("Violet", 0xFF7C5CFF),
+            DockOrbTone("Emerald", 0xFF10B981),
+            DockOrbTone("Amber", 0xFFF59E0B),
+            DockOrbTone("Rose", 0xFFF43F5E),
+            DockOrbTone("Cyan", 0xFF06B6D4),
+            DockOrbTone("Graphite", 0xFF64748B),
+            DockOrbTone("Mono", 0xFFE2E8F0),
+        )
+
+        /** Stored as an index in preferences; anything out of range falls back to the first tone. */
+        fun byIndex(index: Int): DockOrbTone = ALL.getOrElse(index) { AZURE }
+    }
+}
 
 /** One destination rendered in the navigation dock (and passed around by the nav host). */
 data class DockDestination(
@@ -72,6 +113,19 @@ fun MythosPillDock(
     onCenterAction: () -> Unit,
     modifier: Modifier = Modifier,
     transparent: Boolean = false,
+    // Everything below is tunable from Settings → Layout → Navigation Bar. The defaults are the dock
+    // as it always was: nothing moves until someone moves a slider.
+    pillHeight: Dp = 64.dp,
+    orbSize: Dp = 64.dp,
+    orbLift: Dp = 17.dp,
+    gap: Dp = 52.dp,
+    cornerRadius: Dp = 15.dp,
+    /** How much of the available width the bar takes, 0.4f..1f, centred. */
+    widthFraction: Float = 1f,
+    maxWidth: Dp = 520.dp,
+    /** Captions under the icons. Off = a slimmer bar with icons only. */
+    labels: Boolean = true,
+    orbTone: DockOrbTone = DockOrbTone.AZURE,
 ) {
     val haptics = LocalHapticFeedback.current
 
@@ -80,27 +134,41 @@ fun MythosPillDock(
     val leftTabs = shown.take((shown.size + 1) / 2)
     val rightTabs = shown.drop(leftTabs.size)
 
-    val pillHeight = 64.dp
-    val orbSize = 64.dp
-    val orbLift = 17.dp
-    val gap = 52.dp
     val sideMargin = 15.dp
+    // How far the pills are pushed down to make room for an orb that pokes out above them. A sunken
+    // orb (negative lift) needs none of that, and the ball is placed from its own top edge instead.
+    val liftPad = orbLift.coerceAtLeast(0.dp)
+    val ring = 11.dp
+    // Tall enough for the pills, or for a large orb that hangs below them — whichever is more.
+    val contentHeight = maxOf(liftPad + pillHeight, liftPad - orbLift + orbSize)
+    // The ball is wider than the gap at most settings, so it sits over the pills' inner edges. The
+    // tabs are inset by that overlap, or a caption ends up under the orb the moment either is
+    // pushed: at orb 78 over a 58 gap that was 10dp on each side.
+    val orbOverlap = ((orbSize - gap) / 2).coerceAtLeast(0.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             // Clamped so the pill never stretches across a tablet or a foldable's inner screen.
-            .widthIn(max = 520.dp)
+            .widthIn(max = maxWidth)
             .padding(horizontal = sideMargin, vertical = 10.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Box(modifier = Modifier.padding(top = orbLift)) {
-            Row(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(widthFraction.coerceIn(0.4f, 1f))
+                .height(contentHeight),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().padding(top = liftPad)) {
                 DockPill(
                     modifier = Modifier.weight(1f),
                     height = pillHeight,
+                    radius = cornerRadius,
+                    innerInset = orbOverlap,
                     radiusLeft = true,
                     transparent = transparent,
                     tabs = leftTabs,
+                    labels = labels,
                     currentRoute = currentRoute,
                     onSelect = onSelect,
                 )
@@ -108,34 +176,40 @@ fun MythosPillDock(
                 DockPill(
                     modifier = Modifier.weight(1f),
                     height = pillHeight,
+                    radius = cornerRadius,
+                    innerInset = orbOverlap,
                     radiusLeft = false,
                     transparent = transparent,
                     tabs = rightTabs,
+                    labels = labels,
                     currentRoute = currentRoute,
                     onSelect = onSelect,
                 )
             }
-        }
 
         // Raised centre orb, drawn over the gap.
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = (-11).dp) // ring padding 11dp − orbLift 17dp → ball sits 17dp above the pill
-                .size(orbSize + 22.dp)
+                // The ball's top edge sits `orbLift` above the pills; `ring` is padding around it.
+                .offset(y = liftPad - orbLift - ring)
+                // requiredSize, not size: a big orb is taller than the bar and must overflow it
+                // rather than be squashed into it.
+                .requiredSize(orbSize + ring * 2)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     enabled = true,
-                    onClickLabel = "Open addons",
+                    onClickLabel = "Open the assistant",
                     role = Role.Button,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onCenterAction()
                     },
                 )
-                .drawBehind { drawDockOrb(orbSize.toPx()) },
+                .drawBehind { drawDockOrb(orbSize.toPx(), orbTone) },
         )
+        }
     }
 }
 
@@ -143,16 +217,20 @@ fun MythosPillDock(
 private fun DockPill(
     modifier: Modifier,
     height: Dp,
+    radius: Dp,
+    /** Space kept clear on the side the orb sits, so nothing is drawn under the ball. */
+    innerInset: Dp,
     radiusLeft: Boolean,
     transparent: Boolean,
     tabs: List<DockDestination>,
+    labels: Boolean,
     currentRoute: String,
     onSelect: (String) -> Unit,
 ) {
     val shape = if (radiusLeft) {
-        RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp, topEnd = 15.dp, bottomEnd = 15.dp)
+        RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp, topEnd = radius, bottomEnd = radius)
     } else {
-        RoundedCornerShape(topStart = 15.dp, bottomStart = 15.dp, topEnd = 999.dp, bottomEnd = 999.dp)
+        RoundedCornerShape(topStart = radius, bottomStart = radius, topEnd = 999.dp, bottomEnd = 999.dp)
     }
     Row(
         modifier = modifier
@@ -166,6 +244,9 @@ private fun DockPill(
                 } else {
                     Modifier
                 },
+            )
+            .then(
+                if (radiusLeft) Modifier.padding(end = innerInset) else Modifier.padding(start = innerInset),
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -174,6 +255,7 @@ private fun DockPill(
             PillTab(
                 destination = destination,
                 selected = destination.route == currentRoute,
+                labels = labels,
                 onClick = { onSelect(destination.route) },
             )
         }
@@ -184,6 +266,7 @@ private fun DockPill(
 private fun PillTab(
     destination: DockDestination,
     selected: Boolean,
+    labels: Boolean,
     onClick: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -209,16 +292,18 @@ private fun PillTab(
             tint = tint,
             modifier = Modifier.size(20.dp),
         )
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(
-            text = destination.label,
-            color = tint,
-            fontSize = 9.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        if (labels) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = destination.label,
+                color = tint,
+                fontSize = 9.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -226,7 +311,19 @@ private fun PillTab(
  * The reference orb: azure glass with a white 2.5dp rim, a satin swirl highlight sweeping from the
  * upper centre to the lower left, a navy crescent on the right and a soft drop shadow.
  */
-private fun DrawScope.drawDockOrb(ballSize: Float) {
+private fun DrawScope.drawDockOrb(ballSize: Float, tone: DockOrbTone) {
+    // One base colour, mixed towards white for the highlight and towards black for the depth, so a
+    // tone keeps the sphere's shading instead of flattening it into a disc.
+    val base = Color(tone.base)
+    val ramp = tone.ramp
+    fun stopAt(index: Int, derived: Color): Color =
+        ramp.getOrNull(index)?.let { Color(it) } ?: derived
+    val lit = stopAt(0, lerp(base, Color.White, 0.62f))
+    val glow = stopAt(1, lerp(base, Color.White, 0.34f))
+    val shade = stopAt(3, lerp(base, Color(0xFF03060F), 0.42f))
+    val deep = stopAt(4, lerp(base, Color(0xFF03060F), 0.76f))
+    val deepest = stopAt(5, lerp(base, Color(0xFF03060F), 0.94f))
+    val swirl = stopAt(6, lerp(base, Color.White, 0.80f))
     val center = Offset(size.width / 2f, size.height / 2f)
     val r = ballSize / 2f
 
@@ -268,12 +365,12 @@ private fun DrawScope.drawDockOrb(ballSize: Float) {
         // Base sphere.
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to Color(0xFF7CC2FF),
-                0.22f to Color(0xFF3BA0FC),
-                0.44f to Color(0xFF0F86F9),
-                0.62f to Color(0xFF0A63D8),
-                0.85f to Color(0xFF05307F),
-                1.00f to Color(0xFF01102E),
+                0.00f to lit,
+                0.22f to glow,
+                0.44f to base,
+                0.62f to shade,
+                0.85f to deep,
+                1.00f to deepest,
                 center = Offset(center.x - r * 0.36f, center.y - r * 0.60f),
                 radius = r * 1.55f,
             ),
@@ -285,7 +382,7 @@ private fun DrawScope.drawDockOrb(ballSize: Float) {
             drawOval(
                 brush = Brush.radialGradient(
                     0.00f to Color.White.copy(alpha = 0.95f),
-                    0.46f to Color(0xFFBEE6FF).copy(alpha = 0.45f),
+                    0.46f to swirl.copy(alpha = 0.45f),
                     0.74f to Color.Transparent,
                     center = Offset(center.x - r * 0.10f, center.y + r * 0.30f),
                     radius = r * 0.95f,
@@ -308,7 +405,7 @@ private fun DrawScope.drawDockOrb(ballSize: Float) {
         // Navy crescent, lower right.
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to Color(0xFF020A2C).copy(alpha = 0.90f),
+                0.00f to deepest.copy(alpha = 0.90f),
                 1.00f to Color.Transparent,
                 center = Offset(center.x + r * 0.80f, center.y + r * 0.30f),
                 radius = r * 0.95f,
@@ -321,7 +418,7 @@ private fun DrawScope.drawDockOrb(ballSize: Float) {
             brush = Brush.radialGradient(
                 0.00f to Color.Transparent,
                 0.70f to Color.Transparent,
-                1.00f to Color(0xFF000C2C).copy(alpha = 0.55f),
+                1.00f to deepest.copy(alpha = 0.55f),
                 center = center,
                 radius = r,
             ),
