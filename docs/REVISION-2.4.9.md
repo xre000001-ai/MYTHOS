@@ -353,12 +353,17 @@ rather than looked at:
 
 ## 13. Not verified — stated plainly
 
-0. **The dock, the sheets and the title-page orb have not been seen on a device either.** The
+0. **The dock, the sheets and the title-page orb have not been seen on a device.** Build and lint
+   pass, the APK installs, but drag feel, tap targets and the glass sheet's contrast over a bright
+   poster are still unmeasured. The
    drawing is built from the same numbers as the code, but drag feel, tap targets and the glass
    sheet's contrast over a bright poster are unmeasured.
-1. **Nothing has been compiled.** `kotlinc -d` here is a syntax gate only; it cannot resolve
-   `androidx`/Compose. A Compose scope error is exactly the class of bug that reached CI once before
-   (`MythosAiPanel.kt:140`). **CI is the first real compile.**
+1. **Nothing was compiled here.** `kotlinc -d` in this sandbox is a syntax gate only: it cannot
+   resolve `androidx`/Compose and it does not run KSP. Two bugs of exactly that class reached CI:
+   `MythosAiPanel.kt:140` (a Compose scope error) and `DiscoverScreen.kt:184` — `@HiltViewModel`
+   left stranded above the `AiSearchTargetState` data class that the refactor inserted beneath it,
+   so Hilt tried to make a data class a view model and KSP stopped the build before Kotlin ran.
+   Both are fixed; **CI passed on `f4ce459` and the release APK is built from it.**
 2. **Nothing has run on a device.** Touch targets, sheet drag feel, poster row scrolling, and the AI
    block's position under a long result list are unmeasured.
 3. **Not pushed.** No token in this sandbox; `git push` fails with `could not read Username`.
