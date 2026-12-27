@@ -1136,10 +1136,10 @@ fun SettingsScreen(
                         ) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    // Automatic first: the app scores every catalog's artwork itself.
+                                    // Automatic first: the app samples every catalog on Home itself.
                                     HeroSourceRow(
                                         title = "Automatic",
-                                        subtitle = "Score every catalog and take the strongest artwork",
+                                        subtitle = "Take titles from every catalog, widescreen art first",
                                         selected = heroChosen.isEmpty(),
                                         accent = tokens.accent,
                                         isTablet = isTablet,

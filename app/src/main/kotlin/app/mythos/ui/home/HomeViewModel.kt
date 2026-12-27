@@ -13,6 +13,7 @@ import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.CatalogRail
 import app.mythos.core.model.CatalogRef
 import app.mythos.core.model.CustomCatalogSpec
+import app.mythos.core.model.HeroSelection
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.UpgradedCatalogPreset
@@ -259,35 +260,10 @@ class HomeViewModel @Inject constructor(
     private fun selectHeroes(
         rails: List<CatalogRail>,
         config: CatalogOrganizationConfig = CatalogOrganizationConfig(),
-    ): List<MediaItem> {
-        // The catalogs the reader picked feed the hero on their own — several of them, in any mix.
-        // When none of them is in this batch (a refresh that has not reached it yet, a disabled
-        // addon) the old pool is used instead of an empty billboard, so a choice can never blank Home.
-        val chosen = CatalogOrganizer.heroSources(config)
-        val pool = if (chosen.isEmpty()) rails else rails.filter { it.sourceKey in chosen }.ifEmpty { rails }
-        val heroSourceItems = pool.flatMap { it.items }
-            .distinctBy { it.id }
-            .distinctBy {
-                (it.backdropUrl?.takeIf { u -> ArtworkPolicy.hasRealBackdrop(u, it.posterUrl) } ?: it.posterUrl)
-                    ?.takeIf { u -> u.isNotBlank() } ?: it.id
-            }
-        val backdropItems = heroSourceItems.filter { item ->
-            ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)
-        }
-        // Prefer real widescreen backdrops from installed addon catalogs for the Hero billboard.
-        val heroPool = if (backdropItems.isNotEmpty()) backdropItems else heroSourceItems
-        return heroPool
-            .sortedByDescending { item ->
-                var score = 0
-                if (ArtworkPolicy.hasRealBackdrop(item.backdropUrl, item.posterUrl)) score += 6
-                if (!item.logoUrl.isNullOrBlank()) score += 2
-                if (item.overview.isNotBlank()) score += 1
-                if (item.tagline.isNotBlank()) score += 1
-                if (item.genres.isNotEmpty()) score += 1
-                score
-            }
-            .take(CatalogOrganizer.heroItemLimit(config))
-    }
+    ): List<MediaItem> =
+        // Which catalogs feed the billboard, and how their titles share it, lives in
+        // [HeroSelection] so it can be unit-tested away from the view model.
+        HeroSelection.pick(rails, config)
 
     fun refresh(forceRefresh: Boolean = false) {
         refreshJob?.cancel()

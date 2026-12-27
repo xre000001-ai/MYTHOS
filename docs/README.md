@@ -28,6 +28,7 @@ alone.
 
 | Document | Covers |
 | --- | --- |
+| [audits/audit-2.6.1.md](audits/audit-2.6.1.md) | Round 12: hero billboard mixes every chosen catalog instead of one |
 | [audits/audit-2.6.0.md](audits/audit-2.6.0.md) | Round 11: helmet brand identity, launcher icon set, art refresh, release verification |
 | [audits/audit-2.5.8.md](audits/audit-2.5.8.md) | Round 9: full-app audit, assistant token spend, streaming smoothness |
 | [audits/perf-audit-2.5.6.md](audits/perf-audit-2.5.6.md) | Rounds 4–8: catalogs, hero, transitions, playback |
