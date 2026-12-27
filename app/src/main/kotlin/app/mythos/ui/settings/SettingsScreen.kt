@@ -549,6 +549,12 @@ fun SettingsScreen(
         SettingsCategory.ACCOUNT -> "$watchedCount watched · $watchTimeText · $savedCount saved"
         SettingsCategory.APPEARANCE -> "${prefs.accentTheme.label.substringBefore(" ")} · ${prefs.backgroundMode.label} · ${prefs.glassIntensity.label}"
         SettingsCategory.LAYOUT -> "Home, streams, detail page, and navigation bar."
+        SettingsCategory.HERO -> {
+            val src = CatalogOrganizer.heroSources(prefs.catalogConfig)
+            val srcText = if (src.isEmpty()) "Automatic source" else "${src.size} catalog${if (src.size == 1) "" else "s"}"
+            "$srcText · ${CatalogOrganizer.heroItemLimit(prefs.catalogConfig)} titles · " +
+                if (prefs.heroAutoAdvance) "every ${CatalogOrganizer.heroAdvanceSeconds(prefs.catalogConfig)}s" else "manual"
+        }
         SettingsCategory.LAYOUT_HOME -> "${prefs.heroStyle.label}${if (prefs.catalogConfig.heroBackdropsOnly) " · Backdrops" else ""}${if (prefs.catalogConfig.maxItemsPerRail > 0) " · ${prefs.catalogConfig.maxItemsPerRail}/rail" else ""}"
         SettingsCategory.LAYOUT_CW -> "${ext.cwCardStyle.label} · ${ext.cwSortMode.label}"
         SettingsCategory.LAYOUT_POSTER -> "${ext.effectiveGlobalPosterShape(prefs.landscapeGrid).label} · ${ext.posterCornerRadiusDp}dp · Depth ${if (ext.cardDepthEnabled) ext.cardDepthSheen.label else "off"}"
@@ -1061,18 +1067,43 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsCategory.LAYOUT_HOME -> {
-                    item(key = "layout_home_0") {
-                        NuvioSettingsSection(title = "Hero Section", isTablet = isTablet) {
+                SettingsCategory.HERO -> {
+                    item(key = "hero_billboard") {
+                        NuvioSettingsSection(title = "Billboard", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Show Hero Section", ext.showHeroSection) { v ->
+                                        viewModel.updateExtended { it.copy(showHeroSection = v) }
+                                    }
                                     SegmentedSettingBlock("Hero Style", HeroStyle.entries, prefs.heroStyle, { it.label }) { viewModel.setHeroStyle(it) }
-                                    ToggleRow("Hero Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
-                                    ToggleRow("Dynamic Hero Background Tint", prefs.dynamicBackground) { viewModel.toggleDynamicBg(it) }
-                                    ToggleRow("Show Hero Section", ext.showHeroSection) { v -> viewModel.updateExtended { it.copy(showHeroSection = v) } }
-                                    ToggleRow("Hero: Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly) { enabled ->
+                                    // How many titles the billboard is allowed to rotate through. The
+                                    // old build always took six, with no way to ask for fewer or more.
+                                    SegmentedSettingBlock(
+                                        "Titles in Rotation",
+                                        listOf(3, 4, 6, 8, 10, 12),
+                                        CatalogOrganizer.heroItemLimit(prefs.catalogConfig),
+                                        { "$it" },
+                                    ) { v -> viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroItemLimit = v)) }
+                                    ToggleRow("Auto-Advance", prefs.heroAutoAdvance) { viewModel.toggleHeroAutoAdvance(it) }
+                                    if (prefs.heroAutoAdvance) {
+                                        SegmentedSettingBlock(
+                                            "Advance Every",
+                                            listOf(3, 5, 7, 10, 15),
+                                            CatalogOrganizer.heroAdvanceSeconds(prefs.catalogConfig),
+                                            { "${it}s" },
+                                        ) { v -> viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroAdvanceSeconds = v)) }
+                                    }
+                                    ToggleRow("Widescreen Backdrops Only", prefs.catalogConfig.heroBackdropsOnly, showDivider = false) { enabled ->
                                         viewModel.saveCatalogConfig(prefs.catalogConfig.copy(heroBackdropsOnly = enabled))
                                     }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "hero_trailer") {
+                        NuvioSettingsSection(title = "Trailer Behind The Billboard", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     ToggleRow("Hero Trailer Playback", ext.heroTrailerPlayback) { v -> viewModel.updateExtended { it.copy(heroTrailerPlayback = v) } }
                                     ToggleRow("Start Trailer With Sound", ext.heroTrailerStartUnmuted) { v -> viewModel.updateExtended { it.copy(heroTrailerStartUnmuted = v) } }
                                     SegmentedSettingBlock("Trailer Start Delay", listOf(1, 2, 3, 5, 8), ext.heroTrailerStartDelaySec, { "${it}s" }, showDivider = false) { v ->
@@ -1082,6 +1113,99 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item(key = "hero_tint") {
+                        NuvioSettingsSection(title = "Ambience", isTablet = isTablet) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
+                                    ToggleRow("Dynamic Hero Background Tint", prefs.dynamicBackground, showDivider = false) { viewModel.toggleDynamicBg(it) }
+                                }
+                            }
+                        }
+                    }
+                    val heroChosen = CatalogOrganizer.heroSources(prefs.catalogConfig)
+                    item(key = "hero_source_header") {
+                        NuvioSettingsSection(
+                            title = "Hero Source",
+                            isTablet = isTablet,
+                            badge = if (heroChosen.isEmpty()) "Automatic" else "${heroChosen.size} selected",
+                        ) {
+                            NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    // Automatic first: the app scores every catalog's artwork itself.
+                                    HeroSourceRow(
+                                        title = "Automatic",
+                                        subtitle = "Score every catalog and take the strongest artwork",
+                                        selected = heroChosen.isEmpty(),
+                                        accent = tokens.accent,
+                                        isTablet = isTablet,
+                                        icon = Icons.Rounded.AutoAwesome,
+                                    ) {
+                                        viewModel.saveCatalogConfig(CatalogOrganizer.clearHeroSources(prefs.catalogConfig))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = if (isTablet) 18.dp else 14.dp)
+                                            .height(0.6.dp)
+                                            .background(Color.White.copy(alpha = 0.07f)),
+                                    )
+                                    Text(
+                                        text = "Or feed the billboard from catalogs you choose — more than one is allowed.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextMuted,
+                                        modifier = Modifier.padding(horizontal = if (isTablet) 18.dp else 14.dp, vertical = 10.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = if (isTablet) 14.dp else 10.dp)
+                                            .padding(bottom = 8.dp),
+                                    ) {
+                                        MythosInputField(
+                                            value = catalogFilterQuery,
+                                            onValueChange = { catalogFilterQuery = it },
+                                            placeholder = "Filter catalogs by name or addon…",
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MythosColors.TextMuted, modifier = Modifier.size(16.dp))
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    itemsIndexed(
+                        items = orderedCatalogs.filter { ref ->
+                            catalogFilterQuery.isBlank() || run {
+                                val q = catalogFilterQuery.trim().lowercase()
+                                CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig).lowercase().contains(q) ||
+                                    ref.addonName.lowercase().contains(q) ||
+                                    ref.originalName.lowercase().contains(q)
+                            }
+                        },
+                        key = { _, ref -> "hero_src_${ref.key}" },
+                    ) { _, ref ->
+                        HeroSourceRow(
+                            title = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig),
+                            subtitle = "${ref.addonName} · ${CatalogOrganizer.typeLabel(ref.type)}",
+                            selected = ref.key in heroChosen,
+                            accent = tokens.accent,
+                            isTablet = isTablet,
+                        ) {
+                            viewModel.saveCatalogConfig(CatalogOrganizer.toggleHeroSource(ref.key, prefs.catalogConfig))
+                        }
+                    }
+                    if (heroChosen.isNotEmpty()) {
+                        item(key = "hero_source_clear") {
+                            BulkActionChip(label = "Back to Automatic", icon = Icons.Rounded.AutoAwesome) {
+                                viewModel.saveCatalogConfig(CatalogOrganizer.clearHeroSources(prefs.catalogConfig))
+                                cacheNotice = "Hero billboard is back on automatic selection."
+                            }
+                        }
+                    }
+                }
+
+                SettingsCategory.LAYOUT_HOME -> {
                     item(key = "layout_home_1") {
                         NuvioSettingsSection(title = "Catalog Rails & Cards", isTablet = isTablet) {
                             NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
@@ -1097,7 +1221,7 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    ToggleRow("Show Catalog Type", ext.showCatalogType) { v -> viewModel.updateExtended { it.copy(showCatalogType = v) } }
+                                    ToggleRow("Collection Folders: Show Type Suffix", ext.showCatalogType) { v -> viewModel.updateExtended { it.copy(showCatalogType = v) } }
                                     ToggleRow("Hide Unreleased Content", ext.hideUnreleasedContent) { v -> viewModel.updateExtended { it.copy(hideUnreleasedContent = v) } }
                                     ToggleRow("Keep Home Focused", ext.keepHomeFocused) { v -> viewModel.updateExtended { it.copy(keepHomeFocused = v) } }
                                     ToggleRow("Follow Addons Order", ext.followAddonsOrder) { v -> viewModel.updateExtended { it.copy(followAddonsOrder = v) } }
@@ -1529,7 +1653,7 @@ fun SettingsScreen(
                                                     prefs.catalogConfig.customNames.isNotEmpty() ||
                                                     prefs.catalogConfig.hiddenTitleKeys.isNotEmpty() ||
                                                     prefs.catalogConfig.hiddenLabelKeys.isNotEmpty() ||
-                                                    prefs.catalogConfig.heroSourceKey.isNotEmpty()
+                                                    CatalogOrganizer.heroSources(prefs.catalogConfig).isNotEmpty()
                                                 ) {
                                                     BulkActionChip(label = "Reset Order", icon = Icons.Rounded.Refresh) {
                                                         viewModel.saveCatalogConfig(CatalogOrganizer.resetOrganization(prefs.catalogConfig))
@@ -1564,12 +1688,12 @@ fun SettingsScreen(
                                     val isVisible = ref.key !in prefs.catalogConfig.hiddenKeys
                                     val titleOn = CatalogOrganizer.titleShown(ref.key, prefs.catalogConfig)
                                     val namesOn = CatalogOrganizer.labelShown(ref.key, prefs.catalogConfig)
-                                    val isHeroSource = prefs.catalogConfig.heroSourceKey.trim() == ref.key
+                                    val isHeroSource = ref.key in CatalogOrganizer.heroSources(prefs.catalogConfig)
                                     val displayTitle = CatalogOrganizer.resolveTitle(ref, prefs.catalogConfig)
                                     val hasCustomName = prefs.catalogConfig.customNames.containsKey(ref.key)
                                     val badges = buildList {
                                         add(ref.addonName)
-                                        add(ref.type.uppercase())
+                                        add(CatalogOrganizer.typeLabel(ref.type))
                                         if (ref.supportsSearch) add("Search")
                                         if (ref.requiresExtra) add("Filter")
                                     }.joinToString(" · ")
@@ -1641,16 +1765,41 @@ fun SettingsScreen(
                                                     )
                                                 }
                                             }
-                                            FlowRow(
+                                            // The three per-catalog switches, as pills that read as
+                                            // switches: filled in the accent when on, quiet when off.
+                                            Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
-                                                CatalogOrderButton(label = "Top", enabled = !isFirst) {
-                                                    viewModel.saveCatalogConfig(
-                                                        CatalogOrganizer.moveToTop(allCatalogKeys, ref.key, prefs.catalogConfig),
-                                                    )
+                                                CatalogPillToggle(
+                                                    label = "Row title",
+                                                    on = titleOn,
+                                                    accent = tokens.accent,
+                                                ) {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.toggleTitle(ref.key, prefs.catalogConfig))
                                                 }
+                                                CatalogPillToggle(
+                                                    label = "Names",
+                                                    on = namesOn,
+                                                    accent = tokens.accent,
+                                                ) {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.toggleLabel(ref.key, prefs.catalogConfig))
+                                                }
+                                                CatalogPillToggle(
+                                                    label = "Hero",
+                                                    on = isHeroSource,
+                                                    accent = tokens.accent,
+                                                    icon = Icons.Rounded.AutoAwesome,
+                                                ) {
+                                                    viewModel.saveCatalogConfig(CatalogOrganizer.toggleHeroSource(ref.key, prefs.catalogConfig))
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
                                                 CatalogOrderIconButton(Icons.Rounded.ArrowUpward, "Move Up", enabled = !isFirst) {
                                                     viewModel.saveCatalogConfig(
                                                         CatalogOrganizer.moveUp(allCatalogKeys, ref.key, prefs.catalogConfig),
@@ -1661,46 +1810,36 @@ fun SettingsScreen(
                                                         CatalogOrganizer.moveDown(allCatalogKeys, ref.key, prefs.catalogConfig),
                                                     )
                                                 }
+                                                CatalogOrderButton(label = "Top", enabled = !isFirst) {
+                                                    viewModel.saveCatalogConfig(
+                                                        CatalogOrganizer.moveToTop(allCatalogKeys, ref.key, prefs.catalogConfig),
+                                                    )
+                                                }
                                                 CatalogOrderButton(label = "Bottom", enabled = !isLast) {
                                                     viewModel.saveCatalogConfig(
                                                         CatalogOrganizer.moveToBottom(allCatalogKeys, ref.key, prefs.catalogConfig),
                                                     )
                                                 }
+                                                Spacer(Modifier.weight(1f))
                                                 CatalogOrderIconButton(Icons.Rounded.Edit, "Rename", enabled = true) {
                                                     renameCatalogDraft = prefs.catalogConfig.customNames[ref.key] ?: ref.originalName
                                                     renamingCatalog = ref
                                                 }
-                                                // The heading of this row, on Home and anywhere else it
-                                                // is drawn. The row keeps its posters either way.
-                                                CatalogOrderButton(
-                                                    label = if (titleOn) "Row title on" else "Row title off",
-                                                    enabled = true,
-                                                ) {
-                                                    viewModel.saveCatalogConfig(
-                                                        CatalogOrganizer.toggleTitle(ref.key, prefs.catalogConfig),
-                                                    )
-                                                }
-                                                // The show name under every poster in this row.
-                                                CatalogOrderButton(
-                                                    label = if (namesOn) "Names on" else "Names off",
-                                                    enabled = true,
-                                                ) {
-                                                    viewModel.saveCatalogConfig(
-                                                        CatalogOrganizer.toggleLabel(ref.key, prefs.catalogConfig),
-                                                    )
-                                                }
-                                                // Which catalog feeds the billboard at the top of Home.
-                                                // One at a time; pressing the chosen one hands the choice
-                                                // back to the app.
-                                                CatalogOrderButton(
-                                                    label = if (isHeroSource) "Hero ✓" else "Hero",
-                                                    enabled = true,
-                                                ) {
-                                                    viewModel.saveCatalogConfig(
-                                                        CatalogOrganizer.toggleHeroSource(ref.key, prefs.catalogConfig),
-                                                    )
-                                                }
                                             }
+                                            Text(
+                                                text = buildString {
+                                                    append(if (isVisible) "Shown on Home" else "Hidden — still searchable")
+                                                    append(" · Row title ")
+                                                    append(if (titleOn) "on" else "off")
+                                                    append(" · Names ")
+                                                    append(if (namesOn) "on" else "off")
+                                                    if (isHeroSource) append(" · In hero pool")
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MythosColors.TextMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                     }
                                 }
@@ -1708,13 +1847,16 @@ fun SettingsScreen(
 
                             if (orderedCatalogs.isNotEmpty()) {
                                 item(key = "catalogs_hero_note") {
-                                    val heroKey = prefs.catalogConfig.heroSourceKey.trim()
-                                    val heroName = if (heroKey.isEmpty()) {
+                                    val heroKeys = CatalogOrganizer.heroSources(prefs.catalogConfig)
+                                    val heroName = if (heroKeys.isEmpty()) {
                                         "Automatic — the best artwork from every catalog"
                                     } else {
-                                        orderedCatalogs.firstOrNull { it.key == heroKey }
-                                            ?.let { CatalogOrganizer.resolveTitle(it, prefs.catalogConfig) }
-                                            ?: "Automatic — the chosen catalog is no longer installed"
+                                        orderedCatalogs
+                                            .filter { it.key in heroKeys }
+                                            .map { CatalogOrganizer.resolveTitle(it, prefs.catalogConfig) }
+                                            .take(3)
+                                            .joinToString(", ")
+                                            .ifEmpty { "Automatic — the chosen catalogs are no longer installed" }
                                     }
                                     NuvioSettingsCard(surfaceColor = tokens.surfaceColor) {
                                         Column(
@@ -1731,12 +1873,12 @@ fun SettingsScreen(
                                             Text(
                                                 heroName,
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (heroKey.isEmpty()) Color.White else tokens.accent,
+                                                color = if (heroKeys.isEmpty()) Color.White else tokens.accent,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                "Press Hero on any catalog row above to draw the top of Home from it. Press it again to go back to Automatic.",
+                                                "Press Hero on any catalog row above to add it to the billboard pool; several can feed it. Full control — titles in rotation, speed and source — lives in Settings › Hero Billboard.",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MythosColors.TextMuted,
                                             )
@@ -3706,6 +3848,103 @@ private fun HubStatusChip(
 }
 
 @Composable
+/**
+ * One catalog (or "Automatic") in the hero pool picker: a full-width row that reads as a switch,
+ * with the check mark filled in the accent when the catalog feeds the billboard.
+ */
+/** A per-catalog switch drawn as a pill: filled in the accent when on, quiet outline when off. */
+@Composable
+private fun CatalogPillToggle(
+    label: String,
+    on: Boolean,
+    accent: Color,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (on) accent.copy(alpha = 0.18f) else MythosColors.Mist)
+            .border(
+                0.75.dp,
+                if (on) accent.copy(alpha = 0.55f) else MythosColors.HairlineSubtle,
+                CircleShape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (on) accent else MythosColors.TextMuted,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = if (on) accent else MythosColors.TextMuted,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun HeroSourceRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    accent: Color,
+    isTablet: Boolean,
+    icon: ImageVector = Icons.Rounded.ViewCarousel,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
+            .padding(
+                horizontal = if (isTablet) 18.dp else 14.dp,
+                vertical = if (isTablet) 12.dp else 11.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = if (selected) Icons.Rounded.CheckCircle else icon,
+            contentDescription = null,
+            tint = if (selected) accent else Color.White.copy(alpha = 0.34f),
+            modifier = Modifier.size(18.dp),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                color = if (selected) accent.copy(alpha = 0.85f) else MythosColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private fun BulkActionChip(
     label: String,
     icon: ImageVector,

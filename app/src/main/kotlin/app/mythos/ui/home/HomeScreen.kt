@@ -436,8 +436,10 @@ fun HomeScreen(
                     var heroTrailerActive by remember(active.id) { mutableStateOf(false) }
                     var heroTrailerMuted by remember(active.id, ext.heroTrailerStartUnmuted) { mutableStateOf(!ext.heroTrailerStartUnmuted) }
 
+                    val heroAdvanceMs = CatalogOrganizer.heroAdvanceSeconds(prefs.catalogConfig) * 1_000
                     LaunchedEffect(
                         prefs.heroAutoAdvance,
+                        heroAdvanceMs,
                         heroItems.size,
                         heroVisible,
                         isUserDraggingHero,
@@ -450,7 +452,7 @@ fun HomeScreen(
                         }
                         heroProgress.animateTo(
                             targetValue = 1f,
-                            animationSpec = tween(durationMillis = 5_500, easing = LinearEasing),
+                            animationSpec = tween(durationMillis = heroAdvanceMs, easing = LinearEasing),
                         )
                         val next = (pagerState.settledPage + 1) % heroItems.size
                         heroScope.launch {

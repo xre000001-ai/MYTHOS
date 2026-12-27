@@ -212,3 +212,46 @@ deleted rather than commented.
 per-line layout).
 
 **Verified before tagging:** `kotlinc` parse gate clean on all seven touched files.
+
+## Round 7 — the Hero tab, one-line catalog headings, and catalog rows that carry their state
+
+**Why the hero felt unfinished.** Three limits stacked: the pool could only ever hold *one* catalog
+(`heroSourceKey: String`), the count was a hard-coded `.take(6)` inside `selectHeroes`, and the pace was a
+literal `5_500` ms in the billboard's `LaunchedEffect`. None of the three was reachable from Settings, and
+the hero rows were buried in Home Layout next to card options.
+
+**Model.** `CatalogOrganizationConfig` now holds `heroSourceKeys: Set<String>`, `heroItemLimit` and
+`heroAdvanceSeconds`; `heroSources`, `heroItemLimit`, `heroAdvanceSeconds` normalise and clamp them
+(1–12 titles, 3–20 s), `toggleHeroSource` adds and removes instead of replacing, `clearHeroSources`
+returns to automatic, and `decode` clamps both numbers so a hand-edited backup cannot wedge the billboard.
+
+**Wiring.** `HomeViewModel.selectHeroes` filters the pool to `it.sourceKey in chosen` (still `.ifEmpty { rails }`)
+and takes `heroItemLimit(config)`; `HomeScreen` runs the pager on `heroAdvanceSeconds * 1_000`.
+
+**A settings page of its own.** New root category `SettingsCategory.HERO` ("Hero Billboard", Look group):
+show/hide the section, hero style, **Titles in Rotation** 3–12, auto-advance, **Advance Every** 3–15 s
+(only shown when auto-advance is on), widescreen-backdrops-only, the trailer trio, dynamic tint, and a
+**Hero Source** picker — Automatic plus every installed catalog, multi-select, with a filter field, the
+addon name under each catalog, and "Back to Automatic". The hero rows left Home Layout, so they are no
+longer duplicated in two places.
+
+**Catalog headings are one line again.** The rail heading used to be the catalog name with the addon's
+name and the type appended as a second line ("Trending" / "Experience · SERIES"). `CatalogOrganizer.catalogHeading`
+builds `"<catalog name> <Type>"` — "Trending Series" — and both the repository's `CatalogRail.title` and
+Discover's section header use it, so the addon name is no longer part of any row heading (it still labels
+the catalog in Settings, where it belongs). `CatalogRail.subtitle` is no longer set for addon catalogs.
+The old "Show Catalog Type" switch only ever affected collection folders, so it is now labelled that way.
+
+**Catalog rows.** Each row carries three pill switches that read as switches — **Row title**, **Names**,
+**Hero** — filled in the accent when on; then a compact order line (Up, Down, Top, Bottom, Rename); then a
+one-line summary ("Shown on Home · Row title on · Names off · In hero pool"). The type in the subtitle now
+uses the same label mapping as the headings.
+
+**Responsiveness fix found on the way.** `setCatalogConfig` called a full `refresh()` for *any* config
+change, so flipping a heading or moving the billboard refetched every catalog. Configs that differ only in
+display-only fields (`hiddenTitleKeys`, `hiddenLabelKeys`, the hero fields) now recompute the heroes from
+the rails already in memory and skip the network entirely.
+
+**Tests.** Multi-select add/remove, blank-key clears, `heroItemLimit`/`heroAdvanceSeconds` clamping plus
+their survive-decode behaviour, `catalogHeading` for series/movies/anime/blank-name, and
+`resetOrganization` restoring the defaults.

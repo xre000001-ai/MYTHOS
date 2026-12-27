@@ -153,6 +153,14 @@ internal enum class SettingsCategory(
         searchKeywords = "layout home continue watching streams detail page navigation bar dock hero poster card grid landscape",
         rootOrder = 3,
     ),
+    HERO(
+        title = "Hero Billboard",
+        description = "Which catalogs feed the billboard, how many titles rotate, and how fast.",
+        icon = Icons.Rounded.AutoAwesome,
+        group = SettingsGroup.LOOK,
+        searchKeywords = "hero billboard banner backdrop rotate rotation limit titles count auto advance speed interval style trailer source catalog pick choose",
+        rootOrder = 4,
+    ),
     LAYOUT_HOME(
         title = "Home Layout",
         description = "Hero style, backdrops, rail limit and 16:9 grid.",

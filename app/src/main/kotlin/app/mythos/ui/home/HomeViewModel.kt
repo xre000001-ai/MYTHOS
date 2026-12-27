@@ -106,11 +106,36 @@ class HomeViewModel @Inject constructor(
     fun setCatalogConfig(config: CatalogOrganizationConfig) {
         val wasInitialized = catalogConfigInitialized
         catalogConfigInitialized = true
-        if (!wasInitialized || _catalogConfig.value != config) {
-            _catalogConfig.value = config
-            if (latestEnabledAddonsSignature != null) refresh()
+        if (wasInitialized && _catalogConfig.value == config) return
+        val previous = _catalogConfig.value
+        _catalogConfig.value = config
+
+        // Turning a heading off, renaming posters' labels, or moving the billboard to another catalog
+        // are pure display choices: the rails already in memory are enough. Refetching every catalog
+        // for them made the switch feel laggy and spent the network for nothing.
+        if (wasInitialized && previous.differsOnlyInDisplay(config)) {
+            val rails = _state.value.rails
+            if (rails.isNotEmpty()) {
+                viewModelScope.launch {
+                    val heroes = withContext(Dispatchers.Default) { selectHeroes(rails, config) }
+                    _state.value = _state.value.copy(heroes = heroes)
+                }
+                return
+            }
         }
+        if (latestEnabledAddonsSignature != null) refresh()
     }
+
+    /** True when the two configs differ only where the UI reads the setting directly. */
+    private fun CatalogOrganizationConfig.differsOnlyInDisplay(other: CatalogOrganizationConfig): Boolean =
+        copy(
+            hiddenTitleKeys = other.hiddenTitleKeys,
+            hiddenLabelKeys = other.hiddenLabelKeys,
+            heroSourceKeys = other.heroSourceKeys,
+            heroItemLimit = other.heroItemLimit,
+            heroAdvanceSeconds = other.heroAdvanceSeconds,
+            heroBackdropsOnly = other.heroBackdropsOnly,
+        ) == other
 
     fun setTmdbCatalogOptions(
         apiKey: String,
@@ -235,11 +260,11 @@ class HomeViewModel @Inject constructor(
         rails: List<CatalogRail>,
         config: CatalogOrganizationConfig = CatalogOrganizationConfig(),
     ): List<MediaItem> {
-        // A catalog the reader picked feeds the hero on its own. When that catalog is not in this
-        // batch — a refresh that has not reached it yet, a disabled addon — the old pool is used
-        // instead of an empty billboard, so the choice can never blank Home.
-        val chosen = CatalogOrganizer.heroSource(config)
-        val pool = if (chosen.isEmpty()) rails else rails.filter { it.sourceKey == chosen }.ifEmpty { rails }
+        // The catalogs the reader picked feed the hero on their own — several of them, in any mix.
+        // When none of them is in this batch (a refresh that has not reached it yet, a disabled
+        // addon) the old pool is used instead of an empty billboard, so a choice can never blank Home.
+        val chosen = CatalogOrganizer.heroSources(config)
+        val pool = if (chosen.isEmpty()) rails else rails.filter { it.sourceKey in chosen }.ifEmpty { rails }
         val heroSourceItems = pool.flatMap { it.items }
             .distinctBy { it.id }
             .distinctBy {
@@ -261,7 +286,7 @@ class HomeViewModel @Inject constructor(
                 if (item.genres.isNotEmpty()) score += 1
                 score
             }
-            .take(6)
+            .take(CatalogOrganizer.heroItemLimit(config))
     }
 
     fun refresh(forceRefresh: Boolean = false) {

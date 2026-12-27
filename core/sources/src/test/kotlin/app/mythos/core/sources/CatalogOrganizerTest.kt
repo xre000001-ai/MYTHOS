@@ -169,26 +169,56 @@ class CatalogOrganizerTest {
     }
 
     @Test
-    fun toggleHeroSource_selectsOneThenClearsBackToAutomatic() {
+    fun toggleHeroSource_addsSeveralAndRemovesTheTappedOne() {
         val base = CatalogOrganizationConfig()
-        assertThat(CatalogOrganizer.heroSource(base)).isEmpty()
+        assertThat(CatalogOrganizer.heroSources(base)).isEmpty()
 
-        val chosen = CatalogOrganizer.toggleHeroSource(c1.key, base)
-        assertThat(CatalogOrganizer.heroSource(chosen)).isEqualTo(c1.key)
+        val one = CatalogOrganizer.toggleHeroSource(c1.key, base)
+        assertThat(CatalogOrganizer.heroSources(one)).containsExactly(c1.key)
 
-        // Choosing another catalog replaces the choice rather than adding a second one.
-        val other = CatalogOrganizer.toggleHeroSource(c3.key, chosen)
-        assertThat(CatalogOrganizer.heroSource(other)).isEqualTo(c3.key)
-        assertThat(CatalogOrganizer.heroSource(other)).isNotEqualTo(c1.key)
+        // A second catalog joins the pool instead of replacing the first.
+        val two = CatalogOrganizer.toggleHeroSource(c3.key, one)
+        assertThat(CatalogOrganizer.heroSources(two)).containsExactly(c1.key, c3.key)
 
-        val cleared = CatalogOrganizer.toggleHeroSource(c3.key, other)
-        assertThat(CatalogOrganizer.heroSource(cleared)).isEmpty()
+        val back = CatalogOrganizer.toggleHeroSource(c1.key, two)
+        assertThat(CatalogOrganizer.heroSources(back)).containsExactly(c3.key)
+
+        assertThat(CatalogOrganizer.heroSources(CatalogOrganizer.clearHeroSources(back))).isEmpty()
     }
 
     @Test
-    fun toggleHeroSource_blankKeyClears() {
-        val chosen = CatalogOrganizationConfig(heroSourceKey = c1.key)
-        assertThat(CatalogOrganizer.heroSource(CatalogOrganizer.toggleHeroSource("", chosen))).isEmpty()
+    fun toggleHeroSource_blankKeyClearsEverything() {
+        val chosen = CatalogOrganizationConfig(heroSourceKeys = setOf(c1.key, c3.key))
+        assertThat(CatalogOrganizer.heroSources(CatalogOrganizer.toggleHeroSource("", chosen))).isEmpty()
+        assertThat(CatalogOrganizer.heroSources(CatalogOrganizer.toggleHeroSource("  ", chosen))).isEmpty()
+    }
+
+    @Test
+    fun heroLimits_clampIntoRangeAndSurviveDecode() {
+        assertThat(CatalogOrganizer.heroItemLimit(CatalogOrganizationConfig(heroItemLimit = 0))).isEqualTo(1)
+        assertThat(CatalogOrganizer.heroItemLimit(CatalogOrganizationConfig(heroItemLimit = 99)))
+            .isEqualTo(CatalogOrganizer.MAX_HERO_ITEMS)
+        assertThat(CatalogOrganizer.heroAdvanceSeconds(CatalogOrganizationConfig(heroAdvanceSeconds = 1))).isEqualTo(3)
+        assertThat(CatalogOrganizer.heroAdvanceSeconds(CatalogOrganizationConfig(heroAdvanceSeconds = 60)))
+            .isEqualTo(CatalogOrganizer.MAX_HERO_SECONDS)
+
+        val roundTrip = CatalogOrganizer.decode(
+            CatalogOrganizer.encode(CatalogOrganizationConfig(heroItemLimit = 9, heroAdvanceSeconds = 8)),
+        )
+        assertThat(roundTrip.heroItemLimit).isEqualTo(9)
+        assertThat(roundTrip.heroAdvanceSeconds).isEqualTo(8)
+        assertThat(CatalogOrganizer.decode(
+            CatalogOrganizer.encode(CatalogOrganizationConfig(heroItemLimit = 99)),
+        ).heroItemLimit).isEqualTo(CatalogOrganizer.MAX_HERO_ITEMS)
+    }
+
+    @Test
+    fun catalogHeading_isCatalogNamePlusTypeOnOneLine() {
+        assertThat(CatalogOrganizer.catalogHeading("Trending", "series")).isEqualTo("Trending Series")
+        assertThat(CatalogOrganizer.catalogHeading("Trending", "movie")).isEqualTo("Trending Movies")
+        assertThat(CatalogOrganizer.catalogHeading("Popular", "anime")).isEqualTo("Popular Anime")
+        // No name at all still yields a readable heading.
+        assertThat(CatalogOrganizer.catalogHeading("", "series")).isEqualTo("Series")
     }
 
     @Test
@@ -199,7 +229,7 @@ class CatalogOrganizerTest {
             customNames = mapOf(c1.key to "Mine"),
             hiddenTitleKeys = setOf(c1.key, c2.key),
             hiddenLabelKeys = setOf(c3.key),
-            heroSourceKey = c3.key,
+            heroSourceKeys = setOf(c3.key),
         )
         val reset = CatalogOrganizer.resetOrganization(cfg)
         assertThat(reset.orderedKeys).isEmpty()
@@ -207,7 +237,9 @@ class CatalogOrganizerTest {
         assertThat(reset.customNames).isEmpty()
         assertThat(reset.hiddenTitleKeys).isEmpty()
         assertThat(reset.hiddenLabelKeys).isEmpty()
-        assertThat(reset.heroSourceKey).isEmpty()
+        assertThat(reset.heroSourceKeys).isEmpty()
+        assertThat(reset.heroItemLimit).isEqualTo(CatalogOrganizer.DEFAULT_HERO_ITEMS)
+        assertThat(reset.heroAdvanceSeconds).isEqualTo(CatalogOrganizer.DEFAULT_HERO_SECONDS)
     }
 
     @Test

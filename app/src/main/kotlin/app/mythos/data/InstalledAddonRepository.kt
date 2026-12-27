@@ -730,8 +730,11 @@ class InstalledAddonRepository @Inject constructor(
                                         railSources[railId] = ref
                                         railsByIndex[idx] = CatalogRail(
                                             id = railId,
-                                            title = displayTitle,
-                                            subtitle = "${addon.manifest.name} · ${ref.type.uppercase(Locale.ROOT)}",
+                                            // "Trending Series" — the addon's own name used to be
+                                            // appended as a second line; it belongs in Settings, not
+                                            // above the posters.
+                                            title = CatalogOrganizer.catalogHeading(displayTitle, ref.type),
+                                            subtitle = null,
                                             posterShape = dominantPosterShapeOf(trimmed),
                                             items = trimmed,
                                             // railId is built for uniqueness; this is the identity

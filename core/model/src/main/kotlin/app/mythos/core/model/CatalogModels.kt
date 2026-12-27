@@ -37,10 +37,14 @@ data class CatalogOrganizationConfig(
     /** Catalogs whose *card labels* — the show name under each poster — are turned off. */
     val hiddenLabelKeys: Set<String> = emptySet(),
     /**
-     * The catalog the hero billboard is built from. Blank keeps the old behaviour: the app scores
-     * everything it has and shows the best six.
+     * The catalogs the hero billboard is built from. Empty keeps the old behaviour: the app scores
+     * everything it has. More than one is allowed — several catalogs can feed the billboard.
      */
-    val heroSourceKey: String = "",
+    val heroSourceKeys: Set<String> = emptySet(),
+    /** How many titles the billboard rotates through. */
+    val heroItemLimit: Int = 6,
+    /** Seconds each title stays on screen when the billboard advances by itself. */
+    val heroAdvanceSeconds: Int = 5,
 )
 
 @Serializable
@@ -142,6 +146,11 @@ object CatalogOrganizer {
         isLenient = true
         encodeDefaults = false
     }
+
+    const val DEFAULT_HERO_ITEMS = 6
+    const val DEFAULT_HERO_SECONDS = 5
+    const val MAX_HERO_ITEMS = 12
+    const val MAX_HERO_SECONDS = 20
 
     const val MYTHOS_TOP_ADDON_ID = "mythos"
     const val MYTHOS_TOP_CATALOG_ID = "top"
@@ -293,7 +302,9 @@ object CatalogOrganizer {
             customNames = emptyMap(),
             hiddenTitleKeys = emptySet(),
             hiddenLabelKeys = emptySet(),
-            heroSourceKey = "",
+            heroSourceKeys = emptySet(),
+            heroItemLimit = DEFAULT_HERO_ITEMS,
+            heroAdvanceSeconds = DEFAULT_HERO_SECONDS,
         )
 
     /** A row's heading is on unless that catalog was muted. Rails with no catalog behind them
@@ -326,10 +337,44 @@ object CatalogOrganizer {
 
     /** One catalog feeds the hero. Asking for the one already chosen hands the choice back to the
      *  app rather than to nothing. */
-    fun toggleHeroSource(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig =
-        config.copy(heroSourceKey = if (config.heroSourceKey.trim() == key) "" else key)
+    /** Adds or removes one catalog from the hero pool. Adding a second one does not drop the first. */
+    fun toggleHeroSource(key: String, config: CatalogOrganizationConfig): CatalogOrganizationConfig {
+        val clean = key.trim()
+        if (clean.isEmpty()) return config.copy(heroSourceKeys = emptySet())
+        val next = if (clean in config.heroSourceKeys) config.heroSourceKeys - clean else config.heroSourceKeys + clean
+        return config.copy(heroSourceKeys = next)
+    }
 
-    fun heroSource(config: CatalogOrganizationConfig): String = config.heroSourceKey.trim()
+    fun clearHeroSources(config: CatalogOrganizationConfig): CatalogOrganizationConfig =
+        config.copy(heroSourceKeys = emptySet())
+
+    /** The chosen hero catalogs, normalised. Empty means automatic selection. */
+    fun heroSources(config: CatalogOrganizationConfig): Set<String> =
+        config.heroSourceKeys.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    fun heroItemLimit(config: CatalogOrganizationConfig): Int = clampHeroItems(config.heroItemLimit)
+
+    fun heroAdvanceSeconds(config: CatalogOrganizationConfig): Int = clampHeroSeconds(config.heroAdvanceSeconds)
+
+    fun clampHeroItems(raw: Int): Int = raw.coerceIn(1, MAX_HERO_ITEMS)
+
+    fun clampHeroSeconds(raw: Int): Int = raw.coerceIn(3, MAX_HERO_SECONDS)
+
+    /** "Trending" + "series" reads as "Trending Series" — one line, no addon name in the heading. */
+    fun typeLabel(type: String): String = when (type.lowercase()) {
+        "movie", "movies" -> "Movies"
+        "series", "show", "tv" -> "Series"
+        "anime" -> "Anime"
+        "channel" -> "Channels"
+        else -> type.replaceFirstChar { it.uppercase() }
+    }
+
+    /** The one-line catalog heading: catalog name followed by what it holds. */
+    fun catalogHeading(name: String, type: String): String {
+        val clean = name.trim()
+        val label = typeLabel(type)
+        return if (clean.isEmpty()) label else "$clean $label"
+    }
 
     fun clampMaxItems(raw: Int): Int = when {
         raw <= 0 -> 0
@@ -349,6 +394,8 @@ object CatalogOrganizer {
             decoded.copy(
                 orderedKeys = decoded.orderedKeys.distinct(),
                 maxItemsPerRail = clampMaxItems(decoded.maxItemsPerRail),
+                heroItemLimit = clampHeroItems(decoded.heroItemLimit),
+                heroAdvanceSeconds = clampHeroSeconds(decoded.heroAdvanceSeconds),
             )
         }.getOrDefault(CatalogOrganizationConfig())
     }

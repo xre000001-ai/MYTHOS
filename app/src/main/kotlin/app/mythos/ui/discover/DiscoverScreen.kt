@@ -99,7 +99,6 @@ import androidx.lifecycle.viewModelScope
 import app.mythos.core.designsystem.components.DiscoverLoadingSkeleton
 import app.mythos.core.designsystem.components.MythosInputField
 import app.mythos.core.designsystem.components.MythosPosterCard
-import app.mythos.core.designsystem.components.NetflixBadge
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
@@ -2198,22 +2197,14 @@ fun DiscoverScreen(
                                         prefs.catalogConfig,
                                     )
                                     if (sectionTitleOn) {
-                                    NetflixBadge(
-                                        label = section.addonName,
-                                        backgroundColor = tokens.accent.copy(alpha = 0.20f),
-                                        borderColor = tokens.accent.copy(alpha = 0.45f),
-                                    )
-                                    Text(
-                                        text = section.catalogName,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = section.mediaType.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MythosColors.TextMuted,
-                                    )
+                                        // One line, catalog name then what it holds — the addon name
+                                        // used to sit in front of it as a second piece of chrome.
+                                        Text(
+                                            text = CatalogOrganizer.catalogHeading(section.catalogName, section.mediaType),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
                                 Text(
