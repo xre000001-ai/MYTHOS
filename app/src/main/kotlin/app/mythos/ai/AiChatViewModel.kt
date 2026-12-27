@@ -106,12 +106,26 @@ data class AiUiState(
 ) {
     val provider: AiProviderSpec get() = AiProviders.byId(providerId)
 
-    val models: List<String> get() = catalog[providerId].orEmpty()
+    val models: List<String> get() = modelsFor(providerId)
     val keyConfigured: Boolean get() = keyed.contains(providerId)
     val failoverCount: Int get() = (keyed.size - 1).coerceAtLeast(0)
     val hasConversation: Boolean get() = messages.isNotEmpty()
 
-    fun modelsFor(id: String): List<String> = catalog[id].orEmpty()
+    /**
+     * The provider's models, minus the ones that cannot answer a message.
+     *
+     * An image, audio, embedding or classifier model was reachable from the picker and did nothing
+     * when chosen — there is no surface in this app that can use one, so listing it was a dead end
+     * dressed as an option. The catalogue still keeps every model the provider returned; this is
+     * only the list the chat picker draws.
+     */
+    fun modelsFor(id: String): List<String> {
+        val all = catalog[id].orEmpty()
+        val infos = catalogInfo[id].orEmpty()
+        if (infos.isEmpty()) return all
+        val chat = all.filter { infos[it]?.isTextChat != false }
+        return chat.ifEmpty { all }
+    }
     fun infoFor(providerId: String, modelId: String): AiModelInfo? = catalogInfo[providerId]?.get(modelId)
     fun infoFor(modelId: String): AiModelInfo? = catalogInfo[providerId]?.get(modelId)
     fun isKeyed(id: String): Boolean = keyed.contains(id)
@@ -182,8 +196,16 @@ class AiChatViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     providerId = providerId,
-                    model = extended?.aiModel?.takeIf { m -> m.isNotBlank() }
-                        ?: snapshot[providerId]?.firstOrNull()
+                    // A saved model that cannot chat (an image or embedding id from before the
+                    // picker filtered them) is not restored: the panel would open ready to send,
+                    // and every send would come back empty.
+                    model = extended?.aiModel
+                        ?.takeIf { m ->
+                            m.isNotBlank() && infoSnapshot[providerId]?.get(m)?.isTextChat != false
+                        }
+                        ?: snapshot[providerId]?.firstOrNull { m ->
+                            infoSnapshot[providerId]?.get(m)?.isTextChat != false
+                        }
                         ?: AiProviders.byId(providerId).defaultModel,
                     customBaseUrl = extended?.aiCustomBaseUrl.orEmpty(),
                     webResearch = webResearch,
@@ -1005,7 +1027,18 @@ class AiChatViewModel @Inject constructor(
                 id = assistant.id,
                 text = accumulated,
                 streaming = false,
-                error = if (accumulated.isBlank()) (failure?.message ?: "No reply.") else null,
+                error = if (accumulated.isBlank()) {
+                    val picked = _state.value.infoFor(spec.id, requestedModel)
+                    when {
+                        // A model that cannot chat was never going to answer.
+                        picked != null && !picked.isTextChat ->
+                            "${modelLabel(spec.id, requestedModel)} is not a chat model — pick a text model."
+                        failure != null -> failure.message
+                        // A tool-use model answers with tool calls and no text at all.
+                        else -> "The model returned no text. Some models only emit tool calls " +
+                            "instead of an answer — pick another model."
+                    }
+                } else null,
                 // Which model answered, not just which provider: "via Groq · GPT OSS 20B".
                 routeLabel = lastRoute?.let { answered ->
                     val shown = reportedModel ?: answered.model

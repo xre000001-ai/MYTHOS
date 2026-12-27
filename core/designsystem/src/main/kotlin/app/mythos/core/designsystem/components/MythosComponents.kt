@@ -296,10 +296,12 @@ fun rememberMythosShimmerBrush(): Brush {
         label = "shimmerShift",
     )
     return Brush.linearGradient(
+        // Lifted out of near-black: at 0x0E→0x1D the shimmer was indistinguishable from the void
+        // it sits on, so the app's first second looked like a black screen rather than loading.
         colors = listOf(
-            Color(0xFF0E0E13),
-            Color(0xFF1D1D26),
-            Color(0xFF0E0E13),
+            Color(0xFF16161E),
+            Color(0xFF2A2A38),
+            Color(0xFF16161E),
         ),
         start = Offset(shift, 0f),
         end = Offset(shift + 380f, 180f),

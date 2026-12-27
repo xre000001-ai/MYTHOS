@@ -748,18 +748,9 @@ fun SettingsScreen(
     }
 
     @Composable
-    fun renderGroupCard(group: SettingsGroup, showProfileCardFirst: Boolean, showGroupHeader: Boolean = false) {
-        if (showProfileCardFirst) {
-            NuvioProfileCard(
-                profileName = profileName,
-                profileColor = profileColor,
-                subtitle = "$watchedCount watched · $watchTimeText · Switch",
-                accent = tokens.accent,
-                isTablet = isTablet,
-                onClick = onOpenProfiles,
-            )
-            Spacer(Modifier.height(if (isTablet) 14.dp else 12.dp))
-        }
+    fun renderGroupCard(group: SettingsGroup, showGroupHeader: Boolean = false) {
+        // No profile card on top of the list. Which profile is active is a fact about the account,
+        // and it is stated once, inside Account, instead of in front of every category.
         val groupItems = remember(group) {
             SettingsCategory.entries.filter { it.parent == null && it.group == group }.sortedBy { it.rootOrder }
         }
@@ -3195,10 +3186,7 @@ fun SettingsScreen(
                                 } else {
                                     item(key = "tablet_group_${selectedGroup.name}") {
                                         Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-                                            renderGroupCard(
-                                                group = selectedGroup,
-                                                showProfileCardFirst = selectedGroup == SettingsGroup.YOU,
-                                            )
+                                            renderGroupCard(group = selectedGroup)
                                         }
                                     }
                                     if (selectedGroup == SettingsGroup.SYSTEM) {
@@ -3402,7 +3390,6 @@ fun SettingsScreen(
                                 item(key = group.name) {
                                     renderGroupCard(
                                         group = group,
-                                        showProfileCardFirst = group == SettingsGroup.YOU,
                                         showGroupHeader = phoneFilterGroup == null,
                                     )
                                 }

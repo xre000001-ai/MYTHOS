@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -95,6 +97,7 @@ private enum class DockPreset(
  * The defaults are the dock exactly as it was drawn before any of this existed, which is why the
  * first thing on the card is a Reset: nothing can be lost by exploring.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NavDockTuningCard(
     ext: NuvioExtendedSettings,
@@ -139,12 +142,15 @@ internal fun NavDockTuningCard(
                     color = accent,
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Wrapped, not scrolled: eight 30dp swatches plus their gaps are 310dp, which is
+                // wider than the gutter of a 360dp phone, and the last two used to be off-screen.
                 DockOrbTone.ALL.forEachIndexed { index, tone ->
                     val selected = ext.navOrbToneIndex == index
                     Box(
@@ -235,7 +241,7 @@ internal fun NavDockTuningCard(
             DockSlider(
                 title = "Corner Radius",
                 value = ext.navDockCornerDp,
-                range = 0..28,
+                range = 0..32,
                 suffix = "dp",
                 accent = accent,
             ) { v -> onUpdate { it.copy(navDockCornerDp = v) } }

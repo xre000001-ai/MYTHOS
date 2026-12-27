@@ -127,12 +127,16 @@ internal fun AiChatTab(
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = if (compact) 14.dp else 20.dp,
-                        end = if (compact) 14.dp else 20.dp,
-                        top = 6.dp,
-                        bottom = 6.dp,
+                        start = if (compact) 16.dp else 26.dp,
+                        end = if (compact) 16.dp else 26.dp,
+                        // More air than a list: the first question should not touch the header and
+                        // the last answer should not touch the composer.
+                        top = 10.dp,
+                        bottom = 12.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    // 6dp stacked a long answer into the next question. A turn is a paragraph, not
+                    // a list row: 12dp between turns, and the bubbles keep their own padding.
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(state.messages.reversed(), key = { _, message -> message.id }) { index, message ->
                         // Index 0 is the newest turn: only that one can be asked again, because

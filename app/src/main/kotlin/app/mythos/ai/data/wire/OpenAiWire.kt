@@ -102,7 +102,14 @@ object OpenAiWire : AiWire {
         // optString renders a JSON null as the four characters "null" (JSONObject.NULL.toString),
         // so a reasoning or tool-call chunk whose content is null spliced "null" into the answer.
         val text = (delta.opt("content") as? String).orEmpty()
-        if (text.isEmpty()) null else AiEvent.Delta(text)
+        if (text.isNotEmpty()) return AiEvent.Delta(text)
+        // Some models — DeepSeek R1, QwQ, vLLM and Groq's gpt-oss at higher effort — stream their
+        // thinking in `reasoning_content` and the answer in `content`. When a reply is all thinking
+        // the bubble stayed empty and the model looked broken. Nothing is invented here: if the
+        // provider sent text under either reasoning key, that text is the reply.
+        val thinking = (delta.opt("reasoning_content") as? String)
+            ?: (delta.opt("reasoning") as? String)
+        return if (thinking.isNullOrEmpty()) null else AiEvent.Delta(thinking)
     }.getOrNull()
 
     override fun extractWholeBody(body: String): String = runCatching {

@@ -109,7 +109,10 @@ fun MythosAiPanel(
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                // The whole screen. At 0.92f the composer sat inside the keyboard's way and the
+                // transcript had a strip of nothing above it; a chat is the only thing here, so it
+                // gets the room.
+                .fillMaxHeight()
                 // ModalBottomSheet already pads its own surface with BottomSheetDefaults.windowInsets,
                 // which includes the navigation bar. Adding navigationBarsPadding() here as well left
                 // the composer floating 24-48dp above the bottom edge on top of that inset.

@@ -130,9 +130,13 @@ data class MythosLayoutSpec(
             else -> (widthDp * 0.60f).coerceIn(236f, 340f).dp
         }
 
-    /** Clearance for the bottom pill dock — the same on phones, tablets and foldables. */
+    /**
+     * Clearance for the bottom pill dock — the same on phones, tablets and foldables. The dock is
+     * tunable now, and a 96dp orb with its lift makes a bar 127dp tall; 112dp of clearance left the
+     * last row of a list sitting under it.
+     */
     val bottomContentPadding: Dp
-        get() = 112.dp
+        get() = 132.dp
 }
 
 @Composable

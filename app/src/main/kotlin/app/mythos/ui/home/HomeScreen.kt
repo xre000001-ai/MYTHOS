@@ -343,31 +343,36 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                MythosMonogram(size = 52.dp)
-                Spacer(Modifier.height(18.dp))
+                // No app mark here. The same empty state Discover shows, because it is the same
+                // situation: nothing installed yet, and one thing to do about it.
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(MythosColors.Mist)
+                        .border(0.75.dp, MythosColors.HairlineSubtle, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Extension,
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    "Ready to stream",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    "No addons installed",
+                    style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Add a Stremio manifest to populate your catalog.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MythosColors.TextMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 320.dp),
-                )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onOpenAddons,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 11.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
                 ) {
-                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Add Addons", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                    Text("Open Addons")
                 }
             }
             return@Box

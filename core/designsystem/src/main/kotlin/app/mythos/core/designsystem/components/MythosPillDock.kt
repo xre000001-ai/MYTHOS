@@ -114,12 +114,13 @@ fun MythosPillDock(
     modifier: Modifier = Modifier,
     transparent: Boolean = false,
     // Everything below is tunable from Settings → Layout → Navigation Bar. The defaults are the dock
-    // as it always was: nothing moves until someone moves a slider.
+    // as it always was: nothing moves until someone moves a slider. cornerRadius 32 at a 64dp bar is
+    // the semicircular end the bar always had; lowering it squares them off.
     pillHeight: Dp = 64.dp,
     orbSize: Dp = 64.dp,
     orbLift: Dp = 17.dp,
     gap: Dp = 52.dp,
-    cornerRadius: Dp = 15.dp,
+    cornerRadius: Dp = 32.dp,
     /** How much of the available width the bar takes, 0.4f..1f, centred. */
     widthFraction: Float = 1f,
     maxWidth: Dp = 520.dp,
@@ -229,11 +230,12 @@ private fun DockPill(
     currentRoute: String,
     onSelect: (String) -> Unit,
 ) {
-    val shape = if (radiusLeft) {
-        RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp, topEnd = radius, bottomEnd = radius)
-    } else {
-        RoundedCornerShape(topStart = radius, bottomStart = radius, topEnd = 999.dp, bottomEnd = 999.dp)
-    }
+    // Every corner, not just the two beside the orb. Those two sit behind the ball, so a slider
+    // that only moved them looked like a slider that did nothing: the visible ends of the bar never
+    // changed. The radius is capped at half the bar's height, which is what "fully round" means —
+    // so the top of the range is the shipped pill and the bottom of it is a square bar.
+    val corner = radius.coerceIn(0.dp, height / 2)
+    val shape = RoundedCornerShape(corner, corner, corner, corner)
     Row(
         modifier = modifier
             .height(height)

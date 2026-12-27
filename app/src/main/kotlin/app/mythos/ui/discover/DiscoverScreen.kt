@@ -1755,11 +1755,6 @@ fun DiscoverScreen(
                             Icon(Icons.Rounded.Extension, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(26.dp))
                         }
                         Text("No addons installed", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Install a Stremio addon with catalogs or search to discover movies and series here.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MythosColors.TextMuted,
-                        )
                         Button(
                             onClick = onOpenAddons,
                             colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White),

@@ -376,7 +376,7 @@ data class NuvioExtendedSettings(
     /** Share of the width the bar occupies, 70..100 percent. This is what stops it stretching edge
      *  to edge on a tall phone. */
     val navDockWidthPercent: Int = 100,
-    val navDockCornerDp: Int = 15,
+    val navDockCornerDp: Int = 32,
     val navDockLabels: Boolean = true,
     /** Index into DockOrbTone.ALL. */
     val navOrbToneIndex: Int = 0,

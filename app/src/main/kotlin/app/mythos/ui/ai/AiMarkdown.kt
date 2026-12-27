@@ -464,8 +464,20 @@ internal object MarkdownParser {
         else -> MdAlign.START
     }
     private val bullet = Regex("""^[-*+•]\s+(.*)$""")
-    /** A whole line that is one image. Alt text may be empty, which is common in model output. */
-    private val imageLine = Regex("""^!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)$""")
+    /**
+     * A whole line that is one image. Alt text may be empty, which is common in model output, and
+     * a title may follow the URL — `![shot](https://x/y.png "Screenshot")` is what most models
+     * actually write, and the old pattern rejected it, so the picture arrived as text.
+     */
+    private val imageLine = Regex(
+        """^!\[([^\]]*)\]\(\s*([^)\s]+?)(?:\s+["'][^"']*["'])?\s*\)$""",
+    )
+
+    /** A bare image URL on its own line: same picture, no markdown around it. */
+    private val imageUrl = Regex(
+        """^(https?://\S+\.(?:png|jpe?g|gif|webp|avif|bmp))(\?\S*)?$""",
+        RegexOption.IGNORE_CASE,
+    )
     /** A whole line that is one URL. */
     private val urlLine = Regex("""^(https?://[^\s]+)$""")
     private val heading = Regex("""^(#{1,6})\s+(.*)$""")
@@ -541,6 +553,12 @@ internal object MarkdownParser {
                     flushParagraph()
                     val match = imageLine.find(trimmed)!!
                     blocks.add(MdBlock.Image(match.groupValues[1].trim(), match.groupValues[2].trim()))
+                }
+
+                // Pasted as a URL and nothing else, and it is a picture: draw the picture.
+                imageUrl.matches(trimmed) -> {
+                    flushParagraph()
+                    blocks.add(MdBlock.Image("", trimmed))
                 }
 
                 // A link the model pasted on its own line was previously swallowed into the
