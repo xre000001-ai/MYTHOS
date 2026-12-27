@@ -1,5 +1,6 @@
 package app.mythos.ai.data
 
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLDecoder
@@ -31,12 +32,20 @@ object WebResearch {
     /** Bytes read off a page. Enough for any article, too little for an accidental download. */
     private const val MAX_BYTES = 700_000L
 
+    /**
+     * Every fetch is on a short leash. Research stands between the question and the first token, so
+     * a slow host must cost a fraction of a second, not the turn: a search engine that takes four
+     * seconds to say nothing is worse than no search at all.
+     */
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    /** The whole job — search, then three pages — gets this long and no longer. */
+    private const val DEADLINE_MS = 5_500L
 
     // A plain browser user agent. Both DuckDuckGo endpoints serve their lite HTML to this and a
     // challenge page to anything that looks like a bot.
@@ -97,14 +106,14 @@ object WebResearch {
      * for. A question the web cannot answer at all returns null and the model answers unaided,
      * which is how it behaved before any of this existed.
      */
-    suspend fun look(query: String): Bundle? {
+    suspend fun look(query: String): Bundle? = withTimeoutOrNull(DEADLINE_MS) {
         val hits = runCatching { search(query) }.getOrDefault(emptyList())
         val fromWeb = hits.take(MAX_PAGES).mapNotNull { hit ->
             runCatching { read(hit) }.getOrNull()
         }
-        if (fromWeb.isNotEmpty()) return Bundle(query, fromWeb)
+        if (fromWeb.isNotEmpty()) return@withTimeoutOrNull Bundle(query, fromWeb)
         val fromWiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
-        return if (fromWiki.isEmpty()) null else Bundle(query, fromWiki)
+        if (fromWiki.isEmpty()) null else Bundle(query, fromWiki)
     }
 
     private data class Hit(val title: String, val url: String)
@@ -175,7 +184,7 @@ object WebResearch {
             (0 until hits.length()).mapNotNull { index ->
                 hits.optJSONObject(index)?.optString("title")?.takeIf { it.isNotBlank() }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList<String>())
         if (titles.isEmpty()) return emptyList()
 
         return titles.take(2).mapNotNull { title ->

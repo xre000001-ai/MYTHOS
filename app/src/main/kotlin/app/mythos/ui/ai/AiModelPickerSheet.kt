@@ -29,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,7 +81,12 @@ fun AiModelPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // The list is long enough to scroll, and a drag at its top used to be taken by the sheet
+        // instead of the list — the same fall-through that closed the chat panel.
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden },
+        ),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         // The same sheet surface, handle and scrim the addon and assistant sheets use.
         containerColor = Color(0xFF0E0F14),
@@ -98,8 +104,8 @@ fun AiModelPickerSheet(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 560.dp)
+                .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, bottom = 26.dp),
         ) {
             Row(

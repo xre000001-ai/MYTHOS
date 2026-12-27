@@ -97,8 +97,8 @@ fun AiPromptSheet(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 560.dp)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 // Smoked glass: a dark base under a thin white wash. Pure white-on-transparent let
                 // whatever was behind the sheet read straight through it — on a title page that is

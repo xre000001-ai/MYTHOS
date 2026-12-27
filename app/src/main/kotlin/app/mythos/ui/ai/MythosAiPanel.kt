@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +69,14 @@ fun MythosAiPanel(
     viewModel: AiChatViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Reading further up a transcript used to drag the sheet down with it, and a chat short enough
+    // to have nothing to scroll was closed outright by the gesture meant to scroll it — with the
+    // list unable to consume the drag it fell through to the sheet. The sheet now only leaves by
+    // its close button, a tap on the scrim, or back.
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden },
+    )
 
     // Asked at once, so a ready-made question costs one tap and not two. The prompt is consumed
     // whether or not there is a key to answer it: leaving it pending would fire it later, out of
@@ -121,8 +129,10 @@ fun MythosAiPanel(
             val compact = maxWidth < 600.dp
             Column(
                 Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 780.dp),
+                    // widthIn before fillMaxSize: after it, the width is already fixed to the
+                    // sheet's and the cap does nothing on a tablet.
+                    .widthIn(max = 780.dp)
+                    .fillMaxSize(),
             ) {
                 Header(
                     state = state,

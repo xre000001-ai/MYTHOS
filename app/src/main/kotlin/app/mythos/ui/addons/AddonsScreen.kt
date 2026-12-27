@@ -71,6 +71,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -502,7 +503,11 @@ fun AddonsScreen(
         val globalIdx = installed.indexOfFirst { it.id == addon.id }
         ModalBottomSheet(
             onDismissRequest = { selectedAddonId = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            // Its content scrolls; a drag that reached the top of the list pulled the sheet down.
+            sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = true,
+                confirmValueChange = { it != SheetValue.Hidden },
+            ),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             containerColor = Color(0xFF0E0F14),
             scrimColor = Color.Black.copy(alpha = 0.66f),

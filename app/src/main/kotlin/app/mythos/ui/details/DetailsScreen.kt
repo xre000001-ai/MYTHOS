@@ -762,8 +762,8 @@ fun DetailsScreen(
                         Spacer(Modifier.height(12.dp))
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .widthIn(max = 760.dp)
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(MythosColors.Elevated.copy(alpha = 0.72f))
                                 .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(10.dp))

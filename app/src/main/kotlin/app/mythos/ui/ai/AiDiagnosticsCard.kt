@@ -115,8 +115,11 @@ internal fun AiDiagnosticsCard(state: AiUiState, viewModel: AiChatViewModel) {
                 Spacer(Modifier.height(9.dp))
                 Box(
                     Modifier
-                        .fillMaxWidth()
+                        // fillMaxWidth first is harmless for height, but the pair is rewritten the
+                        // same way everywhere so the next reader does not have to work out which
+                        // axis each one touches.
                         .heightIn(max = 250.dp)
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(11.dp))
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)),
                 ) {

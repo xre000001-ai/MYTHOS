@@ -1,6 +1,7 @@
 package app.mythos.ui.ai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.items
@@ -24,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Done
@@ -37,8 +40,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -54,11 +59,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.ai.AiChatViewModel
 import app.mythos.ai.AiMessage
+import kotlinx.coroutines.launch
 import app.mythos.ai.AiUiState
 import app.mythos.ai.domain.AiProviderSpec
 
@@ -84,6 +91,7 @@ internal fun AiChatTab(
     // user into a different conversation. Keyed on the chat and saveable on the way out.
     var draft by rememberSaveable(state.activeSessionId) { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     // The model list is drawn in the layout, above the composer, so the keyboard steals its room:
     // with the IME up only the first row or two survived, and a tap landed on the model that was
     // already selected. Opening the list closes the keyboard and gives the menu the whole panel.
@@ -96,12 +104,26 @@ internal fun AiChatTab(
         if (state.messages.isNotEmpty()) listState.scrollToItem(0)
     }
 
+    // Following the stream is a decision the reader makes, not a side effect of where they happen to
+    // be: touching the transcript turns it off until they come back to the bottom. Index arithmetic
+    // was not enough — one long answer is a single item, so being halfway up it still looked like
+    // "at the bottom" and every token dragged the screen down again.
+    var following by remember { mutableStateOf(true) }
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) following = false }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) -> if (index == 0 && offset == 0) following = true }
+    }
+
     // Sending is an instruction to look at the answer, so a turn the reader typed always brings the
     // transcript back to the newest message — even when they had scrolled up to re-read something.
     // The length is what makes this fire on a resumed chat too, not only on a fresh send.
     val userTurns = state.messages.count { it.isUser }
     LaunchedEffect(userTurns) {
         if (userTurns == 0) return@LaunchedEffect
+        // Asking a question is the one time the jump is not negotiable.
+        following = true
         // The bubble is measured in the frame *after* this effect starts; jumping before that lands
         // short by the height of the new message, which is why the newest answer sat below the fold.
         withFrameNanos { }
@@ -109,10 +131,8 @@ internal fun AiChatTab(
     }
 
     LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
-        // reverseLayout, so item 0 is the newest. A stream that is merely arriving follows only
-        // while the reader is still near the bottom; scrolling up mid-answer used to be impossible
-        // and it must not drag the screen out from under someone reading further up.
-        if (state.messages.isNotEmpty() && listState.firstVisibleItemIndex <= 1) {
+        // reverseLayout, so item 0 is the newest.
+        if (state.messages.isNotEmpty() && following) {
             withFrameNanos { }
             listState.scrollToItem(0)
         }
@@ -149,6 +169,43 @@ internal fun AiChatTab(
                             onRegenerate = { viewModel.regenerate() },
                         )
                     }
+                }
+            }
+
+            // Reading further up must not mean missing the answer. It is also the only way back to
+            // the bottom short of scrolling, once following has been turned off by a drag.
+            if (!following && state.messages.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f))
+                        .border(
+                            0.75.dp,
+                            AiAzure.copy(alpha = 0.35f),
+                            RoundedCornerShape(50),
+                        )
+                        .clickable {
+                            following = true
+                            scope.launch { listState.animateScrollToItem(0) }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.ArrowDownward,
+                        contentDescription = null,
+                        tint = AiAzure,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (state.sending) "New text below" else "Jump to newest",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }
