@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MYTHOS 2.4.9 — Ask AI on a title page · interactive preview</title>
+<style>
+  :root{
+    --canvas:#07080B; --text:#F2F4F8; --muted:#8A90A0; --azure:#4FA8FF;
+  }
+  *{box-sizing:border-box; -webkit-font-smoothing:antialiased}
+  body{margin:0;background:#0A0B0F;color:var(--text);
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+       display:flex;gap:34px;padding:34px;align-items:flex-start;flex-wrap:wrap;justify-content:center}
+
+  .stage{position:relative}
+  .note{position:absolute;top:-24px;left:4px;font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted)}
+  .phone{width:372px;height:772px;background:var(--canvas);border-radius:36px;position:relative;
+         overflow:hidden;border:1px solid rgba(255,255,255,.10);box-shadow:0 26px 70px rgba(0,0,0,.6)}
+
+  /* ---------- title page ---------- */
+  .hero{position:absolute;inset:0;height:300px;background:
+     radial-gradient(120% 80% at 50% 0%, #24303F 0%, #0B0E14 62%, var(--canvas) 100%)}
+  .tb{position:absolute;left:20px;right:20px;top:190px}
+  .tb .t{font-size:26px;font-weight:800;letter-spacing:-.02em}
+  .meta{font-size:11px;color:var(--muted);margin-top:6px}
+  .ov{font-size:11.5px;color:#A9AEBC;line-height:16px;margin-top:10px}
+  .play{position:absolute;left:20px;right:20px;top:326px;height:44px;border-radius:6px;background:#fff;
+        color:#000;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:700;font-size:14px}
+  .actions{position:absolute;left:8px;right:8px;top:386px;display:flex;gap:2px}
+  .act{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 10px;border-radius:10px;width:70px;
+       cursor:pointer;transition:background .15s}
+  .act:hover{background:rgba(255,255,255,.05)}
+  .act .box{width:22px;height:22px;border-radius:6px;background:#fff;opacity:.85}
+  .act span{font-size:10px;color:var(--muted)}
+  .act.ai span{color:#DCE4F2;font-weight:600}
+  .mini{width:22px;height:22px;border-radius:50%;position:relative;
+    background:radial-gradient(circle at 32% 26%, #7CC2FF, #0F86F9 48%, #05307F 88%, #01102E 100%);
+    border:.9px solid rgba(255,255,255,.92);box-shadow:0 0 0 2.4px rgba(255,255,255,.13)}
+  .mini::after{content:"";position:absolute;width:6px;height:9px;left:6px;top:7px;border-radius:50%;
+    background:radial-gradient(ellipse at 40% 30%, rgba(255,255,255,.9), transparent 72%);transform:rotate(16deg)}
+  .tabbar{position:absolute;left:20px;right:20px;top:466px;display:flex;gap:18px;font-size:12px;color:var(--muted)}
+  .tabbar b{color:#fff}
+  .cards{position:absolute;left:20px;right:20px;top:500px;display:flex;gap:8px}
+  .cast{width:66px;height:98px;border-radius:10px;background:linear-gradient(160deg,#1A2230,#0E131C)}
+  .hint{position:absolute;left:20px;right:20px;bottom:18px;font-size:10px;color:#5C6273;line-height:15px}
+
+  /* ---------- glass sheet ---------- */
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.22);opacity:0;pointer-events:none;transition:opacity .2s}
+  .scrim.on{opacity:1;pointer-events:auto}
+  .glass{position:absolute;left:0;right:0;bottom:0;border-radius:26px 26px 0 0;padding:12px 20px 22px;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)),
+      linear-gradient(180deg, rgba(20,22,29,.975), rgba(14,16,22,.99));
+    border:.8px solid rgba(255,255,255,.20);border-bottom:none;
+    transform:translateY(105%);transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+  .glass.on{transform:translateY(0)}
+  .handle{width:36px;height:4px;border-radius:999px;background:rgba(255,255,255,.30);margin:0 auto 14px}
+  .glass h3{margin:0 0 11px;font-size:17px;font-weight:700;letter-spacing:-.01em}
+  .prompt{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;
+    background:rgba(255,255,255,.07);border:.7px solid rgba(255,255,255,.12);margin-bottom:7px;cursor:pointer;
+    transition:background .14s, border-color .14s}
+  .prompt:hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.22)}
+  .prompt .bead{width:3px;height:16px;border-radius:999px;background:rgba(79,168,255,.85)}
+  .prompt span{font-size:13.5px;font-weight:500;color:rgba(255,255,255,.94)}
+  .own{display:flex;align-items:center;gap:8px;margin-top:3px;padding:5px 5px 5px 14px;border-radius:16px;
+    background:rgba(255,255,255,.09);border:.7px solid rgba(255,255,255,.16)}
+  .own input{flex:1;background:none;border:none;outline:none;color:#fff;font-size:13px;font-family:inherit}
+  .own input::placeholder{color:rgba(255,255,255,.45)}
+  .send{width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.10);display:grid;place-items:center;
+    cursor:default;transition:background .15s}
+  .send.ready{background:var(--azure);cursor:pointer}
+  .send svg{width:15px;height:15px;fill:#fff;opacity:.55}
+  .send.ready svg{opacity:1}
+
+  /* ---------- assistant panel ---------- */
+  .panel{position:absolute;left:0;right:0;bottom:0;top:8%;background:#111318;border-radius:22px 22px 0 0;
+    transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;
+    border-top:.8px solid rgba(255,255,255,.10)}
+  .panel.on{transform:translateY(0)}
+  .phead{display:flex;align-items:center;gap:10px;padding:14px 14px 10px}
+  .phead .dot{width:22px;height:22px;border-radius:50%;
+    background:radial-gradient(circle at 32% 26%, #7CC2FF, #0F86F9 48%, #05307F 88%, #01102E 100%);
+    border:.9px solid rgba(255,255,255,.9)}
+  .phead .who{flex:1;font-size:13px;font-weight:700}
+  .phead .st{font-size:9.5px;color:var(--muted);margin-top:1px}
+  .x{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.06);display:grid;place-items:center;
+     cursor:pointer;color:#B9C0CE;font-size:13px}
+  .thread{flex:1;overflow:auto;padding:6px 14px 10px;display:flex;flex-direction:column;gap:8px}
+  .bub{max-width:88%;font-size:12.5px;line-height:18px;padding:10px 12px;border-radius:14px}
+  .me{align-self:flex-end;background:rgba(79,168,255,.16);border:.7px solid rgba(79,168,255,.30);color:#E8F1FF}
+  .ai-align-self{max-width:92%}
+  .ai-answer{align-self:flex-start;background:rgba(255,255,255,.05);border:.7px solid rgba(255,255,255,.09);color:#DDE2EC}
+  .ai-answer b{color:#fff}
+  .attrib{font-size:9.5px;color:#6B7284;margin:2px 0 0 4px}
+  .composer{display:flex;align-items:center;gap:8px;padding:10px 12px 18px}
+  .composer .field{flex:1;height:38px;border-radius:999px;background:rgba(255,255,255,.06);
+    border:.7px solid rgba(255,255,255,.10);display:flex;align-items:center;padding:0 14px;color:#5F6676;font-size:12px}
+  .chip{height:30px;padding:0 11px;border-radius:999px;background:rgba(255,255,255,.06);
+    border:.7px solid rgba(255,255,255,.10);display:grid;place-items:center;font-size:10.5px;color:#9AA2B2}
+  .sendb{width:38px;height:38px;border-radius:50%;background:var(--azure);display:grid;place-items:center}
+  .sendb svg{width:16px;height:16px;fill:#06121F}
+
+  /* ---------- model sheet ---------- */
+  .msheet{position:absolute;left:0;right:0;bottom:0;background:#0E0F14;border-radius:24px 24px 0 0;
+    padding:12px 20px 26px;transform:translateY(105%);transition:transform .26s cubic-bezier(.2,.8,.2,1);
+    border-top:.8px solid rgba(255,255,255,.10)}
+  .msheet.on{transform:translateY(0)}
+  .mrow{display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;cursor:pointer}
+  .mrow:hover{background:rgba(255,255,255,.04)}
+  .mrow.sel{background:rgba(79,168,255,.10)}
+  /* The same marks the code draws: ic_provider_groq / _gemini / _mistral / _deepseek, inlined
+     path for path, tinted the way ProviderAvatar tints them. Groq is self-framed (its own orange
+     tile with a white bolt); the others sit on their accent at 16% with the glyph at 62%. */
+  .logo{width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none}
+  .logo svg{display:block}
+  .mname{flex:1;font-size:14px;font-weight:600}
+  .tick{color:var(--azure);font-size:14px}
+  .chev{color:#8A90A0;font-size:17px}
+  .mback{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--azure);cursor:pointer;padding:4px 2px}
+  .mmodel{padding:12px;border-radius:12px;font-size:13.5px;cursor:pointer}
+  .mmodel:hover{background:rgba(255,255,255,.04)}
+  .mmodel.sel{background:rgba(79,168,255,.10);font-weight:600;color:#fff;display:flex;justify-content:space-between}
+  .legend{max-width:360px;font-size:12.5px;line-height:20px;color:#9AA2B2}
+  .legend h4{margin:0 0 8px;font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted)}
+  .legend code{background:rgba(255,255,255,.07);padding:1px 5px;border-radius:4px;font-size:11px;color:#CFE0FF}
+  .legend li{margin-bottom:7px}
+  .badge{display:inline-block;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#0A0B0F;
+    background:var(--azure);padding:3px 8px;border-radius:999px;font-weight:800;margin-bottom:12px}
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="note">tap Ask AI · tap a chip · or type your own</div>
+  <div class="phone">
+
+    <!-- title page -->
+    <div class="hero"></div>
+    <div class="tb">
+      <div class="t">Dune: Part Two</div>
+      <div class="meta">★ 8.5 · 2024 · 2h 46m · Sci-Fi, Adventure</div>
+      <div class="ov">Paul Atreides unites with Chani and the Fremen while seeking revenge against the
+        conspirators who destroyed his family.</div>
+    </div>
+    <div class="play">▶ Play</div>
+    <div class="actions">
+      <div class="act"><div class="box"></div><span>My List</span></div>
+      <div class="act ai" id="orb" title="tap = questions · hold = model"><div class="mini"></div><span>Ask AI</span></div>
+      <div class="act"><div class="box"></div><span>Watched</span></div>
+      <div class="act"><div class="box"></div><span>32 Subs</span></div>
+      <div class="act"><div class="box"></div><span>Trailer</span></div>
+    </div>
+    <div class="tabbar"><b>Overview</b><span>Episodes</span><span>Cast</span><span>Similar</span></div>
+    <div class="cards"><div class="cast"></div><div class="cast"></div><div class="cast"></div><div class="cast"></div></div>
+    <div class="hint" id="hint">Ask AI sits where Download used to. Tap it for questions, hold it for the model.</div>
+
+    <!-- scrim -->
+    <div class="scrim" id="scrim"></div>
+
+    <!-- glass prompt sheet -->
+    <div class="glass" id="glass">
+      <div class="handle"></div>
+      <h3>Ask about Dune: Part Two</h3>
+      <div class="prompt" data-q="Give me a spoiler-free summary of Dune: Part Two (2024): what it is about, without giving away the plot."><div class="bead"></div><span>Spoiler-free summary</span></div>
+      <div class="prompt" data-q="Who stars in Dune: Part Two (2024), who directs it, and what are their main roles?"><div class="bead"></div><span>Cast and director</span></div>
+      <div class="prompt" data-q="Is Dune: Part Two (2024) worth watching? Be honest and specific about what works and what does not."><div class="bead"></div><span>Is it worth watching?</span></div>
+      <div class="prompt" data-q="Recommend five films or series like Dune: Part Two (2024), and say in one line why each fits."><div class="bead"></div><span>More like this</span></div>
+      <div class="prompt" data-q="Explain the ending of Dune: Part Two (2024) in detail. Spoilers are fine."><div class="bead"></div><span>Ending explained</span></div>
+      <div class="own">
+        <input id="own" placeholder="Ask something else about Dune: Part Two…">
+        <div class="send" id="send"><svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></div>
+      </div>
+    </div>
+
+    <!-- assistant panel -->
+    <div class="panel" id="panel">
+      <div class="phead">
+        <div class="dot"></div>
+        <div>
+          <div class="who">MYTHOS</div>
+          <div class="st" id="status">llama-3.3-70b-versatile · 131K ctx · 18 models</div>
+        </div>
+        <div class="x" id="closePanel">✕</div>
+      </div>
+      <div class="thread" id="thread"></div>
+      <div class="composer">
+        <div class="chip" id="mchip">Groq</div>
+        <div class="field">Message MYTHOS…</div>
+        <div class="sendb"><svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></div>
+      </div>
+    </div>
+
+    <!-- model sheet -->
+    <div class="msheet" id="msheet">
+      <div class="handle"></div>
+      <div style="display:flex;align-items:center;margin-bottom:10px">
+        <div style="font-size:19px;font-weight:700;flex:1" id="mtitle">Model</div>
+        <div class="x" id="closeModel">✕</div>
+      </div>
+      <div id="mstep1">
+        <div class="mrow sel" data-p="Groq"><div class="logo" data-logo="groq"></div><div class="mname">Groq</div><div class="tick">✓</div></div>
+        <div class="mrow" data-p="Gemini"><div class="logo" data-logo="gemini"></div><div class="mname">Gemini</div><div class="chev">›</div></div>
+        <div class="mrow" data-p="Mistral"><div class="logo" data-logo="mistral"></div><div class="mname">Mistral</div><div class="chev">›</div></div>
+        <div class="mrow" data-p="DeepSeek"><div class="logo" data-logo="deepseek"></div><div class="mname">DeepSeek</div><div class="chev">›</div></div>
+      </div>
+      <div id="mstep2" style="display:none">
+        <div class="mback" id="mback">‹ All providers</div>
+        <div style="height:10px"></div>
+        <div class="mmodel sel" data-m="llama-3.3-70b-versatile">llama-3.3-70b-versatile</div>
+        <div class="mmodel" data-m="llama-3.1-8b-instant">llama-3.1-8b-instant</div>
+        <div class="mmodel" data-m="qwen-2.5-32b">qwen-2.5-32b</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div class="legend">
+  <div class="badge">preview — mock answer</div>
+  <h4>What this is</h4>
+  <ul style="padding-left:16px;margin:0">
+    <li>The title page draws the real action row: <b>Ask AI</b> in the slot Download used to take.</li>
+    <li><b>Tap</b> → the frosted sheet: five ready-made questions <i>plus</i> a box to write your own.</li>
+    <li>A chip sends its own sentence; the box sends <code>About Dune: Part Two (2024): …</code> followed by what you typed, so the question always knows which film it is about.</li>
+    <li>The panel opens over the page and the question is asked once — no second tap on Send.</li>
+    <li><b>Hold</b> the orb → provider, then that provider's models. The tick is what answers.</li>
+  </ul>
+  <h4 style="margin-top:18px">In the code</h4>
+  <ul style="padding-left:16px;margin:0">
+    <li><code>DetailsScreen.kt</code> · ActionOrb, askSheetOpen, onAskAi, onChooseModel</li>
+    <li><code>AiPromptSheet.kt</code> · glass surface, chips, BasicTextField, imePadding</li>
+    <li><code>MythosAiPanel.kt</code> · initialPrompt → send() once, then consumed</li>
+    <li><code>AiModelPickerSheet.kt</code> · the two steps, shared with the search page</li>
+  </ul>
+</div>
+
+<script>
+  const MARKS = {
+    groq: {
+      frame: '#F43E01', tint: null, size: 30, view: '0 0 33 33',
+      d: ['M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z',
+          'm18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z'],
+      fills: ['#F43E01', '#FFFFFF']
+    },
+    gemini: {
+      frame: 'rgba(66,133,244,.16)', tint: '#4285F4', size: 19, view: '0 0 24 24',
+      d: ['M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81'],
+      fills: ['#4285F4']
+    },
+    mistral: {
+      frame: 'rgba(255,112,0,.16)', tint: '#FF7000', size: 19, view: '0 0 24 24',
+      d: ['M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z'],
+      fills: ['#FF7000']
+    },
+    deepseek: {
+      frame: 'rgba(77,107,254,.16)', tint: '#4D6BFE', size: 19, view: '0 0 24 24',
+      d: ['M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45'],
+      fills: ['#4D6BFE']
+    }
+  };
+
+  function paintMarks(){
+    document.querySelectorAll('[data-logo]').forEach(el => {
+      const m = MARKS[el.dataset.logo];
+      if (!m || el.dataset.painted) return;
+      el.style.background = m.frame;
+      const paths = m.d.map((d, i) => `<path fill="${m.fills[i]}" d="${d}"/>`).join('');
+      el.innerHTML = `<svg width="${m.size}" height="${m.size}" viewBox="${m.view}">${paths}</svg>`;
+      el.dataset.painted = '1';
+    });
+  }
+
+  const scrim = document.getElementById('scrim');
+  const glass = document.getElementById('glass');
+  const panel = document.getElementById('panel');
+  const msheet = document.getElementById('msheet');
+  const thread = document.getElementById('thread');
+  const status = document.getElementById('status');
+  const own = document.getElementById('own');
+  const send = document.getElementById('send');
+
+  let holdTimer = null;
+  let longPressed = false;
+  const orb = document.getElementById('orb');
+
+  function closeAll(){
+    scrim.classList.remove('on');
+    glass.classList.remove('on');
+    panel.classList.remove('on');
+    msheet.classList.remove('on');
+  }
+
+  function openGlass(){
+    document.getElementById('mstep1').style.display = 'block';
+    document.getElementById('mstep2').style.display = 'none';
+    scrim.classList.add('on');
+    glass.classList.add('on');
+  }
+
+  function openModel(){
+    renderProviders();
+    document.getElementById('mtitle').textContent = 'Model';
+    document.getElementById('mstep1').style.display = 'block';
+    document.getElementById('mstep2').style.display = 'none';
+    scrim.classList.add('on');
+    msheet.classList.add('on');
+  }
+
+  orb.addEventListener('pointerdown', () => {
+    longPressed = false;
+    holdTimer = setTimeout(() => { longPressed = true; holdTimer = null; openModel(); }, 480);
+  });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev =>
+    orb.addEventListener(ev, () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } })
+  );
+  orb.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (longPressed) { longPressed = false; return; }
+    openGlass();
+  });
+
+  document.querySelectorAll('.prompt').forEach(el => {
+    el.addEventListener('click', () => ask(el.dataset.q));
+  });
+
+  own.addEventListener('input', () => {
+    send.classList.toggle('ready', own.value.trim().length > 0);
+  });
+  own.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && own.value.trim()) askCustom();
+  });
+  send.addEventListener('click', () => { if (own.value.trim()) askCustom(); });
+
+  function askCustom(){
+    const typed = own.value.trim();
+    own.value = '';
+    send.classList.remove('ready');
+    ask('About Dune: Part Two (2024): ' + typed, typed);
+  }
+
+  const ANSWERS = {
+    'Give me a spoiler-free summary': `**Dune: Part Two** (2024) picks up right after the first film. Paul Atreides is alive among the Fremen, learning to survive in the deep desert while the Harkonnens hold Arrakis. Much of the story is about what it costs him to become the figure the Fremen want him to be — his choices with Chani, with the prophecy, and with the great houses. No twists spoiled: what it is, is a war film about belief and the price of leading it.`,
+    'Who stars in Dune: Part Two': `**Directed by** Denis Villeneuve, from a screenplay he wrote with Jon Spaihts.\n\n• **Timothée Chalamet** — Paul Atreides\n• **Zendaya** — Chani\n• **Rebecca Ferguson** — Lady Jessica\n• **Javier Bardem** — Stilgar\n• **Austin Butler** — Feyd-Rautha\n• **Florence Pugh** — Princess Irulan\n• **Christopher Walken** — the Emperor`,
+    'Is Dune: Part Two (2024) worth': `Worth it, with a caveat.\n\n**What works:** the scale is real — sand, sound and silence used as storytelling, not decoration. Butler's Feyd is a genuinely unnerving villain, and the film trusts you to keep up.\n\n**What does not:** the middle hour is patient to a fault, and anyone who has not seen part one will be lost in the first ten minutes. If you want a quick watch, this is not it.`,
+    'Recommend five films or series like': `• **Arrival** — same director, same interest in time and grief.\n• **Blade Runner 2049** — Villeneuve again; slower, colder, gorgeous.\n• **Foundation** — the series, for empire-scale politics.\n• **Lawrence of Arabia** — the desert epic this descends from.\n• **Children of Men** — different world, same seriousness.`,
+    'Explain the ending of Dune': `Spoilers, as asked...\n\nThe duel ends with Paul killing Feyd-Rautha, and the Emperor is taken alive. Jessica's plan lands: the great houses are told to accept Paul's claim or face him. Chani, who has watched him become the thing she feared, walks away — the marriage to Irulan is a political act, not a love one. The final line is not a victory speech: it is the moment the holy war he tried to prevent becomes the one he will lead.`
+  };
+
+  function answerFor(q){
+    for (const key in ANSWERS) if (q.startsWith(key) || q.includes(key)) return ANSWERS[key];
+    return `Here is what I can tell you about **Dune: Part Two** (2024) for that question. This is a preview panel, so the text is a stand-in — in the app this is where the real answer streams in, with the model and provider named underneath.`;
+  }
+
+  function ask(question, typedLabel){
+    scrim.classList.remove('on');
+    glass.classList.remove('on');
+    panel.classList.add('on');
+
+    thread.innerHTML = '';
+    const me = document.createElement('div');
+    me.className = 'bub me';
+    // The app sends the whole sentence and the transcript shows the whole sentence.
+    me.textContent = question;
+    thread.appendChild(me);
+
+    const ans = document.createElement('div');
+    ans.className = 'bub ai-answer';
+    ans.innerHTML = '<span></span><span style="opacity:.5">▍</span>';
+    thread.appendChild(ans);
+    const at = document.createElement('div');
+    at.className = 'attrib';
+    at.textContent = 'via ' + sel.provider + ' · ' + sel.model;
+    thread.appendChild(at);
+
+    status.textContent = 'thinking…';
+    const full = answerFor(question).replace(/\*\*/g, '').split(/(\s+)/);
+    let i = 0;
+    const span = ans.firstChild;
+    const t = setInterval(() => {
+      if (i >= full.length) {
+        clearInterval(t);
+        ans.innerHTML = md(answerFor(question));
+        status.textContent = sel.model + ' · 131K ctx · 18 models';
+        thread.scrollTop = thread.scrollHeight;
+        return;
+      }
+      span.textContent += full[i++];
+      thread.scrollTop = thread.scrollHeight;
+    }, 34);
+  }
+
+  function md(text){
+    return text
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+      .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')
+      .replace(/\n/g,'<br>');
+  }
+
+  // A scrim that swallows taps and does nothing is a dead end: it is the sheet's dismiss gesture.
+  paintMarks();
+  scrim.addEventListener('click', () => closeAll());
+
+  document.getElementById('closePanel').addEventListener('click', () => panel.classList.remove('on'));
+  document.getElementById('closeModel').addEventListener('click', () => { msheet.classList.remove('on'); scrim.classList.remove('on'); });
+
+  // Every provider's own list: Gemini's step two must not offer Groq's ids, which is exactly what
+  // a single hard-coded list did.
+  const MODELS = {
+    'Groq': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen-2.5-32b'],
+    'Gemini': ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash-lite'],
+    'Mistral': ['mistral-large-latest', 'mistral-small-latest', 'open-mistral-nemo'],
+    'DeepSeek': ['deepseek-chat', 'deepseek-reasoner']
+  };
+  // What answers the next message. The attribution under an answer and the composer chip both
+  // read it, so a pick can be seen to have landed.
+  let sel = { provider: 'Groq', model: 'llama-3.3-70b-versatile' };
+
+  function markRow(row, on){
+    row.classList.toggle('sel', on);
+    const tick = row.querySelector('.tick');
+    if (on && !tick) {
+      const t = document.createElement('span');
+      t.className = 'tick';
+      t.textContent = '✓';
+      row.appendChild(t);
+    }
+    if (!on && tick) tick.remove();
+  }
+
+  function renderProviders(){
+    document.querySelectorAll('#mstep1 .mrow').forEach(row => {
+      const chosen = row.dataset.p === sel.provider;
+      markRow(row, chosen);
+      const chev = row.querySelector('.chev');
+      if (chosen && chev) chev.remove();
+      if (!chosen && !chev) {
+        const c = document.createElement('span');
+        c.className = 'chev';
+        c.textContent = '›';
+        row.appendChild(c);
+      }
+    });
+  }
+
+  function renderModels(provider){
+    const box = document.getElementById('mstep2');
+    box.querySelectorAll('.mmodel').forEach(e => e.remove());
+    (MODELS[provider] || []).forEach(id => {
+      const row = document.createElement('div');
+      row.className = 'mmodel';
+      row.dataset.m = id;
+      row.textContent = id;
+      markRow(row, sel.provider === provider && sel.model === id);
+      row.addEventListener('click', () => pickModel(provider, id));
+      box.appendChild(row);
+    });
+  }
+
+  function pickModel(provider, id){
+    sel = { provider: provider, model: id };
+    document.getElementById('mchip').textContent = provider;
+    closeAll();
+  }
+
+  document.querySelectorAll('#mstep1 .mrow[data-p]').forEach(el => {
+    el.addEventListener('click', () => {
+      const provider = el.dataset.p;
+      renderModels(provider);
+      // The header names the provider; a second line saying it again was the same word twice.
+      document.getElementById('mtitle').textContent = provider;
+      document.getElementById('mstep1').style.display = 'none';
+      document.getElementById('mstep2').style.display = 'block';
+    });
+  });
+
+  document.getElementById('mback').addEventListener('click', () => {
+    document.getElementById('mstep1').style.display = 'block';
+    document.getElementById('mstep2').style.display = 'none';
+    document.getElementById('mtitle').textContent = 'Model';
+  });
+</script>
+</body>
+</html>

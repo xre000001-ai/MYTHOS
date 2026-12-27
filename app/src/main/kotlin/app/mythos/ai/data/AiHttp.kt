@@ -1,5 +1,7 @@
 package app.mythos.ai.data
 
+import android.content.Context
+import android.util.Base64
 import app.mythos.ai.AiLog
 import app.mythos.ai.data.wire.AiWire
 import app.mythos.ai.data.wire.AiWires
@@ -7,10 +9,13 @@ import app.mythos.ai.data.wire.parseDurationSeconds
 import app.mythos.ai.data.wire.USER_AGENT
 import app.mythos.ai.domain.AiEvent
 import app.mythos.ai.domain.AiModelInfo
+import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiProviders
 import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -18,8 +23,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -36,11 +46,15 @@ import javax.inject.Singleton
  * token is never mistaken for a hang.
  */
 @Singleton
-class AiHttp @Inject constructor() {
+class AiHttp @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
 
     private companion object {
         const val SNIPPET = 200
         const val MODEL_LIST_TIMEOUT_S = 45L
+        /** Pictures kept on disk before the oldest are deleted. */
+        const val GENERATED_IMAGES_KEPT = 60
     }
 
     /**
@@ -61,6 +75,23 @@ class AiHttp @Inject constructor() {
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    /**
+     * Image models are not streams: the request returns one JSON body once the picture has been
+     * rendered, which can take a minute on a busy tier. The streaming client's 120 s idle read
+     * timeout is the wrong shape for that, so this one waits longer and has no call timeout.
+     */
+    private val imageClient: OkHttpClient = OkHttpClient.Builder()
+        .cache(null)
+        .dns(Dns.SYSTEM)
+        .retryOnConnectionFailure(true)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
     private val blockingClient: OkHttpClient = streamClient.newBuilder()
@@ -114,6 +145,7 @@ class AiHttp @Inject constructor() {
         baseUrl: String,
         system: String,
         turns: List<ChatTurn>,
+        maxOutput: Int = 0,
     ): Flow<AiEvent> = flow {
         if (apiKey.isBlank()) {
             emit(AiEvent.Failure(AiFailure(AiFailure.Kind.AUTH, "${spec.label}: no API key set.")))
@@ -129,7 +161,7 @@ class AiHttp @Inject constructor() {
         }
 
         val wire = AiWires.of(spec.protocol)
-        val request = wire.chatRequest(spec, baseUrl, apiKey, model, system, turns)
+        val request = wire.chatRequest(spec, baseUrl, apiKey, model, system, turns, maxOutput)
         AiLog.add("→ POST ${request.url.host}${request.url.encodedPath}  $model")
         val startedAt = System.currentTimeMillis()
         val call = streamClient.newCall(request)
@@ -298,6 +330,183 @@ class AiHttp @Inject constructor() {
      * Reads the quota the provider published on this response. Three naming schemes cover every
      * provider in the app; anything missing stays null so the UI never prints a number nobody sent.
      */
+    // --- image models ----------------------------------------------------------------------------
+
+    /**
+     * What one image request produced: markdown ready to drop into the transcript, or the reason
+     * there is none. The markdown is the same `![alt](url)` the renderer already draws, so a
+     * generated picture arrives in the chat exactly like a pasted one.
+     */
+    sealed interface ImageReply {
+        data class Ok(val markdown: String) : ImageReply
+        data class No(val failure: AiFailure) : ImageReply
+    }
+
+    /**
+     * Runs an image model.
+     *
+     * Two protocols, because that is what the catalogue actually contains: OpenAI and every
+     * OpenAI-compatible server answer `POST /images/generations` with base64 or a URL, and Gemini's
+     * image models answer `:generateContent` with `inlineData` parts once the response modalities
+     * are asked for. Anthropic publishes no image model, so it says so instead of sending a request
+     * that can only fail.
+     */
+    suspend fun generateImage(
+        spec: AiProviderSpec,
+        apiKey: String,
+        model: String,
+        baseUrl: String,
+        prompt: String,
+    ): ImageReply = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext ImageReply.No(AiFailure(AiFailure.Kind.AUTH, "${spec.label}: no API key set."))
+        }
+        if (prompt.isBlank()) {
+            return@withContext ImageReply.No(
+                AiFailure(AiFailure.Kind.CONFIG, "Nothing to draw — the message was empty."),
+            )
+        }
+        if (spec.protocol == AiProtocol.ANTHROPIC) {
+            return@withContext ImageReply.No(
+                AiFailure(
+                    AiFailure.Kind.MODEL,
+                    "${spec.label}: $model cannot draw images. Pick an image model from the list.",
+                ),
+            )
+        }
+
+        val gemini = spec.protocol == AiProtocol.GEMINI
+        val url = if (gemini) {
+            "$baseUrl/models/${model.removePrefix("models/")}:generateContent"
+        } else {
+            "$baseUrl/images/generations"
+        }
+        val body = JSONObject()
+        if (gemini) {
+            body.put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", prompt))),
+                ),
+            )
+            body.put(
+                "generationConfig",
+                JSONObject().put("responseModalities", JSONArray().put("TEXT").put("IMAGE")),
+            )
+        } else {
+            body.put("model", model)
+            body.put("prompt", prompt)
+            body.put("n", 1)
+            // The size every image model understands; a model that only draws squares ignores it.
+            body.put("size", "1024x1024")
+            // `response_format` is documented by OpenAI and xAI, and a gateway that rejects fields
+            // it does not know answers 400 instead of an image. It is only sent to the two that
+            // publish it, and imageBytes() reads a base64 reply and a url reply equally, so the
+            // ones that are not asked for base64 still arrive.
+            if (spec.id == AiProviders.OPENAI.id || spec.id == AiProviders.XAI.id) {
+                body.put("response_format", "b64_json")
+            }
+        }
+
+        val builder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .post(body.toString().toRequestBody(jsonMedia))
+        if (gemini) builder.header("x-goog-api-key", apiKey)
+        else builder.header("Authorization", "Bearer $apiKey")
+        val request = builder.build()
+
+        AiLog.add("→ IMAGE ${request.url.host}${request.url.encodedPath}  $model")
+        val startedAt = System.currentTimeMillis()
+        try {
+            imageClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                AiLog.add("← ${response.code}  ${System.currentTimeMillis() - startedAt} ms  image")
+                rateLimitFrom(spec, response.headers)?.let { lastRateLimit = it }
+                if (!response.isSuccessful) {
+                    return@withContext ImageReply.No(
+                        mapHttpError(spec, response.code, raw, response.header("retry-after")),
+                    )
+                }
+                val bytes = imageBytes(raw)
+                    ?: return@withContext ImageReply.No(
+                        AiFailure(
+                            AiFailure.Kind.MODEL,
+                            "${spec.label}: the request succeeded but no picture came back. " +
+                                describeBody(raw).take(160),
+                        ),
+                    )
+                val file = saveImage(bytes)
+                    ?: return@withContext ImageReply.No(
+                        AiFailure(AiFailure.Kind.SERVER, "Could not write the picture to this phone."),
+                    )
+                AiLog.add("   picture saved: ${file.name} · ${bytes.size / 1024} KB")
+                ImageReply.Ok("\n![generated image](file://${file.absolutePath})\n")
+            }
+        } catch (io: IOException) {
+            AiLog.add("✕ image · ${io.javaClass.simpleName}: ${io.message}")
+            ImageReply.No(
+                AiFailure(
+                    AiFailure.Kind.NETWORK,
+                    "${spec.label}: the picture request failed (${io.javaClass.simpleName}: ${io.message ?: "no route"}).",
+                ),
+            )
+        }
+    }
+
+    /** Pulls the picture bytes out of whichever shape the provider answered with. */
+    private fun imageBytes(raw: String): ByteArray? {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        // OpenAI and its clones: data[0].b64_json, or data[0].url which this phone downloads.
+        root.optJSONArray("data")?.optJSONObject(0)?.let { item ->
+            item.optString("b64_json").takeIf { it.isNotBlank() }
+                ?.let { return runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+            item.optString("url").takeIf { it.isNotBlank() }?.let { return downloadBytes(it) }
+        }
+        // Gemini: candidates[0].content.parts[].inlineData.data
+        val parts = root.optJSONArray("candidates")?.optJSONObject(0)
+            ?.optJSONObject("content")?.optJSONArray("parts") ?: return null
+        for (index in 0 until parts.length()) {
+            val data = parts.optJSONObject(index)?.optJSONObject("inlineData")?.optString("data").orEmpty()
+            if (data.isNotBlank()) {
+                return runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    private fun downloadBytes(url: String): ByteArray? = runCatching {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        imageClient.newCall(request).execute().use { response ->
+            if (response.isSuccessful) response.body?.bytes() else null
+        }
+    }.getOrNull()
+
+    /** Writes the picture into this app's own storage, so the transcript keeps working offline. */
+    private fun saveImage(bytes: ByteArray): File? = runCatching {
+        val dir = File(context.filesDir, "generated").apply { mkdirs() }
+        val file = File(dir, "mythos-${System.currentTimeMillis()}.png")
+        file.writeBytes(bytes)
+        pruneGenerated(dir)
+        file
+    }.getOrNull()
+
+    /**
+     * Keeps that folder bounded. Every other growing thing in this app has a ceiling — chats,
+     * messages, keys, log lines, attempts — and a picture is one to four megabytes, so a chat that
+     * draws would quietly eat the phone's storage. The newest [GENERATED_IMAGES_KEPT] stay, which
+     * is more than any transcript a person scrolls back through.
+     */
+    private fun pruneGenerated(dir: File) {
+        runCatching {
+            val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+            files.drop(GENERATED_IMAGES_KEPT).forEach { it.delete() }
+        }
+    }
+
     private fun rateLimitFrom(spec: AiProviderSpec, headers: okhttp3.Headers): AiRateLimit? {
         fun intOf(vararg names: String): Int? = names
             .firstNotNullOfOrNull { name -> headers.get(name)?.trim()?.toIntOrNull() }

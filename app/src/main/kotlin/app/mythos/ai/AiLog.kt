@@ -15,7 +15,7 @@ import java.util.Locale
  */
 object AiLog {
 
-    private const val MAX_LINES = 140
+    private const val MAX_LINES = 1_500
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val lines: MutableList<String> = Collections.synchronizedList(mutableListOf())
 

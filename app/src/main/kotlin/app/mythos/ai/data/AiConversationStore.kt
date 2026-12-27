@@ -40,8 +40,11 @@ class AiConversationStore @Inject constructor(
     private companion object {
         const val PREFS = "mythos_ai_chats_v1"
         const val KEY = "conversations"
-        const val MAX_CONVERSATIONS = 25
-        const val MAX_MESSAGES = 120
+        // 25 conversations and 120 messages were the app's own walls: a heavy user hit them in a
+        // week and lost the oldest chats to a silent trim. These are storage guards, not features,
+        // so they are now high enough that nobody meets them by accident.
+        const val MAX_CONVERSATIONS = 500
+        const val MAX_MESSAGES = 2_000
     }
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

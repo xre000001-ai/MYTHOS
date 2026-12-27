@@ -3,6 +3,7 @@ package app.mythos.ui.ai
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mythos.ai.AiUiState
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.ModelKind
 import app.mythos.ai.domain.AiProviders
 
 /**
@@ -197,15 +199,27 @@ internal fun ModelMenu(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            title,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (selected) accent.forText(isSystemInDarkTheme())
-                            else MaterialTheme.colorScheme.onSurface,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                title,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                                color = if (selected) accent.forText(isSystemInDarkTheme())
+                                else MaterialTheme.colorScheme.onSurface,
+                            )
+                            // Non-chat models are in the list now instead of being deleted from it,
+                            // so each one says what it is before it is picked.
+                            when (info?.kind) {
+                                ModelKind.IMAGE -> KindTag("image", accent)
+                                ModelKind.AUDIO -> KindTag("audio", accent)
+                                ModelKind.EMBED -> KindTag("embed", accent)
+                                ModelKind.OTHER -> KindTag("tool", accent)
+                                else -> Unit
+                            }
+                        }
                         if (detail.isNotEmpty()) {
                             Text(
                                 detail,
@@ -246,6 +260,26 @@ internal fun ModelMenu(
             lineHeight = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = 4.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+        )
+    }
+}
+
+/** A one-word hint that a model is not a chat model. */
+@Composable
+private fun KindTag(label: String, accent: Color) {
+    Box(
+        Modifier
+            .padding(start = 6.dp)
+            .clip(RoundedCornerShape(50))
+            .background(accent.copy(alpha = 0.18f))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.3.sp,
+            color = accent.forText(isSystemInDarkTheme()),
         )
     }
 }

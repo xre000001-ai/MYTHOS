@@ -263,12 +263,18 @@ class AiChatViewModel @Inject constructor(
         // Switching away and back used to reset the model to whatever sorts first, throwing away
         // the choice the user made. The pick is remembered per provider now.
         val remembered = _state.value.chosenModel[spec.id]
+        // The catalogue carries image, audio and embedding models now, so "first in the list" can
+        // be a model that cannot chat: switching provider would arm an image model and the next
+        // message would try to draw instead of answering. A chat model is preferred, and the
+        // provider's own default is the last resort.
+        val firstChat = cached.firstOrNull { id -> _state.value.infoFor(spec.id, id)?.isTextChat ?: true }
+        val fallback = firstChat ?: cached.firstOrNull() ?: spec.defaultModel
         _state.update {
             it.copy(
                 providerId = spec.id,
                 model = when {
                     remembered != null && (cached.isEmpty() || remembered in cached) -> remembered
-                    else -> cached.firstOrNull() ?: spec.defaultModel
+                    else -> fallback
                 },
                 notice = null,
             )
@@ -564,8 +570,16 @@ class AiChatViewModel @Inject constructor(
             _state.update {
                 it.copy(loading = it.loading + spec.id, notice = "Testing ${spec.label}…")
             }
+            // Probe with a chat model, never with whatever is first in the list: the catalogue now
+            // also carries image, audio and embedding models, and testing a key against a model
+            // that cannot chat reports a key failure that is really a kind mismatch.
             val effectiveModel = model
-                .ifBlank { if (catalog.isLive(spec)) _state.value.modelsFor(spec.id).firstOrNull().orEmpty() else "" }
+                .ifBlank { catalog.infos(spec).firstOrNull { it.isTextChat }?.id.orEmpty() }
+                .ifBlank {
+                    if (!catalog.isLive(spec)) "" else _state.value.modelsFor(spec.id)
+                        .firstOrNull { id -> _state.value.infoFor(spec.id, id)?.isTextChat ?: true }
+                        .orEmpty()
+                }
                 .ifBlank { spec.defaultModel }
             val result = engine.probe(spec, effectiveKey, effectiveModel, _state.value.customBaseUrl)
             engine.lastRateLimit()?.let { limit ->
@@ -637,6 +651,15 @@ class AiChatViewModel @Inject constructor(
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    /**
+     * Says one thing in the panel's own status line without touching the conversation. Used when a
+     * question was handed in from another screen and could not be asked, so the panel explains
+     * itself instead of opening on a transcribed conversation that never happened.
+     */
+    fun note(text: String) {
+        _state.update { it.copy(notice = text.ifBlank { null }) }
     }
 
     private fun bumpLog() {
@@ -721,13 +744,15 @@ class AiChatViewModel @Inject constructor(
     }
 
     /**
-     * The provider is billed — and rate limited — for the whole transcript on every message. Groq's
-     * free tier allows 8,000 tokens per minute, so pasting an entire long chat into each request is
-     * how a working setup turns into a permanent 429. Keep the most recent turns that fit a modest
-     * character budget and always keep the newest one.
+     * The provider is billed — and rate limited — for the whole transcript on every message, so the
+     * ladder needs a ceiling somewhere. That ceiling was 12,000 characters (about 3,000 tokens),
+     * which is why the assistant forgot what was said ten messages ago: the conversation was not
+     * short, the app was. 48,000 characters is roughly 12,000 tokens, still inside the context of
+     * every chat model in the catalogue and far past the point where a transcript stops being
+     * useful. The newest turn is always kept whatever its size.
      */
     private fun trimmedHistory(messages: List<AiMessage>): List<ChatTurn> {
-        val budget = 12_000
+        val budget = 48_000
         val kept = ArrayDeque<ChatTurn>()
         var used = 0
         for (message in messages.asReversed()) {
@@ -932,7 +957,7 @@ class AiChatViewModel @Inject constructor(
                                 "${specUsed.label}: $pickedLabel was not used — answered with $answeredLabel"
                             // An alias or a dated snapshot: the reply is fine, the name on it was not.
                             reportedModel != null && reportedModel != requestedModel ->
-                                "${specUsed.label} ran ${modelLabel(specUsed.id, reportedModel!!)}"
+                                "${specUsed.label} ran ${modelLabel(specUsed.id, reportedModel)}"
                             else -> current.notice
                         },
                         health = current.health + (specUsed.id to ProviderHealth(specUsed.id, lastOkAtMs = now())),
@@ -1041,9 +1066,18 @@ class AiChatViewModel @Inject constructor(
     private fun now(): Long = System.currentTimeMillis()
 
     private companion object {
+        // This used to instruct the model to be "concise" and to "answer briefly". A length
+        // instruction is a limitation like any other: it made every answer short whether the
+        // question needed length or not, and it discouraged exactly the parts of Markdown the
+        // renderer can now draw.
         const val SYSTEM_PROMPT =
-            "You are MYTHOS, a concise in-app assistant inside a media streaming app. " +
-                "Answer briefly and helpfully. Use simple Markdown when it helps. " +
+            "You are MYTHOS, the assistant inside this media streaming app. " +
+                "Answer as fully as the question needs and never cut an answer short to look " +
+                "brief; a short answer is fine when the question is short. " +
+                "Write in Markdown: [text](https://url) for every source you cite, " +
+                "![description](https://url.png) when a picture helps, pipe tables for comparisons, " +
+                "and fenced code blocks with a language tag. " +
+                "Never invent a URL or an image address; only link what you know exists. " +
                 "If you do not know something, say so plainly."
     }
 }

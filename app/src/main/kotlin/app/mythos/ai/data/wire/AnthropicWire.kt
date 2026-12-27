@@ -26,6 +26,7 @@ object AnthropicWire : AiWire {
         model: String,
         system: String,
         turns: List<ChatTurn>,
+        maxOutput: Int,
     ): Request {
         // Anthropic requires strict user/assistant alternation starting with a user turn, while a
         // chat transcript can hold two assistant turns in a row (retry after an error). Merge them.
@@ -43,7 +44,9 @@ object AnthropicWire : AiWire {
         repaired.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.text)) }
         val body = JSONObject()
             .put("model", model)
-            .put("max_tokens", 2048)
+            // Required by this API, unlike the OpenAI shape. The catalogue's own ceiling when we
+            // know it; otherwise the documented floor across the current Messages models.
+            .put("max_tokens", if (maxOutput > 0) maxOutput else 4_096)
             .put("stream", true)
             .put("messages", messages)
         if (system.isNotBlank()) body.put("system", system)

@@ -2,6 +2,9 @@ package app.mythos.ui.discover
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,12 +18,15 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -35,6 +41,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -53,7 +62,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,6 +79,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -91,7 +104,20 @@ import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
 import app.mythos.core.designsystem.components.netflixPress
 import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
+import app.mythos.ai.AiLog
+import app.mythos.ai.data.AiModelCatalog
+import app.mythos.ai.domain.AiEvent
+import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiProviders
+import app.mythos.ai.domain.ChatTurn
+import app.mythos.ai.domain.ModelKind
+import app.mythos.ai.engine.AiChatEngine
+import app.mythos.ai.search.AiSearch
+import app.mythos.ui.ai.AiModelPickerSheet
+import app.mythos.ai.search.AiSearchState
+import app.mythos.ai.search.parseAiSuggestions
 import app.mythos.core.designsystem.theme.MythosColors
+import app.mythos.ui.ai.ProviderAvatar
 import app.mythos.core.model.ArtworkPolicy
 import app.mythos.core.model.CatalogOrganizationConfig
 import app.mythos.core.model.CatalogOrganizer
@@ -117,10 +143,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import javax.inject.Inject
 
@@ -149,11 +181,36 @@ data class DiscoverFilterState(
     val forcedShortQuery: String? = null,
 )
 
+/**
+ * Which provider and model read the search query, and the list to choose from.
+ *
+ * The models come from each provider's own /models reply — the same live catalogue the assistant
+ * panel uses — so a model that provider retired is not offered, and a model it added is.
+ */
+data class AiSearchTargetState(
+    val open: Boolean = false,
+    val loading: Boolean = false,
+    /** Providers that have a key on this device: the only ones a search could actually run on. */
+    val providers: List<AiProviderSpec> = emptyList(),
+    val models: Map<String, List<String>> = emptyMap(),
+    val providerId: String = "",
+    val model: String = "",
+    /** A save that failed, surfaced instead of swallowed. */
+    val message: String? = null,
+)
+
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val addonRepo: InstalledAddonRepository,
     private val prefsRepo: MythosPreferencesRepository,
+    /**
+     * The same engine the assistant panel uses. Search borrows it only to read a rough query,
+     * never to fetch titles: the catalogues stay the only source of results.
+     */
+    private val aiEngine: AiChatEngine,
+    /** The same live catalogue the assistant panel shows, for the search-model picker. */
+    private val aiCatalog: AiModelCatalog,
 ) : ViewModel() {
     // Persistent UI filter/search/expansion state scoped to the Search NavBackStackEntry + SavedStateHandle
     // so opening Details/Player (and even background process death) NEVER resets query, tabs, filters, or scroll!
@@ -498,10 +555,12 @@ class DiscoverViewModel @Inject constructor(
         selectedCatalogRef: CatalogRef? = null,
         addonSignature: String = "",
         forceRefresh: Boolean = false,
+        /** True only in unified search: the AI block belongs under those rows and nowhere else. */
+        aiMode: Boolean = false,
     ) {
         val cleanQuery = query.trim()
         val cleanGenre = genre?.trim()?.takeIf { it.isNotEmpty() }
-        val signature = "${cleanQuery}|${typeFilter.orEmpty()}|${cleanGenre.orEmpty()}|${selectedCatalogRef?.key.orEmpty()}|$addonSignature|${catalogConfig.hashCode()}"
+        val signature = "${cleanQuery}|${typeFilter.orEmpty()}|${cleanGenre.orEmpty()}|${selectedCatalogRef?.key.orEmpty()}|$addonSignature|${catalogConfig.hashCode()}|$aiMode"
         // Returning from Details/Player with identical query/filters MUST preserve existing sections,
         // pagination pages, expanded "See All" view, and scroll offsets instead of re-fetching!
         if (!forceRefresh && lastRequestSignature == signature && (_hasLoadedOnce.value || _loading.value)) {
@@ -516,6 +575,9 @@ class DiscoverViewModel @Inject constructor(
         _exhaustedSectionIds.value = emptySet()
         activeQueryForPaging = cleanQuery.takeIf { it.isNotEmpty() }
         activeGenreForPaging = cleanGenre
+        // Beside the catalogue search, not after it: the addon rows appear as they arrive and the
+        // AI block fills in at the bottom, so neither one waits for the other.
+        if (aiMode) startAiSearch(cleanQuery) else startAiSearch("")
         loadJob = viewModelScope.launch {
             _loading.value = true
             _errors.value = emptyList()
@@ -592,6 +654,310 @@ class DiscoverViewModel @Inject constructor(
         }
     }
 
+    // ---- AI layer under the unified search results -------------------------------------------
+    // It lives here rather than in the screen so a rotation or a trip to Details cannot lose it,
+    // and it is cancelled the moment the query changes: an answer to a query the user has already
+    // replaced is worse than no answer.
+    private val _aiSearch = MutableStateFlow(AiSearchState())
+    val aiSearch: StateFlow<AiSearchState> = _aiSearch.asStateFlow()
+    private var aiJob: Job? = null
+
+    // ---- Which provider and model read the search ---------------------------------------------
+    // Kept apart from the panel's own choice on purpose. Search is one short request per query, so
+    // a small fast model is usually the better pick, and the person may not want search spending
+    // the good model's quota.
+    private val _searchTarget = MutableStateFlow(AiSearchTargetState())
+    val searchTarget: StateFlow<AiSearchTargetState> = _searchTarget.asStateFlow()
+
+    /**
+     * The pinned provider and model, held here as well as in prefs.
+     *
+     * Prefs is the durable copy, this is the one the next search reads: a search that starts in the
+     * same breath as the tap must use what was just chosen, not whatever the DataStore flow happens
+     * to hand back at that instant.
+     */
+    private var pinnedTarget: Pair<AiProviderSpec, String>? = null
+
+    init {
+        // The saved choice is read once at start, not only when the sheet is opened: the row's
+        // header names it, and a header that says "automatic" while a pinned model is answering is
+        // exactly the kind of quiet lie this round is about.
+        viewModelScope.launch {
+            val ext = runCatching { prefsRepo.preferences.first().extended }.getOrNull()
+            val savedProvider = ext?.aiSearchProvider.orEmpty()
+            val savedModel = ext?.aiSearchModel.orEmpty()
+            _searchTarget.update { it.copy(providerId = savedProvider, model = savedModel) }
+            // Restored by hand as well: the pin must survive a cold start, not just a sheet visit.
+            AiProviders.optional(savedProvider)?.let { spec ->
+                if (savedModel.isNotBlank()) pinnedTarget = spec to savedModel
+            }
+        }
+    }
+
+    fun openSearchTargetPicker() {
+        _searchTarget.value = _searchTarget.value.copy(open = true, loading = true)
+        viewModelScope.launch {
+            val keyed = aiEngine.keyedProviders()
+            val ext = runCatching { prefsRepo.preferences.first().extended }.getOrNull()
+            val base = ext?.aiCustomBaseUrl.orEmpty()
+            // The rows are drawn before a single model list has arrived. The sheet is a list of
+            // providers first; making it wait for the slowest key's /models reply is a delay with
+            // nothing to look at the end of it.
+            _searchTarget.value = AiSearchTargetState(
+                open = true,
+                loading = true,
+                providers = keyed,
+                providerId = pinnedTarget?.first?.id ?: ext?.aiSearchProvider.orEmpty(),
+                model = pinnedTarget?.second ?: ext?.aiSearchModel.orEmpty(),
+            )
+            // Every keyed provider at once, not one after another: the sheet opened with a spinner
+            // for as long as the slowest provider times another, and the wait grew with each key.
+            val models = LinkedHashMap<String, List<String>>()
+            val fetched = coroutineScope {
+                keyed.map { spec ->
+                    async {
+                        spec.id to runCatching { aiEngine.refreshModels(spec, base) }
+                            .getOrNull()?.getOrNull().orEmpty()
+                    }
+                }.awaitAll()
+            }
+            for ((id, live) in fetched) {
+                // Fetched, not remembered: a model the provider retired yesterday must not be
+                // offered today, and refreshModels caches what comes back.
+                val spec = keyed.first { it.id == id }
+                models[id] = live.filter { model ->
+                    val info = aiCatalog.info(spec, model)
+                    info == null || info.kind == ModelKind.TEXT
+                }
+            }
+            // Closed while the lists were arriving: do not open it again behind the person's back.
+            if (!_searchTarget.value.open) return@launch
+            // Only providers that can actually answer: a keyless one would be a row you could pick
+            // and nothing else, and its model list could not be fetched at all.
+            // A tick must mark the row that is actually answering. The pin is that row; prefs is
+            // only its durable copy, and a save that failed would mark the wrong one.
+            _searchTarget.value = AiSearchTargetState(
+                open = true,
+                loading = false,
+                providers = keyed,
+                models = models,
+                providerId = pinnedTarget?.first?.id ?: ext?.aiSearchProvider.orEmpty(),
+                model = pinnedTarget?.second ?: ext?.aiSearchModel.orEmpty(),
+            )
+        }
+    }
+
+    fun closeSearchTargetPicker() {
+        _searchTarget.update { it.copy(open = false) }
+    }
+
+    /** No pick: the panel's provider, and the engine's own ladder. */
+    fun pickAutomaticSearchTarget() {
+        viewModelScope.launch {
+            pinnedTarget = null
+            runCatching {
+                prefsRepo.updateExtended { it.copy(aiSearchProvider = "", aiSearchModel = "") }
+            }
+            _searchTarget.update { it.copy(open = false) }
+            retryAiSearch()
+        }
+    }
+
+    fun pickSearchTarget(spec: AiProviderSpec, model: String) {
+        viewModelScope.launch {
+            val saved = runCatching {
+                prefsRepo.updateExtended {
+                    it.copy(aiSearchProvider = spec.id, aiSearchModel = model.trim())
+                }
+            }.isSuccess
+            AiLog.add(
+                (if (saved) "search model set · " else "✕ search model not saved · ") +
+                    "${spec.label} · $model",
+            )
+            pinnedTarget = spec to model.trim()
+            _searchTarget.update {
+                it.copy(
+                    open = false,
+                    providerId = spec.id,
+                    model = model.trim(),
+                    message = if (saved) null else "Could not save the choice — it may not survive a restart.",
+                )
+            }
+            retryAiSearch()
+        }
+    }
+
+    /**
+     * Asks the assistant what the typed query probably means. Runs beside the addon search, never
+     * instead of it, and only in unified mode: the per-addon view is a list of what each addon
+     * returned, and an answer that came from nowhere would sit in the middle of those sections
+     * with no addon to belong to.
+     */
+    private fun startAiSearch(query: String, settle: Boolean = true) {
+        val clean = query.trim()
+        // Two characters are a title, not a question: the assistant has nothing to add, and the
+        // row would cost a request and a wait to say so.
+        if (clean.length < 3) {
+            aiJob?.cancel()
+            _aiSearch.value = AiSearchState()
+            return
+        }
+        val current = _aiSearch.value
+        // Same query, already answered (or answering): nothing to re-ask.
+        if (current.query == clean &&
+            (current.running || current.items.isNotEmpty() || current.suggestions.isNotEmpty())
+        ) {
+            return
+        }
+        aiJob?.cancel()
+        _aiSearch.value = AiSearchState(query = clean, running = true)
+        aiJob = viewModelScope.launch {
+            // Typing settles before the request goes out: the debounce upstream is 220 ms, which
+            // keeps the addon calls honest but is too eager to spend a request per pause. A retry
+            // or a freshly picked model is already a settled decision, so it goes out at once.
+            if (settle) {
+                delay(300L)
+                if (_aiSearch.value.query != clean) return@launch
+            }
+
+            val keyed = aiEngine.keyedProviders()
+            if (keyed.isEmpty()) {
+                _aiSearch.value = AiSearchState(query = clean, noKey = true)
+                return@launch
+            }
+            val ext = runCatching { prefsRepo.preferences.first().extended }.getOrNull()
+            // Search has its own pick. When it is blank the panel's provider is used, and failing
+            // that whatever has a key — the old behaviour, unchanged.
+            val searchProviderId = ext?.aiSearchProvider.orEmpty()
+            val searchModelId = ext?.aiSearchModel.orEmpty()
+            // The pin wins over everything: what was set by hand is what runs, every time. Prefs is
+            // only the durable copy of it.
+            val pinned = pinnedTarget
+            val pinnedId = pinned?.first?.id ?: searchProviderId
+            if (pinnedId.isNotBlank() && keyed.none { it.id == pinnedId }) {
+                // Chosen by hand, but this device cannot reach it. Saying so is the only honest
+                // answer: quietly searching with another provider would look like the setting had
+                // been ignored, and the person would never learn why.
+                val name = AiProviders.optional(pinnedId)?.label ?: pinnedId
+                _aiSearch.value = AiSearchState(
+                    query = clean,
+                    error = "$name has no key on this device. Add one in AI providers, or pick Automatic.",
+                )
+                return@launch
+            }
+            val chosen = keyed.firstOrNull { it.id == searchProviderId }
+            val panel = keyed.firstOrNull { it.id == AiProviders.optional(ext?.aiProvider.orEmpty())?.id }
+            val spec = pinned?.first ?: chosen ?: panel ?: keyed.first()
+            // A model the person picked by name is final on its provider; anything else is free to
+            // walk the ladder, because a search helper that dies on one retired id is useless.
+            val pinnedModel = pinned?.second ?: if (chosen != null) searchModelId else ""
+            var providerLabel = spec.label
+            var modelName = ""
+            val text = StringBuilder()
+            var failure: String? = null
+
+            // Automatic means no model is preferred: a search helper that dies because one model id
+            // is retired is worse than one that answers with whatever the key can reach. A model
+            // the person picked by name is pinned instead. Either way, what answered is shown.
+            // 12 s ceiling. Beyond that the person has scrolled on, and a late answer under a
+            // finished list is worse than none.
+            var timedOut = false
+            val finished = withTimeoutOrNull(12_000) {
+                aiEngine.chat(
+                    preferredProviderId = spec.id,
+                    preferredModel = pinnedModel,
+                    customBaseUrl = ext?.aiCustomBaseUrl.orEmpty(),
+                    system = AiSearch.SYSTEM,
+                    turns = listOf(ChatTurn("user", AiSearch.question(clean))),
+                    // A pinned provider stays pinned: no silent slide to another one.
+                    sameProviderOnly = pinnedModel.isNotBlank(),
+                ).collect { event ->
+                    when (event) {
+                        is AiEvent.Route -> modelName = event.model
+                        is AiEvent.Reported -> modelName = event.model
+                        is AiEvent.Delta -> text.append(event.text)
+                        is AiEvent.Failure -> failure = event.failure.message
+                        is AiEvent.Failover -> providerLabel = event.toProvider
+                        else -> Unit
+                    }
+                }
+            }
+            // The ceiling was reached with nothing final. That is not the model saying "I do not
+            // know", and it must not be reported as one.
+            if (finished == null && failure == null) timedOut = true
+
+            if (_aiSearch.value.query != clean) return@launch
+            val suggestions = parseAiSuggestions(text.toString())
+
+            // The names the assistant gave mean nothing on their own: each one goes back through
+            // the addons, and only what a catalogue actually returns gets drawn. A card the app
+            // cannot open would be a guess wearing a poster.
+            val resolved = coroutineScope {
+                suggestions.map { suggestion ->
+                    async {
+                        val typed = runCatching { addonRepo.search(suggestion.title, suggestion.type) }
+                            .getOrDefault(emptyList())
+                        // "movie" is the assistant's guess about the medium, not something the
+                        // catalogue confirmed: when the filtered search finds nothing, the same
+                        // name is asked again without the filter before it is called missing.
+                        // Only on a miss, so a search that works costs exactly one call.
+                        if (typed.isNotEmpty() || suggestion.type == null) typed
+                        else runCatching { addonRepo.search(suggestion.title, null) }
+                            .getOrDefault(emptyList())
+                    }
+                }.awaitAll()
+            }
+            val items = LinkedHashMap<String, MediaItem>()
+            suggestions.forEachIndexed { index, suggestion ->
+                val pool = resolved.getOrNull(index).orEmpty()
+                if (pool.isEmpty()) return@forEachIndexed
+                val wanted = suggestion.title.trim()
+                // The right year before the right title alone: "Dune" is two films, and a poster
+                // for the wrong one is worse than the pool the addon actually returned.
+                val best = pool.firstOrNull {
+                    it.title.equals(wanted, ignoreCase = true) &&
+                        (suggestion.year == null || it.year == suggestion.year)
+                } ?: pool.firstOrNull { it.title.equals(wanted, ignoreCase = true) }
+                    ?: suggestion.type?.let { type -> pool.firstOrNull { matchesKind(it.kind, type) } }
+                    ?: pool.firstOrNull()
+                best?.let { items.putIfAbsent("${it.kind}_${it.id}", it) }
+            }
+            val drawn = items.values.toList()
+            val problem = when {
+                failure != null -> failure
+                drawn.isNotEmpty() -> null
+                timedOut -> "No answer within twelve seconds — the model is slow or busy right now."
+                suggestions.isEmpty() -> "The assistant did not name a title for this."
+                else -> "Not in your addons: " + suggestions.joinToString(", ") { it.title }
+            }
+            _aiSearch.value = AiSearchState(
+                query = clean,
+                running = false,
+                suggestions = suggestions,
+                items = drawn,
+                providerLabel = providerLabel,
+                model = modelName,
+                error = problem,
+            )
+        }
+    }
+
+    /** MediaKind is the app's own word for what the assistant called a movie or a series. */
+    private fun matchesKind(kind: MediaKind, type: String): Boolean = when (type.lowercase()) {
+        "movie" -> kind == MediaKind.MOVIE
+        "series" -> kind == MediaKind.SERIES
+        else -> true
+    }
+
+    /** Re-runs the AI half of the last search after a failure, without touching the addon rows. */
+    fun retryAiSearch() {
+        val q = _aiSearch.value.query
+        if (q.isBlank()) return
+        _aiSearch.value = AiSearchState(query = q)
+        // Not a keystroke: someone pressed retry or picked another model, so no settling delay.
+        startAiSearch(q, settle = false)
+    }
+
     fun recordRecentSearch(query: String) {
         if (query.trim().length < 2) return
         viewModelScope.launch { prefsRepo.recordRecentSearch(query) }
@@ -629,6 +995,8 @@ fun DiscoverScreen(
     searchReselectTick: Int = 0,
     onOpenDetails: (type: String, id: String, sourceAddonId: String) -> Unit,
     onOpenAddons: () -> Unit,
+    /** Where a missing key is added. The search-model sheet offers it instead of a dead end. */
+    onOpenAiProviders: () -> Unit = {},
     viewModel: DiscoverViewModel = hiltViewModel(),
 ) {
     val tokens = LocalMythosTokens.current
@@ -668,6 +1036,31 @@ fun DiscoverScreen(
     val allCatalogRefs by viewModel.catalogRefs.collectAsStateWithLifecycle()
     val activeAddonCount = activeAddons.size
     val activeAddonSignature = remember(activeAddons) { activeAddons.joinToString(",") { it.id } }
+    val aiSearchState by viewModel.aiSearch.collectAsStateWithLifecycle()
+    val aiSearchTarget by viewModel.searchTarget.collectAsStateWithLifecycle()
+    // Which provider and model read the query: opened from the AI row's header, because that is
+    // where the current choice is named. Nothing else in the app needs to know about it.
+    if (aiSearchTarget.open) {
+        // One sheet for the whole app: the same two steps the orb shows when it is held down.
+        AiModelPickerSheet(
+            providers = aiSearchTarget.providers,
+            modelsFor = { id -> aiSearchTarget.models[id].orEmpty() },
+            selectedProviderId = aiSearchTarget.providerId,
+            selectedModel = aiSearchTarget.model,
+            loading = aiSearchTarget.loading,
+            message = aiSearchTarget.message,
+            accent = tokens.accent,
+            title = "Search model",
+            automaticLabel = "Automatic",
+            onAutomatic = { viewModel.pickAutomaticSearchTarget() },
+            onPick = { spec, model -> viewModel.pickSearchTarget(spec, model) },
+            onDismiss = { viewModel.closeSearchTargetPicker() },
+            onAddKey = {
+                viewModel.closeSearchTargetPicker()
+                onOpenAiProviders()
+            },
+        )
+    }
     val hasAnimeCatalog = remember(allCatalogRefs) { allCatalogRefs.any { it.type.equals("anime", true) } }
 
     val trimmedQuery = query.trim()
@@ -736,6 +1129,9 @@ fun DiscoverScreen(
         prefs.catalogConfig,
         retryTick,
         forcedShortQuery,
+        // Switching Unified <-> Addons changes whether there is an AI block at all, so the same
+        // query has to be re-evaluated instead of being treated as already loaded.
+        prefs.searchGroupingMode,
     ) {
         if (activeAddonCount <= 0) {
             if (hasLoadedOnce) viewModel.clear()
@@ -757,6 +1153,8 @@ fun DiscoverScreen(
             selectedCatalogRef = if (trimmedQuery.isEmpty()) selectedCatalogRef else null,
             addonSignature = activeAddonSignature,
             forceRefresh = forceRefresh,
+            aiMode = trimmedQuery.isNotEmpty() &&
+                prefs.searchGroupingMode == SearchGroupingMode.UNIFIED,
         )
     }
 
@@ -1738,6 +2136,28 @@ fun DiscoverScreen(
                             )
                         }
                     }
+                    // The assistant's reading of the query sits under every row the addons
+                    // filled — Top Result, Movies, Series, Anime — never above them and never
+                    // beside Top Result, where a second card would look like a second answer to
+                    // the same search. Only in unified mode: in the per-addon view a block with no
+                    // addon to belong to would read as one more addon's results.
+                    if (!aiSearchState.noKey && !aiSearchState.isEmpty) {
+                        item(key = "ai_search_block") {
+                            AiResultsRow(
+                                state = aiSearchState,
+                                accent = tokens.accent,
+                                cardWidth = cardWidth,
+                                landscape = unifiedIsLand,
+                                legacyLandscapeGrid = prefs.landscapeGrid,
+                                ext = prefs.extended,
+                                onOpenItem = openResult,
+                                onQuery = { q -> viewModel.updateQuery(q) },
+                                onRetry = { viewModel.retryAiSearch() },
+                                onChangeModel = { viewModel.openSearchTargetPicker() },
+                                currentTarget = aiSearchTarget,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2199,4 +2619,328 @@ private fun SearchModePill(
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
     )
+}
+
+/**
+ * The assistant's titles, drawn as real results — and split the same way the rest of search is
+ * split: one row of films, one row of series, because a poster shape and a person's intent are
+ * different for each and the app already keeps them apart everywhere else.
+ *
+ * The assistant only ever supplies names. The poster, the year, the kind and the tap that opens
+ * Details all come from a catalogue, so nothing here can be a title that does not exist. A name no
+ * addon resolves is not drawn as a card; it becomes a chip that searches for it for real.
+ */
+@Composable
+private fun AiResultsRow(
+    state: AiSearchState,
+    accent: Color,
+    cardWidth: androidx.compose.ui.unit.Dp,
+    landscape: Boolean,
+    legacyLandscapeGrid: Boolean,
+    ext: NuvioExtendedSettings,
+    onOpenItem: (MediaItem) -> Unit,
+    onQuery: (String) -> Unit,
+    onRetry: () -> Unit,
+    onChangeModel: () -> Unit,
+    currentTarget: AiSearchTargetState,
+) {
+    val strength by animateFloatAsState(
+        targetValue = if (state.running) 0.62f else 1f,
+        animationSpec = tween(durationMillis = if (state.running) 220 else 320),
+        label = "aiResultsStrength",
+    )
+    val movies = remember(state.items) { state.items.filter { it.kind == MediaKind.MOVIE } }
+    val series = remember(state.items) { state.items.filter { it.kind == MediaKind.SERIES } }
+    val anime = remember(state.items) { state.items.filter { it.kind == MediaKind.ANIME } }
+    val other = remember(state.items) {
+        state.items.filter { it.kind != MediaKind.MOVIE && it.kind != MediaKind.SERIES && it.kind != MediaKind.ANIME }
+    }
+    val groups = buildList {
+        if (movies.isNotEmpty()) add("Movies" to movies)
+        if (series.isNotEmpty()) add("Series" to series)
+        if (anime.isNotEmpty()) add("Anime" to anime)
+        if (other.isNotEmpty()) add("More" to other)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth().alpha(strength)) {
+        when {
+            groups.isNotEmpty() -> groups.forEachIndexed { index, (label, items) ->
+                if (index > 0) Spacer(Modifier.height(16.dp))
+                AiRowHeader(
+                    label = label,
+                    accent = accent,
+                    running = false,
+                    // Attribution rides on the first row only: it is one answer, not four.
+                    attribution = if (index == 0) state.providerLabel to state.model else "" to "",
+                    // So does the way to change it.
+                    onChangeModel = if (index == 0) onChangeModel else null,
+                    target = currentTarget,
+                )
+                Spacer(Modifier.height(10.dp))
+                AiPosterStrip(
+                    items = items,
+                    cardWidth = cardWidth,
+                    landscape = landscape,
+                    legacyLandscapeGrid = legacyLandscapeGrid,
+                    ext = ext,
+                    onOpenItem = onOpenItem,
+                )
+            }
+
+            state.running -> {
+                AiRowHeader(
+                    label = "",
+                    accent = accent,
+                    running = true,
+                    attribution = "" to "",
+                    onChangeModel = onChangeModel,
+                    target = currentTarget,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Empty frames while the names arrive, so the list has a shape before it has
+                    // content instead of jumping when it does.
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .width(cardWidth)
+                                .height(if (landscape) cardWidth * 0.56f else cardWidth * 1.5f)
+                                .clip(RoundedCornerShape(ext.posterCornerRadiusDp.dp))
+                                .background(MythosColors.Mist)
+                                .border(
+                                    0.75.dp,
+                                    MythosColors.HairlineSubtle,
+                                    RoundedCornerShape(ext.posterCornerRadiusDp.dp),
+                                ),
+                        )
+                    }
+                }
+            }
+
+            state.error != null -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AiBadge(accent)
+                Text(
+                    text = state.error,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MythosColors.TextMuted,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "retry",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                // Same chip as the header: a failed pinned model must be changeable from where the
+                // failure is shown, not two lines above it.
+                Text(
+                    text = "model",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onChangeModel)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        // What the assistant named, when the addons had none of it.
+        if (state.items.isEmpty() && !state.running && state.suggestions.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(state.suggestions, key = { idx, s -> "ai_s_${s.title}_$idx" }) { _, suggestion ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(accent.copy(alpha = 0.10f))
+                            .border(0.75.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(50))
+                            .clickable { onQuery(suggestion.title) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = suggestion.title + (suggestion.year?.let { " ($it)" } ?: ""),
+                            fontSize = 11.5.sp,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "[AI] Movies" + which model named them. The badge is the only thing marking these as AI. */
+@Composable
+private fun AiRowHeader(
+    label: String,
+    accent: Color,
+    running: Boolean,
+    attribution: Pair<String, String>,
+    onChangeModel: (() -> Unit)? = null,
+    target: AiSearchTargetState = AiSearchTargetState(),
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AiBadge(accent)
+            if (label.isNotBlank()) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 1.5.dp,
+                    color = accent,
+                )
+            } else {
+                // Automatic has to say so: otherwise "via Groq" looks like a setting nobody chose.
+                val automatic = target.providerId.isBlank()
+                if (automatic || attribution.first.isNotBlank()) {
+                    Text(
+                        text = if (automatic || attribution.first.isBlank()) {
+                            "automatic"
+                        } else {
+                            buildString {
+                                append("via ").append(attribution.first)
+                                if (attribution.second.isNotBlank()) append(" · ").append(attribution.second)
+                            }
+                        },
+                        fontSize = 9.5.sp,
+                        color = MythosColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 150.dp),
+                    )
+                }
+            }
+            if (onChangeModel != null) {
+                Text(
+                    text = "model",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.10f))
+                        .border(0.75.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(50))
+                        .clickable(onClick = onChangeModel)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+/** One row of catalogue posters, drawn with the same card the Movies and Series rows use. */
+@Composable
+private fun AiPosterStrip(
+    items: List<MediaItem>,
+    cardWidth: androidx.compose.ui.unit.Dp,
+    landscape: Boolean,
+    legacyLandscapeGrid: Boolean,
+    ext: NuvioExtendedSettings,
+    onOpenItem: (MediaItem) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        itemsIndexed(items, key = { idx, item -> "ai_${item.kind}_${item.id}_$idx" }) { _, item ->
+            val itemShape = ext.resolveCardShape(
+                declaredShape = item.posterShape,
+                legacyLandscapeGrid = legacyLandscapeGrid,
+            )
+            val itemLandscape = landscape || itemShape == CollectionTileShape.WIDE
+            Column(modifier = Modifier.width(if (itemLandscape && !landscape) cardWidth * 1.65f else cardWidth)) {
+                MythosPosterCard(
+                    title = item.title,
+                    imageUrl = if (itemLandscape) {
+                        item.backdropUrl?.takeIf { ArtworkPolicy.hasRealBackdrop(it, item.posterUrl) }
+                            ?: item.posterUrl
+                    } else {
+                        item.posterUrl ?: item.backdropUrl
+                    },
+                    landscape = itemLandscape,
+                    aspectRatioOverride = if (!itemLandscape && itemShape == CollectionTileShape.SQUARE) 1f else null,
+                    rating = item.rating,
+                    onClick = { onOpenItem(item) },
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadiusDp = ext.posterCornerRadiusDp,
+                    cardDepthEnabled = ext.cardDepthEnabled,
+                    cardDepthEdge = ext.cardDepthEdge,
+                    cardDepthSheen = ext.cardDepthSheen,
+                    cardDepthCoverage = ext.cardDepthCoverage,
+                    hideLabel = ext.posterHideLabels,
+                    logoUrl = item.logoUrl,
+                    showLogoOverlay = ext.landscapeBackdropWithLogo,
+                )
+                // Metadata the catalogue actually returned: year, then what it is.
+                val meta = listOfNotNull(
+                    item.year.takeIf { it > 0 }?.toString(),
+                    when (item.kind) {
+                        MediaKind.MOVIE -> "Movie"
+                        MediaKind.SERIES -> "Series"
+                        MediaKind.ANIME -> "Anime"
+                        else -> null
+                    },
+                ).joinToString(" · ")
+                if (meta.isNotBlank() && !ext.posterHideLabels) {
+                    Text(
+                        text = meta,
+                        fontSize = 10.5.sp,
+                        color = MythosColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 5.dp, start = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The one mark that says "this row was named by the model". Nothing else is styled differently. */
+@Composable
+private fun AiBadge(accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(accent.copy(alpha = 0.16f))
+            .border(0.75.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = "AI",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            color = accent,
+        )
+    }
 }

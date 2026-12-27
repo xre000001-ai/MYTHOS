@@ -147,6 +147,9 @@ private fun providerLogoRes(providerId: String): Int? = when (providerId.upperca
     AiProviders.OPENROUTER.id -> R.drawable.ic_provider_openrouter
     AiProviders.CEREBRAS.id -> R.drawable.ic_provider_cerebras
     AiProviders.CUSTOM.id -> R.drawable.ic_provider_custom
+    AiProviders.MISTRAL.id -> R.drawable.ic_provider_mistral
+    AiProviders.DEEPSEEK.id -> R.drawable.ic_provider_deepseek
+    AiProviders.XAI.id -> R.drawable.ic_provider_xai
     else -> null
 }
 

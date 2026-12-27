@@ -50,6 +50,10 @@ import app.mythos.core.designsystem.components.DockDestination
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosPillDock
 import app.mythos.ui.ai.AiProvidersScreen
+import app.mythos.ai.AiChatViewModel
+import app.mythos.ai.domain.AiProviders
+import app.mythos.ui.ai.AiAzure
+import app.mythos.ui.ai.AiModelPickerSheet
 import app.mythos.ui.ai.MythosAiPanel
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
@@ -158,6 +162,13 @@ fun MythosNavHost(
 
     var homeReselectTick by remember { mutableIntStateOf(0) }
     var showAiSheet by remember { mutableStateOf(false) }
+    // A title page's orb: held down, it asks which provider and model answers.
+    var showModelSheet by remember { mutableStateOf(false) }
+    // A question handed over from a title's page, asked once the panel is up.
+    var pendingPrompt by remember { mutableStateOf<String?>(null) }
+    // The same instance the panel uses, so a provider picked here is the provider that answers.
+    val aiViewModel: AiChatViewModel = hiltViewModel()
+    val aiState by aiViewModel.state.collectAsStateWithLifecycle()
     var searchReselectTick by remember { mutableIntStateOf(0) }
 
     fun navigateTab(dest: String) {
@@ -317,6 +328,9 @@ fun MythosNavHost(
                         searchReselectTick = searchReselectTick,
                         onOpenDetails = { type, id, sourceAddon -> openDetails(type, id, false, sourceAddonId = sourceAddon) },
                         onOpenAddons = { navigateTab(MythosRoutes.ADDONS) },
+                        onOpenAiProviders = {
+                            navController.navigate(MythosRoutes.AI_PROVIDERS) { launchSingleTop = true }
+                        },
                     )
                 }
                 composable(MythosRoutes.ADDONS) {
@@ -409,6 +423,19 @@ fun MythosNavHost(
                             )
                         },
                         onOpenDetails = { nextType, nextId -> openDetails(nextType, nextId, false) },
+                        onAskAi = { prompt ->
+                            pendingPrompt = prompt
+                            showAiSheet = true
+                        },
+                        onChooseModel = {
+                            // A key that has never been asked for its models has an empty list:
+                            // fetch it as the sheet opens instead of showing "no models" to
+                            // someone who does have a key.
+                            AiProviders.all
+                                .filter { aiState.isKeyed(it.id) && !aiState.isLive(it.id) }
+                                .forEach { aiViewModel.refreshModels(it, silent = true) }
+                            showModelSheet = true
+                        },
                     )
                 }
                 composable(
@@ -478,7 +505,39 @@ fun MythosNavHost(
         }
 
         if (showAiSheet) {
-            MythosAiPanel(onDismiss = { showAiSheet = false })
+            MythosAiPanel(
+                onDismiss = { showAiSheet = false },
+                initialPrompt = pendingPrompt,
+                onInitialPromptSent = { pendingPrompt = null },
+            )
+        }
+
+        // Held down: which provider, and which of its models. The same sheet the search page uses,
+        // and the panel's own state, so the pick is what answers the next message.
+        if (showModelSheet) {
+            AiModelPickerSheet(
+                providers = AiProviders.all.filter { aiState.isKeyed(it.id) },
+                modelsFor = { id ->
+                    aiState.modelsFor(id).filter { model ->
+                        aiState.infoFor(id, model)?.isTextChat ?: true
+                    }
+                },
+                selectedProviderId = aiState.providerId,
+                selectedModel = aiState.model,
+                loading = aiState.keyed.any { aiState.isLoading(it) },
+                accent = AiAzure,
+                title = "Model",
+                onPick = { spec, model ->
+                    aiViewModel.chooseModel(spec, model)
+                    showModelSheet = false
+                },
+                onDismiss = { showModelSheet = false },
+                // No key on this device: the sheet says so, and this is the way out of it.
+                onAddKey = {
+                    showModelSheet = false
+                    navController.navigate(MythosRoutes.AI_PROVIDERS) { launchSingleTop = true }
+                },
+            )
         }
 
         if (showDock) {

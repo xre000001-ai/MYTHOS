@@ -1,0 +1,41 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#07070a;display:flex;gap:18px;justify-content:center;flex-wrap:wrap;
+     padding:26px 16px;font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff}
+.scrim{width:352px;height:470px;position:relative;border-radius:26px;overflow:hidden;
+       background:radial-gradient(120% 90% at 50% 0%, #14141b 0%, #0a0a0e 60%)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#0E0F14;
+       border-radius:24px 24px 0 0;border-top:0.75px solid rgba(255,255,255,.07);
+       padding:0 20px 24px;box-shadow:0 -20px 50px rgba(0,0,0,.55)}
+.handle{width:36px;height:4px;border-radius:999px;background:rgba(255,255,255,.22);margin:12px auto 4px}
+.hd{display:flex;align-items:center;gap:10px;padding:8px 0 12px}
+.title{flex:1;font-size:19px;font-weight:700;letter-spacing:-.2px}
+.x{width:30px;height:30px;border-radius:999px;background:rgba(255,255,255,.06);
+    display:flex;align-items:center;justify-content:center;color:#B8BCC8;font-size:12px;flex:none}
+.body{max-height:360px;overflow:hidden}
+.row{display:flex;align-items:center;gap:10px;border-radius:12px;padding:12px}
+.row.sel{background:rgba(229,9,20,.10)}
+.prow{display:flex;align-items:center;gap:12px;border-radius:12px;padding:10px}
+.prow.sel{background:rgba(229,9,20,.10)}
+.t{flex:1;font-size:13.5px;color:#B8BCC8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t.selc{color:#fff;font-weight:600}
+.pt{flex:1;font-size:14px;font-weight:600;color:#fff}
+.chev{font-size:17px;color:rgba(125,131,148,.7)}
+.av{border-radius:9px;display:flex;align-items:center;justify-content:center;flex:none;
+    background:color-mix(in srgb, var(--c) 18%, transparent);padding:6px;box-sizing:border-box}
+.av.self{background:transparent;padding:0;border-radius:10px}
+.back{display:flex;align-items:center;gap:6px;padding:4px 2px}
+.back span{font-size:11.5px;font-weight:600;color:#E50914}
+.gap{height:6px}
+.cap{text-align:center;font-size:10.5px;color:#5c6373;margin-top:10px}
+</style></head><body>
+<div><div class="scrim"><div class="sheet">
+  <div class="handle"></div>
+  <div class="hd"><div class="title">Search model</div><div class="x">✕</div></div>
+  <div class="body"><div class="row"><span class="t">Automatic</span></div><div class="prow sel"><div class="av self" style="--c:#F55036;width:30px;height:30px"><svg width="100%" height="100%" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M8,0.4h17a8,8 0,0 1,8 8v16.6a8,8 0,0 1,-8 8H8a8,8 0,0 1,-8 -8V8.4a8,8 0,0 1,8 -8z" fill="#FFFFFF"/><path d="m18.445,4.406l-9.468,13.74 7.341,0.665 -1.69,9.578 9.469,-13.74 -7.342,-0.664 1.69,-9.579z" fill="#FFFFFF"/></svg></div><span class="pt">Groq</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E50914" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></div><div class="prow"><div class="av" style="--c:#4285F4;width:30px;height:30px"><svg width="100%" height="100%" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M11.04,19.32Q12,21.51 12,24q0,-2.49 0.93,-4.68 0.96,-2.19 2.58,-3.81t3.81,-2.55Q21.51,12 24,12q-2.49,0 -4.68,-0.93a12.3,12.3 0,0 1,-3.81 -2.58 12.3,12.3 0,0 1,-2.58 -3.81Q12,2.49 12,0q0,2.49 -0.96,4.68 -0.93,2.19 -2.55,3.81a12.3,12.3 0,0 1,-3.81 2.58Q2.49,12 0,12q2.49,0 4.68,0.96 2.19,0.93 3.81,2.55t2.55,3.81" fill="#4285F4"/></svg></div><span class="pt">Gemini</span><span class="chev">›</span></div><div class="prow"><div class="av self" style="--c:#10B981;width:30px;height:30px"><svg width="100%" height="100%" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M24.51,28.51H5.49c-2.21,0 -4,-1.79 -4,-4V5.49c0,-2.21 1.79,-4 4,-4h19.03c2.21,0 4,1.79 4,4v19.03c0,2.2 -1.79,3.99 -4,3.99z" fill="#FFFFFF"/><path d="M15.47,7.1l-1.3,1.85c-0.2,0.29 -0.54,0.47 -0.9,0.47h-7.1V7.09z" fill="#FFFFFF"/><path d="M14.53,22.91l1.31,-1.86c0.2,-0.29 0.54,-0.47 0.9,-0.47h7.09v2.33z" fill="#FFFFFF"/></svg></div><span class="pt">Z.ai</span><span class="chev">›</span></div><div class="prow"><div class="av" style="--c:#0EA5E9;width:30px;height:30px"><svg width="100%" height="100%" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z" fill="#0EA5E9"/></svg></div><span class="pt">OpenAI</span><span class="chev">›</span></div></div>
+</div></div><div class="cap">Step 1 — provider</div></div>
+<div><div class="scrim"><div class="sheet">
+  <div class="handle"></div>
+  <div class="hd"><div class="title">Groq</div><div class="x">✕</div></div>
+  <div class="body"><div class="back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#E50914" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>All providers</span></div><div class="gap"></div><div class="row sel"><span class="t selc">llama-3.3-70b-versatile</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E50914" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></div><div class="row"><span class="t">llama-3.1-8b-instant</span></div><div class="row"><span class="t">llama3-70b-8192</span></div><div class="row"><span class="t">mixtral-8x7b-32768</span></div><div class="row"><span class="t">gemma2-9b-it</span></div></div>
+</div></div><div class="cap">Step 2 — model</div></div>
+</body></html>

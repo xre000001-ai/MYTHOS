@@ -86,6 +86,13 @@ internal fun tokenLabel(n: Int): String = when {
  * Gemini returns inputTokenLimit/outputTokenLimit; Anthropic returns display_name only. Fields a
  * provider does not publish stay at their defaults, and the UI hides what it does not have.
  */
+/**
+ * What a model does, decided from the provider's own `output_modalities` when it publishes them and
+ * from the id when it does not. Never used to hide a model — only to group it and to know which
+ * request shape to send.
+ */
+enum class ModelKind { TEXT, IMAGE, AUDIO, EMBED, OTHER }
+
 data class AiModelInfo(
     val id: String,
     val label: String = "",
@@ -95,12 +102,30 @@ data class AiModelInfo(
     val outputModalities: List<String> = emptyList(),
     val features: List<String> = emptyList(),
 ) {
-    /** Text-in, text-out. Classifiers are text-in/text-out too, so [NON_CHAT_IDS] still applies. */
-    val isTextChat: Boolean
+    /**
+     * What this model actually does.
+     *
+     * The catalogue used to delete everything that was not a text chat model before the picker
+     * ever saw it — dall-e, gpt-image, imagen, flux, stable-diffusion, whisper, tts, embeddings,
+     * moderation, rerank. That is why image models "did not work": they were not on the list, and
+     * nothing in the AI layer could reach them. A model the provider returned is a model the user
+     * paid for; deciding for them that it does not exist is the limitation, not a feature.
+     */
+    val kind: ModelKind
         get() {
-            val out = outputModalities.ifEmpty { listOf("text") }
-            return out.any { it == "text" }
+            val out = outputModalities.map { it.lowercase() }
+            val lower = id.lowercase()
+            return when {
+                out.any { it == "image" } || IMAGE_IDS.any { lower.contains(it) } -> ModelKind.IMAGE
+                out.any { it == "audio" } || AUDIO_IDS.any { lower.contains(it) } -> ModelKind.AUDIO
+                EMBED_IDS.any { lower.contains(it) } -> ModelKind.EMBED
+                OTHER_IDS.any { lower.contains(it) } -> ModelKind.OTHER
+                else -> ModelKind.TEXT
+            }
         }
+
+    /** Text-in, text-out: the only kind the chat ladder may use for a conversation. */
+    val isTextChat: Boolean get() = kind == ModelKind.TEXT
 
     /** Context window as the app shows it ("131K"), or "" when the provider published none. */
     val contextLabel: String
@@ -146,11 +171,24 @@ data class AiModelInfo(
     }
 
     companion object {
-        /** Model ids that can never chat, matched by provider-reported modality too. */
-        private val NON_CHAT_IDS = listOf(
-            "whisper", "orpheus", "guard", "safeguard", "embed", "tts", "dall-e", "moderation",
-            "rerank", "stable-diffusion", "flux", "aqa", "imagen", "veo", "audio", "transcribe",
+        /**
+         * Id fragments that identify a model's class. These are classification hints now, not a
+         * filter: each one decides which group a model is listed under, and a model that matches
+         * nothing keeps working as a chat model exactly as before.
+         */
+        private val IMAGE_IDS = listOf(
+            "dall-e", "gpt-image", "imagen", "flux", "stable-diffusion", "sdxl", "kolors",
+            "cogview", "recraft", "ideogram", "photon", "seedream", "playground-v",
+            // Gemini names its image models after the word itself: gemini-2.5-flash-image,
+            // gemini-2.0-flash-preview-image-generation.
+            "-image", "image-generation",
         )
+        private val AUDIO_IDS = listOf(
+            "whisper", "tts", "orpheus", "audio", "transcribe", "speech", "voice",
+        )
+        private val EMBED_IDS = listOf("embed", "rerank", "aqa")
+        // Video and safety models: listed, but not something a chat turn can use.
+        private val OTHER_IDS = listOf("guard", "safeguard", "moderation", "classifier", "ocr", "veo", "sora")
 
         fun decode(line: String): AiModelInfo? {
             val parts = line.split('\t')
@@ -164,10 +202,7 @@ data class AiModelInfo(
             )
         }
 
-        fun isChatId(id: String): Boolean {
-            val lower = id.lowercase()
-            return NON_CHAT_IDS.none { lower.contains(it) }
-        }
+        fun isChatId(id: String): Boolean = AiModelInfo(id).kind == ModelKind.TEXT
     }
 }
 

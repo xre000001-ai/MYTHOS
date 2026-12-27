@@ -252,6 +252,9 @@ private fun TableBlock(block: MdBlock.Table, color: Color, linkColor: Color) {
 private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color) {
     val uriHandler = LocalUriHandler.current
     val shape = RoundedCornerShape(12.dp)
+    // A picture this app drew itself lives in its own storage: there is no page to open for it, and
+    // printing a /data/user/0 path under it would be noise.
+    val local = url.startsWith("file:") || url.startsWith("/")
     Column(Modifier.padding(vertical = 6.dp)) {
         Box(
             Modifier
@@ -259,7 +262,10 @@ private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color)
                 .clip(shape)
                 .background(Color(0xFF14161C))
                 .border(1.dp, color.copy(alpha = 0.12f), shape)
-                .clickable { runCatching { uriHandler.openUri(url) } },
+                .then(
+                    if (local) Modifier
+                    else Modifier.clickable { runCatching { uriHandler.openUri(url) } },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
@@ -273,13 +279,15 @@ private fun ImageBlock(url: String, alt: String, color: Color, linkColor: Color)
             Spacer(Modifier.height(4.dp))
             Text(alt, fontSize = 10.5.sp, color = color.copy(alpha = 0.6f), lineHeight = 14.sp)
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            MarkdownParser.inline(url, color, link = linkColor),
-            fontSize = 10.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!local) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                MarkdownParser.inline(url, color, link = linkColor),
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

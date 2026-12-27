@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MYTHOS 2.4.9 — the title page's orb (dock unchanged)</title>
+<style>
+  :root{
+    --canvas:#07080B; --surface:#0E1016; --mist:#14161D;
+    --text:#F2F4F8; --muted:#8A90A0; --azure:#4FA8FF;
+  }
+  *{box-sizing:border-box; -webkit-font-smoothing:antialiased}
+  body{margin:0;background:#0A0B0F;color:var(--text);
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+       display:flex;flex-wrap:wrap;gap:30px;padding:34px 28px;justify-content:center}
+  .wrap{position:relative}
+  .label{position:absolute;top:-22px;left:6px;font-size:11px;letter-spacing:.14em;
+         text-transform:uppercase;color:var(--muted)}
+  .phone{width:360px;height:760px;background:var(--canvas);border-radius:34px;position:relative;
+         overflow:hidden;border:1px solid rgba(255,255,255,.10);
+         box-shadow:0 24px 60px rgba(0,0,0,.55)}
+  .poster{position:absolute;border-radius:10px;background:linear-gradient(160deg,#1B2432,#0E131C)}
+
+  /* ---------- the dock, exactly as it was ---------- */
+  .dock{position:absolute;left:0;right:0;bottom:14px;display:flex;justify-content:center}
+  .dock-row{width:330px;display:flex;align-items:center;padding-top:17px;position:relative}
+  .pill{flex:1;height:64px;background:#000;display:flex;align-items:center;justify-content:space-evenly;
+        box-shadow:0 12px 30px rgba(0,0,0,.6)}
+  .pill.l{border-radius:999px 15px 15px 999px}
+  .pill.r{border-radius:15px 999px 999px 15px}
+  .gap{width:52px}
+  .tab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:5px 10px}
+  .tab i{width:20px;height:20px;display:block;border-radius:5px;background:#fff;opacity:.62}
+  .tab.active i{opacity:1}
+  .tab span{font-size:9px;font-weight:600;color:rgba(255,255,255,.62)}
+  .tab.active span{color:#fff;font-weight:700}
+  .orb{position:absolute;left:50%;transform:translate(-50%,-11px);top:17px;width:86px;height:86px;
+       display:grid;place-items:center}
+  .ball{width:64px;height:64px;border-radius:50%;
+    background:radial-gradient(circle at 32% 26%, #7CC2FF 0%, #3BA0FC 22%, #0F86F9 44%, #0A63D8 64%, #05307F 86%, #01102E 100%);
+    border:1.25px solid rgba(255,255,255,.92);
+    box-shadow:0 0 0 6px rgba(255,255,255,.14), 0 12px 22px rgba(0,0,0,.55)}
+  .ball::after{content:"";position:absolute;width:19px;height:28px;left:23px;top:31px;border-radius:50%;
+    background:radial-gradient(ellipse at 40% 30%, rgba(255,255,255,.92), rgba(190,230,255,.42) 46%, transparent 74%);
+    transform:rotate(16deg)}
+  .ball::before{content:"";position:absolute;width:12px;height:12px;left:18px;top:17px;border-radius:50%;
+    background:radial-gradient(circle, rgba(255,255,255,.85), transparent 70%)}
+
+  /* ---------- glass sheet ---------- */
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.22)}
+  .glass{position:absolute;left:0;right:0;bottom:0;border-radius:26px 26px 0 0;padding:12px 20px 26px;
+    background:linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.06));
+    border:.8px solid rgba(255,255,255,.20);border-bottom:none;
+    backdrop-filter:blur(18px) saturate(1.2)}
+  .handle{width:36px;height:4px;border-radius:999px;background:rgba(255,255,255,.30);margin:0 auto 16px}
+  .glass h3{margin:0 0 12px;font-size:17px;font-weight:700;letter-spacing:-.01em}
+  .prompt{display:flex;align-items:center;gap:10px;padding:13px 14px;border-radius:14px;
+    background:rgba(255,255,255,.07);border:.7px solid rgba(255,255,255,.12);margin-bottom:8px}
+  .prompt .bead{width:3px;height:16px;border-radius:999px;background:rgba(79,168,255,.85)}
+  .prompt span{font-size:13.5px;font-weight:500;color:rgba(255,255,255,.94)}
+
+  /* ---------- details ---------- */
+  .hero{position:absolute;inset:0;height:300px;background:
+     radial-gradient(120% 80% at 50% 0%, #24303F 0%, #0B0E14 62%, var(--canvas) 100%)}
+  .title-block{position:absolute;left:20px;right:20px;top:196px}
+  .title-block .t{font-size:26px;font-weight:800;letter-spacing:-.02em}
+  .meta{font-size:11px;color:var(--muted);margin-top:6px}
+  .overview{font-size:11.5px;color:#A9AEBC;line-height:16px;margin-top:10px}
+  .play{position:absolute;left:20px;right:20px;top:330px;height:44px;border-radius:6px;background:#fff;
+        color:#000;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:700;font-size:14px}
+  .actions{position:absolute;left:8px;right:8px;top:390px;display:flex;gap:4px;overflow:hidden}
+  .act{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 12px;border-radius:10px;width:70px}
+  .act .glyph{width:22px;height:22px;display:grid;place-items:center}
+  .act .box{width:22px;height:22px;border-radius:6px;background:#fff;opacity:.85}
+  .act span{font-size:10px;color:var(--muted)}
+  .act.ai span{color:#CBD3E2}
+  .act.ai .mini{width:22px;height:22px;border-radius:50%;position:relative;
+    background:radial-gradient(circle at 32% 26%, #7CC2FF, #0F86F9 48%, #05307F 88%, #01102E 100%);
+    border:.9px solid rgba(255,255,255,.92);box-shadow:0 0 0 2.4px rgba(255,255,255,.13)}
+  .tabbar{position:absolute;left:20px;right:20px;top:470px;display:flex;gap:18px;font-size:12px;color:var(--muted)}
+  .tabbar b{color:#fff}
+  .cards{position:absolute;left:20px;right:20px;top:505px;display:flex;gap:8px}
+  .cast{width:64px;height:96px;border-radius:10px;background:linear-gradient(160deg,#1A2230,#0E131C)}
+  .hint{position:absolute;left:20px;right:20px;bottom:20px;font-size:10px;color:#5C6273;line-height:15px}
+  .hint b{color:#8A90A0;font-weight:600}
+</style>
+</head>
+<body>
+
+<div class="wrap"><div class="label">1 · the dock — unchanged</div>
+  <div class="phone">
+    <div style="position:absolute;left:20px;top:24px;font-size:19px;font-weight:700">Home</div>
+    <div class="poster" style="left:20px;top:64px;width:104px;height:156px"></div>
+    <div class="poster" style="left:132px;top:64px;width:104px;height:156px"></div>
+    <div class="poster" style="left:244px;top:64px;width:104px;height:156px"></div>
+    <div class="poster" style="left:20px;top:236px;width:104px;height:156px"></div>
+    <div class="poster" style="left:132px;top:236px;width:104px;height:156px"></div>
+    <div class="poster" style="left:244px;top:236px;width:104px;height:156px"></div>
+    <div class="poster" style="left:20px;top:408px;width:104px;height:156px"></div>
+    <div class="poster" style="left:132px;top:408px;width:104px;height:156px"></div>
+
+    <div class="dock">
+      <div class="dock-row">
+        <div class="pill l">
+          <div class="tab active"><i></i><span>Home</span></div>
+          <div class="tab"><i></i><span>Search</span></div>
+        </div>
+        <div class="gap"></div>
+        <div class="pill r">
+          <div class="tab"><i></i><span>Library</span></div>
+          <div class="tab"><i></i><span>Settings</span></div>
+        </div>
+        <div class="orb"><div class="ball"></div></div>
+      </div>
+    </div>
+    <div style="position:absolute;right:18px;bottom:96px;font-size:9px;color:#5C6273">
+      64dp orb, centre, tap → the panel
+    </div>
+  </div>
+</div>
+
+<div class="wrap"><div class="label">2 · title page · tap Ask AI</div>
+  <div class="phone">
+    <div class="hero"></div>
+    <div class="title-block">
+      <div class="t">Dune: Part Two</div>
+      <div class="meta">★ 8.5 · 2024 · 2h 46m · Sci-Fi, Adventure</div>
+      <div class="overview">Paul Atreides unites with Chani and the Fremen while seeking revenge
+        against the conspirators who destroyed his family.</div>
+    </div>
+    <div class="play">▶ Play</div>
+    <div class="actions">
+      <div class="act"><div class="glyph"><div class="box"></div></div><span>My List</span></div>
+      <div class="act ai"><div class="glyph"><div class="mini"></div></div><span>Ask AI</span></div>
+      <div class="act"><div class="glyph"><div class="box"></div></div><span>Watched</span></div>
+      <div class="act"><div class="glyph"><div class="box"></div></div><span>32 Subs</span></div>
+      <div class="act"><div class="glyph"><div class="box"></div></div><span>Trailer</span></div>
+    </div>
+    <div class="tabbar"><b>Overview</b><span>Episodes</span><span>Cast</span><span>Similar</span></div>
+    <div class="cards">
+      <div class="cast"></div><div class="cast"></div><div class="cast"></div><div class="cast"></div>
+    </div>
+    <div class="scrim"></div>
+    <div class="glass">
+      <div class="handle"></div>
+      <h3>Ask about Dune: Part Two</h3>
+      <div class="prompt"><div class="bead"></div><span>Spoiler-free summary</span></div>
+      <div class="prompt"><div class="bead"></div><span>Cast and director</span></div>
+      <div class="prompt"><div class="bead"></div><span>Is it worth watching?</span></div>
+      <div class="prompt"><div class="bead"></div><span>More like this</span></div>
+      <div class="prompt"><div class="bead"></div><span>Ending explained</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="wrap"><div class="label">3 · hold Ask AI: which model answers</div>
+  <div class="phone" style="background:#0E0F14">
+    <div class="hero" style="opacity:.35"></div>
+    <div class="title-block" style="opacity:.35">
+      <div class="t">Dune: Part Two</div>
+      <div class="meta">★ 8.5 · 2024 · 2h 46m</div>
+    </div>
+    <div class="scrim" style="background:rgba(0,0,0,.55)"></div>
+
+    <div style="position:absolute;left:0;right:0;bottom:0;border-radius:24px 24px 0 0;background:#0E0F14;
+                padding:12px 20px 26px;border-top:.8px solid rgba(255,255,255,.10)">
+      <div class="handle" style="background:rgba(255,255,255,.22)"></div>
+      <div style="display:flex;align-items:center;margin-bottom:12px">
+        <div style="font-size:19px;font-weight:700;flex:1">Model</div>
+        <div style="width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.06)"></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;
+                  background:rgba(79,168,255,.10)">
+        <div style="width:30px;height:30px;border-radius:10px;background:#fff;opacity:.9"></div>
+        <div style="font-size:14px;font-weight:600;flex:1">Groq</div>
+        <div style="font-size:15px;color:#4FA8FF">✓</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px">
+        <div style="width:30px;height:30px;border-radius:10px;background:#fff;opacity:.45"></div>
+        <div style="font-size:14px;font-weight:600;flex:1;color:#C9CEDA">Gemini</div>
+        <div style="font-size:17px;color:#8A90A0">›</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px">
+        <div style="width:30px;height:30px;border-radius:10px;background:#fff;opacity:.45"></div>
+        <div style="font-size:14px;font-weight:600;flex:1;color:#C9CEDA">Mistral</div>
+        <div style="font-size:17px;color:#8A90A0">›</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px">
+        <div style="width:30px;height:30px;border-radius:10px;background:#fff;opacity:.45"></div>
+        <div style="font-size:14px;font-weight:600;flex:1;color:#C9CEDA">DeepSeek</div>
+        <div style="font-size:17px;color:#8A90A0">&#8250;</div>
+      </div>
+      <div style="font-size:10.5px;color:#5C6273;margin-top:10px">
+        step 2, after a provider is tapped: its own live model ids, one tick
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

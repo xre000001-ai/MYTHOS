@@ -373,6 +373,13 @@ data class NuvioExtendedSettings(
     val aiOpenRouterKey: String = "",
     val aiCustomBaseUrl: String = "",
     val aiCustomKey: String = "",
+    /**
+     * Provider and model used by search, kept apart from the panel's own choice: reading a rough
+     * query is a cheap, frequent job and is often better done by a small fast model than by the one
+     * that writes long answers. Blank means "automatic" — the panel's provider, its own ladder.
+     */
+    val aiSearchProvider: String = "",
+    val aiSearchModel: String = "",
 
     // === Playback: Player ===
     val playerPreference: PlayerPreferenceMode = PlayerPreferenceMode.INTERNAL,

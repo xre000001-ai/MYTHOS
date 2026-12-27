@@ -223,8 +223,8 @@ fun AiProvidersScreen(
                     item("free") {
                         Text(
                             "Quota is counted per account, not per key: a second key only adds room when it " +
-                                "comes from a different account or project. Free: Groq · Gemini · Z.ai · " +
-                                "OpenRouter · Cerebras trial.",
+                                "comes from a different account or project. Free tiers: Groq · Gemini · Z.ai · " +
+                                "Mistral · OpenRouter's free models · Cerebras trial.",
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),

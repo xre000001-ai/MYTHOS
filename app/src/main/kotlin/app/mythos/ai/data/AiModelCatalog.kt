@@ -126,19 +126,21 @@ class AiModelCatalog @Inject constructor(
     }
 
     /**
-     * Keeps only models that can hold a conversation: provider-reported output modality plus the
-     * well-known ids that are speech, transcription, embeddings or classifiers. The family the
-     * provider defaults to floats to the top, exact default first.
+     * Keeps every model the provider returned with this key — grouped, never filtered. Chat models
+     * come first, then image, audio, embedding and classifier ones, so the picker offers the whole
+     * live catalogue; the family the provider defaults to floats to the top, exact default first.
      */
     fun curate(spec: AiProviderSpec, infos: List<AiModelInfo>): List<AiModelInfo> {
         val preferred = spec.defaultModel.substringBeforeLast('-').ifBlank { spec.defaultModel }
+        // Nothing is thrown away any more. Image, audio, embedding and classifier models are kept
+        // and grouped after the chat models, so the picker offers everything the provider returned
+        // with this key — grouped, not censored.
         return infos
             .filter { it.id.isNotBlank() }
-            .filter { AiModelInfo.isChatId(it.id) }
-            .filter { it.isTextChat }
             .distinctBy { it.id }
             .sortedWith(
-                compareByDescending<AiModelInfo> { it.id.equals(spec.defaultModel, ignoreCase = true) }
+                compareBy<AiModelInfo> { it.kind.ordinal }
+                    .thenByDescending { it.id.equals(spec.defaultModel, ignoreCase = true) }
                     .thenByDescending { preferred.isNotBlank() && it.id.startsWith(preferred, ignoreCase = true) }
                     .thenBy { it.id.lowercase() },
             )

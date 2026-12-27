@@ -62,10 +62,35 @@ import kotlinx.coroutines.delay
 @Composable
 fun MythosAiPanel(
     onDismiss: () -> Unit,
+    /** A question handed over from the dock's prompt sheet or a title's page. */
+    initialPrompt: String? = null,
+    onInitialPromptSent: () -> Unit = {},
     viewModel: AiChatViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // Asked at once, so a ready-made question costs one tap and not two. The prompt is consumed
+    // whether or not there is a key to answer it: leaving it pending would fire it later, out of
+    // nowhere, the next time the panel happened to open.
+    LaunchedEffect(initialPrompt) {
+        val question = initialPrompt?.trim().orEmpty()
+        if (question.isEmpty()) return@LaunchedEffect
+        // `send` refuses for two reasons: no key on this device, or a turn already streaming. Both
+        // used to look identical — the sheet closed, the panel opened, nothing happened. The
+        // reason goes into the header line the panel already uses for its own news.
+        val asked = viewModel.send(question)
+        if (!asked) {
+            viewModel.note(
+                if (state.keyed.isEmpty()) {
+                    "No key yet — Settings → Integrations → AI & API Keys."
+                } else {
+                    "Still answering the last one — send it in a moment."
+                },
+            )
+        }
+        onInitialPromptSent()
+    }
 
     // `notice` outranks every other status line, and dismissNotice() had no caller: after one save
     // or one network check the header said "key saved" forever, even while an answer streamed.

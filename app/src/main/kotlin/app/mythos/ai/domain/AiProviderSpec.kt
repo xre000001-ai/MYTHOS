@@ -46,6 +46,12 @@ data class AiProviderSpec(
     val userSuppliedBaseUrl: Boolean = false,
     val modelsPath: String = "/models",
     val accent: Long,
+    /**
+     * Whether this provider has an image endpoint at all. Without it, picking an image model is a
+     * request to an address that does not exist — Groq, Cerebras, OpenRouter (for the classic
+     * endpoint), Anthropic, DeepSeek and Mistral publish text (and audio) APIs only.
+     */
+    val imageModels: Boolean = false,
     /** Requests per day the free tier allows, when the provider publishes one. */
     val freeDailyLimit: Int? = null,
     /** Short one-liner shown on the capability strip in chat. */
@@ -113,6 +119,7 @@ object AiProviders {
         accent = 0xFF4285F4,
         freeDailyLimit = 500,
         speedLabel = "balanced",
+        imageModels = true,
     )
 
     val ZAI = AiProviderSpec(
@@ -136,6 +143,7 @@ object AiProviders {
         accent = 0xFF10B981,
         freeDailyLimit = 1_000,
         speedLabel = "balanced",
+        imageModels = true,
     )
 
     val OPENAI = AiProviderSpec(
@@ -157,6 +165,7 @@ object AiProviders {
         requiresBilling = true,
         accent = 0xFF0EA5E9,
         speedLabel = "flagship",
+        imageModels = true,
     )
 
     val ANTHROPIC = AiProviderSpec(
@@ -241,14 +250,86 @@ object AiProviders {
         modelHint = "Add a key to load models",
         userSuppliedBaseUrl = true,
         accent = 0xFF64748B,
+        imageModels = true,
+    )
+
+    val MISTRAL = AiProviderSpec(
+        id = "MISTRAL",
+        label = "Mistral",
+        protocol = AiProtocol.OPENAI,
+        baseUrl = "https://api.mistral.ai/v1",
+        keyPrefixHint = "key…",
+        keyUrl = "https://console.mistral.ai/api-keys",
+        keySteps = listOf(
+            "Create an account at console.mistral.ai and verify your phone number.",
+            "API Keys → Create new key.",
+            "Copy it — it is not shown again.",
+        ),
+        freeNote = "La Plateforme has a free experiment tier with per-minute and per-month limits on " +
+            "the open-weight models (mistral-small, open-mistral-nemo). No card needed.",
+        defaultModel = "mistral-small-latest",
+        suggestedModels = listOf("mistral-small-latest", "mistral-large-latest", "open-mistral-nemo"),
+        modelHint = "Suggested: mistral-small-latest",
+        accent = 0xFFFF7000,
+        speedLabel = "balanced",
+    )
+
+    val DEEPSEEK = AiProviderSpec(
+        id = "DEEPSEEK",
+        label = "DeepSeek",
+        protocol = AiProtocol.OPENAI,
+        baseUrl = "https://api.deepseek.com/v1",
+        keyPrefixHint = "sk-…",
+        keyUrl = "https://platform.deepseek.com/api_keys",
+        keySteps = listOf(
+            "Sign in at platform.deepseek.com.",
+            "Top up a small balance — there is no free tier.",
+            "API keys → Create new API key, then copy it.",
+        ),
+        freeNote = "No free tier. Pay-as-you-go: deepseek-chat is among the cheapest per token, and " +
+            "deepseek-reasoner thinks before it answers.",
+        defaultModel = "deepseek-chat",
+        suggestedModels = listOf("deepseek-chat", "deepseek-reasoner"),
+        modelHint = "Suggested: deepseek-chat",
+        requiresBilling = true,
+        accent = 0xFF4D6BFE,
+        speedLabel = "cheap",
+    )
+
+    val XAI = AiProviderSpec(
+        id = "XAI",
+        label = "xAI (Grok)",
+        protocol = AiProtocol.OPENAI,
+        baseUrl = "https://api.x.ai/v1",
+        keyPrefixHint = "xai-…",
+        keyUrl = "https://console.x.ai",
+        keySteps = listOf(
+            "Sign in at console.x.ai with an X account.",
+            "API Keys → Create API key.",
+            "Copy it: it starts with xai- and is shown once.",
+        ),
+        freeNote = "No card-free tier on every account; xAI hands out monthly credits to eligible " +
+            "accounts. grok-2-image draws pictures on the same key.",
+        defaultModel = "grok-3",
+        suggestedModels = listOf("grok-3", "grok-3-mini", "grok-2-image-1212"),
+        modelHint = "Suggested: grok-3",
+        requiresBilling = true,
+        accent = 0xFFE5E7EB,
+        speedLabel = "flagship",
+        imageModels = true,
     )
 
     /** Free-first order, so a fresh install lands on a provider that works without a card. */
-    val all: List<AiProviderSpec> = listOf(GROQ, GEMINI, ZAI, CEREBRAS, OPENROUTER, OPENAI, ANTHROPIC, CUSTOM)
+    val all: List<AiProviderSpec> = listOf(
+        GROQ, GEMINI, ZAI, CEREBRAS, MISTRAL, OPENROUTER,
+        DEEPSEEK, XAI, OPENAI, ANTHROPIC, CUSTOM,
+    )
 
     /** Order the automatic failover tries when several keys exist: free tiers first. */
-    val failoverOrder: List<String> =
-        listOf(GROQ.id, GEMINI.id, ZAI.id, CEREBRAS.id, OPENROUTER.id, OPENAI.id, ANTHROPIC.id, CUSTOM.id)
+    val failoverOrder: List<String> = listOf(
+        GROQ.id, GEMINI.id, ZAI.id, CEREBRAS.id, MISTRAL.id, OPENROUTER.id,
+        DEEPSEEK.id, XAI.id, OPENAI.id, ANTHROPIC.id, CUSTOM.id,
+    )
 
     fun byId(id: String): AiProviderSpec = all.firstOrNull { it.id == id } ?: GROQ
 

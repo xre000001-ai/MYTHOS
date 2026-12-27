@@ -33,6 +33,7 @@ object GeminiWire : AiWire {
         model: String,
         system: String,
         turns: List<ChatTurn>,
+        maxOutput: Int,
     ): Request {
         // Gemini rejects a conversation that does not begin with a user turn, and (like Anthropic)
         // two turns of the same role in a row. A transcript being regenerated can hold both.
@@ -62,7 +63,9 @@ object GeminiWire : AiWire {
             )
         }
         // Thinking-capable models spend the output budget on reasoning first; 2048 came back empty.
-        body.put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
+        // Gemini states the ceiling per model (outputTokenLimit) and defaults to 8192 when we do
+        // not know it, so this is the model's own number rather than a constant of ours.
+        body.put("generationConfig", JSONObject().put("maxOutputTokens", if (maxOutput > 0) maxOutput else 8_192))
         val bare = model.removePrefix("models/")
         return Request.Builder()
             .url("$base/models/$bare:streamGenerateContent?alt=sse")

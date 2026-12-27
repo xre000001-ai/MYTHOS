@@ -41,7 +41,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
@@ -87,6 +86,9 @@ import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
+import app.mythos.ui.ai.AiPromptSheet
+import app.mythos.ui.ai.SparkOrb
+import app.mythos.ui.ai.titlePrompts
 import app.mythos.ui.components.HeroTrailerLayer
 import app.mythos.ui.components.HeroTrailerMuteChip
 import app.mythos.core.designsystem.components.MythosInputField
@@ -143,6 +145,10 @@ fun DetailsScreen(
         autoPlay: Boolean,
     ) -> Unit,
     onOpenDetails: (type: String, id: String) -> Unit = { _, _ -> },
+    /** Sends a ready-made question about this title to the assistant. */
+    onAskAi: (String) -> Unit = {},
+    /** Held down on the orb: which provider and model answers. */
+    onChooseModel: () -> Unit = {},
     viewModel: DetailsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -405,6 +411,8 @@ fun DetailsScreen(
     }
     val episodeRows = remember(currentEpisodes) { currentEpisodes.chunked(2) }
     var metaSelectedTab by remember(item.id) { mutableIntStateOf(0) }
+    // The orb's questions, one sheet for this title.
+    var askSheetOpen by remember(item.id) { mutableStateOf(false) }
     val showOverviewTab = !prefs.extended.metaTabLayout || metaSelectedTab == 0
     val showEpisodesTab = !prefs.extended.metaTabLayout || metaSelectedTab == 1
     val showCastTab = !prefs.extended.metaTabLayout || metaSelectedTab == 2
@@ -682,10 +690,15 @@ fun DetailsScreen(
                                     viewModel.toggleSave(prefs.activeProfileId, item)
                                 }
                             }
-                            if (prefs.showDownloadButton) {
-                                item {
-                                    ActionIcon(Icons.Rounded.Download, "Download") { openSourcesFor(defaultStreamId, defaultLabel, defaultSeasonNum, defaultEpisodeNum) }
-                                }
+                            // Where Download used to sit: the assistant, for this title. Downloads
+                            // are still reached from the stream list, one tap further in.
+                            // Tap asks about this title; hold decides which model answers it.
+                            item {
+                                ActionOrb(
+                                    label = "Ask AI",
+                                    onClick = { askSheetOpen = true },
+                                    onLongClick = onChooseModel,
+                                )
                             }
                             if (ui.resumePositionMs > 15_000L) {
                                 item {
@@ -1484,6 +1497,22 @@ fun DetailsScreen(
             }
         }
 
+        // Outside the list on purpose: a sheet composed inside a lazy item is disposed the moment
+        // the item scrolls off, which would close it under the person's finger.
+        if (askSheetOpen) {
+            AiPromptSheet(
+                title = "Ask about ${item.title}",
+                prompts = titlePrompts(item.title, item.year),
+                accent = tokens.accent,
+                placeholder = "Ask something else about ${item.title}…",
+                customPrefix = "About ${item.title}${if (item.year > 0) " (${item.year})" else ""}:",
+                onPick = { prompt ->
+                    askSheetOpen = false
+                    onAskAi(prompt.text)
+                },
+                onDismiss = { askSheetOpen = false },
+            )
+        }
     }
 }
 
@@ -1838,6 +1867,24 @@ private fun CompanyLogoBadgeCard(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().height(14.dp),
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ActionOrb(label: String, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        // The dock's own mark, at the size of an action icon: the same orb, so the two entry points
+        // cannot look like two different assistants.
+        SparkOrb(size = 22)
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MythosColors.TextSecondary)
     }
 }
 

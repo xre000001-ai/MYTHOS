@@ -10,6 +10,7 @@ import app.mythos.ai.domain.AiProviderSpec
 import app.mythos.ai.domain.AiProviders
 import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
+import app.mythos.ai.domain.ModelKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import javax.inject.Inject
@@ -38,8 +39,9 @@ class AiChatEngine @Inject constructor(
 
     companion object {
         /** Hard ceiling so a broken setup can never loop forever. */
-        private const val MAX_ATTEMPTS = 6
-        private const val MODELS_PER_PROVIDER = 3
+        private const val MAX_ATTEMPTS = 12
+        /** Fallback ids to try when the user has not picked a model. */
+        private const val MODELS_PER_PROVIDER = 8
     }
 
     /** Providers with a key on this device, free tiers first. */
@@ -65,6 +67,34 @@ class AiChatEngine @Inject constructor(
         }
     }
 
+    /**
+     * How many tokens this answer may run to.
+     *
+     * The wire used to be told 2048 for every provider and every model, which is not a policy, it
+     * is a word count — and it is why a long answer stopped mid-sentence with finish_reason=length.
+     * The right number is the model's own output ceiling. When the catalogue also knows the context
+     * window, the answer cannot claim more room than the window has left after the prompt, because
+     * that request is rejected outright by stricter gateways.
+     *
+     * 0 means the catalogue has no numbers for this model: the wire then leaves the field out, so
+     * the provider applies the model's real maximum.
+     */
+    private fun answerRoomFor(
+        spec: AiProviderSpec,
+        model: String,
+        system: String,
+        turns: List<ChatTurn>,
+    ): Int {
+        val info = catalog.info(spec, model) ?: return 0
+        val ceiling = info.maxOutput.takeIf { it > 0 } ?: return 0
+        val window = info.contextWindow.takeIf { it > 0 } ?: return ceiling
+        // ~4 characters per token on every provider's tokenizer, plus a small reserve for the
+        // chat template the server adds around each turn.
+        val promptTokens = ((system.length + turns.sumOf { it.text.length }) / 4) + 128
+        val headroom = (window - promptTokens).coerceAtLeast(256)
+        return ceiling.coerceAtMost(headroom)
+    }
+
     fun baseUrlFor(spec: AiProviderSpec, customBaseUrl: String): String =
         if (spec.userSuppliedBaseUrl) customBaseUrl.trim().trimEnd('/') else spec.baseUrl
 
@@ -84,7 +114,11 @@ class AiChatEngine @Inject constructor(
         // Only a list the provider actually returned with this key is worth trying. The built-in
         // suggestions are a guess, and every wrong id costs a whole round trip (usually a 404)
         // before the failover ladder moves on.
-        if (catalog.isLive(spec)) list.addAll(catalog.models(spec))
+        // Only chat models belong in a chat ladder: a whisper or an embedding id would burn an
+        // attempt on a request that cannot answer. Image models are reached by picking them.
+        if (catalog.isLive(spec)) {
+            list.addAll(catalog.infos(spec).filter { it.kind == ModelKind.TEXT }.map { it.id })
+        }
         return list.filter { it.isNotBlank() }.distinct().take(MODELS_PER_PROVIDER)
     }
 
@@ -98,8 +132,15 @@ class AiChatEngine @Inject constructor(
         customBaseUrl: String,
         system: String,
         turns: List<ChatTurn>,
+        /**
+         * True when the caller picked a provider by name and meant it. The ladder is then cut down
+         * to that one provider: a failure is reported instead of being answered by a different
+         * provider's different model, which would look like the pinned choice had been lost.
+         */
+        sameProviderOnly: Boolean = false,
     ): Flow<AiEvent> = flow {
         val providers = chain(preferredProviderId)
+            .let { all -> if (sameProviderOnly) all.filter { it.id == preferredProviderId } else all }
         if (providers.isEmpty()) {
             emit(AiEvent.Failure(AiFailure(
                 AiFailure.Kind.AUTH,
@@ -115,7 +156,7 @@ class AiChatEngine @Inject constructor(
         // The model the user picked, on the provider they picked it on, is final. Failures there
         // are reported: sliding over to another provider's different model answers a question with
         // something the user did not ask for.
-        val strictModel = preferredModel.isNotBlank()
+        val strictModel = preferredModel.isNotBlank() || sameProviderOnly
 
         providerLoop@ for (spec in providers) {
             if (attempts >= MAX_ATTEMPTS) break
@@ -127,9 +168,9 @@ class AiChatEngine @Inject constructor(
                 continue
             }
 
-            if (previous != null) {
+            previous?.let { last ->
                 emit(AiEvent.Failover(
-                    fromProvider = previous!!.label,
+                    fromProvider = last.label,
                     toProvider = spec.label,
                     reason = lastFailure?.message.orEmpty(),
                 ))
@@ -146,32 +187,70 @@ class AiChatEngine @Inject constructor(
 
                 var produced = false
                 var failure: AiFailure? = null
-                http.stream(
-                    spec = spec,
-                    apiKey = key,
-                    model = model,
-                    baseUrl = base,
-                    system = system,
-                    turns = turns,
-                ).collect { event ->
-                    when (event) {
-                        is AiEvent.Delta -> {
-                            produced = true
-                            emit(event)
-                        }
-                        is AiEvent.Failure -> failure = event.failure
-                        // Quota snapshots are for the UI, not for the ladder — pass them through.
-                        is AiEvent.Limits -> emit(
-                            AiEvent.Limits(event.rateLimit.copy(keySlot = slot)),
-                        )
-                        // The provider's own name for the model it ran, straight from the wire.
-                        is AiEvent.Reported -> {
-                            if (event.model != model) {
-                                AiLog.add("   provider reports '${event.model}' for requested '$model'")
+
+                // What this model is, from the provider's own catalogue. A model that cannot chat
+                // is named as such; a model that draws is sent to the image endpoint. Everything
+                // else is a normal streamed turn.
+                val kind = catalog.info(spec, model)?.kind
+                when (kind) {
+                    ModelKind.IMAGE -> {
+                        if (!spec.imageModels) {
+                            failure = AiFailure(
+                                AiFailure.Kind.MODEL,
+                                "${spec.label} has no image endpoint, so $model cannot be used. " +
+                                    "Pick a text model, or an image model on a provider that draws.",
+                            )
+                        } else {
+                            when (val drawing = http.generateImage(
+                                spec = spec,
+                                apiKey = key,
+                                model = model,
+                                baseUrl = base,
+                                prompt = turns.lastOrNull { it.isUser }?.text.orEmpty(),
+                            )) {
+                                is AiHttp.ImageReply.Ok -> {
+                                    emit(AiEvent.Delta(drawing.markdown))
+                                    produced = true
+                                }
+                                is AiHttp.ImageReply.No -> failure = drawing.failure
                             }
-                            emit(event)
                         }
-                        else -> Unit
+                    }
+
+                    ModelKind.AUDIO, ModelKind.EMBED, ModelKind.OTHER -> failure = AiFailure(
+                        AiFailure.Kind.MODEL,
+                        "${spec.label}: $model is a ${kind.name.lowercase()} model, not a chat " +
+                            "model. Pick a text model to talk, or an image model to draw.",
+                    )
+
+                    else -> http.stream(
+                        spec = spec,
+                        apiKey = key,
+                        model = model,
+                        baseUrl = base,
+                        system = system,
+                        turns = turns,
+                        maxOutput = answerRoomFor(spec, model, system, turns),
+                    ).collect { event ->
+                        when (event) {
+                            is AiEvent.Delta -> {
+                                produced = true
+                                emit(event)
+                            }
+                            is AiEvent.Failure -> failure = event.failure
+                            // Quota snapshots are for the UI, not for the ladder — pass them on.
+                            is AiEvent.Limits -> emit(
+                                AiEvent.Limits(event.rateLimit.copy(keySlot = slot)),
+                            )
+                            // The provider's own name for the model it ran, straight from the wire.
+                            is AiEvent.Reported -> {
+                                if (event.model != model) {
+                                    AiLog.add("   provider reports '${event.model}' for requested '$model'")
+                                }
+                                emit(event)
+                            }
+                            else -> Unit
+                        }
                     }
                 }
 
@@ -239,7 +318,12 @@ class AiChatEngine @Inject constructor(
         var failure: AiFailure? = null
         val resolvedModel = model.ifBlank {
             spec.defaultModel.ifBlank {
-                if (catalog.isLive(spec)) catalog.models(spec).firstOrNull().orEmpty() else ""
+                if (!catalog.isLive(spec)) "" else {
+                    // An image or embedding id would report a key failure that is really a kind
+                    // mismatch, so only a chat model may be used to prove a key works.
+                    catalog.infos(spec).firstOrNull { it.isTextChat }?.id
+                        ?: catalog.models(spec).firstOrNull().orEmpty()
+                }
             }
         }
         // A request with an empty model id comes back 400/404, which reads as "your key is bad" —

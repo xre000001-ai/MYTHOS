@@ -50,7 +50,9 @@ class AiKeyStore @Inject constructor(
         const val ACTIVE = "#active"
 
         /** Sanity cap so a broken caller cannot fill the prefs file. */
-        const val MAX_KEYS_PER_PROVIDER = 8
+        // Slots are numbered, so 8 was an arbitrary wall. 32 keys on one provider is past every
+        // real use (a personal key, a work key, a few projects) and still bounds the prefs file.
+        const val MAX_KEYS_PER_PROVIDER = 32
     }
 
     private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }

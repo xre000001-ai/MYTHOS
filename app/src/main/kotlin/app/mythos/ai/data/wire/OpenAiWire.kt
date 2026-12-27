@@ -29,6 +29,7 @@ object OpenAiWire : AiWire {
         model: String,
         system: String,
         turns: List<ChatTurn>,
+        maxOutput: Int,
     ): Request {
         val messages = JSONArray()
         if (system.isNotBlank()) {
@@ -40,11 +41,16 @@ object OpenAiWire : AiWire {
             .put("model", model)
             .put("messages", messages)
             .put("stream", true)
-        // OpenAI retired `max_tokens` for its current models; Groq accepts the new name too.
-        if (spec.id == "OPENAI" || spec.id == "GROQ") {
-            body.put("max_completion_tokens", 2048)
-        } else {
-            body.put("max_tokens", 2048)
+        // A flat 2048 was this app's own ceiling and nothing else, and it is what cut long answers
+        // off mid-sentence. When the catalogue knows the model's limit we send that many tokens;
+        // when it does not, we send no field at all, which makes the provider apply the model's
+        // real maximum. OpenAI retired `max_tokens` for its current models; Groq accepts both.
+        if (maxOutput > 0) {
+            if (spec.id == "OPENAI" || spec.id == "GROQ") {
+                body.put("max_completion_tokens", maxOutput)
+            } else {
+                body.put("max_tokens", maxOutput)
+            }
         }
         // gpt-oss on Groq is a reasoning model: at the default effort the thinking stream eats the
         // reply budget and `content` comes back empty (verified against the live API — 16 tokens of

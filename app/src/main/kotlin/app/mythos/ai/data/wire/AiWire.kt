@@ -20,6 +20,11 @@ interface AiWire {
 
     val protocol: AiProtocol
 
+    /**
+     * [maxOutput] is how many tokens the answer may run to, taken from the model's own advertised
+     * ceiling. 0 means "we do not know it" — each wire then either omits the field (the provider
+     * applies the model's real maximum) or sends its own safe default.
+     */
     fun chatRequest(
         spec: AiProviderSpec,
         base: String,
@@ -27,6 +32,7 @@ interface AiWire {
         model: String,
         system: String,
         turns: List<ChatTurn>,
+        maxOutput: Int = 0,
     ): Request
 
     fun modelsRequest(spec: AiProviderSpec, base: String, apiKey: String): Request

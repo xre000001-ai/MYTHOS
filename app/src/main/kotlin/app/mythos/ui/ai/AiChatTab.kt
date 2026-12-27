@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
@@ -116,8 +118,15 @@ internal fun AiChatTab(
                     ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(state.messages.reversed(), key = { it.id }) { message ->
-                        Bubble(message)
+                    itemsIndexed(state.messages.reversed(), key = { _, message -> message.id }) { index, message ->
+                        // Index 0 is the newest turn: only that one can be asked again, because
+                        // regenerating a message from ten turns ago would silently delete the rest.
+                        Bubble(
+                            message = message,
+                            isNewest = index == 0,
+                            busy = state.sending,
+                            onRegenerate = { viewModel.regenerate() },
+                        )
                     }
                 }
             }
@@ -236,7 +245,12 @@ private fun EmptyChat() {
 }
 
 @Composable
-private fun Bubble(message: AiMessage) {
+private fun Bubble(
+    message: AiMessage,
+    isNewest: Boolean = false,
+    busy: Boolean = false,
+    onRegenerate: () -> Unit = {},
+) {
     val isUser = message.isUser
     // fillMaxWidth(0.88f) forced EVERY bubble to 88% of the transcript, so "OK" arrived in a
     // full-width slab and short answers looked like paragraphs. The cap is now a maximum.
@@ -298,10 +312,16 @@ private fun Bubble(message: AiMessage) {
                 else -> AiMarkdown(text = message.text, color = MaterialTheme.colorScheme.onSurface)
             }
         }
-        // Copy the answer. A chat that can be read and never re-used is a chat that has to be
-        // retyped; the markdown source is what gets copied, so links and code survive the paste.
-        if (!isUser && message.error == null && !message.streaming && message.text.isNotBlank()) {
-            CopyAnswer(text = message.text)
+        // What an answer can be turned into: copied, or asked again. Regenerate has been sitting
+        // in the view model with no button anywhere, so the only way to retry a failed turn or a
+        // bad one was to retype the question.
+        if (!isUser && !message.streaming) {
+            AnswerActions(
+                text = message.text,
+                canCopy = message.text.isNotBlank(),
+                canRetry = isNewest && !busy,
+                onRetry = onRegenerate,
+            )
         }
         // Which provider actually answered. The view model has been filling routeLabel in since the
         // failover work; nothing ever drew it, so a failover was invisible in the transcript.
@@ -318,9 +338,20 @@ private fun Bubble(message: AiMessage) {
     }
 }
 
-/** "copy" under an answer, which becomes "copied" for a second so the tap is acknowledged. */
+/**
+ * The row under an answer: copy it, or ask the same question again.
+ *
+ * Both live under the newest answer only. Copying takes the markdown source, so links, tables and
+ * code survive the paste; asking again drops the failed or unwanted answer and re-runs the last
+ * user turn through the same ladder, without the model being told it failed.
+ */
 @Composable
-private fun CopyAnswer(text: String) {
+private fun AnswerActions(
+    text: String,
+    canCopy: Boolean,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
+) {
     var copied by remember(text) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     LaunchedEffect(copied) {
@@ -329,27 +360,54 @@ private fun CopyAnswer(text: String) {
             copied = false
         }
     }
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable {
-                clipboard.setText(AnnotatedString(text))
-                copied = true
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (canCopy) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        clipboard.setText(AnnotatedString(text))
+                        copied = true
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (copied) Icons.Rounded.Done else Icons.Rounded.ContentCopy,
+                    contentDescription = if (copied) "Copied" else "Copy answer",
+                    modifier = Modifier.size(11.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (copied) "copied" else "copy",
+                    fontSize = 9.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
             }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            if (copied) Icons.Rounded.Done else Icons.Rounded.ContentCopy,
-            contentDescription = if (copied) "Copied" else "Copy answer",
-            modifier = Modifier.size(11.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            if (copied) "copied" else "copy",
-            fontSize = 9.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-        )
+        }
+        if (canRetry) {
+            Spacer(Modifier.width(4.dp))
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = "Ask again",
+                    modifier = Modifier.size(11.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "retry",
+                    fontSize = 9.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+        }
     }
 }
