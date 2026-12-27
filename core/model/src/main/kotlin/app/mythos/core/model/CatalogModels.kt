@@ -405,11 +405,16 @@ object CatalogOrganizer {
         val clean = name.trim()
         val label = typeLabel(type)
         if (clean.isEmpty()) return label
-        val lower = clean.lowercase()
-        val saysIt = lower.endsWith(label.lowercase()) ||
-            // "Films" / "Shows" / the raw addon type word count too.
-            (label == "Movies" && (lower.endsWith("movie") || lower.endsWith("film"))) ||
-            (label == "Series" && (lower.endsWith("show") || lower.endsWith("serie")))
+        // The last word is what matters: "Netflix Movies", "Trending Shows", "Popular TV". Singular,
+        // plural and the addon's own wording all count as already saying it.
+        val lastWord = clean.lowercase()
+            .substringAfterLast(' ')
+            .trim('.', ',', '·', '-', ':', '/', '&')
+        val saysIt = lastWord == label.lowercase() || lastWord in setOf(
+            "movie", "movies", "film", "films",
+            "show", "shows", "serie", "series", "tv",
+            "anime", "channel", "channels",
+        )
         return if (saysIt) clean else "$clean $label"
     }
 
