@@ -886,53 +886,49 @@ class AiChatViewModel @Inject constructor(
             // `sending`, or the composer stays dead until the app is restarted.
             var researchBlock = ""
             try {
-            // The live web, read here rather than asked for: the providers this app talks to are
-            // chat completions with no tools, so the model could not look anything up on its own.
-            // Best-effort by design — a search that fails leaves the answer exactly as it was.
-            // A follow-up in the same conversation does not pay for the web twice. The pages
-            // fetched for the previous question are already part of the history the model is
-            // reading, so re-fetching and re-appending them spends quota to say the same thing
-            // again. A question about something else still gets its own search.
-            // Two ways to reach the live web, best first.
+            // Reaching the live web, the only way that cannot fail silently.
             //
-            // 1. The provider's own search tool (Gemini `google_search`, Anthropic `web_search`):
-            //    the model searches and cites inside one request, so this is both the better answer
-            //    and the cheaper one. Whether it is allowed is measured — free tiers refuse it with
-            //    a real 429 — so the probe is cached and a refusal simply falls to (2).
-            // 2. The app's own search, on the device: Bing RSS + Google News RSS, top pages read in
-            //    parallel. Slower, works everywhere, and is what every non-grounding provider gets.
+            // A chat-completion endpoint does not browse: the "search" every hosted assistant has
+            // is the app around the model, doing the search and putting the results in the prompt.
+            // That is what happens here — four sources read on this device, in parallel, for every
+            // worth-asking question, and handed to the model as facts.
+            //
+            // The provider's own search tool (Gemini google_search, Anthropic web_search) is kept
+            // as a fallback for the one case the app cannot cover: when every local source came
+            // back empty. It used to run *instead* of the app's search, which is why a refused
+            // 429 tool left the turn with no research at all — the exact "the AI knows nothing"
+            // report this replaces.
             var usedGrounding = false
-            val wantsResearch = _state.value.webResearch && WebResearch.worth(prompt) && !sameTopicAsLastLook(prompt)
-            if (wantsResearch) {
+            if (_state.value.webResearch && WebResearch.worth(prompt)) {
                 _state.update { it.copy(researching = true) }
-                val groundingOk = runCatching {
-                    withContext(Dispatchers.IO) {
-                        // The same base URL the turn itself will use, so the probe measures the
-                        // endpoint that actually has to answer.
-                        grounding.usable(
-                            http = http,
-                            spec = spec,
-                            apiKey = keyStore.get(spec.id),
-                            model = requestedModel,
-                            baseUrl = engine.baseUrlFor(spec, _state.value.customBaseUrl),
-                        )
+                val bundle = runCatching {
+                    withContext(Dispatchers.IO) { WebResearch.look(prompt) }
+                }.getOrNull()
+                researchBlock = bundle?.asPromptBlock().orEmpty()
+                if (researchBlock.isNotEmpty()) {
+                    AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
+                    bundle?.sources?.take(4)?.forEach { source ->
+                        AiLog.add("   · ${source.title.take(70)}")
                     }
-                }.getOrDefault(false)
-                usedGrounding = groundingOk
-                if (groundingOk) {
-                    AiLog.add("web research · provider search · ${spec.label} ${requestedModel.take(40)}")
                 } else {
-                    val bundle = runCatching {
-                        withContext(Dispatchers.IO) { WebResearch.look(prompt) }
-                    }.getOrNull()
-                    researchBlock = bundle?.asPromptBlock().orEmpty()
-                    if (researchBlock.isNotEmpty()) {
-                        lastLookQuery = prompt
-                        AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
+                    // Nothing local. Ask the provider to search, when its key allows it.
+                    val groundingOk = runCatching {
+                        withContext(Dispatchers.IO) {
+                            grounding.usable(
+                                http = http,
+                                spec = spec,
+                                apiKey = keyStore.get(spec.id),
+                                model = requestedModel,
+                                baseUrl = engine.baseUrlFor(spec, _state.value.customBaseUrl),
+                            )
+                        }
+                    }.getOrDefault(false)
+                    usedGrounding = groundingOk
+                    if (groundingOk) {
+                        AiLog.add("web research · no local sources · provider search · ${spec.label}")
                     } else {
-                        // Silent failure was the whole complaint: say it, in Diagnostics and on screen.
                         AiLog.add("web research · no sources · answering from the model's own knowledge")
-                        _state.update { it.copy(notice = "Live research found nothing — answering without it.") }
+                        _state.update { it.copy(notice = "No live source answered — this answer comes from the model's own knowledge.") }
                     }
                 }
                 _state.update { it.copy(researching = false) }
@@ -1136,32 +1132,6 @@ class AiChatViewModel @Inject constructor(
         persistConversation()
     }
 
-    /**
-     * What the last live lookup in this conversation was about.
-     *
-     * Only used to stop a follow-up from paying for the same pages twice — never to decide what the
-     * model is allowed to know.
-     */
-    private var lastLookQuery: String = ""
-
-    private fun sameTopicAsLastLook(prompt: String): Boolean {
-        val last = lastLookQuery
-        if (last.isBlank()) return false
-        val before = significantWords(last)
-        val now = significantWords(prompt)
-        if (now.isEmpty() || before.isEmpty()) return false
-        val shared = now.count { it in before }
-        // Half the words in common reads as "still the same subject"; the topic has moved on when
-        // most of them are new, and then a fresh search is the honest thing to do.
-        return shared * 2 >= now.size
-    }
-
-    private fun significantWords(text: String): Set<String> =
-        text.lowercase()
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length > 3 && it !in STOP_WORDS }
-            .toSet()
-
     fun clearChat() {
         chatJob?.cancel()
         // activeSessionId has to go too: persistConversation() saves under it, so keeping it made
@@ -1169,8 +1139,6 @@ class AiChatViewModel @Inject constructor(
         _state.update {
             it.copy(messages = emptyList(), sending = false, routedVia = null, activeSessionId = 0L)
         }
-        // A new conversation is a new subject: the previous lookup must not silence its search.
-        lastLookQuery = ""
     }
 
     private fun updateAssistant(
@@ -1264,26 +1232,21 @@ class AiChatViewModel @Inject constructor(
                 "what is being asked about, use those over your memory, and say in one line where " +
                 "the facts came from (IMDb, or the outlet that reported them). " +
                 "When the block has nothing about the question, answer from what you know and " +
-                "mark the answer as possibly out of date rather than inventing current details."
+                "mark the answer as possibly out of date rather than inventing current details. " +
+                // The report that started this: "it knows nothing about any film". A block that
+                // carries an encyclopaedia entry or an IMDb record is a lot of information, and
+                // answering "I have no information" over it is the one thing that must not happen.
+                "The block is fetched for this very question and usually contains an " +
+                "encyclopaedia entry, an IMDb record and this week's headlines: if any of them " +
+                "names what was asked about, answer from them and never reply that you have no " +
+                "information or cannot browse. Only say a detail is unknown when the block, read " +
+                "carefully, really does not contain it."
 
         /** The system prompt with today's date stamped in, in the device's own calendar. */
         fun systemPrompt(): String = SYSTEM_PROMPT.replace(
             "%TODAY%",
             java.text.SimpleDateFormat("EEEE d MMMM yyyy", java.util.Locale.US)
                 .format(java.util.Date()),
-        )
-
-        /**
-         * Words that say how a question is asked rather than what it is about. They are ignored
-         * when deciding whether a follow-up is still on the same subject.
-         */
-        val STOP_WORDS = setOf(
-            "what", "when", "where", "which", "whose", "whom", "that", "this", "these", "those",
-            "there", "their", "them", "then", "than", "with", "from", "have", "has", "had",
-            "does", "did", "will", "would", "could", "should", "about", "into", "also", "just",
-            "like", "some", "more", "most", "much", "many", "very", "your", "yours", "tell",
-            "please", "give", "make", "know", "want", "need", "been", "being", "were", "was",
-            "are", "and", "the", "for", "you", "can", "how", "why", "who", "all", "any", "not",
         )
     }
 }

@@ -31,10 +31,10 @@ object WebResearch {
     private const val MAX_PAGES = 3
 
     /** How many headlines/snippets are kept. Short by design — they are context, not an article. */
-    private const val MAX_SNIPPETS = 8
+    private const val MAX_SNIPPETS = 10
 
     /** Characters kept per page, roughly 350 words. */
-    private const val MAX_CHARS = 1800
+    private const val MAX_CHARS = 2200
 
     /** Bytes read off a page. Enough for any article, too little for an accidental download. */
     private const val MAX_BYTES = 700_000L
@@ -56,7 +56,7 @@ object WebResearch {
      * was too tight for a phone on mobile data: the search alone could spend the lot and the answer
      * went out with no context at all, which read as "the assistant cannot research anything".
      */
-    private const val DEADLINE_MS = 6_000L
+    private const val DEADLINE_MS = 11_000L
 
     /**
      * Research is a cost, not a free extra: three pages of text sit in the system prompt and are
@@ -87,11 +87,27 @@ object WebResearch {
         synchronized(cache) { cache[query.lowercase().trim()] = System.currentTimeMillis() to bundle }
     }
 
-    // A plain browser user agent. Both DuckDuckGo endpoints serve their lite HTML to this and a
-    // challenge page to anything that looks like a bot.
-    private const val UA =
+    /**
+     * A plain browser user agent, for pages and RSS feeds.
+     *
+     * Search engines and news feeds hand their machine-readable surfaces to something that looks
+     * like a browser and a challenge page to anything else.
+     */
+    private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/124.0.0.0 Mobile Safari/537.36"
+
+    /**
+     * Wikimedia and IMDb want the opposite: an honest client that names itself.
+     *
+     * This is the bug that made the assistant look like it had never heard of a film. The app sent
+     * the browser agent above to Wikipedia's API, and Wikimedia answers that agent with **HTTP 429
+     * — "we suspect this request is automated"** — so every encyclopaedia lookup quietly returned
+     * nothing, on every question, for every user. With this agent the same request returns the
+     * article.
+     */
+    private const val API_UA =
+        "MYTHOS/3.1 (Android; +https://github.com/xre000001-ai/MYTHOS) okhttp/5"
 
     /** One page that was opened, trimmed to the part worth reading. */
     data class Source(val title: String, val url: String, val text: String)
@@ -173,66 +189,189 @@ object WebResearch {
         return research(query)?.also { remember(query, it) }
     }
 
+    /**
+     * The whole job: work out what the question is about, then read up on it.
+     *
+     * The order matters and it took a real failure to see it. A question written the way people
+     * actually write one — "Dune Part Three 2026 niye latest info ki? kobe release" — is answered by
+     * **neither** IMDb nor Wikipedia: both returned nothing at all for that sentence, which is
+     * exactly why the assistant looked like it had never heard of a film. IMDb's suggestion endpoint
+     * does answer "Dune Part Three". So the question is first resolved to a title, and the
+     * encyclopaedia, the news feed and the film database are then asked about the *title*.
+     */
     private suspend fun research(query: String): Bundle? = withTimeoutOrNull(DEADLINE_MS) {
-        // Two search engines at the same time, because the one this used to rely on stopped
-        // answering browsers: html.duckduckgo.com replies HTTP 202 with an anti-bot page and no
-        // results, so any answer that needed the web came back with nothing. Bing's RSS form
-        // (format=rss) and Google News' RSS feed are machine-readable, need no key and cannot be
-        // "challenged" into an empty page.
-        coroutineScope {
-            val openChannel = async(Dispatchers.IO) { runCatching { bingRss(query) }.getOrDefault(emptyList()) }
-            // Headlines always, not only for questions that contain the word "news": "is this film
-            // worth watching" is exactly the question a review headline answers.
-            val newsChannel = async(Dispatchers.IO) { runCatching { googleNewsRss(query) }.getOrDefault(emptyList()) }
-            // IMDb's own suggestion endpoint, keyless: a title, a year, the type and the leads for
-            // whatever the question names — the facts a model does not reliably remember.
-            val factsChannel = async(Dispatchers.IO) { runCatching { imdbFacts(query) }.getOrDefault(emptyList()) }
-            val fromFacts = factsChannel.await()
-            val fromNews = newsChannel.await()
-            val openHits = openChannel.await()
-
-            // The snippets alone are often enough (a headline and two sentences is what a question
-            // about "the latest" actually needs), but the top two pages are opened in parallel for
-            // the ones that answer better with prose.
-            val deepened = coroutineScope {
-                openHits.take(2)
-                    .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
-                    .awaitAll()
+        val subject = runCatching { resolveSubject(query) }.getOrNull()
+        val primary = subject?.let { "${it.title} ${it.year}".trim() } ?: refinedQuery(query) ?: query
+        val first = gather(query, primary)
+        val resolved = if (first.size >= MIN_SOURCES) {
+            first
+        } else {
+            // Nothing (or almost nothing) the first time round: ask the sources the cleaner
+            // question as well, and keep both.
+            val refined = refinedQuery(query)
+            if (refined == null || refined.equals(primary, ignoreCase = true)) {
+                emptyList()
+            } else {
+                gather(refined, primary)
             }
-            val deepByUrl = deepened.filterNotNull().associateBy { it.url }
-
-            val fromWeb = buildList {
-                addAll(fromFacts)
-                // Google News ships its description as a link, not a sentence, so a headline with no
-                // body still counts: the headline is the fact (who, what, when) the model needs.
-                fromNews.take(3).forEach { hit ->
-                    add(Source(hit.title, hit.url, hit.snippet.ifBlank { hit.title }.take(MAX_CHARS).trim()))
-                }
-                openHits.take(MAX_PAGES).forEach { hit ->
-                    val deep = deepByUrl[hit.url]
-                    if (deep != null) {
-                        add(deep)
-                    } else if (hit.snippet.isNotBlank()) {
-                        add(Source(hit.title, hit.url, hit.snippet.take(MAX_CHARS).trim()))
-                    }
-                }
-            }.distinctBy { it.url }.take(MAX_SNIPPETS)
-
-            if (fromWeb.isNotEmpty()) return@coroutineScope Bundle(query, fromWeb)
-
-            // Everything above is machine-readable, so this is the "nothing answered" path: the
-            // HTML engine as it used to be tried first, then the encyclopaedia.
-            val hits = runCatching { search(query) }.getOrDefault(emptyList())
-            val fromHtml = coroutineScope {
-                hits.take(MAX_PAGES)
-                    .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
-                    .awaitAll()
-                    .filterNotNull()
-            }
-            if (fromHtml.isNotEmpty()) return@coroutineScope Bundle(query, fromHtml)
-            val fromWiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
-            if (fromWiki.isEmpty()) null else Bundle(query, fromWiki)
         }
+        val merged = (first + resolved).distinctBy { it.url }.take(MAX_SNIPPETS)
+        if (merged.isEmpty()) null else Bundle(query, merged)
+    }
+
+    /** What the web says the question is about: a film, a series, an anime, with its year. */
+    private class Subject(val title: String, val year: String)
+
+    /**
+     * Tries the question as a series of shorter, cleaner queries until one of them names a title.
+     *
+     * This is the difference between "I know nothing about that film" and an answer: every candidate
+     * is a query a search engine can actually match, shortest last.
+     */
+    private fun resolveSubject(query: String): Subject? {
+        for (candidate in candidateQueries(query)) {
+            val entry = imdbEntries(candidate).firstOrNull() ?: continue
+            return Subject(entry.title, entry.year)
+        }
+        return null
+    }
+
+    /**
+     * The same question, written the way a search box wants it.
+     *
+     * Anything that is not Latin script is dropped first — a Bangla sentence wrapped around an
+     * English title otherwise poisons the query — then the question words are dropped, then the
+     * whole thing is tried as short prefixes, because a title is usually the first few words.
+     */
+    internal fun candidateQueries(query: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) out += trimmed
+        val latin = latinWords(query)
+        if (latin.isNotEmpty()) {
+            for (size in listOf(5, 4, 3)) {
+                if (latin.size >= size) out += latin.take(size).joinToString(" ")
+            }
+            val withoutFiller = latin.filterNot { it.lowercase() in FILLER }
+            if (withoutFiller.size >= 2 && withoutFiller.size != latin.size) {
+                out += withoutFiller.joinToString(" ")
+            }
+            out += latin.joinToString(" ")
+        }
+        return out.take(6).toList()
+    }
+
+    /** The Latin-script words of a question, in order: "Dune Part Three 2026 …". */
+    private fun latinWords(query: String): List<String> =
+        query.split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { token -> token.isNotEmpty() && token.all { it.code < 128 } }
+
+    /**
+     * Everything the app can read, asked at once.
+     *
+     * Four sources, because they fail differently: IMDb knows what a title is, Wikipedia knows what
+     * it is about, Google News knows what happened this week, and Bing's RSS surface knows the rest
+     * of the open web. Whichever of them answers, the model gets facts it cannot remember.
+     */
+    private suspend fun gather(query: String, primary: String): List<Source> = coroutineScope {
+        val factsChannel = async(Dispatchers.IO) { runCatching { imdbFacts(primary) }.getOrDefault(emptyList()) }
+        // Always, not as a last resort: the encyclopaedia is the only source here that carries a
+        // plot, a cast list and a release date for a film nobody has written a headline about yet.
+        val wikiChannel = async(Dispatchers.IO) { runCatching { wikipedia(primary) }.getOrDefault(emptyList()) }
+        val newsChannel = async(Dispatchers.IO) { runCatching { googleNewsRss(primary) }.getOrDefault(emptyList()) }
+        val openChannel = async(Dispatchers.IO) { runCatching { bingRss(query) }.getOrDefault(emptyList()) }
+
+        val fromFacts = factsChannel.await()
+        val fromWiki = wikiChannel.await()
+        val fromNews = newsChannel.await()
+        val openHits = openChannel.await()
+
+        // The snippets alone are often enough (a headline and two sentences is what a question
+        // about "the latest" actually needs), but the top two pages are opened in parallel for
+        // the ones that answer better with prose.
+        val deepened = coroutineScope {
+            openHits.take(2)
+                .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
+                .awaitAll()
+        }
+        val deepByUrl = deepened.filterNotNull().associateBy { it.url }
+
+        buildList {
+            // Facts first, in the order a film answer needs them: what it is, what it is about,
+            // what happened this week, and then the open web.
+            addAll(fromFacts)
+            addAll(fromWiki)
+            // A news feed asked about a title answers with headlines about that title; asked about
+            // the original sentence it answers with almost nothing.
+            fromNews.take(3).forEach { hit ->
+                add(Source(hit.title, hit.url, hit.snippet.ifBlank { hit.title }.take(MAX_CHARS).trim()))
+            }
+            openHits.take(MAX_PAGES).forEach { hit ->
+                val deep = deepByUrl[hit.url]
+                if (deep != null) {
+                    add(deep)
+                } else if (hit.snippet.isNotBlank()) {
+                    add(Source(hit.title, hit.url, hit.snippet.take(MAX_CHARS).trim()))
+                }
+            }
+        }.distinctBy { it.url }.take(MAX_SNIPPETS)
+    }
+
+    /** Two sources is the point where an answer stops being a guess. */
+    private const val MIN_SOURCES = 2
+
+    private val FILLER = setOf(
+        "what", "whats", "what's", "who", "whos", "who's", "when", "where", "why", "how", "is", "are",
+        "was", "were", "be", "the", "a", "an", "of", "for", "about", "tell", "me", "please", "do",
+        "does", "did", "can", "could", "would", "should", "i", "you", "your", "my", "to", "in", "on",
+        "at", "and", "or", "any", "some", "there", "it", "its", "ki", "kii", "kobe", "kivabe", "kemon",
+        "ache", "achhe", "nai", "nei", "bolo", "bolun", "janabo", "info", "information", "details",
+        "detail", "know", "latest", "update", "updates", "news", "er", "ta", "te", "o", "ar",
+    )
+
+    /**
+     * The question, with the question words taken out.
+     *
+     * A search engine is not a conversational partner: "tell me everything you know about Dune Part
+     * Three please" is a bad query and "Dune Part Three" is a good one. The result is only used for
+     * the second pass, so a bad rewrite costs nothing but a second of research.
+     */
+    internal fun refinedQuery(query: String): String? {
+        val words = query.replace(Regex("[?!.,\\"'“”‘’]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        val kept = words.filterNot { it.lowercase() in FILLER }
+        // A two-word question has nothing to strip; a long one is already specific.
+        if (kept.size < 2) return null
+        return kept.take(8).joinToString(" ")
+    }
+
+    /** One IMDb suggestion hit: what the title is, when it came out, what kind of thing it is. */
+    internal class ImdbEntry(val title: String, val year: String, val kind: String, val stars: String, val id: String)
+
+    /** IMDb's suggestion endpoint, parsed. Keyless, no bot wall, and it takes a whole sentence. */
+    internal fun imdbEntries(query: String): List<ImdbEntry> {
+        val trimmed = query.trim().take(96)
+        if (trimmed.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val json = fetch("https://v3.sg.media-imdb.com/suggestion/x/$encoded.json?includeVideos=0", api = true)
+            ?: return emptyList()
+        val entries = runCatching {
+            org.json.JSONObject(json).optJSONArray("d") ?: return emptyList<ImdbEntry>()
+        }.getOrNull() ?: return emptyList()
+        val out = ArrayList<ImdbEntry>()
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: continue
+            val title = entry.optString("l").trim()
+            val id = entry.optString("id").trim()
+            if (title.isBlank() || !id.startsWith("tt")) continue
+            val kind = entry.optString("q").trim()
+            // Pictures only: a "video" or a "name" is not what was asked about.
+            if (kind !in setOf("feature", "tvSeries", "tvMiniSeries", "tvMovie", "short")) continue
+            val year = entry.opt("y")?.toString()?.takeIf { it.length == 4 } ?: ""
+            out += ImdbEntry(title, year, kind, entry.optString("s").trim(), id)
+        }
+        return out
     }
 
     /**
@@ -242,35 +381,15 @@ object WebResearch {
      * Timothée Chalamet, Zendaya`, which is the part of a film answer a language model is most
      * likely to get wrong from memory. A question that names no title returns nothing at all.
      */
-    private fun imdbFacts(query: String): List<Source> {
-        val trimmed = query.trim().take(96)
-        if (trimmed.isBlank()) return emptyList()
-        val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val json = fetch("https://v3.sg.media-imdb.com/suggestion/x/$encoded.json?includeVideos=0")
-            ?: return emptyList()
-        val entries = runCatching {
-            org.json.JSONObject(json).optJSONArray("d") ?: return emptyList<Source>()
-        }.getOrNull() ?: return emptyList()
-        val out = ArrayList<Source>()
-        for (i in 0 until entries.length()) {
-            val entry = entries.optJSONObject(i) ?: continue
-            val title = entry.optString("l").trim()
-            val id = entry.optString("id").trim()
-            if (title.isBlank() || !id.startsWith("tt")) continue
-            val kind = entry.optString("q").trim()
-            // Pictures only: a "video" or a "name" is not what was asked about.
-            if (kind !in setOf("feature", "tvSeries", "tvMiniSeries", "tvMovie", "short")) continue
-            val year = entry.opt("y")?.toString()?.takeIf { it.length == 4 } ?: "year unknown"
-            val stars = entry.optString("s").trim()
-            val text = buildString {
-                append(title).append(" (").append(year).append(") · ").append(kind.replace("tv", "TV "))
-                if (stars.isNotBlank()) append(" · stars: ").append(stars)
-                append(" · IMDb ").append(id)
-            }
-            out += Source("$title ($year)", "https://www.imdb.com/title/$id/", text)
-            if (out.size >= 2) break
+    private fun imdbFacts(query: String): List<Source> = imdbEntries(query).take(2).map { entry ->
+        val year = entry.year.ifEmpty { "year unknown" }
+        val text = buildString {
+            append(entry.title).append(" (").append(year).append(") · ")
+            append(entry.kind.replace("tv", "TV "))
+            if (entry.stars.isNotBlank()) append(" · stars: ").append(entry.stars)
+            append(" · IMDb ").append(entry.id)
         }
-        return out
+        Source("${entry.title} ($year)", "https://www.imdb.com/title/${entry.id}/", text)
     }
 
     /** Questions that want a headline rather than an encyclopaedia entry. */
@@ -323,54 +442,6 @@ object WebResearch {
 
     internal data class Hit(val title: String, val url: String, val snippet: String = "")
 
-    // ── search ────────────────────────────────────────────────────────────────────────────────
-
-    private fun search(query: String): List<Hit> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        // The no-JavaScript HTML endpoint. It answers with a challenge page on a bad day, which is
-        // why the result list is allowed to come back empty instead of being trusted blindly.
-        val html = fetch("https://html.duckduckgo.com/html/?q=$encoded") ?: return emptyList()
-        val hits = parseResults(html)
-        return if (hits.isNotEmpty()) hits else parseBareLinks(html)
-    }
-
-    /**
-     * Every result is an `<a>` whose class says so, and the attributes come in either order, so the
-     * class is looked for inside the tag rather than being pinned to one position in a pattern.
-     */
-    private fun parseResults(html: String): List<Hit> {
-        val out = mutableListOf<Hit>()
-        val seen = mutableSetOf<String>()
-        ANCHOR.findAll(html).forEach { match ->
-            val tag = match.value.substringBefore('>')
-            if (!tag.contains("result__a", true) && !tag.contains("result-link", true)) return@forEach
-            val href = HREF.find(tag)?.groupValues?.get(1) ?: return@forEach
-            val url = cleanUrl(decode(href)) ?: return@forEach
-            val title = strip(match.groupValues[1]).trim()
-            if (url.isBlank() || title.isBlank()) return@forEach
-            if (!seen.add(url)) return@forEach
-            out += Hit(title, url)
-        }
-        return out
-    }
-
-    /** Last resort inside the search page: any outbound link that is not the engine's own chrome. */
-    private fun parseBareLinks(html: String): List<Hit> {
-        val out = mutableListOf<Hit>()
-        val seen = mutableSetOf<String>()
-        ANCHOR.findAll(html).forEach { match ->
-            val tag = match.value.substringBefore('>')
-            val href = HREF.find(tag)?.groupValues?.get(1) ?: return@forEach
-            val url = cleanUrl(decode(href)) ?: return@forEach
-            if (SKIP_HOSTS.any { url.contains(it) }) return@forEach
-            val title = strip(match.groupValues[1]).trim()
-            if (title.length < 4) return@forEach
-            if (!seen.add(url)) return@forEach
-            out += Hit(title, url)
-        }
-        return out
-    }
-
     // ── the encyclopaedia ────────────────────────────────────────────────────────────────────
 
     /**
@@ -382,6 +453,7 @@ object WebResearch {
         val searchJson = fetch(
             "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3" +
                 "&format=json&formatversion=2&srsearch=$encoded",
+            api = true,
         ) ?: return emptyList()
         val titles = runCatching {
             val hits = org.json.JSONObject(searchJson)
@@ -398,6 +470,7 @@ object WebResearch {
             val json = fetch(
                 "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1" +
                     "&redirects=1&format=json&formatversion=2&titles=$page",
+                api = true,
             ) ?: return@mapNotNull null
             val text = runCatching {
                 org.json.JSONObject(json).getJSONObject("query").getJSONArray("pages")
@@ -407,29 +480,6 @@ object WebResearch {
             if (body.length < 200) null else Source(title, url, body.take(MAX_CHARS).trim())
         }
     }
-
-    /**
-     * DuckDuckGo wraps every result in a redirect: `//duckduckgo.com/l/?uddg=<encoded target>`.
-     * The target is what the page actually is, so it is unwrapped here; a link that still has no
-     * host after unwrapping is dropped rather than handed to the fetcher.
-     */
-    private fun cleanUrl(raw: String): String? {
-        var url = raw.trim()
-        if (url.startsWith("//")) url = "https:$url"
-        val marker = url.indexOf("uddg=")
-        if (marker >= 0) {
-            val rest = url.substring(marker + 5).substringBefore('&')
-            url = decode(rest)
-        }
-        if (!url.startsWith("http")) return null
-        if (SKIP_HOSTS.any { url.contains(it) }) return null
-        return url
-    }
-
-    private val SKIP_HOSTS = listOf(
-        "duckduckgo.com", "google.com/url", "bing.com", "doubleclick", "adservice",
-        "/y.js", "javascript:", "#",
-    )
 
     // ── reading ──────────────────────────────────────────────────────────────────────────────
 
@@ -441,11 +491,17 @@ object WebResearch {
         return Source(hit.title, hit.url, body.take(MAX_CHARS).trim())
     }
 
-    private fun fetch(url: String): String? = runCatching {
+    private fun fetch(url: String): String? = fetch(url, api = false)
+
+    /**
+     * [api] selects the honest client agent that Wikimedia and IMDb require, and asks for JSON.
+     * A feed or a page keeps the browser agent and the HTML accept header.
+     */
+    private fun fetch(url: String, api: Boolean): String? = runCatching {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", UA)
-            .header("Accept", "text/html,application/xhtml+xml")
+            .header("User-Agent", if (api) API_UA else BROWSER_UA)
+            .header("Accept", if (api) "application/json" else "text/html,application/xhtml+xml")
             .header("Accept-Language", "en-US,en;q=0.9")
             .get()
             .build()
@@ -509,14 +565,6 @@ object WebResearch {
         .replace("&mdash;", "—")
         .replace("&ndash;", "–")
         .replace("&#x27;", "'")
-
-    /** One anchor at a time, tag and label apart: the attributes arrive in no fixed order. */
-    private val ANCHOR = Regex(
-        """<a\s[^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-    )
-
-    private val HREF = Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
     private val CUT_BLOCKS = listOf(
         Regex("""<script[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
