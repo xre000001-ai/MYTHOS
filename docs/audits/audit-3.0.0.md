@@ -65,7 +65,23 @@ penalty immediately on success. This build now has that layer (`AiProviderHealth
 Nothing is persisted: a cooldown is a fact about this session, and a restart is exactly when it
 should be forgotten.
 
-## 3. Revision pass
+## 3. One real bug in the metadata mapper
+
+`TmdbClient` built every poster as:
+
+```kotlin
+val poster = imageUrl(o.str("poster_path"), IMAGE_W780)
+    ?: if (allowBackdropFallback) backdrop else null
+    ?: return@mapNotNull null
+```
+
+`?:` binds tighter than it reads: the second elvis attached to the **else** branch, so with the
+fallback enabled a title with no poster and no backdrop was kept with a `null` poster instead of
+being skipped — a blank card in every rail built from that mapper. Found by the compiler's own
+"Elvis operator is useless if the left operand is null" warning, at both call sites, and fixed by
+parenthesising the fallback.
+
+## 4. Revision pass
 
 - Removed dead code created by the change above (the hero's software-bitmap sampler, the
   `AllowHardware(false)` request path, two now-unused imports on the Streams screen, one on Details).
@@ -73,6 +89,26 @@ should be forgotten.
 - Every list key in the touched screens was re-checked; the details, streams and cast rows all carry
   stable keys (no positional keys except where the row *is* positional).
 - Settings says what each of the three modes does, in the same place the mode is chosen.
+
+### Compiler warnings
+
+The build's own warnings were treated as a to-do list, and every one that was this app's own code is
+now gone:
+
+| Warning | Fix |
+|---|---|
+| Elvis operator useless on the left operand (×2) | the poster bug above |
+| Unnecessary safe call on a non-null `Activity` (×3) | one `setScreenBrightness` helper on a nullable receiver |
+| Unnecessary safe call on non-null `String`/`AddonSource` (×3) | direct access |
+| Unnecessary safe call in the cause-chain walk | direct access |
+| `@ApplicationContext` applied to the parameter only (future error) | explicit `@param:` target |
+| `Icons.Rounded.ArrowBack/Send/OpenInNew/List` deprecated (×10 uses, 8 files) | `Icons.AutoMirrored.Rounded.*`, plus one stale duplicate import removed |
+| `Display.HdrCapabilities.supportedHdrTypes` deprecated | read `Display.Mode` on Android 14+ and fall back below it |
+
+What is left is only Media3's own deprecation advice (`setAudioCapabilities`,
+`experimentalParseSubtitlesDuringExtraction`): the replacements change audio downmix and HLS
+extraction behaviour, so those are a deliberate playback decision, not a code defect, and are not
+being changed in a round about settings and routing.
 
 ## Verification
 

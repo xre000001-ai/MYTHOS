@@ -75,6 +75,28 @@ class DeviceCapabilityProbe @Inject constructor(
         return !lower.startsWith("omx.google.") && !lower.startsWith("c2.android.")
     }
 
+    /**
+     * The HDR types this screen reports.
+     *
+     * Android 14 moved the answer onto the current display mode; the old
+     * [Display.HdrCapabilities.getSupportedHdrTypes] call is still correct on older devices and is
+     * what every pre-14 build must use. Both are read here so a stream is not offered as HDR on a
+     * panel that cannot show it, which is the bug this probe exists to prevent.
+     */
+    @Suppress("DEPRECATION")
+    private fun Display?.supportedHdrTypesOrNull(): IntArray? {
+        val screen = this ?: return null
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            runCatching { screen.mode.supportedHdrTypes }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { return it }
+        }
+        return runCatching { screen.hdrCapabilities?.supportedHdrTypes }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
     private fun detectHdrFormats(): Set<HdrFormat> {
         val display = if (android.os.Build.VERSION.SDK_INT >= 30) {
             runCatching { context.display }.getOrNull()
@@ -82,7 +104,7 @@ class DeviceCapabilityProbe @Inject constructor(
             @Suppress("DEPRECATION")
             (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
         }
-        val types = display?.hdrCapabilities?.supportedHdrTypes ?: return emptySet()
+        val types = display.supportedHdrTypesOrNull() ?: return emptySet()
 
         return buildSet {
             types.forEach { type ->
