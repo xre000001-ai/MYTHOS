@@ -337,7 +337,7 @@ object WebResearch {
      * the second pass, so a bad rewrite costs nothing but a second of research.
      */
     internal fun refinedQuery(query: String): String? {
-        val words = query.replace(Regex("[?!.,\\"'“”‘’]"), " ")
+        val words = query.replace(Regex("""[?!.,"'“”‘’]"""), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() }
         val kept = words.filterNot { it.lowercase() in FILLER }
