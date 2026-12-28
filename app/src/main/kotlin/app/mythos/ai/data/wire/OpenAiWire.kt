@@ -5,6 +5,7 @@ import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiToolSpec
 import app.mythos.ai.domain.ChatTurn
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -32,12 +33,50 @@ object OpenAiWire : AiWire {
         maxOutput: Int,
         @Suppress("UNUSED_PARAMETER")
         grounded: Boolean,
+        tools: List<AiToolSpec>,
     ): Request {
         val messages = JSONArray()
         if (system.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", system))
         }
-        turns.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.text)) }
+        turns.forEach { turn ->
+            when {
+                // The tool's answer: OpenAI's `tool` role, tied back by the call's id.
+                turn.toolResults.isNotEmpty() -> turn.toolResults.forEach { result ->
+                    messages.put(
+                        JSONObject()
+                            .put("role", "tool")
+                            .put("tool_call_id", result.id)
+                            .put("content", result.content),
+                    )
+                }
+                // The assistant asking for tools.
+                turn.toolCalls.isNotEmpty() -> messages.put(
+                    JSONObject()
+                        .put("role", "assistant")
+                        .put("content", turn.text.ifBlank { JSONObject.NULL })
+                        .put(
+                            "tool_calls",
+                            JSONArray().apply {
+                                turn.toolCalls.forEach { call ->
+                                    put(
+                                        JSONObject()
+                                            .put("id", call.id)
+                                            .put("type", "function")
+                                            .put(
+                                                "function",
+                                                JSONObject()
+                                                    .put("name", call.name)
+                                                    .put("arguments", call.argumentsJson.ifBlank { "{}" }),
+                                            ),
+                                    )
+                                }
+                            },
+                        ),
+                )
+                else -> messages.put(JSONObject().put("role", turn.role).put("content", turn.text))
+            }
+        }
         // No temperature: reasoning models reject any value other than their own default.
         val body = JSONObject()
             .put("model", model)
@@ -53,6 +92,30 @@ object OpenAiWire : AiWire {
             } else {
                 body.put("max_tokens", maxOutput)
             }
+        }
+        // Tools, in OpenAI's dialect. `tool_choice: auto` lets the model decide; a provider that
+        // does not support tools answers with a 400 and the engine retries the turn without them.
+        if (tools.isNotEmpty()) {
+            body.put(
+                "tools",
+                JSONArray().apply {
+                    tools.forEach { tool ->
+                        put(
+                            JSONObject()
+                                .put("type", "function")
+                                .put(
+                                    "function",
+                                    JSONObject()
+                                        .put("name", tool.name)
+                                        .put("description", tool.description)
+                                        .put("parameters", runCatching { JSONObject(tool.parametersJson) }
+                                            .getOrDefault(JSONObject().put("type", "object"))),
+                                ),
+                        )
+                    }
+                },
+            )
+            body.put("tool_choice", "auto")
         }
         // gpt-oss on Groq is a reasoning model: at the default effort the thinking stream eats the
         // reply budget and `content` comes back empty (verified against the live API — 16 tokens of
@@ -105,6 +168,20 @@ object OpenAiWire : AiWire {
         // so a reasoning or tool-call chunk whose content is null spliced "null" into the answer.
         val text = (delta.opt("content") as? String).orEmpty()
         if (text.isNotEmpty()) return AiEvent.Delta(text)
+        // A tool call streams as `delta.tool_calls[]`: the id and the function name once, then the
+        // arguments in fragments, keyed by `index`. Optional fields are read as nulls so "not sent
+        // in this frame" stays different from "sent empty".
+        val toolCalls = delta.optJSONArray("tool_calls")
+        if (toolCalls != null && toolCalls.length() > 0) {
+            val first = toolCalls.optJSONObject(0) ?: return null
+            val function = first.optJSONObject("function")
+            return AiEvent.ToolCallDelta(
+                index = first.optInt("index", 0),
+                id = (first.opt("id") as? String)?.takeIf { it.isNotBlank() },
+                name = (function?.opt("name") as? String)?.takeIf { it.isNotBlank() },
+                argumentsFragment = function?.opt("arguments") as? String,
+            )
+        }
         // Some models — DeepSeek R1, QwQ, vLLM and Groq's gpt-oss at higher effort — stream their
         // thinking in `reasoning_content` and the answer in `content`. When a reply is all thinking
         // the bubble stayed empty and the model looked broken. Nothing is invented here: if the

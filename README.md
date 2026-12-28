@@ -12,7 +12,7 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
-[![Version](https://img.shields.io/badge/version-3.1.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
+[![Version](https://img.shields.io/badge/version-3.2.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 [Architecture](ARCHITECTURE.md) · [AI Design](docs/ai/design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
@@ -219,6 +219,7 @@ MYTHOS/
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
 | [docs/README.md](docs/README.md) | Index of every document in `docs/` |
 | [docs/BRAND.md](docs/BRAND.md) | The brand mark: palette, icon geometry, asset map |
+| [docs/audits/audit-3.2.0.md](docs/audits/audit-3.2.0.md) | Round-18 audit: the assistant's own tools, and the details page restored |
 | [docs/audits/audit-3.1.0.md](docs/audits/audit-3.1.0.md) | Round-17 audit: Wikimedia's 429, query resolution, Nuvio's hero geometry and feather |
 | [docs/audits/audit-3.0.0.md](docs/audits/audit-3.0.0.md) | Round-16 audit: Nuvio's three background modes, thumbnail-blur backdrop, provider cooldowns |
 | [docs/audits/audit-2.9.0.md](docs/audits/audit-2.9.0.md) | Round-15 audit: Gemini's hidden tool call, live IMDb/News facts, visible Cinematic mode |
@@ -237,10 +238,11 @@ MYTHOS/
 
 ## Version
 
-Current: **3.1.0** (`versionCode 295`) — research that actually reaches the encyclopaedia (Wikimedia
-was answering every request with HTTP 429), a question turned into a real search query before
-anything is fetched, and a details page with Nuvio's own hero geometry, feather and gradients. Last
-published build: [3.1.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v3.1.0). Every release is built by `.github/workflows/release.yml` on a
+Current: **3.2.0** (`versionCode 296`) — the assistant now has tools it runs itself: a live web
+search, a page reader, and the addon catalogs installed on the device, called by the model in its
+own dialect and answered by the app. The details page is back to the version before round 17, as
+asked. Last published build:
+[3.2.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v3.2.0). Every release is built by `.github/workflows/release.yml` on a
 `v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
 mapping are attached to the GitHub Release.
 

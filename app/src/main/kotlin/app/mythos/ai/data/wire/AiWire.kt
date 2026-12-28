@@ -4,6 +4,7 @@ import app.mythos.ai.domain.AiEvent
 import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiToolSpec
 import app.mythos.ai.domain.ChatTurn
 import okhttp3.Request
 import org.json.JSONObject
@@ -39,6 +40,11 @@ interface AiWire {
          * others ignore it, and the caller falls back to the app's own research.
          */
         grounded: Boolean = false,
+        /**
+         * Tools the model may call. Empty means a plain turn. A wire whose provider cannot express
+         * tools ignores the list rather than failing the request.
+         */
+        tools: List<AiToolSpec> = emptyList(),
     ): Request
 
     fun modelsRequest(spec: AiProviderSpec, base: String, apiKey: String): Request

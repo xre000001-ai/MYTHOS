@@ -14,6 +14,7 @@ import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProviderSpec
 import app.mythos.ai.domain.AiProviders
 import app.mythos.ai.domain.AiRateLimit
+import app.mythos.ai.domain.AiToolSpec
 import app.mythos.ai.domain.ChatTurn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -151,6 +152,8 @@ class AiHttp @Inject constructor(
         maxOutput: Int = 0,
         /** Let the provider run its own web search for this turn, when its API has one. */
         grounded: Boolean = false,
+        /** Tools the model may call this turn. Empty keeps the request a plain completion. */
+        tools: List<AiToolSpec> = emptyList(),
     ): Flow<AiEvent> = flow {
         if (apiKey.isBlank()) {
             emit(AiEvent.Failure(AiFailure(AiFailure.Kind.AUTH, "${spec.label}: no API key set.")))
@@ -166,7 +169,7 @@ class AiHttp @Inject constructor(
         }
 
         val wire = AiWires.of(spec.protocol)
-        val request = wire.chatRequest(spec, baseUrl, apiKey, model, system, turns, maxOutput, grounded)
+        val request = wire.chatRequest(spec, baseUrl, apiKey, model, system, turns, maxOutput, grounded, tools)
         AiLog.add("→ POST ${request.url.host}${request.url.encodedPath}  $model")
         val startedAt = System.currentTimeMillis()
         val call = streamClient.newCall(request)
@@ -242,6 +245,8 @@ class AiHttp @Inject constructor(
                 var reported: String? = null
                 var chunks = 0
                 var midFailure: AiFailure? = null
+                // A round that only asked for a tool produced no text, and that is not a failure.
+                var toolCalled = false
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     if (line.isBlank() || line.startsWith("event:") || line.startsWith(":")) continue
@@ -278,6 +283,12 @@ class AiHttp @Inject constructor(
                             produced = true
                             emit(event)
                         }
+                        // The model asked this app to run a tool. The engine assembles the
+                        // fragments and decides what to do; the stream just passes them on.
+                        is AiEvent.ToolCallDelta -> {
+                            toolCalled = true
+                            emit(event)
+                        }
                         // A provider can send an error frame in the middle of a stream. It used to be
                         // swallowed and replaced by the generic "no text" message below, so the only
                         // record of what actually went wrong was thrown away.
@@ -299,13 +310,13 @@ class AiHttp @Inject constructor(
                 AiLog.add(
                     "   stream closed after $chunks chunks (text=$produced, error=${midFailure != null})",
                 )
-                if (!produced && midFailure == null) {
+                if (!produced && !toolCalled && midFailure == null) {
                     emit(AiEvent.Failure(AiFailure(
                         AiFailure.Kind.SERVER,
                         "${spec.label}: connected, but the model returned no text — it may have spent " +
                             "the whole reply budget on reasoning.",
                     )))
-                } else if (produced) {
+                } else if (produced || toolCalled) {
                     emit(AiEvent.Done)
                 }
             }

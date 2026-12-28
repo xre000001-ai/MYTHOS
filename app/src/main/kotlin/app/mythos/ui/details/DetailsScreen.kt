@@ -75,7 +75,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,9 +84,9 @@ import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
+import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.CinematicBackdrop
-import app.mythos.core.designsystem.components.featherArtwork
 import app.mythos.core.designsystem.components.MythosHeroArtwork
 import app.mythos.core.designsystem.components.dominantBackgroundColor
 import app.mythos.core.designsystem.components.rememberArtworkBackdrop
@@ -463,31 +462,11 @@ fun DetailsScreen(
         }
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 52.dp)) {
             item(key = "details_hero", contentType = "hero") {
-                // Nuvio's hero is not a card: the artwork *is* the top of the page. In Cinematic
-                // mode it has no surface behind it at all — the blurred page comes through where
-                // the feather fades the picture out.
-                val cinematic = backgroundMode == MetaBackgroundMode.CINEMATIC
-                val heroGradientColor = if (backgroundMode == MetaBackgroundMode.DOMINANT_COLOR) {
-                    dominantPageColor
-                } else {
-                    tokens.canvasColor
-                }
-                // Nuvio's hero height, not a banner: on a phone the artwork owns 1.33x the screen
-                // width (clamped to 420–760.dp), on a tablet 0.42x (300–420.dp). The old 0.60x
-                // banner was the single biggest reason the page did not look like Nuvio's.
-                val heroWidthDp = LocalConfiguration.current.screenWidthDp.dp
-                val heroHeight = remember(heroWidthDp, isWide) {
-                    if (isWide) {
-                        (heroWidthDp * 0.42f).coerceIn(300.dp, 420.dp)
-                    } else {
-                        (heroWidthDp * 1.33f).coerceIn(420.dp, 760.dp)
-                    }
-                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(heroHeight)
-                        .background(if (cinematic) Color.Transparent else tokens.surfaceColor),
+                        .height(layout.detailsHeroHeight)
+                        .background(tokens.surfaceColor),
                 ) {
                     val customDetailsPoster = if (prefs.extended.customPosterOnDetails && prefs.extended.customPosterSourceUrl.isNotBlank()) {
                         NuvioCollectionCodec.resolveCustomPosterUrl(
@@ -499,69 +478,53 @@ fun DetailsScreen(
                             isSquare = false,
                         )
                     } else null
+                    // The hero keeps the picture sharp in every mode — the blurred copy belongs
+                    // to the page behind it, not to the artwork itself. Dominant Color is the one
+                    // mode that tints the hero, because the whole page is already that colour.
+                    val animatedDetailsAmbient by animateColorAsState(
+                        targetValue = when {
+                            backgroundMode != MetaBackgroundMode.DOMINANT_COLOR -> Color.Transparent
+                            else -> pageArtwork.dominant ?: tokens.accent
+                        },
+                        animationSpec = tween(durationMillis = 550),
+                        label = "detailsDynamicAmbient",
+                    )
                     var metaTrailerActive by remember(item.id) { mutableStateOf(false) }
                     var metaTrailerMuted by remember(item.id, prefs.extended.metaTrailerStartUnmuted) {
                         mutableStateOf(!prefs.extended.metaTrailerStartUnmuted)
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (cinematic) Modifier.featherArtwork() else Modifier),
-                    ) {
-                        MythosHeroArtwork(
-                            backdropUrl = item.backdropUrl,
-                            posterUrl = customDetailsPoster ?: item.posterUrl,
-                            contentDescription = item.title,
-                            isWideViewport = isWide,
-                            alignmentBiasX = 0f,
-                            alignmentBiasY = if (isWide) -0.74f else -0.78f,
-                            mediaId = item.id,
-                            onBackdropLoadError = { err ->
-                                val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
-                                backdropLoadError = if (swapped) null else err
-                            },
-                            // 1.08 like Nuvio's hero: the crop zooms in slightly so no letterboxed
-                            // edge of a backdrop is ever on screen.
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                alpha = heroRevealAlpha
-                                scaleX = 1.08f
-                                scaleY = 1.08f
-                            },
-                        )
-                        HeroTrailerLayer(
-                            trailerUrl = item.trailerUrl,
-                            enabled = prefs.extended.metaHeroTrailerPlayback,
-                            isVisible = true,
-                            startUnmuted = prefs.extended.metaTrailerStartUnmuted,
-                            startDelaySec = prefs.extended.metaTrailerStartDelaySec,
-                            mutedOverride = metaTrailerMuted,
-                            modifier = Modifier.fillMaxSize(),
-                            onActiveChanged = { metaTrailerActive = it },
-                        )
-                    }
-                    if (!cinematic) {
-                        // Nuvio's bottom gradient, stops and all: the artwork fades into the page
-                        // colour over the last 320.dp instead of being cut off by a surface edge.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(320.dp)
-                                .align(Alignment.BottomCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.00f to Color.Transparent,
-                                            0.16f to heroGradientColor.copy(alpha = 0.04f),
-                                            0.32f to heroGradientColor.copy(alpha = 0.14f),
-                                            0.50f to heroGradientColor.copy(alpha = 0.34f),
-                                            0.68f to heroGradientColor.copy(alpha = 0.62f),
-                                            0.84f to heroGradientColor.copy(alpha = 0.84f),
-                                            1.00f to heroGradientColor,
-                                        ),
-                                    ),
-                                ),
-                        )
-                    }
+                    MythosHeroArtwork(
+                        backdropUrl = item.backdropUrl,
+                        posterUrl = customDetailsPoster ?: item.posterUrl,
+                        contentDescription = item.title,
+                        isWideViewport = isWide,
+                        alignmentBiasX = 0f,
+                        alignmentBiasY = if (isWide) -0.74f else -0.78f,
+                        mediaId = item.id,
+                        onBackdropLoadError = { err ->
+                            val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
+                            backdropLoadError = if (swapped) null else err
+                        },
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            alpha = heroRevealAlpha
+                        },
+                    )
+                    HeroTrailerLayer(
+                        trailerUrl = item.trailerUrl,
+                        enabled = prefs.extended.metaHeroTrailerPlayback,
+                        isVisible = true,
+                        startUnmuted = prefs.extended.metaTrailerStartUnmuted,
+                        startDelaySec = prefs.extended.metaTrailerStartDelaySec,
+                        mutedOverride = metaTrailerMuted,
+                        modifier = Modifier.fillMaxSize(),
+                        onActiveChanged = { metaTrailerActive = it },
+                    )
+                    HeroAtmosphericScrim(
+                        ambientTint = animatedDetailsAmbient,
+                        isWideBillboard = isWide,
+                        isDetailsBackdrop = true,
+                        forceDynamic = backgroundMode == MetaBackgroundMode.DOMINANT_COLOR,
+                    )
                     if (metaTrailerActive) {
                         HeroTrailerMuteChip(
                             muted = metaTrailerMuted,

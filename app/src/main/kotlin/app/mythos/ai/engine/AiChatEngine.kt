@@ -5,9 +5,12 @@ import app.mythos.ai.data.AiHttp
 import app.mythos.ai.data.AiKeyStore
 import app.mythos.ai.data.AiModelCatalog
 import app.mythos.ai.data.AiProviderHealth
+import app.mythos.ai.data.AiToolbox
 import app.mythos.ai.domain.AiEvent
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiToolCall
+import app.mythos.ai.domain.AiToolResult
 import app.mythos.ai.domain.AiProviders
 import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
@@ -37,6 +40,7 @@ class AiChatEngine @Inject constructor(
     private val catalog: AiModelCatalog,
     private val keyStore: AiKeyStore,
     private val health: AiProviderHealth,
+    private val toolbox: AiToolbox,
 ) {
 
     companion object {
@@ -44,6 +48,8 @@ class AiChatEngine @Inject constructor(
         private const val MAX_ATTEMPTS = 12
         /** Fallback ids to try when the user has not picked a model. */
         private const val MODELS_PER_PROVIDER = 8
+        /** How many times a turn may go back to the model with tool results before it has to answer. */
+        private const val MAX_TOOL_ROUNDS = 3
     }
 
     /** Providers with a key on this device, free tiers first. */
@@ -274,28 +280,47 @@ class AiChatEngine @Inject constructor(
                             "model. Pick a text model to talk, or an image model to draw.",
                     )
 
-                    else -> run {
+                    else -> {
                         // Trimmed for *this* model, not for the largest one in the catalogue: the
                         // first attempt should be a request that can succeed.
                         val fitted = fitTurns(spec, model, system, turns)
                         if (fitted.size < turns.size) {
                             AiLog.add("   history trimmed for $model: ${turns.size} → ${fitted.size} turns")
                         }
-                        http.stream(
-                            spec = spec,
-                            apiKey = key,
-                            model = model,
-                            baseUrl = base,
-                            system = system,
-                            turns = fitted,
-                            maxOutput = answerRoomFor(spec, model, system, fitted),
-                            grounded = grounded,
-                        )
-                    }.collect { event ->
+                        // A turn is now a small loop: the model may ask this app to search the web
+                        // or read a title out of the user's addons, and it needs the answer before
+                        // it can reply. Each round is a normal streamed completion; only the final
+                        // round's text is the answer.
+                        var conversation = fitted
+                        var round = 0
+                        var offeredTools = !grounded
+                        while (true) {
+                            val pending = LinkedHashMap<Int, StringBuilder>()
+                            val names = LinkedHashMap<Int, String>()
+                            val ids = LinkedHashMap<Int, String>()
+                            http.stream(
+                                spec = spec,
+                                apiKey = key,
+                                model = model,
+                                baseUrl = base,
+                                system = system,
+                                turns = conversation,
+                                maxOutput = answerRoomFor(spec, model, system, conversation),
+                                grounded = grounded,
+                                tools = if (offeredTools) toolbox.specs() else emptyList(),
+                            ).collect { event ->
                         when (event) {
                             is AiEvent.Delta -> {
                                 produced = true
                                 emit(event)
+                            }
+                            // A fragment of a tool call. Assembled below, once the stream is done.
+                            is AiEvent.ToolCallDelta -> {
+                                event.name?.let { names[event.index] = it }
+                                event.id?.let { ids[event.index] = it }
+                                event.argumentsFragment?.let { fragment ->
+                                    pending.getOrPut(event.index) { StringBuilder() }.append(fragment)
+                                }
                             }
                             is AiEvent.Failure -> failure = event.failure
                             // Quota snapshots are for the UI, not for the ladder — pass them on.
@@ -310,6 +335,72 @@ class AiChatEngine @Inject constructor(
                                 emit(event)
                             }
                             else -> Unit
+                        }
+                            }
+                            // The stream is done: was this round an answer, or a request for help?
+                            val calls = names.keys.sorted().mapNotNull { index ->
+                                val name = names[index] ?: return@mapNotNull null
+                                AiToolCall(
+                                    id = ids[index] ?: "call_${round}_$index",
+                                    name = name,
+                                    argumentsJson = pending[index]?.toString().orEmpty().ifBlank { "{}" },
+                                )
+                            }
+                            if (calls.isEmpty()) {
+                                // A provider that does not accept tools refuses the whole request;
+                                // the turn is retried once as a plain completion rather than being
+                                // failed for offering something the endpoint cannot express.
+                                val problem = failure
+                                if (problem != null && offeredTools && problem.kind == AiFailure.Kind.MODEL &&
+                                    problem.message.contains("tool", ignoreCase = true)
+                                ) {
+                                    AiLog.add("   ${spec.label} refused the tools — retrying without them")
+                                    offeredTools = false
+                                    failure = null
+                                    produced = false
+                                    continue
+                                }
+                                break
+                            }
+                            // The budget exists because a model can loop: search, read, search
+                            // again, and never answer. When it runs out the tools are taken away
+                            // and the model is told to use what it already has, so the turn ends in
+                            // an answer rather than in an error about an empty reply.
+                            val exhausted = round >= MAX_TOOL_ROUNDS
+                            if (exhausted && !offeredTools) {
+                                AiLog.add("   tool rounds exhausted with ${calls.size} still open — giving up")
+                                break
+                            }
+                            if (exhausted) {
+                                AiLog.add("   tool rounds exhausted — answering with what was found")
+                                offeredTools = false
+                            }
+                            // Text streamed before a tool call was preamble, not the answer.
+                            produced = false
+                            failure = null
+                            round++
+                            // Plain loops, not forEach/map: both take non-suspending lambdas and the
+                            // emit below and the tool itself are suspending.
+                            for (call in calls) emit(AiEvent.ToolCall(call))
+                            val results = ArrayList<AiToolResult>(calls.size)
+                            for (call in calls) {
+                                val answer = toolbox.execute(call.name, call.argumentsJson)
+                                AiLog.add("  🔧 ${call.name}(${call.argumentsJson.take(80)}) → ${answer.length} chars")
+                                results.add(AiToolResult(call.id, call.name, answer))
+                            }
+                            val pressed = if (exhausted) {
+                                listOf(ChatTurn(
+                                    role = "user",
+                                    text = "Answer now, in full, from the tool results above. " +
+                                        "Do not ask for more searches.",
+                                ))
+                            } else {
+                                emptyList()
+                            }
+                            conversation = conversation +
+                                ChatTurn(role = "assistant", text = "", toolCalls = calls) +
+                                ChatTurn(role = "tool", text = "", toolResults = results) +
+                                pressed
                         }
                     }
                 }

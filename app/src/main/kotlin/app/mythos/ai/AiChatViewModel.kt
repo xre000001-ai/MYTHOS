@@ -1031,6 +1031,15 @@ class AiChatViewModel @Inject constructor(
                             }
                         }
                     }
+                    is AiEvent.ToolCall -> {
+                        // The model asked the app to do something. Saying so is what makes a slower
+                        // turn legible: it is searching, not stalled.
+                        val tool = event.call.name.replace('_', ' ')
+                        AiLog.add("🔧 $tool ${event.call.argumentsJson.take(90)}")
+                        _state.update { it.copy(notice = "Using $tool…") }
+                    }
+                    // Fragments are assembled by the engine; the UI has nothing to show for them.
+                    is AiEvent.ToolCallDelta -> Unit
                     AiEvent.Done -> Unit
                 }
             }
@@ -1236,6 +1245,17 @@ class AiChatViewModel @Inject constructor(
                 // The report that started this: "it knows nothing about any film". A block that
                 // carries an encyclopaedia entry or an IMDb record is a lot of information, and
                 // answering "I have no information" over it is the one thing that must not happen.
+                // The tools the app hands the model. Without this paragraph a model answers
+                // "I cannot browse the web" while web_search sits right there in the request.
+                "You have tools and you are expected to use them: web_search reads the live " +
+                "web, open_url reads one page in full, search_catalog searches the addons " +
+                "installed on this device, and title_details returns the full metadata of one " +
+                "title from those addons. Call a tool rather than guessing whenever the answer " +
+                "depends on facts after your training data, and before saying you have no " +
+                "information. When the question is about what this user can watch, search the " +
+                "catalog first. Arguments stay short — a title, a year, a URL. When the results " +
+                "come back, answer from them in your own words; never describe the call itself " +
+                "to the reader. " +
                 "The block is fetched for this very question and usually contains an " +
                 "encyclopaedia entry, an IMDb record and this week's headlines: if any of them " +
                 "names what was asked about, answer from them and never reply that you have no " +

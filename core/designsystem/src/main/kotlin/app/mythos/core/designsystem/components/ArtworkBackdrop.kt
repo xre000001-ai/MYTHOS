@@ -14,14 +14,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.BitmapImage
@@ -267,31 +263,4 @@ fun dominantBackgroundColor(dominant: Color?, surface: Color): Color {
         blue = surface.blue + (dominant.blue - surface.blue) * fraction,
         alpha = 1f,
     )
-}
-
-/**
- * Melts the bottom of an artwork into whatever is painted behind it.
- *
- * Nuvio's Cinematic detail page does not end its hero with a black band, it dissolves it: the
- * artwork's own alpha is faded out from 58 % of its height with a smoothstep curve, so the picture
- * becomes the blurred page without a seam. `CompositingStrategy.Offscreen` is what makes the mask
- * apply to the artwork itself rather than to the layer underneath it.
- */
-fun Modifier.featherArtwork(): Modifier = graphicsLayer {
-    compositingStrategy = CompositingStrategy.Offscreen
-}.drawWithCache {
-    val fade = Brush.verticalGradient(
-        colorStops = Array(17) { index ->
-            val t = index / 16f
-            // Smoothstep: no banding at either end of the feather.
-            val progress = t * t * t * (t * (t * 6f - 15f) + 10f)
-            t to Color.Black.copy(alpha = 1f - progress)
-        },
-        startY = size.height * 0.58f,
-        endY = size.height,
-    )
-    onDrawWithContent {
-        drawContent()
-        drawRect(fade, blendMode = BlendMode.DstIn)
-    }
 }

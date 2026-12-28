@@ -1,6 +1,7 @@
 package app.mythos.ai.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -479,6 +480,19 @@ object WebResearch {
             val body = text.replace(Regex("\n{3,}"), "\n\n").trim()
             if (body.length < 200) null else Source(title, url, body.take(MAX_CHARS).trim())
         }
+    }
+
+    /**
+     * Reads one page, for the assistant's own `open_url` tool.
+     *
+     * The model picks the URL — usually one the research block already cited — and gets the text
+     * back as context. It is the same reader the research pass uses, so nothing new can go wrong
+     * here, and a page that will not load simply answers null.
+     */
+    suspend fun openPage(url: String): Source? = withContext(Dispatchers.IO) {
+        val clean = url.trim()
+        if (!clean.startsWith("http")) return@withContext null
+        runCatching { read(Hit(clean, clean)) }.getOrNull()
     }
 
     // ── reading ──────────────────────────────────────────────────────────────────────────────

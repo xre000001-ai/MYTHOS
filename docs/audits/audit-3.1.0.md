@@ -71,6 +71,11 @@ endpoint has answered browsers with an anti-bot page for months.
 
 ## 4. Details page: Nuvio's compositing, not an approximation
 
+> **Reverted in 3.2.0.** The user asked for the previous details page back ("detailed page agei thik
+> chilo back daw"), so `DetailsScreen.kt` was restored to its 3.0.0 state and `featherArtwork()` was
+> removed from the design system. Everything below is kept as the record of what was measured and
+> why it did not stay — the geometry was Nuvio's, but the page was not the page the user wanted.
+
 Nuvio's `DetailHero` does three things this page did not:
 
 | Nuvio | This build |

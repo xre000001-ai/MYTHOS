@@ -1,9 +1,43 @@
 package app.mythos.ai.domain
 
-/** One turn of the conversation. [role] is "user" or "assistant". */
-data class ChatTurn(val role: String, val text: String) {
+/**
+ * One turn of the conversation.
+ *
+ * A turn is one of three things, and which one it is decides how every wire serializes it:
+ *
+ * - a plain message — [role] is "user" or "assistant", [text] is the message;
+ * - an assistant turn that **asked for tools** — [toolCalls] is what it asked for;
+ * - the tools' reply — [role] is "assistant" for Gemini (which has no tool role) or "tool" for the
+ *   OpenAI shape, and [toolResults] carries their answers.
+ *
+ * Tool support is the difference between an assistant that can only remember and one that can look
+ * something up, so the shape is explicit rather than flattened into the text of a message.
+ */
+data class ChatTurn(
+    val role: String,
+    val text: String,
+    val toolCalls: List<AiToolCall> = emptyList(),
+    val toolResults: List<AiToolResult> = emptyList(),
+) {
     val isUser: Boolean get() = role == "user"
+
+    /** True when this turn exists only to carry tool plumbing, not prose. */
+    val isToolTurn: Boolean get() = toolCalls.isNotEmpty() || toolResults.isNotEmpty()
 }
+
+/** One tool the model asked to run. [argumentsJson] is the provider's own JSON for the arguments. */
+data class AiToolCall(val id: String, val name: String, val argumentsJson: String)
+
+/** The answer handed back to the model for one [AiToolCall]. */
+data class AiToolResult(val id: String, val name: String, val content: String)
+
+/**
+ * A tool this app offers to the model.
+ *
+ * [parametersJson] is a JSON Schema object; the model decides when to call it, the app decides what
+ * it does. Nothing here is provider specific — each wire translates it into its own dialect.
+ */
+data class AiToolSpec(val name: String, val description: String, val parametersJson: String)
 
 /** Everything the chat engine can emit while answering. */
 sealed interface AiEvent {
@@ -38,6 +72,27 @@ sealed interface AiEvent {
     ) : AiEvent
 
     data class Delta(val text: String) : AiEvent
+
+    /**
+     * A tool the model wants run. Emitted once per call, after the stream that carried it has been
+     * assembled — the fragments themselves arrive as [ToolCallDelta].
+     */
+    data class ToolCall(val call: AiToolCall) : AiEvent
+
+    /**
+     * One fragment of a tool call, straight from a stream.
+     *
+     * Providers disagree on how a call arrives: Gemini sends the whole thing in one frame, OpenAI
+     * streams the function name once and then the arguments in pieces, Anthropic opens a content
+     * block, streams JSON into it and closes it. Keeping the fragments separate means the wires stay
+     * stateless and the engine does the assembling, once, for all of them.
+     */
+    data class ToolCallDelta(
+        val index: Int,
+        val id: String?,
+        val name: String?,
+        val argumentsFragment: String?,
+    ) : AiEvent
     data object Done : AiEvent
     data class Failure(val failure: AiFailure) : AiEvent
 }

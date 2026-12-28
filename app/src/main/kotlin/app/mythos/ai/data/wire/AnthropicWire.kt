@@ -5,6 +5,7 @@ import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiToolSpec
 import app.mythos.ai.domain.ChatTurn
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -28,7 +29,13 @@ object AnthropicWire : AiWire {
         turns: List<ChatTurn>,
         maxOutput: Int,
         grounded: Boolean,
+        @Suppress("UNUSED_PARAMETER")
+        tools: List<AiToolSpec>,
     ): Request {
+        // Anthropic's own `web_search` tool is declared below when grounding is allowed, and its
+        // tool_use blocks arrive as content blocks rather than as a message role. The app's tools
+        // are therefore not declared to this wire in this build: a provider that answers without
+        // them still gets every fact the app fetched, injected into the system prompt.
         // Anthropic requires strict user/assistant alternation starting with a user turn, while a
         // chat transcript can hold two assistant turns in a row (retry after an error). Merge them.
         val repaired = mutableListOf<ChatTurn>()

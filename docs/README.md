@@ -28,6 +28,7 @@ alone.
 
 | Document | Covers |
 | --- | --- |
+| [audits/audit-3.2.0.md](audits/audit-3.2.0.md) | Round 18: the assistant's tool loop, catalog metadata, the details page restored |
 | [audits/audit-3.1.0.md](audits/audit-3.1.0.md) | Round 17: Wikimedia's 429, query resolution, Nuvio's hero geometry and feather |
 | [audits/audit-3.0.0.md](audits/audit-3.0.0.md) | Round 16: Nuvio's three background modes, thumbnail-blur backdrop, provider cooldowns |
 | [audits/audit-2.9.0.md](audits/audit-2.9.0.md) | Round 15: Gemini's hidden tool call, live IMDb/News facts, visible Cinematic mode |

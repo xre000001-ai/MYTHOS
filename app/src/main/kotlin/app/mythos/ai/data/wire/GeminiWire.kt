@@ -5,6 +5,7 @@ import app.mythos.ai.domain.AiModelInfo
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProtocol
 import app.mythos.ai.domain.AiProviderSpec
+import app.mythos.ai.domain.AiToolSpec
 import app.mythos.ai.domain.ChatTurn
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -35,13 +36,16 @@ object GeminiWire : AiWire {
         turns: List<ChatTurn>,
         maxOutput: Int,
         grounded: Boolean,
+        tools: List<AiToolSpec>,
     ): Request {
         // Gemini rejects a conversation that does not begin with a user turn, and (like Anthropic)
         // two turns of the same role in a row. A transcript being regenerated can hold both.
         val repaired = mutableListOf<ChatTurn>()
-        turns.filter { it.text.isNotBlank() }.forEach { turn ->
+        // Tool turns are never merged with prose: a `functionCall` part and the `functionResponse`
+        // that answers it have to stay in their own turns or the model cannot read the result.
+        turns.filter { it.text.isNotBlank() || it.isToolTurn }.forEach { turn ->
             val last = repaired.lastOrNull()
-            if (last != null && last.isUser == turn.isUser) {
+            if (!turn.isToolTurn && last != null && !last.isToolTurn && last.isUser == turn.isUser) {
                 repaired[repaired.lastIndex] = ChatTurn(turn.role, last.text + "\n\n" + turn.text)
             } else {
                 repaired.add(turn)
@@ -50,10 +54,43 @@ object GeminiWire : AiWire {
         while (repaired.isNotEmpty() && !repaired.first().isUser) repaired.removeAt(0)
         val contents = JSONArray()
         repaired.forEach { turn ->
+            val parts = JSONArray()
+            when {
+                // The model's own function call, replayed back to it so it can see what it asked.
+                turn.toolCalls.isNotEmpty() -> turn.toolCalls.forEach { call ->
+                    parts.put(
+                        JSONObject().put(
+                            "functionCall",
+                            JSONObject()
+                                .put("name", call.name)
+                                .put("args", runCatching { JSONObject(call.argumentsJson) }
+                                    .getOrDefault(JSONObject())),
+                        ),
+                    )
+                }
+                // The app's answer. Gemini has no `tool` role: results go back as a user turn.
+                turn.toolResults.isNotEmpty() -> turn.toolResults.forEach { result ->
+                    parts.put(
+                        JSONObject().put(
+                            "functionResponse",
+                            JSONObject()
+                                .put("name", result.name)
+                                .put(
+                                    "response",
+                                    JSONObject().put("content", result.content),
+                                ),
+                        ),
+                    )
+                }
+                else -> parts.put(JSONObject().put("text", turn.text))
+            }
+            // A functionResponse must come back as a *user* turn: Gemini has no tool role, and a
+            // response filed under "model" is rejected as a call the model made to itself.
+            val fedBack = turn.toolResults.isNotEmpty()
             contents.put(
                 JSONObject()
-                    .put("role", if (turn.isUser) "user" else "model")
-                    .put("parts", JSONArray().put(JSONObject().put("text", turn.text))),
+                    .put("role", if (turn.isUser || fedBack) "user" else "model")
+                    .put("parts", parts),
             )
         }
         val bare = model.removePrefix("models/")
@@ -71,7 +108,30 @@ object GeminiWire : AiWire {
         // Google's own search, run server-side: the model searches, reads and cites inside one
         // request. Free-tier keys may refuse the tool (429), which is why AiGrounding measures it
         // before any turn depends on it.
-        if (grounded) {
+        // Tools first: `functionDeclarations` is how Gemini is told what this app can do for it.
+        // Google's own search cannot be combined with declarations in one request, so a turn that
+        // has tools does not also ask for grounding — the app's `web_search` covers it.
+        if (tools.isNotEmpty()) {
+            body.put(
+                "tools",
+                JSONArray().put(
+                    JSONObject().put(
+                        "functionDeclarations",
+                        JSONArray().apply {
+                            tools.forEach { tool ->
+                                put(
+                                    JSONObject()
+                                        .put("name", tool.name)
+                                        .put("description", tool.description)
+                                        .put("parameters", runCatching { JSONObject(tool.parametersJson) }
+                                            .getOrDefault(JSONObject().put("type", "object"))),
+                                )
+                            }
+                        },
+                    ),
+                ),
+            )
+        } else if (grounded) {
             body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
         } else if (declaresOwnTools(bare)) {
             // Gemini 3.x will otherwise decide to run its own server-side research: the endpoint
@@ -149,20 +209,21 @@ object GeminiWire : AiWire {
                 ),
             )
         }
-        val calledTool = candidate?.optJSONObject("content")?.optJSONArray("parts").let { parts ->
-            if (parts == null) null else (0 until parts.length())
-                .mapNotNull { parts.optJSONObject(it)?.optJSONObject("functionCall")?.optString("name") }
-                .firstOrNull { it.isNotBlank() }
-        }
-        if (calledTool != null) {
-            return AiEvent.Failure(
-                AiFailure(
-                    AiFailure.Kind.MODEL,
-                    "Gemini wanted to run its built-in $calledTool tool, which this key does not " +
-                        "allow, so no answer came back. Pick another model, or leave research on " +
-                        "so the app does the searching.",
-                ),
-            )
+        // A `functionCall` part is the model asking this app to do something. Gemini sends the
+        // whole call in one frame — name and arguments together — so the fragment is the call.
+        val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val call = parts.optJSONObject(i)?.optJSONObject("functionCall") ?: continue
+                val name = call.optString("name")
+                if (name.isBlank()) continue
+                return AiEvent.ToolCallDelta(
+                    index = i,
+                    id = null,
+                    name = name,
+                    argumentsFragment = call.optJSONObject("args")?.toString() ?: "{}",
+                )
+            }
         }
         obj.optJSONObject("promptFeedback")?.optString("blockReason")?.takeIf { it.isNotBlank() }
             ?.let { reason ->
