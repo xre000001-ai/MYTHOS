@@ -1,13 +1,13 @@
 package app.mythos.ai.wire
 
-import app.mythos.ai.domain.AiProviders
-import app.mythos.ai.domain.ChatTurn
 import app.mythos.ai.data.wire.AnthropicWire
 import app.mythos.ai.data.wire.GeminiWire
 import app.mythos.ai.data.wire.OpenAiWire
+import app.mythos.ai.domain.AiProviders
+import app.mythos.ai.domain.ChatTurn
 import com.google.common.truth.Truth.assertThat
+import okhttp3.Request
 import okio.Buffer
-import org.json.JSONObject
 import org.junit.Test
 
 /**
@@ -16,65 +16,76 @@ import org.junit.Test
  * Whether a given key is *allowed* to use it is a quota question that only the provider can answer —
  * `AiGrounding` measures that. What must never happen is the app asking for a tool the provider does
  * not have, or forgetting the tool when the caller asked for grounding.
+ *
+ * The body is read as text rather than parsed: `org.json` is a stub in local unit tests, and the
+ * question here is only what was put on the wire.
  */
 class GroundedRequestTest {
 
     private val turns = listOf(ChatTurn("user", "what is the latest demon slayer news"))
 
-    private fun bodyOf(request: okhttp3.Request): JSONObject {
+    private fun bodyOf(request: Request): String {
         val buffer = Buffer()
         request.body?.writeTo(buffer)
-        return JSONObject(buffer.readUtf8())
+        return buffer.readUtf8()
     }
 
-    private fun gemini(grounded: Boolean) = GeminiWire.chatRequest(
-        spec = AiProviders.GEMINI,
-        base = "https://generativelanguage.googleapis.com/v1beta",
-        apiKey = "k",
-        model = "gemini-3.5-flash-lite",
-        system = "You are MYTHOS.",
-        turns = turns,
-        maxOutput = 100,
-        grounded = grounded,
-    )
-
-    @Test
-    fun geminiAsksForGoogleSearchOnlyWhenGrounded() {
-        val grounded = bodyOf(gemini(true))
-        assertThat(grounded.has("tools")).isTrue()
-        val tool = grounded.getJSONArray("tools").getJSONObject(0)
-        assertThat(tool.has("google_search")).isTrue()
-
-        val plain = bodyOf(gemini(false))
-        assertThat(plain.has("tools")).isFalse()
-    }
-
-    @Test
-    fun geminiStillCarriesSystemInstructionAndOutputBudgetWhenGrounded() {
-        val body = bodyOf(gemini(true))
-        assertThat(body.getJSONObject("systemInstruction").getJSONArray("parts")
-            .getJSONObject(0).getString("text")).contains("MYTHOS")
-        assertThat(body.getJSONObject("generationConfig").getInt("maxOutputTokens")).isEqualTo(100)
-    }
-
-    @Test
-    fun anthropicAsksForItsServerSideWebSearchOnlyWhenGrounded() {
-        fun request(grounded: Boolean) = AnthropicWire.chatRequest(
-            spec = AiProviders.ANTHROPIC,
-            base = "https://api.anthropic.com",
+    private fun gemini(grounded: Boolean) = bodyOf(
+        GeminiWire.chatRequest(
+            spec = AiProviders.GEMINI,
+            base = "https://generativelanguage.googleapis.com/v1beta",
             apiKey = "k",
-            model = "claude-sonnet-4-5",
+            model = "gemini-3.5-flash-lite",
             system = "You are MYTHOS.",
             turns = turns,
             maxOutput = 100,
             grounded = grounded,
+        ),
+    )
+
+    @Test
+    fun geminiAsksForGoogleSearchOnlyWhenGrounded() {
+        val grounded = gemini(true)
+        assertThat(grounded).contains("\"tools\"")
+        assertThat(grounded).contains("\"google_search\"")
+
+        val plain = gemini(false)
+        assertThat(plain).doesNotContain("\"tools\"")
+        assertThat(plain).doesNotContain("google_search")
+    }
+
+    @Test
+    fun geminiStillCarriesSystemInstructionAndOutputBudgetWhenGrounded() {
+        val body = gemini(true)
+        assertThat(body).contains("\"systemInstruction\"")
+        assertThat(body).contains("You are MYTHOS.")
+        assertThat(body).contains("\"maxOutputTokens\"")
+        assertThat(body).contains("100")
+        // The turn itself must still be there — a tool must never replace the conversation.
+        assertThat(body).contains("demon slayer news")
+    }
+
+    @Test
+    fun anthropicAsksForItsServerSideWebSearchOnlyWhenGrounded() {
+        fun request(grounded: Boolean) = bodyOf(
+            AnthropicWire.chatRequest(
+                spec = AiProviders.ANTHROPIC,
+                base = "https://api.anthropic.com",
+                apiKey = "k",
+                model = "claude-sonnet-4-5",
+                system = "You are MYTHOS.",
+                turns = turns,
+                maxOutput = 100,
+                grounded = grounded,
+            ),
         )
 
-        val tool = bodyOf(request(true)).getJSONArray("tools").getJSONObject(0)
-        assertThat(tool.getString("type")).startsWith("web_search")
-        assertThat(tool.getString("name")).isEqualTo("web_search")
+        val grounded = request(true)
+        assertThat(grounded).contains("\"tools\"")
+        assertThat(grounded).contains("web_search")
+        assertThat(grounded).contains("\"max_uses\"")
 
-        assertThat(bodyOf(request(false)).has("tools")).isFalse()
+        assertThat(request(false)).doesNotContain("\"tools\"")
     }
 
     @Test
@@ -91,6 +102,6 @@ class GroundedRequestTest {
                 grounded = true,
             ),
         )
-        assertThat(body.has("tools")).isFalse()
+        assertThat(body).doesNotContain("\"tools\"")
     }
 }
