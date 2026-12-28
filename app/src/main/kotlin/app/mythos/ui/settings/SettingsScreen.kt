@@ -1320,6 +1320,13 @@ fun SettingsScreen(
                                 NuvioPlainDivider(isTablet = isTablet)
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.metaBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(metaBackgroundMode = v) } }
+                                    Text(
+                                        text = "Cinematic: the backdrop slowly pushes in and is tinted with the film's own colour. " +
+                                            "Normal: a still backdrop, no tint.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythosColors.TextMuted,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
                                     ToggleRow("Poster Transition Animation", ext.metaPosterTransition) { v -> viewModel.updateExtended { it.copy(metaPosterTransition = v) } }
                                     ToggleRow("Blur Unwatched Episodes", ext.metaBlurUnwatchedEpisodes) { v -> viewModel.updateExtended { it.copy(metaBlurUnwatchedEpisodes = v) } }
                                     ToggleRow("Tab Layout", ext.metaTabLayout) { v -> viewModel.updateExtended { it.copy(metaTabLayout = v) } }

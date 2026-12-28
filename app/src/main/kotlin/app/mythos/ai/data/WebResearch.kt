@@ -31,7 +31,7 @@ object WebResearch {
     private const val MAX_PAGES = 3
 
     /** How many headlines/snippets are kept. Short by design — they are context, not an article. */
-    private const val MAX_SNIPPETS = 6
+    private const val MAX_SNIPPETS = 8
 
     /** Characters kept per page, roughly 350 words. */
     private const val MAX_CHARS = 1800
@@ -180,11 +180,14 @@ object WebResearch {
         // (format=rss) and Google News' RSS feed are machine-readable, need no key and cannot be
         // "challenged" into an empty page.
         coroutineScope {
-            val newsy = looksLikeNews(query)
             val openChannel = async(Dispatchers.IO) { runCatching { bingRss(query) }.getOrDefault(emptyList()) }
-            val newsChannel = async(Dispatchers.IO) {
-                if (newsy) runCatching { googleNewsRss(query) }.getOrDefault(emptyList()) else emptyList()
-            }
+            // Headlines always, not only for questions that contain the word "news": "is this film
+            // worth watching" is exactly the question a review headline answers.
+            val newsChannel = async(Dispatchers.IO) { runCatching { googleNewsRss(query) }.getOrDefault(emptyList()) }
+            // IMDb's own suggestion endpoint, keyless: a title, a year, the type and the leads for
+            // whatever the question names — the facts a model does not reliably remember.
+            val factsChannel = async(Dispatchers.IO) { runCatching { imdbFacts(query) }.getOrDefault(emptyList()) }
+            val fromFacts = factsChannel.await()
             val fromNews = newsChannel.await()
             val openHits = openChannel.await()
 
@@ -199,6 +202,7 @@ object WebResearch {
             val deepByUrl = deepened.filterNotNull().associateBy { it.url }
 
             val fromWeb = buildList {
+                addAll(fromFacts)
                 // Google News ships its description as a link, not a sentence, so a headline with no
                 // body still counts: the headline is the fact (who, what, when) the model needs.
                 fromNews.take(3).forEach { hit ->
@@ -231,12 +235,45 @@ object WebResearch {
         }
     }
 
-    /** Questions that want a headline rather than an encyclopaedia entry. */
-    private fun looksLikeNews(query: String): Boolean {
-        val lower = query.lowercase()
-        return NEWS_WORDS.any { lower.contains(it) }
+    /**
+     * IMDb's public suggestion endpoint — no key, no bot wall, and it takes a whole sentence.
+     *
+     * `Is Dune Part Three 2026 worth watching` comes back as `Dune: Part Three · 2026 · feature ·
+     * Timothée Chalamet, Zendaya`, which is the part of a film answer a language model is most
+     * likely to get wrong from memory. A question that names no title returns nothing at all.
+     */
+    private fun imdbFacts(query: String): List<Source> {
+        val trimmed = query.trim().take(96)
+        if (trimmed.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val json = fetch("https://v3.sg.media-imdb.com/suggestion/x/$encoded.json?includeVideos=0")
+            ?: return emptyList()
+        val entries = runCatching {
+            org.json.JSONObject(json).optJSONArray("d") ?: return emptyList<Source>()
+        }.getOrNull() ?: return emptyList()
+        val out = ArrayList<Source>()
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: continue
+            val title = entry.optString("l").trim()
+            val id = entry.optString("id").trim()
+            if (title.isBlank() || !id.startsWith("tt")) continue
+            val kind = entry.optString("q").trim()
+            // Pictures only: a "video" or a "name" is not what was asked about.
+            if (kind !in setOf("feature", "tvSeries", "tvMiniSeries", "tvMovie", "short")) continue
+            val year = entry.opt("y")?.toString()?.takeIf { it.length == 4 } ?: "year unknown"
+            val stars = entry.optString("s").trim()
+            val text = buildString {
+                append(title).append(" (").append(year).append(") · ").append(kind.replace("tv", "TV "))
+                if (stars.isNotBlank()) append(" · stars: ").append(stars)
+                append(" · IMDb ").append(id)
+            }
+            out += Source("$title ($year)", "https://www.imdb.com/title/$id/", text)
+            if (out.size >= 2) break
+        }
+        return out
     }
 
+    /** Questions that want a headline rather than an encyclopaedia entry. */
     private val NEWS_WORDS = listOf(
         "latest", "news", "today", "tonight", "yesterday", "this week", "this month", "right now",
         "current", "currently", "release date", "released", "coming out", "box office", "update",

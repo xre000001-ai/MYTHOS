@@ -12,7 +12,7 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
-[![Version](https://img.shields.io/badge/version-2.8.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.9.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 [Architecture](ARCHITECTURE.md) · [AI Design](docs/ai/design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
@@ -219,6 +219,7 @@ MYTHOS/
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
 | [docs/README.md](docs/README.md) | Index of every document in `docs/` |
 | [docs/BRAND.md](docs/BRAND.md) | The brand mark: palette, icon geometry, asset map |
+| [docs/audits/audit-2.9.0.md](docs/audits/audit-2.9.0.md) | Round-15 audit: Gemini's hidden tool call, live IMDb/News facts, visible Cinematic mode |
 | [docs/audits/audit-2.8.0.md](docs/audits/audit-2.8.0.md) | Round-14 audit: provider-native web search, Stream badge pack latency/stability, banner removal |
 | [docs/audits/audit-2.7.0.md](docs/audits/audit-2.7.0.md) | Round-13 audit: web research, Continue Watching artwork, Details background mode, real screenshots |
 | [docs/audits/audit-2.6.1.md](docs/audits/audit-2.6.1.md) | Round-12 audit: hero billboard source mixing — the bug, the fix, the tests |
@@ -234,10 +235,10 @@ MYTHOS/
 
 ## Version
 
-Current: **2.8.0** (`versionCode 292`) — research that asks the provider's own web search first and
-falls back to the app's, badge packs that cannot stall the Streams screen, and a repo that carries no
-invented artwork. Last published build:
-[2.8.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.8.0). Every release is built by `.github/workflows/release.yml` on a
+Current: **2.9.0** (`versionCode 293`) — a Gemini integration that stops losing answers to its own
+hidden tool calls, live IMDb/News facts in every researched answer, and a Cinematic mode you can
+actually see. Last published build:
+[2.9.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.9.0). Every release is built by `.github/workflows/release.yml` on a
 `v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
 mapping are attached to the GitHub Release.
 

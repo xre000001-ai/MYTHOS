@@ -55,6 +55,23 @@ class GroundedRequestTest {
     }
 
     @Test
+    fun ungroundedGeminiSwitchesItsOwnToolsOff() {
+        // Gemini 3.x decides on its own to call a server-side research tool, the endpoint answers
+        // with a functionCall and no text, and the app reported "the model sent nothing". Tools are
+        // shut off for the turn when the app is not the one offering one.
+        val plain = gemini(false)
+        assertThat(plain).contains("\"toolConfig\"")
+        assertThat(plain).contains("\"functionCallingConfig\"")
+        assertThat(plain).contains("NONE")
+    }
+
+    @Test
+    fun groundedGeminiKeepsToolCallingOpen() {
+        val grounded = gemini(true)
+        assertThat(grounded).doesNotContain("\"functionCallingConfig\"")
+    }
+
+    @Test
     fun geminiStillCarriesSystemInstructionAndOutputBudgetWhenGrounded() {
         val body = gemini(true)
         assertThat(body).contains("\"systemInstruction\"")

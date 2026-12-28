@@ -55,6 +55,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.runtime.State
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -448,6 +453,23 @@ fun DetailsScreen(
                             isSquare = false,
                         )
                     } else null
+                    val cinematic = prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC
+                    // Cinematic is not a colour: it is a moving picture. A slow push-in on the
+                    // backdrop is the difference a reader can actually see between the two modes,
+                    // where a 20% tint on a dark still looked identical to Normal.
+                    val kenBurns: State<Float> = if (cinematic) {
+                        rememberInfiniteTransition(label = "detailsKenBurns").animateFloat(
+                            initialValue = 1f,
+                            targetValue = 1.08f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 18_000, easing = LinearEasing),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "detailsKenBurnsScale",
+                        )
+                    } else {
+                        remember(item.id) { mutableStateOf(1f) }
+                    }
                     var detailsAmbientColor by remember(item.id) { mutableStateOf<Color?>(null) }
                     val animatedDetailsAmbient by animateColorAsState(
                         // The mode decides, not Home's tint switch: Cinematic always carries the
@@ -471,13 +493,19 @@ fun DetailsScreen(
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
-                        extractAmbientColor = prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC,
+                        extractAmbientColor = cinematic,
                         onAmbientColor = { detailsAmbientColor = it },
                         onBackdropLoadError = { err ->
                             val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
                             backdropLoadError = if (swapped) null else err
                         },
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = heroRevealAlpha },
+                        // The scale is read inside graphicsLayer, not in composition: an animated
+                        // value read in composition would recompose the whole hero every frame.
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            alpha = heroRevealAlpha
+                            scaleX = kenBurns.value
+                            scaleY = kenBurns.value
+                        },
                     )
                     HeroTrailerLayer(
                         trailerUrl = item.trailerUrl,
@@ -493,7 +521,7 @@ fun DetailsScreen(
                         ambientTint = animatedDetailsAmbient,
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
-                        forceDynamic = prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC,
+                        forceDynamic = cinematic,
                     )
                     if (metaTrailerActive) {
                         HeroTrailerMuteChip(

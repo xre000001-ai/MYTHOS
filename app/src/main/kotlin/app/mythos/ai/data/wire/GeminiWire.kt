@@ -72,6 +72,15 @@ object GeminiWire : AiWire {
         // before any turn depends on it.
         if (grounded) {
             body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        } else if (declaresOwnTools(bare)) {
+            // Gemini 3.x will otherwise decide to run its own server-side research: the endpoint
+            // hands back a `functionCall` part with no text, the app reads "the model sent
+            // nothing", and the turn fails over to a provider with no tools at all. Measured
+            // against the live API — with tools off, the same question answers normally.
+            body.put(
+                "toolConfig",
+                JSONObject().put("functionCallingConfig", JSONObject().put("mode", "NONE")),
+            )
         }
         val bare = model.removePrefix("models/")
         return Request.Builder()
@@ -82,6 +91,12 @@ object GeminiWire : AiWire {
             .header("User-Agent", USER_AGENT)
             .post(body.toString().toRequestBody(jsonMedia))
             .build()
+    }
+
+    /** Models that ship their own server-side tools; the rest predate them and reject the field. */
+    private fun declaresOwnTools(bareModel: String): Boolean {
+        val id = bareModel.lowercase()
+        return id.startsWith("gemini-3") || id.startsWith("gemini-2.5") || id.contains("-latest")
     }
 
     override fun modelsRequest(spec: AiProviderSpec, base: String, apiKey: String): Request =
@@ -114,6 +129,46 @@ object GeminiWire : AiWire {
                     builder.append((part.opt("text") as? String).orEmpty())
                 }
                 if (builder.isNotEmpty()) return AiEvent.Delta(builder.toString())
+            }
+        // No text this chunk. A candidate that ended on its own tool call, a safety block or a
+        // recitation stop is not "nothing" — it is a specific reason, and saying it turns a
+        // mysterious failover into something the reader can act on.
+        val candidate = obj.optJSONArray("candidates")?.optJSONObject(0)
+        val finish = candidate?.optString("finishReason").orEmpty()
+        if (finish.isNotBlank() && finish != "STOP" && finish != "MAX_TOKENS") {
+            return AiEvent.Failure(
+                AiFailure(
+                    AiFailure.Kind.MODEL,
+                    when (finish) {
+                        "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII" ->
+                            "Gemini refused this one on safety grounds ($finish). Try rephrasing it."
+                        "RECITATION" ->
+                            "Gemini stopped because the reply would have quoted the source word for word ($finish)."
+                        else -> "Gemini stopped early ($finish)."
+                    },
+                ),
+            )
+        }
+        val calledTool = candidate?.optJSONObject("content")?.optJSONArray("parts").let { parts ->
+            if (parts == null) null else (0 until parts.length())
+                .mapNotNull { parts.optJSONObject(it)?.optJSONObject("functionCall")?.optString("name") }
+                .firstOrNull { it.isNotBlank() }
+        }
+        if (calledTool != null) {
+            return AiEvent.Failure(
+                AiFailure(
+                    AiFailure.Kind.MODEL,
+                    "Gemini wanted to run its built-in $calledTool tool, which this key does not " +
+                        "allow, so no answer came back. Pick another model, or leave research on " +
+                        "so the app does the searching.",
+                ),
+            )
+        }
+        obj.optJSONObject("promptFeedback")?.optString("blockReason")?.takeIf { it.isNotBlank() }
+            ?.let { reason ->
+                return AiEvent.Failure(
+                    AiFailure(AiFailure.Kind.MODEL, "Gemini blocked the prompt itself ($reason)."),
+                )
             }
         when (obj.optString("event_type")) {
             "step.delta" -> {

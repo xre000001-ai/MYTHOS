@@ -1250,7 +1250,18 @@ class AiChatViewModel @Inject constructor(
                 "never invent a date for something you cannot date. " +
                 "Films, series and anime from every catalogue are fair game: answer what you know " +
                 "about the title itself (year, cast, plot, where it fits in a franchise) and do " +
-                "not refuse because a title is obscure or because it is not in the app."
+                "not refuse because a title is obscure or because it is not in the app. " +
+                // Two rules that came out of real failures: a reply that quoted the fetched pages
+                // word for word was stopped by the provider (RECITATION) and arrived empty, and a
+                // reply built from memory with live data sitting in the prompt looked like the app
+                // had not researched at all.
+                "Never reproduce the research block verbatim — read it and write the answer in " +
+                "your own words, quoting at most a single short phrase per source. " +
+                "When the research block names the title, year, cast, rating or release date of " +
+                "what is being asked about, use those over your memory, and say in one line where " +
+                "the facts came from (IMDb, or the outlet that reported them). " +
+                "When the block has nothing about the question, answer from what you know and " +
+                "mark the answer as possibly out of date rather than inventing current details."
 
         /** The system prompt with today's date stamped in, in the device's own calendar. */
         fun systemPrompt(): String = SYSTEM_PROMPT.replace(
