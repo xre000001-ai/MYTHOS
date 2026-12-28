@@ -232,7 +232,9 @@ class HomeViewModel @Inject constructor(
             }
             // An id that got no answer — addons not loaded yet on a cold start, no network — goes
             // back on the queue so the next emission can try again instead of being written off.
-            cwHydrating.removeAll(pending.map { it.mediaId }.filter { it !in resolved }.toSet())
+            // containsKey, not `in`: on a ConcurrentHashMap `in` resolves to containsValue and the
+            // compiler refuses it (KT-18053) — which it did, on CI, before this build.
+            cwHydrating.removeAll(pending.map { it.mediaId }.filter { !resolved.containsKey(it) }.toSet())
         }
     }
 
