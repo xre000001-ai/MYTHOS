@@ -2291,6 +2291,10 @@ class MythosPlayerController @Inject constructor(
         mediaSessionRequested = true
         runCatching {
             context.startForegroundService(Intent(context, MythosMediaSessionService::class.java))
+        }.onFailure {
+            // API 31+ refuses a foreground-service start from the background. Let the next playback
+            // start try again instead of latching the flag on a request that never happened.
+            mediaSessionRequested = false
         }
     }
 

@@ -303,3 +303,23 @@ by one test that also proves a query string containing `type=avi` does not trigg
 
 Verified: **127 tests, 127 passed, 0 failed** in `/home/user/.verify`.
 
+## 13. 3.4.3 — the playback service's foreground deadline
+
+Reported crash: `RemoteServiceException: Context.startForegroundService() did not then call
+Service.startForeground()` on a WALTON WALPAD_8G running Android 11, twice in two minutes.
+
+- **The service now claims the foreground slot immediately.** `MythosMediaSessionService` used to
+  leave that to Media3, which only posts a notification once it sees playback events on the session's
+  player, and built the player and session on the main thread first — on a slow tablet that is enough
+  to miss the five-second deadline, and a session bound to a non-playing player never gets a
+  notification at all. `onCreate` now starts a low-importance placeholder notification (dedicated
+  channel, media-playback foreground type) before doing anything else; Media3 replaces it with the
+  real now-playing notification as soon as it has one. A ten-second grace check stops the service if
+  nothing was ever loaded.
+- **A refused foreground-service start no longer latches.** On API 31+ the start can be rejected
+  when it comes from the background; the request flag is now cleared so the next playback tries again
+  instead of silently running without a media notification for the rest of the process.
+
+Known gap, unchanged: mpv playback still has no media notification or lock-screen controls — Media3
+needs a `Player` and the mpv path is not one.
+

@@ -361,3 +361,23 @@ and drag mapping cannot divide by zero (`durationMs <= 0` returns early, `safeDu
 restores the parent's "touching" flag on dispose. `PngTsUnwrapDataSource`'s single `!!` sits inside a
 `!= null` branch on the same thread.
 
+---
+
+## N. Crash on 3.4.2 — the foreground-service deadline
+
+Reported from the field: WALTON WALPAD_8G, Android 11 (API 30), twice within two minutes,
+`android.app.RemoteServiceException: Context.startForegroundService() did not then call
+Service.startForeground()` for `MythosMediaSessionService`.
+
+| # | Bug | Why it matters | Status |
+|---|---|---|---|
+| PB-64 | `MythosMediaSessionService` never called `startForeground()` itself. It relied on Media3 doing it, and Media3 only posts the media notification once it observes playback events on the session's player. The service built the player and the `MediaSession` on the main thread in `onCreate` — on a slow tablet that alone can consume most of the five-second window — and if the session ended up bound to a player that was not playing, Media3 never posted at all. | **Process crash.** Android kills the app with `RemoteServiceException` the moment the deadline passes, so playback died with no error screen and no log for the user. It hits exactly the devices that need the notification most: slow, low-RAM tablets where player creation is expensive. | **fixed** — the service claims the foreground slot in the first statement of `onCreate` with a low-importance placeholder notification (own channel, `FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK` on API 29+). Media3 replaces it with the real media notification as soon as it has one. A 10-second grace check stops the service if nothing was ever loaded, so the placeholder cannot linger. |
+
+| # | Bug | Why it matters | Status |
+|---|---|---|---|
+| PB-65 | `startMediaSessionService()` latched `mediaSessionRequested = true` before `startForegroundService()`, and the `runCatching` swallowed the failure. On API 31+ a foreground-service start from the background throws `ForegroundServiceStartNotAllowedException`; after that, every later playback in the same process believed the service was already requested. | Playback stayed without a media notification, lock-screen controls and Bluetooth transport for the rest of the process lifetime — silently. | **fixed** — the flag is reset when the start throws, so the next playback can ask again. |
+
+### Still open
+
+- **PB-66 (open):** the media session service is only started when **ExoPlayer** is playing (`exoPlayer?.isPlaying == true`). Playback on mpv gets no notification and no lock-screen / Bluetooth controls. Media3 needs a `Player`, and the mpv path is not one, so this needs a small adapter rather than a flag — not attempted here.
+
