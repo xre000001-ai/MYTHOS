@@ -72,6 +72,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1424,6 +1425,13 @@ internal fun NuvioCapsuleSeekbar(
     )
 
     LaunchedEffect(dragging) { latestOnTouch(dragging) }
+    // A drag can end without onDragEnd/onDragCancel ever running — the bar leaves composition
+    // (rotation, a sheet opening, controls hiding) in the middle of the gesture. The parent then
+    // stays "touching the timeline" forever, which keeps the seekbar invisible and stops the
+    // controls from auto-hiding.
+    DisposableEffect(Unit) {
+        onDispose { latestOnTouch(false) }
+    }
 
     Box(
         modifier = Modifier

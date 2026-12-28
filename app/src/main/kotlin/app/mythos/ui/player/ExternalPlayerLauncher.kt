@@ -33,7 +33,7 @@ object ExternalPlayerLauncher {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 putExtra("title", title)
                 if (positionMs > 1_000L) {
-                    putExtra("position", positionMs.toInt())
+                    putExtra("position", positionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                     putExtra("from_start", false)
                 }
                 if (headers.isNotEmpty()) {

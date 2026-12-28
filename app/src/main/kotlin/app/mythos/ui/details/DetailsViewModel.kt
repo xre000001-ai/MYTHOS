@@ -16,6 +16,7 @@ import app.mythos.core.model.CatalogOrganizer
 import app.mythos.core.model.DeviceCapabilities
 import app.mythos.core.model.EpisodeSortOrder
 import app.mythos.core.model.HdrFormat
+import app.mythos.core.model.NuvioBehaviorPolicies
 import app.mythos.core.model.MediaItem
 import app.mythos.core.model.MediaKind
 import app.mythos.core.model.NextEpisodeInfo
@@ -1463,13 +1464,15 @@ class DetailsViewModel @Inject constructor(
         }
         val extSubs = (perStreamSubs + addonSubs).distinctBy { it.url }
         val resumeMs = if (!forceStartFromBeginning) {
-            val epPos = _state.value.episodePositionMsMap[episodeKey]
-            when {
-                epPos != null -> epPos
-                episodeKey == _state.value.lastEpisodeKey && episodeKey !in _state.value.watchedEpisodeKeys ->
-                    _state.value.resumePositionMs
-                else -> 0L
-            }
+            // A finished episode keeps its near-end progress row, so it has to start over: the
+            // per-episode position used to be consulted before the watched check, which dropped the
+            // user into the credits when they tapped Play on an episode they had already seen.
+            NuvioBehaviorPolicies.resolveResumePositionMs(
+                isWatched = episodeKey in _state.value.watchedEpisodeKeys,
+                episodePositionMs = _state.value.episodePositionMsMap[episodeKey],
+                lastSessionPositionMs = _state.value.resumePositionMs,
+                isLastEpisode = episodeKey == _state.value.lastEpisodeKey,
+            )
         } else {
             0L
         }

@@ -43,12 +43,32 @@ internal class HlsParameterSetInitDataSource(
 
         val body = readAll(upstream)
         val baseUri = (upstream.uri ?: dataSpec.uri).toString()
+        // Repair before anything else: a playlist the parser rejects never reaches the
+        // init-segment check, and a lot of hosts ship playlists no strict parser accepts.
+        val repaired = HlsPlaylistRepair.repair(body.toString(Charsets.UTF_8))
+        if (repaired.changed) Log.i(TAG, "Repaired a malformed HLS playlist at $baseUri")
+        val text = repaired.playlist
+        // Only a finished playlist without an init segment, ranges or discontinuities can be
+        // rewritten. Testing that on the text is free; spawning the checking thread is not, and a
+        // live playlist pays for it on every refresh even though it can never qualify.
+        val canNeedInit = text.contains("#EXT-X-ENDLIST") &&
+            !text.contains("#EXT-X-MAP") &&
+            !text.contains("#EXT-X-DISCONTINUITY")
         // Healthy streams pay for this check too, so a slow segment host must not hold up the start.
-        val rewritten = resultWithin(CHECK_TIMEOUT_MS) {
-            HlsParameterSetInit.withParameterSetInit(body.toString(Charsets.UTF_8), baseUri, ::fetchSegmentHead)
+        val rewritten = if (canNeedInit) {
+            resultWithin(CHECK_TIMEOUT_MS) {
+                HlsParameterSetInit.withParameterSetInit(text, baseUri, ::fetchSegmentHead)
+            }
+        } else {
+            null
         }
         if (rewritten != null) Log.i(TAG, "Added an SPS/PPS init segment to $baseUri")
-        val served = rewritten?.toByteArray(Charsets.UTF_8) ?: body
+        // Byte-identical passthrough when nothing was repaired or rewritten.
+        val served = if (rewritten != null || repaired.changed) {
+            (rewritten ?: text).toByteArray(Charsets.UTF_8)
+        } else {
+            body
+        }
         playlist = served
         return served.size.toLong()
     }

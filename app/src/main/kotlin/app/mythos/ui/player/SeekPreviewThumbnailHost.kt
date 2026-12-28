@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mythos.core.player.StreamPlaybackPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -59,13 +60,26 @@ fun SeekPreviewThumbnailBubble(
     formattedTime: String,
     modifier: Modifier = Modifier,
 ) {
-    if (!enabled || !isScrubbing || isLive || streamUrl.isBlank()) return
-
+    // This bubble leaves composition the moment the finger lifts, so anything remembered below an
+    // early return is thrown away between two scrub gestures: the frame cache was rebuilt on every
+    // gesture and not a single extracted frame was ever reused. State that has to outlive a gesture
+    // belongs above the returns.
+    val cache = remember(streamUrl) { LruCache<Long, Bitmap>(24) }
+    var bitmap by remember(streamUrl) { mutableStateOf<Bitmap?>(null) }
     val context = LocalContext.current
     val allowed = remember(streamUrl, allowMobileData) {
         val clean = streamUrl.trim()
         val path = clean.substringBefore('?').substringBefore('#').lowercase()
-        val unsupportedContainer = path.endsWith(".m3u8") || path.endsWith(".mpd")
+        // Covers the extensionless and relay manifests too: a `/vh/<tok>` or `/proxy/hls/<id>` URL
+        // has no extension, and a retriever asked for a frame there just stalls on the network once
+        // per scrub tick.
+        val unsupportedContainer = path.endsWith(".m3u8") || path.endsWith(".mpd") ||
+            path.endsWith(".ism") || path.endsWith(".isml") ||
+            StreamPlaybackPolicy.looksLikeManifestRelayUrl(clean) ||
+            StreamPlaybackPolicy.guessContainerMimeType(clean).let {
+                it == "application/x-mpegURL" || it == "application/dash+xml" ||
+                    it == "application/vnd.ms-sstr+xml"
+            }
         val httpOrFile = clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("file://") || clean.startsWith("content://")
         val networkOk = if (clean.startsWith("file://") || clean.startsWith("content://")) {
             true
@@ -82,10 +96,7 @@ fun SeekPreviewThumbnailBubble(
         }.getOrDefault(true)
         httpOrFile && !unsupportedContainer && networkOk && ramOk
     }
-    if (!allowed) return
-
-    val cache = remember(streamUrl) { LruCache<Long, Bitmap>(24) }
-    var bitmap by remember(streamUrl) { mutableStateOf<Bitmap?>(null) }
+    if (!enabled || !isScrubbing || isLive || streamUrl.isBlank() || !allowed) return
 
     // Bucket requests to 5-second boundaries so minor finger jitter hits cache instantly
     val bucketMs = ((previewPositionMs.coerceAtLeast(0L) / 5_000L) * 5_000L)

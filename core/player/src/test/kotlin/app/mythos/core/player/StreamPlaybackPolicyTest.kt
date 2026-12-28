@@ -1,9 +1,55 @@
 package app.mythos.core.player
 
 import com.google.common.truth.Truth.assertThat
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StreamPlaybackPolicyTest {
+
+    @Test
+    fun unknownDurationIsNotLiveAndTheBodyBeatsALyingContentType() {
+        // A VOD whose duration has not arrived yet must not claim to be a live stream.
+        assertEquals("00:05 / --:--", StreamPlaybackPolicy.formatPlayerRuntime(5_000L, 0L, false, false))
+        assertEquals("● LIVE", StreamPlaybackPolicy.formatPlayerRuntime(0L, 0L, false, true))
+        assertEquals("01:05 / 10:00", StreamPlaybackPolicy.formatPlayerRuntime(65_000L, 600_000L, false, false))
+
+        // The bytes decide what has to be parsed; the header is only a fallback.
+        assertEquals(
+            "application/x-mpegURL",
+            StreamPlaybackPolicy.sniffManifestMimeType("application/dash+xml", "#EXTM3U\n#EXT-X-VERSION:3\n"),
+        )
+        assertEquals(
+            "application/vnd.ms-sstr+xml",
+            StreamPlaybackPolicy.sniffManifestMimeType(
+                "application/vnd.apple.mpegurl",
+                "<SmoothStreamingMedia MajorVersion=\"2\"></SmoothStreamingMedia>",
+            ),
+        )
+        assertEquals(
+            "application/x-mpegURL",
+            StreamPlaybackPolicy.sniffManifestMimeType("application/vnd.apple.mpegurl", "<html>gateway</html>"),
+        )
+
+        // A Dolby Vision MIME label is still Dolby Vision, not HDR10.
+        assertEquals(
+            "Dolby Vision",
+            StreamPlaybackPolicy.classifyDynamicRange("video/dolby-vision", isPqTransfer = true, isHlgTransfer = false),
+        )
+    }
+
+    @Test
+    fun guessContainerMimeType_coversTheLongTailOfContainers() {
+        assertEquals("video/mp4", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/clip.3gp"))
+        assertEquals("video/mp4", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/chunk.m4s"))
+        assertEquals("audio/mp4", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/song.m4a"))
+        assertEquals("audio/aac", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/song.aac"))
+        assertEquals("audio/mpeg", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/song.mp3"))
+        assertEquals("audio/ogg", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/song.ogg"))
+        assertEquals("audio/opus", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/song.opus"))
+        assertEquals("audio/flac", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/song.flac"))
+        assertEquals("video/x-msvideo", StreamPlaybackPolicy.guessContainerMimeType("https://cdn/x/old.avi"))
+    }
+
 
     @Test
     fun sanitizeHeaders_stripsBlockedAndHopByHopHeaders() {

@@ -150,6 +150,13 @@ class PngTsChunkStream(
             return
         }
 
+        // 3b. A segment that is really an HTML or JSON error page (WAF block, CDN login page,
+        // rate-limit body) can never be media. Failing here is what lets the player move on to the
+        // next mirror, instead of feeding markup to the extractor and stalling on it.
+        if (strictHlsSegment && isTextResponse(peek, peekLen)) {
+            throw PngUnwrapException("HLS segment returned a text response (HTML/JSON) instead of media")
+        }
+
         // 4. Known legitimate media/playlist/subtitle payloads pass through untouched at zero cost.
         if (peekLen == 0 || isKnownCleanHeader(peek, peekLen)) {
             if (peekLen > 0) {
@@ -528,6 +535,19 @@ class PngTsChunkStream(
             return false
         }
 
+        /** Markup or JSON at the head of a media segment means a CDN error page, not video. */
+        private fun isTextResponse(bytes: ByteArray, length: Int): Boolean {
+            if (length < 2) return false
+            val head = String(bytes, 0, minOf(length, 32), Charsets.US_ASCII).trimStart().lowercase(Locale.ROOT)
+            return head.startsWith("<!doctype") ||
+                head.startsWith("<html") ||
+                head.startsWith("<head") ||
+                head.startsWith("<body") ||
+                head.startsWith("<div") ||
+                head.startsWith("{") ||
+                head.startsWith("[")
+        }
+
         private fun isKnownCleanHeader(bytes: ByteArray, length: Int): Boolean {
             val b0 = bytes[0].toInt() and 0xFF
             // Raw MPEG-TS packet
@@ -542,8 +562,8 @@ class PngTsChunkStream(
             if (length >= 3 && bytes[0] == 'F'.code.toByte() && bytes[1] == 'L'.code.toByte() && bytes[2] == 'V'.code.toByte()) return true
             // ID3 tag (AAC/MP3/HLS audio)
             if (length >= 3 && bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()) return true
-            // ADTS AAC sync word (0xFFF0..0xFFF9)
-            if (length >= 2 && b0 == 0xFF && ((bytes[1].toInt() and 0xF0) == 0xF0)) return true
+            // ADTS AAC sync word: 0xFFF plus a zero layer field.
+            if (length >= 2 && b0 == 0xFF && ((bytes[1].toInt() and 0xF6) == 0xF0)) return true
             // Playlists / subtitles / XML / JSON
             val ascii = String(bytes, 0, minOf(length, 16), Charsets.US_ASCII).trimStart()
             return ascii.startsWith("#EXTM3U") ||
@@ -613,7 +633,8 @@ class PngTsChunkStream(
 
         fun isUnrecoverableImageSegmentError(message: String?): Boolean {
             val lower = message.orEmpty().lowercase(Locale.ROOT)
-            return lower.contains("png2webp") ||
+            return lower.contains("text response (html/json)") ||
+                lower.contains("png2webp") ||
                 lower.contains("replaced hls segment with webp") ||
                 lower.contains("replaced hls segment with image") ||
                 lower.contains("bare png image") ||
@@ -629,17 +650,21 @@ class PngTsChunkStream(
             val limit = minOf(length, POST_IEND_SCAN_BYTES)
             for (i in minOffset until limit) {
                 if (bytes[i] != 0x47.toByte()) continue
-                if (!requireTripleSync && i < TS_PACKET_SIZE) {
-                    if (i + TS_PACKET_SIZE < length) {
-                        if (bytes[i + TS_PACKET_SIZE] == 0x47.toByte()) return i
-                    } else {
+                if (requireTripleSync) {
+                    if (i + TS_PACKET_SIZE * 2 < length &&
+                        bytes[i + TS_PACKET_SIZE] == 0x47.toByte() &&
+                        bytes[i + TS_PACKET_SIZE * 2] == 0x47.toByte()
+                    ) {
                         return i
                     }
                 } else if (
-                    i + TS_PACKET_SIZE * 2 < length &&
-                    bytes[i + TS_PACKET_SIZE] == 0x47.toByte() &&
-                    bytes[i + TS_PACKET_SIZE * 2] == 0x47.toByte()
+                    i + TS_PACKET_SIZE < length &&
+                    bytes[i + TS_PACKET_SIZE] == 0x47.toByte()
                 ) {
+                    // Two packets in a row are enough here, but a lone 0x47 that cannot be
+                    // followed by a second one is never accepted: random binary tails contain
+                    // one 0x47 every ~256 bytes, and treating that as MPEG-TS turned "fail fast
+                    // on a bare image" into "buffer junk forever".
                     return i
                 }
             }
@@ -654,6 +679,7 @@ class PngTsChunkStream(
             val start = maxOf(4, minOffset + 4)
             val limit = minOf(length - 8, POST_IEND_SCAN_BYTES)
             for (i in start..limit) {
+                if (i + 4 > length) continue
                 if (!isIsoBoxTypeAt(bytes, i)) continue
                 val boxStart = i - 4
                 val boxSize = readUint32BE(bytes, boxStart)

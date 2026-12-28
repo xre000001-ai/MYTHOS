@@ -110,6 +110,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +150,7 @@ import app.mythos.core.model.SubtitleTextColor
 import app.mythos.core.model.TransportMode
 import app.mythos.core.player.AudioOutputRouteKey
 import app.mythos.core.player.MythosPlayerController
+import app.mythos.core.player.PlayerErrorPresenter
 import app.mythos.core.player.StreamPlaybackPolicy
 import app.mythos.core.player.mpv.MythosMpvSurfaceView
 import app.mythos.core.preferences.MythosAppPreferences
@@ -507,10 +511,31 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                // The Media3 session is what gives the notification shade, the lock screen and
+                // Bluetooth their transport controls. Start it on the first real playback frame
+                // so Android never has to wait for a foreground service that is not playing yet.
+                if (playing) viewModel.controller.startMediaSessionService()
             }
         }
         exoPlayer.addListener(listener)
         onDispose { exoPlayer.removeListener(listener) }
+    }
+
+    // 0b. Leaving the foreground pauses playback unless PiP took over. Nothing used to handle
+    // ON_STOP at all, so pressing Home kept the stream running with no notification and no way to
+    // stop it. PiP keeps the activity started, so this never fires while the mini player is up.
+    val playerLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(playerLifecycleOwner, isInPipMode) {
+        // LocalLifecycleOwner.current is a @Composable read: it has to happen here in the composable
+        // body, not inside the effect block.
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !isInPipMode) {
+                if (latestIsMpv) viewModel.mpvController.pause() else runCatching { latestPlayer.pause() }
+                isPlaying = false
+            }
+        }
+        playerLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { playerLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // 1. Lifecycle Effect — runs ONCE per PlayerScreen mount (rotating never pauses video!)
@@ -587,7 +612,14 @@ fun PlayerScreen(
             lastSideSwipeKind = SideSwipeKind.VOLUME
             sideSwipeKind = SideSwipeKind.VOLUME
         } else {
-            gestureHud = "Volume ${clamped.roundToInt()}%" + if (clamped > 100f) " BOOST" else ""
+            // The boost is a linear percent mapped to millibels, so it is shown in decibels too:
+            // "200 %" is +10 dB, not twice as loud.
+            val boostDb = String.format(Locale.US, "%.1f", (clamped - 100f) / 10f)
+            gestureHud = if (clamped > 100f) {
+                "Volume ${clamped.roundToInt()}% (+$boostDb dB)"
+            } else {
+                "Volume ${clamped.roundToInt()}%"
+            }
         }
     }
 
@@ -722,8 +754,14 @@ fun PlayerScreen(
                 gestureHud = "Sleep Timer: Ended"
             }
 
+            // Safety net for the media session: if the first onIsPlayingChanged fired before the
+            // service could start, keep asking while playback runs. The call is idempotent.
+            if (!isMpvActive && isPlaying) viewModel.controller.startMediaSessionService()
+
             tick++
-            if (tick % 10 == 0 && durationMs > 10_000L && positionMs > 1_000L && errorMsg == null) {
+            // 500 ms tick: every 30th tick is 15 s. A save every 5 s meant ~720 Room writes per
+            // hour, each one re-reading the profile's whole watch history to find a single row.
+            if (tick % 30 == 0 && durationMs > 10_000L && positionMs > 1_000L && errorMsg == null) {
                 viewModel.saveProgress(
                     profileId = latestPrefs.activeProfileId,
                     positionMs = positionMs,
@@ -746,6 +784,15 @@ fun PlayerScreen(
         if (controlsVisible && isPlaying && initialLoadCompleted && activeSheet == PlayerSheet.NONE && !isTouchingTimeline && !speedPopupVisible) {
             delay(prefs.player.controlsAutoHideSec.coerceIn(2, 12) * 1_000L)
             controlsVisible = false
+        }
+    }
+
+    // The error card owns the screen while it is up. Without this the controls overlay (composed
+    // later, so painted on top) covered the card with its scrims and swallowed its button taps.
+    LaunchedEffect(errorMsg) {
+        if (errorMsg != null) {
+            controlsVisible = false
+            activeSheet = PlayerSheet.NONE
         }
     }
 
@@ -806,6 +853,10 @@ fun PlayerScreen(
             var totalWaitMs = 0L
             var lastRxBytes = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
             var lastBuffered = bufferedMs
+            // Playing counts as progress too: an audio-only or already-buffered stream downloads
+            // nothing, and the watchdog used to read that silence as a stall and switch source on
+            // a stream that was playing perfectly.
+            var lastPosition = positionMs
             while (!firstFrameRendered && errorMsg == null && viewModel.hasNextFallbackSource()) {
                 delay(1_000L)
                 if (firstFrameRendered || errorMsg != null) return@LaunchedEffect
@@ -814,7 +865,10 @@ fun PlayerScreen(
                 val rxDelta = if (lastRxBytes >= 0L && nowRx >= 0L && nowRx >= lastRxBytes) nowRx - lastRxBytes else 0L
                 if (nowRx >= 0L) lastRxBytes = nowRx
                 val curBuffered = bufferedMs
-                val madeProgress = rxDelta >= 16_384L || curBuffered > lastBuffered + 100L
+                val curPosition = positionMs
+                val positionAdvancing = curPosition > lastPosition + 500L
+                if (positionAdvancing) lastPosition = curPosition
+                val madeProgress = rxDelta >= 16_384L || curBuffered > lastBuffered + 100L || positionAdvancing
                 if (curBuffered > lastBuffered + 100L || curBuffered < lastBuffered) {
                     lastBuffered = curBuffered
                 }
@@ -844,7 +898,7 @@ fun PlayerScreen(
     }
 
     fun openExternalPlayer() {
-        ExternalPlayerLauncher.launch(
+        val launched = ExternalPlayerLauncher.launch(
             context = context,
             streamUrl = streamUrl,
             title = title,
@@ -856,6 +910,9 @@ fun PlayerScreen(
             forwardSubtitles = prefs.extended.externalForwardSubtitles,
             sendSkipSegments = prefs.extended.externalSendSkipSegments,
         )
+        // With no external player installed every intent fails, and the button used to do nothing
+        // at all. Say so instead of leaving the user tapping a dead control.
+        if (!launched) gestureHud = "No external player found"
     }
 
     val resizeLabel = when (resizeModeIdx) {
@@ -1356,98 +1413,95 @@ fun PlayerScreen(
 
         // Playback Error Card (matte obsidian — no glass glare)
         if (!isInPipMode) errorMsg?.let { err ->
-            Box(
+            // One card for every failure, built from the same advice the log records: a readable
+            // headline, one actionable sentence, the technical text behind "Details", and every
+            // escape hatch the player has. Whichever recovery the failure says can work goes first.
+            val advice = remember(err) { PlayerErrorPresenter.summarize(err) }
+            val errorActions = buildList {
+                if (viewModel.hasNextFallbackSource()) {
+                    add(
+                        PlayerErrorAction(
+                            label = "Next Source",
+                            icon = Icons.Rounded.SkipNext,
+                            containerColor = Color(0xFF1A7F37),
+                            promoted = !advice.retryWorthwhile,
+                        ) {
+                            val next = viewModel.switchToNextFallbackSource(
+                                resumePositionMs = positionMs,
+                                preferredAudioLanguage = prefs.preferredAudioLanguage,
+                                secondaryAudioLanguage = prefs.secondaryAudioLanguage,
+                                preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
+                            )
+                            if (next != null) {
+                                lastStartedStreamUrl = next.url
+                                autoFallbackAttempts = 0
+                                initialLoadCompleted = false
+                                fallbackRevision++
+                                gestureHud = "Switched to ${next.providerName.ifBlank { "next source" }}"
+                            }
+                        },
+                    )
+                }
+                add(
+                    PlayerErrorAction(
+                        label = "Retry",
+                        icon = Icons.Rounded.Refresh,
+                        containerColor = tokens.accent,
+                        promoted = advice.retryWorthwhile,
+                    ) { viewModel.retry() },
+                )
+                if (!isMpvActive) {
+                    add(
+                        PlayerErrorAction(
+                            label = "Switch HTTP",
+                            icon = Icons.Rounded.SwapHoriz,
+                            containerColor = Color(0xFF2D333B),
+                            promoted = advice.kind == PlayerErrorPresenter.Kind.NETWORK,
+                        ) { viewModel.switchHttpTransportFallback() },
+                    )
+                }
+                if (viewModel.ffmpegAvailable && decoderMode != DecoderMode.SOFTWARE && !isMpvActive) {
+                    add(
+                        PlayerErrorAction(
+                            label = "Try SW+",
+                            icon = Icons.Rounded.Memory,
+                            containerColor = Color(0xFF1F6FEB),
+                            promoted = advice.kind == PlayerErrorPresenter.Kind.DECODER,
+                        ) { viewModel.switchDecoderMode(DecoderMode.SOFTWARE, persist = false) },
+                    )
+                }
+                add(
+                    PlayerErrorAction(
+                        label = if (isMpvActive) "Try EXO" else "Try MPV",
+                        icon = Icons.Rounded.PlayArrow,
+                        containerColor = Color(0xFF6E40C9),
+                        promoted = advice.kind == PlayerErrorPresenter.Kind.DECODER ||
+                            advice.kind == PlayerErrorPresenter.Kind.FORMAT,
+                    ) {
+                        val nextEngine = if (isMpvActive) InternalPlayerEngine.EXOPLAYER else InternalPlayerEngine.MPV
+                        viewModel.switchInternalPlayerEngine(nextEngine, positionMs, persist = false)
+                        gestureHud = "Switched to ${nextEngine.shortLabel}"
+                    },
+                )
+                add(
+                    PlayerErrorAction(
+                        label = "External",
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        containerColor = MythosColors.Mist,
+                    ) { openExternalPlayer() },
+                )
+            }
+            PlayerErrorCard(
+                message = err,
+                contextLine = "Decoder: ${decoderMode.shortLabel} · Transport: ${info.transportEngine}",
+                advice = advice,
+                actions = errorActions,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 32.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MythosColors.Abyss.copy(alpha = 0.96f)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("Playback Error", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFFF6B6B))
-                    Text(
-                        "Decoder: ${decoderMode.shortLabel} · Transport: ${info.transportEngine}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = tokens.accent,
-                    )
-                    Text(err, style = MaterialTheme.typography.labelMedium, color = MythosColors.TextSecondary, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (viewModel.hasNextFallbackSource()) {
-                            Button(
-                                onClick = {
-                                    val next = viewModel.switchToNextFallbackSource(
-                                        resumePositionMs = positionMs,
-                                        preferredAudioLanguage = prefs.preferredAudioLanguage,
-                                        secondaryAudioLanguage = prefs.secondaryAudioLanguage,
-                                        preferredSubtitleLanguage = prefs.subtitles.preferredLanguage,
-                                    )
-                                    if (next != null) {
-                                        lastStartedStreamUrl = next.url
-                                        autoFallbackAttempts = 0
-                                        initialLoadCompleted = false
-                                        fallbackRevision++
-                                        gestureHud = "Switched to ${next.providerName.ifBlank { "next source" }}"
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A7F37), contentColor = Color.White),
-                            ) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Next Source")
-                            }
-                        }
-                        Button(onClick = { viewModel.retry() }, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White)) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Retry")
-                        }
-                        if (!isMpvActive) {
-                            Button(
-                                onClick = { viewModel.switchHttpTransportFallback() },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D333B), contentColor = Color.White),
-                            ) {
-                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Switch HTTP")
-                            }
-                        }
-                        if (viewModel.ffmpegAvailable && decoderMode != DecoderMode.SOFTWARE && !isMpvActive) {
-                            Button(
-                                onClick = { viewModel.switchDecoderMode(DecoderMode.SOFTWARE, persist = false) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB), contentColor = Color.White),
-                            ) {
-                                Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Try SW+")
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                val nextEngine = if (isMpvActive) InternalPlayerEngine.EXOPLAYER else InternalPlayerEngine.MPV
-                                viewModel.switchInternalPlayerEngine(nextEngine, positionMs, persist = false)
-                                gestureHud = "Switched to ${nextEngine.shortLabel}"
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6E40C9), contentColor = Color.White),
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isMpvActive) "Try EXO" else "Try MPV")
-                        }
-                        Button(onClick = { openExternalPlayer() }, colors = ButtonDefaults.buttonColors(containerColor = MythosColors.Mist, contentColor = Color.White)) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("External")
-                        }
-                    }
-                }
-            }
+                    .fillMaxHeight(0.94f)
+                    .padding(horizontal = 24.dp),
+                accent = tokens.accent,
+            )
         }
 
         LaunchedEffect(gestureHud, scrubPreviewMs, holdBoostActive) {
@@ -1964,7 +2018,7 @@ fun PlayerScreen(
 
         // === EXACT NUVIO MOBILE-ENHANCED (PlayerControls.kt + PlayerControlActions.kt) OVERLAY ===
         AnimatedVisibility(
-            visible = initialLoadCompleted && controlsVisible && !isLocked && !isInPipMode,
+            visible = initialLoadCompleted && controlsVisible && !isLocked && !isInPipMode && errorMsg == null,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
         ) {
@@ -2848,7 +2902,7 @@ fun PlayerScreen(
         ) {
             NuvioPanelHeader(
                 title = "Subtitles",
-                subtitle = "${(subtitleTracks.size - 1).coerceAtLeast(0)} track(s) · Offset ${subDelayMs}ms",
+                subtitle = "${subtitleTracks.count { !it.isOff }} track(s) · Offset ${subDelayMs}ms",
                 onClose = {
                     activeSheet = PlayerSheet.NONE
                     interactionTick++
@@ -3681,6 +3735,10 @@ private fun PlayerSkipSegmentsEffect(
                 introDbApiKey = prefs.extended.introDbApiKey,
                 preferredAnimeSource = prefs.extended.animeIdPreference.name,
             )
+        } else if (streamUrl.isBlank() || !prefs.player.skipIntroEnabled) {
+            // Nothing used to clear the intervals: switching the feature off (or leaving the stream)
+            // kept offering "Skip Intro" at a position that belonged to the previous video.
+            viewModel.loadSkipSegments(enabled = false)
         }
     }
 }

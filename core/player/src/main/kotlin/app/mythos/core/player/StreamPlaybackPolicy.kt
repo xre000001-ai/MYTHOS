@@ -182,7 +182,19 @@ object StreamPlaybackPolicy {
         token.endsWith(".ts") || token.endsWith(".m2ts") || token.endsWith(".mts") -> "video/mp2t"
         token.endsWith(".mkv") -> "video/x-matroska"
         token.endsWith(".webm") -> "video/webm"
-        token.endsWith(".mp4") || token.endsWith(".m4v") || token.endsWith(".mov") -> "video/mp4"
+        // .m4s is a raw fMP4 segment (DASH/HLS CMAF). Handed to a player on its own it is a plain
+        // fragmented MP4, and without this it fell through to "unknown" and the extractor had to
+        // sniff it.
+        token.endsWith(".mp4") || token.endsWith(".m4v") || token.endsWith(".mov") ||
+            token.endsWith(".m4s") || token.endsWith(".3gp") || token.endsWith(".3g2") -> "video/mp4"
+        token.endsWith(".m4a") -> "audio/mp4"
+        token.endsWith(".aac") -> "audio/aac"
+        token.endsWith(".mp3") -> "audio/mpeg"
+        token.endsWith(".ogg") || token.endsWith(".oga") -> "audio/ogg"
+        token.endsWith(".opus") -> "audio/opus"
+        token.endsWith(".flac") -> "audio/flac"
+        token.endsWith(".wav") -> "audio/wav"
+        token.endsWith(".avi") -> "video/x-msvideo"
         token.endsWith(".flv") -> "video/x-flv"
         else -> null
     }
@@ -462,13 +474,20 @@ object StreamPlaybackPolicy {
         val cleanHead = headText.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val headUpper = cleanHead.take(800).uppercase(Locale.ROOT)
         val ct = contentType.orEmpty().lowercase(Locale.ROOT)
+        // What the bytes say beats what the header claims: hosts routinely serve a DASH manifest
+        // as `application/vnd.apple.mpegurl` (and, more rarely, the other way round), and only the
+        // body decides what Media3 has to parse.
+        val fromBody = when {
+            headUpper.contains("<MPD") -> "application/dash+xml"
+            headUpper.startsWith("#EXTM3U") || headUpper.contains("#EXT-X-") -> "application/x-mpegURL"
+            headUpper.contains("<SMOOTHSTREAMINGMEDIA") -> "application/vnd.ms-sstr+xml"
+            else -> null
+        }
+        if (fromBody != null) return fromBody
         when {
-            headUpper.contains("<MPD") || ct.contains("dash+xml") || ct.contains("application/dash") ->
-                return "application/dash+xml"
-            headUpper.startsWith("#EXTM3U") || headUpper.contains("#EXT-X-") || ct.contains("mpegurl") ->
-                return "application/x-mpegURL"
-            headUpper.contains("<SMOOTHSTREAMINGMEDIA") || ct.contains("ms-sstr") ->
-                return "application/vnd.ms-sstr+xml"
+            ct.contains("dash+xml") || ct.contains("application/dash") -> return "application/dash+xml"
+            ct.contains("mpegurl") -> return "application/x-mpegURL"
+            ct.contains("ms-sstr") -> return "application/vnd.ms-sstr+xml"
         }
         return finalUrl?.let { guessContainerMimeType(it) }
     }
@@ -506,11 +525,14 @@ object StreamPlaybackPolicy {
         val path = lower.substringBefore('#').substringBefore('?')
         val hasDirectMediaExt = path.endsWith(".mp4") || path.endsWith(".mkv") ||
             path.endsWith(".webm") || path.endsWith(".avi") || path.endsWith(".mov") || path.endsWith(".ts")
-        return lower.contains("/vh/") ||
-            lower.contains("/fine/") ||
-            (lower.contains("/t/") && !hasDirectMediaExt && !path.endsWith(".m3u8") && !path.endsWith(".mpd")) ||
-            (lower.contains("/proxy/hls/") && !path.endsWith(".m3u8")) ||
-            (lower.contains("warmsquare.top/") && !path.endsWith(".m3u8"))
+        // Match against the path only: signed CDN URLs routinely carry tokens like
+        // "?type=m3u8" or "&ref=/fine/" in the query, which used to mark a plain segment host
+        // as a manifest relay and route it down the wrong pipeline.
+        return path.contains("/vh/") ||
+            path.contains("/fine/") ||
+            (path.contains("/t/") && !hasDirectMediaExt && !path.endsWith(".m3u8") && !path.endsWith(".mpd")) ||
+            (path.contains("/proxy/hls/") && !path.endsWith(".m3u8")) ||
+            (path.contains("warmsquare.top/") && !path.endsWith(".m3u8"))
     }
 
     /**
@@ -593,7 +615,10 @@ object StreamPlaybackPolicy {
         showRemaining: Boolean,
         isLive: Boolean,
     ): String {
-        if (isLive || durationMs <= 0L) return "● LIVE"
+        if (isLive) return "● LIVE"
+        // A VOD whose duration has not arrived yet is not a live stream. Saying "● LIVE" for the
+        // first half second of every film is exactly the kind of flicker users notice.
+        if (durationMs <= 0L) return "${formatCompactClock(positionMs)} / --:--"
         val pos = positionMs.coerceIn(0L, durationMs)
         val primary = if (showRemaining) {
             "-${formatCompactClock((durationMs - pos).coerceAtLeast(0L))}"
@@ -613,7 +638,8 @@ object StreamPlaybackPolicy {
     ): String {
         val c = codecs.orEmpty().lowercase(Locale.ROOT)
         return when {
-            c.contains("dvhe") || c.contains("dvh1") || c.contains("dav1") || c.contains("dovi") -> "Dolby Vision"
+            c.contains("dvhe") || c.contains("dvh1") || c.contains("dav1") || c.contains("dovi") ||
+                c.contains("dolby") -> "Dolby Vision"
             isPqTransfer -> "HDR10"
             isHlgTransfer -> "HLG"
             else -> ""
@@ -682,6 +708,26 @@ object StreamPlaybackPolicy {
         if (cleanProvider.isNotBlank()) chips += "via $cleanProvider"
 
         return chips
+    }
+
+    /** Containers whose ffmpeg demuxers in mpv are markedly more tolerant than Media3's extractors. */
+    private val legacyContainerExtensions = listOf(
+        ".avi", ".divx", ".wmv", ".asf", ".flv", ".mpg", ".mpeg", ".m2v", ".ogv", ".rm", ".rmvb", ".vob",
+    )
+
+    /**
+     * Engine choice for the `AUTO` preference. ExoPlayer stays the default — it starts faster and
+     * handles HLS/DASH/MP4/MKV/TS best — but the legacy containers below are parsed far more
+     * reliably by the ffmpeg demuxers inside mpv, so `AUTO` starts those on mpv instead of burning a
+     * failed ExoPlayer load and an error card before the failover runs.
+     *
+     * Only the path is inspected: query strings carry tokens and ids, never a container.
+     */
+    fun autoEnginePrefersMpv(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        val path = clean.substringBefore('?').substringBefore('#').lowercase()
+        return legacyContainerExtensions.any { path.endsWith(it) }
     }
 
     /**

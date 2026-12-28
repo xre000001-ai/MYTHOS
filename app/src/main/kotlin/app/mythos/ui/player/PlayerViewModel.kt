@@ -65,6 +65,9 @@ class PlayerViewModel @Inject constructor(
 
     private var triedOtherEngineForStream: Boolean = false
     private var preBoostMpvSpeed: Float? = null
+
+    /** Key of the episode whose rewatch has already been counted in this session. */
+    private var rewatchCountedKey: String? = null
     private var lastPreferredAudioLang: String = "en"
     private var lastSecondaryAudioLang: String = ""
     private var lastPreferredSubLang: String = "en"
@@ -174,10 +177,15 @@ class PlayerViewModel @Inject constructor(
         _enginePreference.value = internalPlayerEngine
         triedOtherEngineForStream = false
 
-        val resolved = if (internalPlayerEngine == InternalPlayerEngine.MPV) {
-            InternalPlayerEngine.MPV
-        } else {
-            InternalPlayerEngine.EXOPLAYER
+        val resolved = when {
+            internalPlayerEngine == InternalPlayerEngine.MPV -> InternalPlayerEngine.MPV
+            // `AUTO` keeps ExoPlayer for everything it demuxes well and starts the legacy
+            // containers (avi, wmv, flv, mpg, ogv, rmvb...) straight on mpv, which parses them
+            // properly; the preference itself is left untouched, so it stays "AUTO".
+            internalPlayerEngine == InternalPlayerEngine.AUTO &&
+                app.mythos.core.player.StreamPlaybackPolicy.autoEnginePrefersMpv(s.streamUrl) ->
+                InternalPlayerEngine.MPV
+            else -> InternalPlayerEngine.EXOPLAYER
         }
         launchStreamOnEngine(
             engine = resolved,
@@ -294,8 +302,13 @@ class PlayerViewModel @Inject constructor(
         persist: Boolean = false,
     ) {
         val s = sessionStore.current ?: return
-        _enginePreference.value = engine
-        if (persist) viewModelScope.launch { prefsRepo.setInternalPlayerEngine(engine) }
+        // `persist = false` is the error card's "just try the other engine" button: it must not
+        // rewrite the saved preference, or an explicit ExoPlayer choice silently disappears (and,
+        // worse, blocks the automatic engine failover that reads this preference).
+        if (persist) {
+            _enginePreference.value = engine
+            viewModelScope.launch { prefsRepo.setInternalPlayerEngine(engine) }
+        }
         val target = if (engine == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER
         if (target == _activeEngine.value) return
         triedOtherEngineForStream = false
@@ -580,7 +593,7 @@ class PlayerViewModel @Inject constructor(
         lastPreferredSubLang = preferredSubtitleLanguage
         triedOtherEngineForStream = false
         launchStreamOnEngine(
-            engine = _enginePreference.value.let { if (it == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER },
+            engine = _activeEngine.value,
             session = updated,
             startPositionMs = updated.startPositionMs,
             initialSpeed = selectedSpeed.value,
@@ -627,7 +640,7 @@ class PlayerViewModel @Inject constructor(
         lastPreferredSubLang = preferredSubtitleLanguage
         triedOtherEngineForStream = false
         launchStreamOnEngine(
-            engine = _enginePreference.value.let { if (it == InternalPlayerEngine.MPV) InternalPlayerEngine.MPV else InternalPlayerEngine.EXOPLAYER },
+            engine = _activeEngine.value,
             session = updated,
             startPositionMs = updated.startPositionMs,
             initialSpeed = selectedSpeed.value,
@@ -676,6 +689,15 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun applySubtitleOffset(offsetMs: Long, onResult: (Int) -> Unit) {
+        // libmpv applies the offset as a live `sub-delay` property for embedded and external
+        // tracks alike. The ExoPlayer path instead rewrites every external subtitle file, so
+        // sending the slider there while MPV owns playback downloaded subtitles for nothing and
+        // left the offset with no audible or visible effect.
+        if (isUsingMpv()) {
+            mpvController.setSubtitleDelayMs(offsetMs.toInt())
+            onResult(mpvController.subtitleTracks.value.count { !it.isOff })
+            return
+        }
         viewModelScope.launch {
             val count = controller.applyExternalSubtitleOffset(offsetMs)
             onResult(count)
@@ -702,10 +724,10 @@ class PlayerViewModel @Inject constructor(
         // Use persistScope so the final resume point survives ViewModel.onCleared() cancelling viewModelScope.
         persistScope.launch {
             try {
+                // Single indexed row instead of `observeHistory(pid).first()`: the old call
+                // collected the profile's entire watch history on every save.
                 val existing = runCatching {
-                    watchProgressDao.observeHistory(pid).first().firstOrNull {
-                        it.mediaId == s.mediaId && it.episodeKey == s.episodeKey
-                    }
+                    watchProgressDao.getEntry(pid, s.mediaId, s.episodeKey)
                 }.getOrNull()
                 val alreadyCompleted = existing?.isWatched == true
                 if (!app.mythos.core.model.NuvioBehaviorPolicies.shouldRecordRewatch(
@@ -718,9 +740,14 @@ class PlayerViewModel @Inject constructor(
                     return@launch
                 }
                 if (alreadyCompleted && (ended || watched) && appContext != null) {
-                    val rwPrefs = appContext.getSharedPreferences("mythos_rewatches", android.content.Context.MODE_PRIVATE)
                     val rwKey = "${pid}_${s.mediaId}_${s.episodeKey}"
-                    rwPrefs.edit().putInt(rwKey, rwPrefs.getInt(rwKey, 0) + 1).apply()
+                    // Progress is saved every 15 s, so this used to add one rewatch per tick: a
+                    // single rewatch could be counted twenty times.
+                    if (rewatchCountedKey != rwKey) {
+                        rewatchCountedKey = rwKey
+                        val rwPrefs = appContext.getSharedPreferences("mythos_rewatches", android.content.Context.MODE_PRIVATE)
+                        rwPrefs.edit().putInt(rwKey, rwPrefs.getInt(rwKey, 0) + 1).apply()
+                    }
                 }
                 watchProgressDao.upsert(
                     WatchProgressEntity(
@@ -763,6 +790,7 @@ class PlayerViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         controller.stopPlayback()
+        controller.stopMediaSessionService()
         mpvController.stopAndRelease()
     }
 }

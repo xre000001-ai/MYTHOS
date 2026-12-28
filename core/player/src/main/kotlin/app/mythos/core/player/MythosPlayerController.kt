@@ -3,6 +3,7 @@ package app.mythos.core.player
 import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -137,6 +138,9 @@ class MythosPlayerController @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var mediaSessionRequested = false
     private val dsp = AudioDspEngine()
     val syncCalculator = SubtitleSyncCalculator()
 
@@ -1465,6 +1469,13 @@ class MythosPlayerController @Inject constructor(
                     if (targetMode != null) {
                         if (targetMode == DecoderMode.SOFTWARE) {
                             triedSoftwareFallbackForStream = true
+                            // AUTO already ran the hardware decoders and failed there, so marking the
+                            // hardware rung as spent stops the ladder from bouncing SOFTWARE ->
+                            // HARDWARE -> the same failure, which cost a rebuild (2-5 s of black
+                            // screen) per error for nothing.
+                            if (builtForMode == DecoderMode.AUTO) {
+                                triedHardwareFallbackForStream = true
+                            }
                         } else if (targetMode == DecoderMode.HARDWARE) {
                             triedHardwareFallbackForStream = true
                         }
@@ -2264,6 +2275,30 @@ class MythosPlayerController @Inject constructor(
             }
         }
         _subtitleTracks.value = sList
+    }
+
+    /**
+     * Starts [MythosMediaSessionService] once real playback is running. That service is what puts
+     * a media notification on screen and routes lock-screen / Bluetooth transport events; without
+     * a running session the player had no controls at all outside the app window.
+     *
+     * Only called while `isPlaying` is true, so Android never waits on a foreground service that
+     * has no notification to show yet.
+     */
+    fun startMediaSessionService() {
+        if (mediaSessionRequested) return
+        if (exoPlayer?.isPlaying != true) return
+        mediaSessionRequested = true
+        runCatching {
+            context.startForegroundService(Intent(context, MythosMediaSessionService::class.java))
+        }
+    }
+
+    /** Tears the session down when the player screen goes away. */
+    fun stopMediaSessionService() {
+        if (!mediaSessionRequested) return
+        mediaSessionRequested = false
+        runCatching { context.stopService(Intent(context, MythosMediaSessionService::class.java)) }
     }
 
     fun stopPlayback() {

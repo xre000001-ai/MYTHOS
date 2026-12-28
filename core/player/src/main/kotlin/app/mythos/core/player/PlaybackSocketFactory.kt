@@ -74,15 +74,17 @@ object PlaybackSocketFactory : SocketFactory() {
 
     override fun createSocket(): Socket = delegate.createSocket().window()
 
-    override fun createSocket(host: String?, port: Int): Socket = delegate.createSocket(host, port)
+    // Every real connection goes through one of these overloads, so the window has to be applied
+    // here too: it used to be set only on the no-argument overload, which nothing calls.
+    override fun createSocket(host: String?, port: Int): Socket = delegate.createSocket(host, port).window()
 
     override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
-        delegate.createSocket(host, port, localHost, localPort)
+        delegate.createSocket(host, port, localHost, localPort).window()
 
-    override fun createSocket(host: InetAddress?, port: Int): Socket = delegate.createSocket(host, port)
+    override fun createSocket(host: InetAddress?, port: Int): Socket = delegate.createSocket(host, port).window()
 
     override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
-        delegate.createSocket(address, port, localAddress, localPort)
+        delegate.createSocket(address, port, localAddress, localPort).window()
 
     private fun Socket.window(): Socket = apply {
         val bytes = ReceiveWindow.bytes

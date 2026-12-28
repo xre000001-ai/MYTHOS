@@ -53,6 +53,9 @@ data class SkipPromptAction(
  * Next Episode card timing (modeled on NuvioMobile-Enhanced SkipModels + PlayerNextEpisodeRules).
  */
 object SkipIntervalRules {
+    /** Provider name of the opt-in "Skip +Ns" fallback button; never auto-skipped. */
+    const val MANUAL_PROVIDER = "manual"
+
 
     private const val POST_CREDITS_GAP_MS = 5_000L
     private const val MIN_VALID_DURATION_FOR_PROMPT_MS = 30_000L
@@ -145,7 +148,9 @@ object SkipIntervalRules {
                 targetMs = clampedTarget,
                 type = active.type,
                 provider = active.provider,
-                skipsToPostCredits = skipsToPost,
+                // Only claim a post-credits jump when a real post-credits interval is there to
+                // land on; a long tail after the outro alone still ends the video.
+                skipsToPostCredits = followingScene != null,
             )
         }
 
@@ -158,11 +163,14 @@ object SkipIntervalRules {
             }
             if (target > positionMs + 1_000L) {
                 return SkipPromptAction(
-                    key = "manual_$manualOffsetSec",
+                    // The key used to be constant, so the auto-skip bookkeeping treated every
+                    // manual prompt in a session as the same button and one dismissal killed it
+                    // for the rest of playback. Bucket it by position instead.
+                    key = "manual_${manualOffsetSec}_${positionMs / 1_000L}",
                     label = "Skip +${manualOffsetSec}s",
                     targetMs = target,
                     type = SkipSegmentType.INTRO,
-                    provider = "manual",
+                    provider = MANUAL_PROVIDER,
                 )
             }
         }
@@ -175,7 +183,7 @@ object SkipIntervalRules {
         autoSkipRecap: Boolean,
         autoSkipOutro: Boolean,
     ): Boolean {
-        if (prompt.provider == "manual") return false
+        if (prompt.provider == MANUAL_PROVIDER) return false
         return when (prompt.type) {
             SkipSegmentType.INTRO -> autoSkipIntro
             SkipSegmentType.RECAP -> autoSkipRecap

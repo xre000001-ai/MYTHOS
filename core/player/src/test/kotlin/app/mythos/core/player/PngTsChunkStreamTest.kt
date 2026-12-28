@@ -394,6 +394,24 @@ class PngTsChunkStreamTest {
     }
 
     @Test
+    fun rejectsAnHtmlErrorPageServedAsASegment() {
+        val body = "<!DOCTYPE html><html><body>403 Forbidden</body></html>".toByteArray(Charsets.US_ASCII)
+        val ex = assertThrows(PngUnwrapException::class.java) { drain(body, contentType = "image/jpeg") }
+        assertThat(ex.message).contains("text response")
+        assertThat(PngTsChunkStream.isUnrecoverableImageSegmentError(ex.message)).isTrue()
+    }
+
+    @Test
+    fun doesNotTreatALoneSyncByteInAShortTailAsMpegTs() {
+        val tail = ByteArray(200) { 0x33 }
+        tail[100] = 0x47
+        val wrapped = makePngWithChunks("IHDR" to ByteArray(13), "IEND" to ByteArray(0)) + tail
+        // A lone 0x47 that has no room for a following packet is not a transport stream; the old
+        // reader returned its offset unverified and handed the garbage tail to the demuxer.
+        assertThrows(PngUnwrapException::class.java) { drain(wrapped) }
+    }
+
+    @Test
     fun preservesPeekedBytesWhenUnrecognizedPayloadPassesThrough() {
         val raw = "CUSTOM_PAYLOAD_0123456789ABCDEF".toByteArray(Charsets.US_ASCII)
         val (unwrapped, out) = drain(raw, contentType = "application/octet-stream")

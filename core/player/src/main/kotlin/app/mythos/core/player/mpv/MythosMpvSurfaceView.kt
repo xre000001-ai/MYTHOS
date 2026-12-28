@@ -2,6 +2,7 @@ package app.mythos.core.player.mpv
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Surface
@@ -129,12 +130,17 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     @Volatile private var currentAspectMode: MpvAspectMode = MpvAspectMode.ORIGINAL
     @Volatile private var lastAppliedSubStyleKey: String? = null
     @Volatile private var lastAppliedSubStyle: SubtitleStyleConfig = SubtitleStyleConfig()
+    @Volatile private var desiredVolumePercent: Double = 100.0
+    @Volatile private var desiredAmplificationDb: Double = 0.0
 
     private val isLowRamDevice: Boolean by lazy {
         val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val info = ActivityManager.MemoryInfo()
         runCatching { am?.getMemoryInfo(info) }
-        am?.isLowRamDevice == true || info.totalMem in 1L..(4_500L * 1024L * 1024L)
+        // The platform flag is authoritative. The total-memory fallback covers devices that never
+        // set it, at 3 GB: a 4 GB mid-range phone is not low-RAM, and treating it as one forced
+        // mediacodec-copy (one extra full-frame copy per frame at 1080p) and the bilinear chain.
+        am?.isLowRamDevice == true || info.totalMem in 1L..(3_000L * 1024L * 1024L)
     }
 
     /** Must be called from a background thread (never blocks Android Main). */
@@ -174,6 +180,15 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             "#start=${startPositionMs.coerceAtLeast(0L)}" +
             (percentStart?.let { "#startPercent=$it" } ?: "")
         if (hasQueuedInitialMedia && requestKey == lastMediaRequestKey) {
+            // Same URL, headers and start position as the load already queued: do not reload (mpv
+            // keeps the playback it has). But this path is also what a retry or a re-entered screen
+            // hits after a failed load, and returning bare left the failed attempt's header fields
+            // and stale aspect scale in place. Re-pushing them is idempotent and cheap; the track
+            // list is deliberately not re-selected here so a manual track choice survives, the
+            // refresh gate picks up a genuinely empty list on its own.
+            applyHeaders(headers)
+            trackRefreshGate.markStale()
+            postAspectScaleUpdate()
             return
         }
         applyHeaders(headers)
@@ -364,19 +379,32 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         runCatching { instance.setPropertyDouble("speed", speed.coerceIn(0.25f, 4.0f).toDouble()) }
     }
 
+    /**
+     * `volume` is a single mpv property, so the user's volume and the amplification offset are
+     * combined in one place. Previously each setter wrote `volume` on its own, which meant turning
+     * amplification on reset the user's volume and touching the volume gesture discarded the
+     * amplification.
+     */
     fun applyVolumePercent(percent: Int) {
-        val instance = activeMpvOrNull() ?: return
-        runCatching {
-            instance.setPropertyDouble("volume", percent.toDouble().coerceIn(0.0, MPV_MAX_VOLUME_PERCENT))
-        }
+        desiredVolumePercent = percent.toDouble().coerceIn(0.0, MPV_MAX_VOLUME_PERCENT)
+        pushCombinedVolume()
     }
 
     fun applyAudioAmplificationDb(db: Int) {
+        desiredAmplificationDb = db.coerceIn(-12, 12).toDouble()
+        pushCombinedVolume()
+    }
+
+    /** Re-applies the last known volume/amplification pair, e.g. after a reload. */
+    fun reapplyVolume() {
+        pushCombinedVolume()
+    }
+
+    private fun pushCombinedVolume() {
         val instance = activeMpvOrNull() ?: return
-        val clampedDb = db.coerceIn(-12, 12)
-        val linearScale = 10.0.pow(clampedDb / 20.0)
-        val targetVolumePercent = (100.0 * linearScale).coerceIn(0.0, MPV_MAX_VOLUME_PERCENT)
-        runCatching { instance.setPropertyDouble("volume", targetVolumePercent) }
+        val linearScale = 10.0.pow(desiredAmplificationDb / 20.0)
+        val target = (desiredVolumePercent * linearScale).coerceIn(0.0, MPV_MAX_VOLUME_PERCENT)
+        runCatching { instance.setPropertyDouble("volume", target) }
     }
 
     fun applyAudioLanguagePreferences(languages: List<String>) {
@@ -405,7 +433,6 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             val videoOutput = if (active && !isLowRamDevice) MPV_VIDEO_OUTPUT_GPU_NEXT else MPV_VIDEO_OUTPUT_GPU
             val hardwareDecoder = if (active) MPV_HWDEC_DISABLED else hardwareDecodeMode.toMpvHwdecValue()
             setVo(videoOutput)
-            instance.setPropertyString("vo", videoOutput)
             instance.setPropertyString("hwdec", hardwareDecoder)
             appliedHi10pGnextSoftwareFallback = active
         }
@@ -608,7 +635,9 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         if (trackCount <= 0) return MpvTrackSnapshot(emptyList(), emptyList())
 
         val path = runCatching { instance.getPropertyString("path") }.getOrNull()
-        val cached = cachedTrackList?.takeIf { it.path == path && it.count == trackCount }
+        val cached = cachedTrackList?.takeIf {
+            it.path == path && it.count == trackCount && SystemClock.elapsedRealtime() - it.cachedAtMs < TRACK_CACHE_TTL_MS
+        }
         val tracks = if (cached != null && !cached.awaitsChannelCount()) {
             cached.tracks
         } else {
@@ -619,21 +648,33 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
                     tracks = it,
                     channelCountRetriesLeft = cached?.let { prev -> prev.channelCountRetriesLeft - 1 }
                         ?: TRACK_CHANNEL_COUNT_RETRIES,
+                    cachedAtMs = SystemClock.elapsedRealtime(),
                 )
             }
         }
-        val selectedAudioId = runCatching {
-            instance.getPropertyString("aid")?.toIntOrNull() ?: instance.getPropertyInt("current-tracks/audio/id")
-        }.getOrNull()
-        val selectedSubId = runCatching {
-            instance.getPropertyString("sid")?.toIntOrNull() ?: instance.getPropertyInt("current-tracks/sub/id")
-        }.getOrNull()
+        val selectedAudioId = selectedTrackId(instance, "aid", "current-tracks/audio/id")
+        val selectedSubId = selectedTrackId(instance, "sid", "current-tracks/sub/id")
         return MpvTrackSnapshot(
             audioTracks = tracks.filter { it.type == "audio" }
                 .map { it.copy(isSelected = it.id == selectedAudioId) },
             subtitleTracks = tracks.filter { it.type == "sub" }
                 .map { it.copy(isSelected = it.id == selectedSubId) },
         )
+    }
+
+    /**
+     * `aid`/`sid` are strings: a numeric id when a track is chosen, `"no"` when none is, `"auto"`
+     * when mpv picked one. The old `toIntOrNull() ?: current-tracks/…` fallback reported a
+     * deliberately disabled track as selected because `"no"` also failed to parse.
+     */
+    private fun selectedTrackId(instance: MPV, property: String, currentTrackProperty: String): Int? {
+        val raw = runCatching { instance.getPropertyString(property)?.trim()?.lowercase() }.getOrNull()
+        return when (raw) {
+            null -> runCatching { instance.getPropertyInt(currentTrackProperty) }.getOrNull()
+            "no" -> null
+            "auto" -> runCatching { instance.getPropertyInt(currentTrackProperty) }.getOrNull()
+            else -> raw.toIntOrNull()
+        }
     }
 
     private fun readTrackList(instance: MPV, trackCount: Int): List<MpvTrack> {
@@ -840,7 +881,9 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
     private fun toMpvColor(color: Int): String = String.format(Locale.US, "#%08X", color)
 
     private fun resolveAspectScale(mode: MpvAspectMode, viewAspect: Float, videoAspect: Float?): Pair<Float, Float> {
-        if (viewAspect <= 0f) return 1.0f to 1.0f
+        // Before the first layout (and during PiP resizes) the view has no size, which made every
+        // ratio branch divide by zero and assign Float.POSITIVE_INFINITY to scaleX/scaleY.
+        if (viewAspect <= 0f || !viewAspect.isFinite()) return 1.0f to 1.0f
         return when (mode) {
             MpvAspectMode.ORIGINAL -> 1.0f to 1.0f
             MpvAspectMode.FULL_SCREEN -> {
@@ -854,23 +897,16 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
             }
             MpvAspectMode.SLIGHT_ZOOM -> 1.15f to 1.15f
             MpvAspectMode.CINEMA_ZOOM -> 1.33f to 1.33f
+            // Both stretch modes must actually distort: one axis scales, the other stays at 1.
+            // Returning `s to s` (the old behaviour) was a uniform zoom, so on a 16:9 video in a
+            // 16:9 window the option did nothing at all.
             MpvAspectMode.VERTICAL_STRETCH -> {
                 val va = videoAspect?.takeIf { it > 0f } ?: return 1.0f to 1.0f
-                if (va > viewAspect) {
-                    val s = va / viewAspect
-                    s to s
-                } else {
-                    1.0f to 1.0f
-                }
+                if (va > viewAspect) 1.0f to (va / viewAspect) else 1.0f to 1.0f
             }
             MpvAspectMode.HORIZONTAL_STRETCH -> {
                 val va = videoAspect?.takeIf { it > 0f } ?: return 1.0f to 1.0f
-                if (va < viewAspect) {
-                    val s = viewAspect / va
-                    s to s
-                } else {
-                    1.0f to 1.0f
-                }
+                if (va < viewAspect) (viewAspect / va) to 1.0f else 1.0f to 1.0f
             }
         }
     }
@@ -883,6 +919,7 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         private const val LOADFILE_DEFAULT_INDEX = "-1"
         private const val MPV_MAX_VOLUME_PERCENT = 400.0
         private const val TRACK_CHANNEL_COUNT_RETRIES = 10
+        private const val TRACK_CACHE_TTL_MS = 2_000L
     }
 }
 
@@ -891,6 +928,7 @@ private class MpvTrackListCache(
     val count: Int,
     val tracks: List<MpvTrack>,
     val channelCountRetriesLeft: Int,
+    val cachedAtMs: Long,
 ) {
     fun awaitsChannelCount(): Boolean =
         channelCountRetriesLeft > 0 && tracks.any { it.type == "audio" && it.channelCount == null }

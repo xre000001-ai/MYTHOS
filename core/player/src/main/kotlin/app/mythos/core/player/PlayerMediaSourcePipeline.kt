@@ -129,6 +129,7 @@ internal object PlayerMediaSourcePipeline {
         useFallbackHttp: Boolean,
         okHttpClient: OkHttpClient,
         cache: SimpleCache? = null,
+        wrapNetwork: (DataSource.Factory) -> DataSource.Factory = { it },
     ): DataSource.Factory {
         val httpFactory: HttpDataSource.Factory = if (useFallbackHttp) {
             val host = runCatching { requestUrl.toUri().host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
@@ -145,7 +146,8 @@ internal object PlayerMediaSourcePipeline {
                 .setUserAgent(userAgent)
                 .setDefaultRequestProperties(headers)
         }
-        val baseFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpFactory)
+        // Wrappers go under the cache so the cache only ever stores already-repaired bytes.
+        val baseFactory: DataSource.Factory = wrapNetwork(DefaultDataSource.Factory(context, httpFactory))
         return if (cache != null) {
             CacheDataSource.Factory()
                 .setCache(cache)
@@ -218,7 +220,11 @@ internal object PlayerMediaSourcePipeline {
         val isHls = mimeLower == MimeTypes.APPLICATION_M3U8.lowercase(Locale.ROOT) ||
             mimeLower == "application/vnd.apple.mpegurl"
         if (!isHls || local == null) {
-            // Malformed progressive containers escalate to NuvioTV's libmpv engine via AUTO failover.
+            // Not only progressive: DASH and SmoothStreaming land here too. Nothing in this branch
+            // is HLS-specific, and the two quirks the HLS path already survives happen on these
+            // containers as well — a PNG/TIFF-disguised fMP4 or TS segment, and a manifest with a
+            // BOM or junk in front of its root element. Malformed progressive containers still
+            // escalate to NuvioTV's libmpv engine via AUTO failover.
             val dataSourceFactory = buildDataSourceFactory(
                 context = context,
                 requestUrl = videoUrl,
@@ -227,6 +233,9 @@ internal object PlayerMediaSourcePipeline {
                 useFallbackHttp = useFallbackHttp,
                 okHttpClient = okHttpClient,
                 cache = cache,
+                wrapNetwork = { base ->
+                    ManifestXmlCleanupDataSource.Factory(PngTsUnwrapDataSource.Factory(base))
+                },
             )
             return buildDefaultMediaSourceFactory(
                 dataSourceFactory = dataSourceFactory,

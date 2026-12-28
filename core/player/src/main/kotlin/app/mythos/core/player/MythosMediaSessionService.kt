@@ -1,5 +1,6 @@
 package app.mythos.core.player
 
+import android.content.Intent
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dagger.hilt.android.AndroidEntryPoint
@@ -38,6 +39,17 @@ class MythosMediaSessionService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        // Started without a session (or before the controller had a player): drop the service now
+        // instead of letting Android kill the process for not calling startForeground in time.
+        if (mediaSession == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return result
+    }
 
     override fun onDestroy() {
         serviceScope.cancel()

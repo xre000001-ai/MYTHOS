@@ -35,6 +35,13 @@ interface WatchProgressDao {
     @Query("SELECT lastStreamUrl FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId AND lastStreamUrl IS NOT NULL ORDER BY updatedAtEpochMs DESC LIMIT 1")
     suspend fun getLastStreamUrl(profileId: String, mediaId: String): String?
 
+    /** One row, so saving progress does not have to collect the profile's whole history. */
+    @Query(
+        "SELECT * FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId " +
+            "AND episodeKey = :episodeKey LIMIT 1",
+    )
+    suspend fun getEntry(profileId: String, mediaId: String, episodeKey: String): WatchProgressEntity?
+
     @Query("DELETE FROM watch_progress WHERE profileId = :profileId AND mediaId = :mediaId AND episodeKey = :episodeKey")
     suspend fun deleteEntry(profileId: String, mediaId: String, episodeKey: String)
 

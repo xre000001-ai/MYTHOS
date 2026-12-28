@@ -149,6 +149,27 @@ object NuvioBehaviorPolicies {
     }
 
     /**
+     * Where a play tap should start.
+     *
+     * A watched episode always starts at the beginning, whatever position is still stored for it —
+     * a completed item keeps its near-end progress row, and resuming from it drops the user straight
+     * into the credits. The previous-episode position is only used when it is worth resuming from,
+     * and only for the episode that was actually being watched ([isLastEpisode]).
+     */
+    fun resolveResumePositionMs(
+        isWatched: Boolean,
+        episodePositionMs: Long?,
+        lastSessionPositionMs: Long,
+        isLastEpisode: Boolean,
+        minResumeMs: Long = 15_000L,
+    ): Long {
+        if (isWatched) return 0L
+        if (episodePositionMs != null && episodePositionMs > 0L) return episodePositionMs
+        if (isLastEpisode && lastSessionPositionMs > minResumeMs) return lastSessionPositionMs
+        return 0L
+    }
+
+    /**
      * Target vertical resolution in pixels for [DownloadResolutionOption], or `null` for `AUTO`.
      */
     fun targetHeightPx(option: DownloadResolutionOption): Int? = when (option) {

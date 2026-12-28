@@ -18,6 +18,11 @@ class AudioDspEngine {
     private var desiredBoostPercent: Int = 100
     private var desiredNightMode: NightModeLevel = NightModeLevel.OFF
 
+    /** Built once, lazily, so night-mode changes stop allocating a new limiter. */
+    private val peakLimiter: DynamicsProcessing.Limiter by lazy {
+        DynamicsProcessing.Limiter(true, true, 0, 5f, 60f, 5f, -1.5f, 0f)
+    }
+
     fun attachToSession(audioSessionId: Int) {
         if (audioSessionId <= 0) return
         if (audioSessionId == currentSessionId && (loudnessEnhancer != null || dynamicsProcessing != null)) {
@@ -72,8 +77,7 @@ class AudioDspEngine {
         }
         runCatching {
             val liftDb = level.boostDb.toFloat()
-            val limiter = DynamicsProcessing.Limiter(true, true, 0, 5f, 60f, 5f, -1.5f, 0f)
-            dp.setLimiterAllChannelsTo(limiter)
+            dp.setLimiterAllChannelsTo(peakLimiter)
             dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(true, 180f, -2f))
             dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(true, 1600f, liftDb * 0.50f))
             dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(true, 6000f, liftDb * 0.22f))

@@ -107,9 +107,14 @@ internal class PngTsUnwrapDataSource(
         if (cachedHeaders.isNotEmpty()) cachedHeaders else upstream.responseHeaders
 
     override fun close() {
-        chunkStream = null
-        cachedHeaders = emptyMap()
-        upstream.close()
+        // Close upstream first: if it throws, our own state must still describe the open stream
+        // so a retry path can close it again instead of leaking it.
+        try {
+            upstream.close()
+        } finally {
+            chunkStream = null
+            cachedHeaders = emptyMap()
+        }
     }
 
     private fun headerValue(headers: Map<String, List<String>>, nameLower: String): String? {

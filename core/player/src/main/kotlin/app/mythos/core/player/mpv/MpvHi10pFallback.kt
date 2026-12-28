@@ -8,7 +8,10 @@ import java.util.Locale
  * allowing MPV to switch to `vo=gpu-next` + `hwdec=no` software decoding.
  */
 internal fun mpvPlaybackHintsIndicateHi10p(vararg hints: String?): Boolean =
-    hints.filterNotNull().any(String::indicatesH264Hi10p)
+    // The markers that make a Hi10P stream are spread across the hints: the title usually says
+    // "10-bit" while the file name says "x264". Checking each hint on its own (the old `.any`)
+    // missed exactly that pair.
+    hints.filterNotNull().joinToString(" ").indicatesH264Hi10p()
 
 private fun String.indicatesH264Hi10p(): Boolean {
     val value = lowercase(Locale.US)

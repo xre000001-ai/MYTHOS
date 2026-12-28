@@ -203,17 +203,25 @@ abstract class MythosBaseMpvView(context: Context, attrs: AttributeSet?) : Surfa
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         // Return immediately if stopAndRelease() is already closing libmpv off-thread.
         if (isClosing || isDestroyed) return
-        synchronized(mpvLock) {
-            if (isClosing || isDestroyed) return
-            val instance = mpvInstance ?: return
-            Log.w(TAG, "detaching surface")
-            runCatching {
-                instance.setPropertyString("vo", "null")
-                instance.setPropertyString("force-window", "no")
-                instance.detachSurface()
+        // Never take mpvLock on the Android Main thread. `surfaceDestroyed` is called on Main and
+        // libmpv can hold that lock while it renders a frame, so detaching inline stalled the UI
+        // thread on every PiP resize and screen-off. The surface executor is single-threaded and
+        // shares its queue with attachSurface, so the ordering of attach/detach is unchanged.
+        runCatching {
+            surfaceExecutor.execute {
+                synchronized(mpvLock) {
+                    if (isClosing || isDestroyed) return@synchronized
+                    val instance = mpvInstance ?: return@synchronized
+                    Log.w(TAG, "detaching surface")
+                    runCatching {
+                        instance.setPropertyString("vo", "null")
+                        instance.setPropertyString("force-window", "no")
+                        instance.detachSurface()
+                    }
+                    surfaceAttached = false
+                    attachedSurface = null
+                }
             }
-            surfaceAttached = false
-            attachedSurface = null
         }
     }
 

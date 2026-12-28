@@ -19,7 +19,7 @@ import java.util.Base64
  * changed when its second segment shows the problem, so well-formed streams are left alone.
  */
 @OptIn(UnstableApi::class)
-internal object HlsParameterSetInit {
+object HlsParameterSetInit {
 
     /** Most bytes read from the start of a segment. Reading normally stops far earlier, see [isSegmentHeadConclusive]. */
     const val SEGMENT_HEAD_BYTES = 64 * 1024
@@ -104,12 +104,34 @@ internal object HlsParameterSetInit {
         return uris.takeIf { ended && it.size >= 2 }
     }
 
-    /** Puts an EXT-X-MAP for [initUri] in front of the first segment. */
+    /**
+     * Puts an EXT-X-MAP for [initUri] in front of the first segment.
+     *
+     * EXT-X-MAP is a protocol version 6 tag and transport-stream playlists in the wild are
+     * usually version 3, so the playlist is raised to version 6 first. Without that bump a strict
+     * parser either ignores the tag (making this whole path a silent no-op) or rejects the
+     * playlist outright.
+     */
     fun insertInitSegment(playlist: String, initUri: String): String? {
-        val firstSegment = Regex("(?m)^#EXTINF").find(playlist)?.range?.first ?: return null
-        return playlist.substring(0, firstSegment) +
+        val upgraded = withMinimumVersion6(playlist)
+        val firstSegment = Regex("(?m)^#EXTINF").find(upgraded)?.range?.first ?: return null
+        return upgraded.substring(0, firstSegment) +
             "#EXT-X-MAP:URI=\"$initUri\"\n" +
-            playlist.substring(firstSegment)
+            upgraded.substring(firstSegment)
+    }
+
+    /** Raises an `#EXT-X-VERSION` below 6 to 6, adding the tag when the playlist has none. */
+    private fun withMinimumVersion6(playlist: String): String {
+        val version = Regex("(?m)^#EXT-X-VERSION:(\\d+)").find(playlist)
+        if (version != null) {
+            val current = version.groupValues[1].toIntOrNull() ?: return playlist
+            if (current >= 6) return playlist
+            val range = version.groups[1]?.range ?: return playlist
+            return playlist.replaceRange(range, "6")
+        }
+        val header = Regex("(?m)^#EXTM3U[ \\t]*\\r?\\n").find(playlist) ?: return playlist
+        val insertAt = header.range.last + 1
+        return playlist.substring(0, insertAt) + "#EXT-X-VERSION:6\n" + playlist.substring(insertAt)
     }
 
     /** Reads the tables and the parameter sets ahead of the first video slice, or null if not H.264 TS. */
