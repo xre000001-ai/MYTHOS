@@ -1145,7 +1145,11 @@ class AiChatViewModel @Inject constructor(
 
             updateAssistant(
                 id = assistant.id,
-                text = accumulated.toString(),
+                // Groq's built-in search appends its source markers inline -- [1|L18-L26] in the
+                // CJK bracket pair -- which are precise and unreadable: a table of live box-office
+                // figures arrived with one at the end of every cell. Stripped once, on the finished
+                // text, so nothing is half-removed mid-stream.
+                text = CITE_MARKER.replace(accumulated.toString(), ""),
                 streaming = false,
                 error = if (accumulated.isBlank()) {
                     val picked = _state.value.infoFor(spec.id, requestedModel)
@@ -1324,6 +1328,9 @@ class AiChatViewModel @Inject constructor(
                 "names what was asked about, answer from them and never reply that you have no " +
                 "information or cannot browse. Only say a detail is unknown when the block, read " +
                 "carefully, really does not contain it."
+
+        /** The provider's inline citation marker (the CJK bracket pair around a line range). */
+        private val CITE_MARKER = Regex("\u3010[^\u3011]{0,40}\u3011")
 
         /** The system prompt with today's date stamped in, in the device's own calendar. */
         fun systemPrompt(): String = SYSTEM_PROMPT.replace(
