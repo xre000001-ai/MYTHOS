@@ -158,7 +158,7 @@ class AiToolbox @Inject constructor(
                     .put("overview", item.overview.take(300)),
             )
         }
-        JSONObject().put("results", results).toString()
+        return JSONObject().put("results", results).toString()
     }
 
     private suspend fun titleDetails(args: JSONObject): String {
