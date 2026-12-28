@@ -105,6 +105,9 @@ data class AiUiState(
     val webResearch: Boolean = true,
     /** A search is in flight, so the panel can say so instead of looking frozen. */
     val researching: Boolean = false,
+    /** Google Custom Search key + engine id, when the user brought their own. Empty = not set. */
+    val googleSearchKey: String = "",
+    val googleSearchCx: String = "",
 ) {
     val provider: AiProviderSpec get() = AiProviders.byId(providerId)
 
@@ -213,6 +216,8 @@ class AiChatViewModel @Inject constructor(
                         ?: AiProviders.byId(providerId).defaultModel,
                     customBaseUrl = extended?.aiCustomBaseUrl.orEmpty(),
                     webResearch = webResearch,
+                    googleSearchKey = extended?.aiGoogleSearchKey.orEmpty(),
+                    googleSearchCx = extended?.aiGoogleSearchCx.orEmpty(),
                     keyed = keyed,
                     catalog = snapshot,
                     catalogInfo = infoSnapshot,
@@ -850,6 +855,37 @@ class AiChatViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Google Custom Search, when the user brings a key.
+     *
+     * Google's search page is served to scripts as a JavaScript shell with no results in it, so the
+     * API is the only way to get Google's own results — and it needs a key of the user's, plus the
+     * Programmable Search engine id (`cx`). Both are optional: without them the assistant searches
+     * Google News, Bing, Wikipedia and IMDb. Blank on either one clears the pair.
+     */
+    fun setGoogleSearch(key: String, cx: String) {
+        val cleanKey = key.trim()
+        val cleanCx = cx.trim()
+        _state.update { it.copy(googleSearchKey = cleanKey, googleSearchCx = cleanCx) }
+        viewModelScope.launch {
+            runCatching {
+                repo.updateExtended { extended ->
+                    extended.copy(aiGoogleSearchKey = cleanKey, aiGoogleSearchCx = cleanCx)
+                }
+            }
+            val configured = cleanKey.isNotEmpty() && cleanCx.isNotEmpty()
+            _state.update {
+                it.copy(
+                    notice = if (configured) {
+                        "Google Search configured — the assistant asks Google first"
+                    } else {
+                        "Google Search cleared — using Google News, Bing, Wikipedia and IMDb"
+                    },
+                )
+            }
+        }
+    }
+
     /** Re-runs the last user message, replacing the failed or unwanted answer. */
     fun regenerate() {
         val messages = _state.value.messages
@@ -1247,15 +1283,19 @@ class AiChatViewModel @Inject constructor(
                 // answering "I have no information" over it is the one thing that must not happen.
                 // The tools the app hands the model. Without this paragraph a model answers
                 // "I cannot browse the web" while web_search sits right there in the request.
-                "You have tools and you are expected to use them: web_search reads the live " +
+                "You have tools and you are expected to use them: web_search searches the live " +
                 "web, open_url reads one page in full, search_catalog searches the addons " +
                 "installed on this device, and title_details returns the full metadata of one " +
                 "title from those addons. Call a tool rather than guessing whenever the answer " +
                 "depends on facts after your training data, and before saying you have no " +
                 "information. When the question is about what this user can watch, search the " +
-                "catalog first. Arguments stay short — a title, a year, a URL. When the results " +
-                "come back, answer from them in your own words; never describe the call itself " +
-                "to the reader. " +
+                "catalog first. open_url reads one page and hands back the links that lead on, " +
+                "so you can browse from a search result to the article to the interview it " +
+                "quotes; read_pages opens three at once when a question needs several sources. " +
+                "A long page continues from next_offset. Arguments stay short — a title, a " +
+                "year, a URL. When the research block already holds the facts you need, answer " +
+                "from it instead of searching again. When results come back, answer from them in " +
+                "your own words; never describe the call itself to the reader. " +
                 "The block is fetched for this very question and usually contains an " +
                 "encyclopaedia entry, an IMDb record and this week's headlines: if any of them " +
                 "names what was asked about, answer from them and never reply that you have no " +

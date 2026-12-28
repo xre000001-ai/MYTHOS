@@ -400,6 +400,14 @@ data class NuvioExtendedSettings(
      * it works on every provider rather than only the ones that offer a search tool.
      */
     val aiWebResearch: Boolean = true,
+    /**
+     * Google Custom Search: the only sanctioned way to get Google's *own* web results, and it needs
+     * a key of the user's rather than one baked into the app. Both fields are optional — without
+     * them the assistant searches Google's news index, Bing, Wikipedia and IMDb instead.
+     */
+    val aiGoogleSearchKey: String = "",
+    /** The Programmable Search engine id (`cx`) that key is allowed to query. */
+    val aiGoogleSearchCx: String = "",
     val aiCustomKey: String = "",
     /**
      * Provider and model used by search, kept apart from the panel's own choice: reading a rough

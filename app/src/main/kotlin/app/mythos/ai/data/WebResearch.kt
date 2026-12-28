@@ -1,5 +1,6 @@
 package app.mythos.ai.data
 
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
@@ -58,6 +59,13 @@ object WebResearch {
      * went out with no context at all, which read as "the assistant cannot research anything".
      */
     private const val DEADLINE_MS = 11_000L
+
+    /**
+     * A search the *model* asked for gets a little longer. Research stands between the question and
+     * the first token, so it is cut short; a tool call is already inside the turn, and answering it
+     * with nothing after eleven seconds is worse than a second late.
+     */
+    private const val TOOL_DEADLINE_MS = 15_000L
 
     /**
      * Research is a cost, not a free extra: three pages of text sit in the system prompt and are
@@ -429,9 +437,10 @@ object WebResearch {
             val title = strip(xmlTag(block, "title")).trim()
             val link = xmlTag(block, "link").trim().ifBlank { CDATA_LINK.find(block)?.groupValues?.get(1).orEmpty() }
             val description = strip(xmlTag(block, "description")).replace(Regex("\\s+"), " ").trim()
+            val date = xmlTag(block, "pubDate").trim()
             if (title.isBlank() || link.isBlank()) return@mapNotNull null
             // "x", "Read more", a bare link: too short to be context, so the headline carries it.
-            Hit(title, link, if (description.length >= 25) description else "")
+            Hit(title, link, if (description.length >= 25) description else "", date)
         }.distinctBy { it.title.lowercase() }.take(8).toList()
     }
 
@@ -441,7 +450,13 @@ object WebResearch {
             .replace("<![CDATA[", "")
             .replace("]]>", "")
 
-    internal data class Hit(val title: String, val url: String, val snippet: String = "")
+    internal data class Hit(
+        val title: String,
+        val url: String,
+        val snippet: String = "",
+        /** The feed's own `pubDate`, kept as the feed wrote it. Empty when there was none. */
+        val date: String = "",
+    )
 
     // ── the encyclopaedia ────────────────────────────────────────────────────────────────────
 
@@ -482,6 +497,131 @@ object WebResearch {
         }
     }
 
+    // ── the assistant's search tool ───────────────────────────────────────────────────────────
+
+    /** One search result, and which engine answered. */
+    data class WebHit(
+        val title: String,
+        val url: String,
+        val snippet: String,
+        val engine: String,
+        val date: String = "",
+    )
+
+    /**
+     * One search, every engine that can answer it, in parallel.
+     *
+     * The model asked for a search box, so it gets a search box: open-web results with real URLs it
+     * can then open, the week's headlines with dates, and — when the query names a film — the IMDb
+     * record for it. Each hit says which engine produced it, because a headline from Google News and
+     * an encyclopaedia entry are different kinds of evidence and the model should weigh them
+     * differently.
+     *
+     * Google's own web results are not scraped here. Its search page is served to scripts as a
+     * JavaScript shell with no results in it (measured: 93 KB, zero result links), so the only honest
+     * way to get them is the Custom Search API, which needs a key of the user's own. When one is
+     * configured it is asked first, and its results are labelled `google`.
+     */
+    suspend fun search(
+        query: String,
+        googleKey: String = "",
+        googleCx: String = "",
+        site: String = "",
+        limit: Int = 12,
+    ): List<WebHit> = withTimeoutOrNull(TOOL_DEADLINE_MS) {
+        val asked = buildString {
+            append(query.trim())
+            if (site.isNotBlank()) append(" site:").append(site.trim().removePrefix("site:"))
+        }.trim()
+        if (asked.isBlank()) return@withTimeoutOrNull emptyList()
+
+        coroutineScope {
+            val google: Deferred<List<Hit>> = async(Dispatchers.IO) {
+                if (googleKey.isBlank() || googleCx.isBlank()) {
+                    emptyList()
+                } else {
+                    runCatching { googleCse(asked, googleKey, googleCx) }.getOrDefault(emptyList())
+                }
+            }
+            val open: Deferred<List<Hit>> = async(Dispatchers.IO) { runCatching { bingRss(asked) }.getOrDefault(emptyList()) }
+            val news: Deferred<List<Hit>> = async(Dispatchers.IO) { runCatching { googleNewsRss(asked) }.getOrDefault(emptyList()) }
+            val wiki: Deferred<List<Hit>> = async(Dispatchers.IO) { runCatching { wikipediaHits(asked) }.getOrDefault(emptyList()) }
+            val film: Deferred<List<Source>> = async(Dispatchers.IO) { runCatching { imdbFacts(asked) }.getOrDefault(emptyList()) }
+
+            val fromGoogle = google.await()
+            val fromOpen = open.await()
+            val fromNews = news.await()
+            val fromWiki = wiki.await()
+            val fromFilm = film.await()
+
+            // Google first when the user brought a key, then the open web, then headlines, then the
+            // encyclopaedia and the film record. Interleaving would bury a Wikipedia entry under
+            // four copies of the same story, which is what a news-led ordering does.
+            val ordered = buildList {
+                fromGoogle.forEach { add(WebHit(it.title, it.url, it.snippet, "google", it.date)) }
+                fromOpen.forEach { add(WebHit(it.title, it.url, it.snippet, "web", it.date)) }
+                fromNews.forEach { add(WebHit(it.title, it.url, it.snippet, "google_news", it.date)) }
+                fromWiki.forEach { add(WebHit(it.title, it.url, it.snippet, "wikipedia")) }
+                fromFilm.forEach { add(WebHit(it.title, it.url, it.text, "imdb")) }
+            }
+            ordered.distinctBy { it.url.trimEnd('/') }.take(limit)
+        }
+    } ?: emptyList()
+
+    /** Google's Custom Search JSON API — the sanctioned way to ask Google itself. */
+    private fun googleCse(query: String, key: String, cx: String): List<Hit> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val json = fetch(
+            "https://www.googleapis.com/customsearch/v1?key=${URLEncoder.encode(key, "UTF-8")}" +
+                "&cx=${URLEncoder.encode(cx, "UTF-8")}&num=10&q=$encoded",
+            api = true,
+        ) ?: return emptyList()
+        return parseGoogleCse(json)
+    }
+
+    /** The Custom Search response, parsed. Separated from the call so it can be tested offline. */
+    internal fun parseGoogleCse(json: String): List<Hit> {
+        return runCatching {
+            val items = org.json.JSONObject(json).optJSONArray("items") ?: return emptyList()
+            (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val title = item.optString("title").trim()
+                val link = item.optString("link").trim()
+                if (title.isBlank() || !link.startsWith("http")) return@mapNotNull null
+                Hit(title, link, item.optString("snippet").replace(Regex("\\s+"), " ").trim())
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Wikipedia's search API: titles and the matched sentence, which is a snippet with a source. */
+    private fun wikipediaHits(query: String): List<Hit> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val json = fetch(
+            "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=4" +
+                "&format=json&formatversion=2&srsearch=$encoded",
+            api = true,
+        ) ?: return emptyList()
+        return parseWikipediaHits(json)
+    }
+
+    /** Wikipedia's search response, parsed. Its snippets arrive as HTML fragments to be stripped. */
+    internal fun parseWikipediaHits(json: String): List<Hit> {
+        return runCatching {
+            val hits = org.json.JSONObject(json).getJSONObject("query").getJSONArray("search")
+            (0 until hits.length()).mapNotNull { index ->
+                val item = hits.optJSONObject(index) ?: return@mapNotNull null
+                val title = item.optString("title").trim()
+                if (title.isBlank()) return@mapNotNull null
+                val page = URLEncoder.encode(title.replace(' ', '_'), "UTF-8")
+                Hit(
+                    title = "$title — Wikipedia",
+                    url = "https://en.wikipedia.org/wiki/$page",
+                    snippet = strip(item.optString("snippet")).replace(Regex("\\s+"), " ").trim(),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     /**
      * Reads one page, for the assistant's own `open_url` tool.
      *
@@ -495,12 +635,158 @@ object WebResearch {
         runCatching { read(Hit(clean, clean)) }.getOrNull()
     }
 
+    /** One link found on a page: the anchor text, and where it goes. */
+    data class PageLink(val text: String, val url: String)
+
+    /**
+     * One page, read the way a reader reads it: the prose, the links that lead on, and where to
+     * carry on from when the article is longer than one chunk.
+     */
+    data class Page(
+        val url: String,
+        val title: String,
+        val text: String,
+        val links: List<PageLink>,
+        val totalChars: Int,
+        val nextOffset: Int,
+        val note: String = "",
+    )
+
+    /**
+     * Opens one page for the assistant.
+     *
+     * The model picks the URL — from a search result, from a citation, or from a link on a page it
+     * already read — and gets back what a reader would see: a title, the article's prose with the
+     * navigation stripped out, and the links that leave the page, which is how it browses onward.
+     * A long article is handed over in chunks: `nextOffset` continues where this one stopped, so a
+     * 20,000-character feature is not silently cut in half.
+     */
+    suspend fun browse(url: String, offset: Int = 0, chars: Int = PAGE_CHARS): Page? =
+        withContext(Dispatchers.IO) {
+            val clean = url.trim()
+            if (!clean.startsWith("http")) return@withContext null
+            val html = fetch(clean) ?: return@withContext null
+            val title = pageTitle(html)
+            val links = extractLinks(html, clean)
+            if (looksLikeChallenge(html)) {
+                return@withContext Page(
+                    url = clean,
+                    title = title,
+                    text = "",
+                    links = emptyList(),
+                    totalChars = 0,
+                    nextOffset = 0,
+                    note = "That host answered with a bot check instead of the page. Try a different source.",
+                )
+            }
+            val body = extractArticle(html)
+            // A chunk smaller than this is not a read, and dividing by it would be a crash.
+            val span = chars.coerceAtLeast(1_000)
+            val from = offset.coerceIn(0, body.length)
+            val chunk = body.substring(from, (from + span).coerceAtMost(body.length))
+            val next = from + chunk.length
+            val note = when {
+                body.length < 400 && links.size >= 6 ->
+                    "Little prose on this page — it is a list or an index. The links are the content."
+                body.length < 400 ->
+                    "Little prose on this page: it may be built by JavaScript, or be a wall."
+                next < body.length ->
+                    "Part ${from / span + 1} of ${body.length / span + 1}. " +
+                        "Read on with offset=$next, or answer from this."
+                else -> ""
+            }
+            if (chunk.isBlank() && links.isEmpty()) return@withContext null
+            Page(
+                url = clean,
+                title = title,
+                text = chunk.trim(),
+                links = links.takeIf { from == 0 }.orEmpty(),
+                totalChars = body.length,
+                nextOffset = if (next < body.length) next else 0,
+                note = note,
+            )
+        }
+
+    private fun pageTitle(html: String): String {
+        val raw = TITLE.find(html)?.groupValues?.get(1).orEmpty()
+        return strip(raw).replace(Regex("\\s+"), " ").trim().take(200)
+    }
+
+    internal fun extractLinks(html: String, base: String): List<PageLink> {
+        val seen = HashSet<String>()
+        val out = ArrayList<PageLink>(24)
+        for (match in ANCHOR.findAll(html)) {
+            val href = unescape(match.groupValues[1]).trim()
+            if (href.isEmpty() || href.startsWith("#")) continue
+            if (href.startsWith("javascript:", true) || href.startsWith("mailto:", true) ||
+                href.startsWith("tel:", true)
+            ) continue
+            val absolute = runCatching { java.net.URI(base).resolve(href).toString() }.getOrNull() ?: continue
+            if (!absolute.startsWith("http")) continue
+            val text = strip(match.groupValues[2]).replace(Regex("\\s+"), " ").trim()
+            // An icon, a logo, "Home": a link needs words to be worth handing to a model.
+            if (text.length < 8) continue
+            if (absolute.length > 500) continue
+            if (!seen.add(absolute)) continue
+            out += PageLink(text.take(120), absolute)
+            if (out.size >= 24) break
+        }
+        return out
+    }
+
+    /**
+     * The article, without the page around it.
+     *
+     * A whole page stripped of tags is mostly navigation: the first attempt at this returned 83,000
+     * characters for a Wikipedia article, of which the article was a seventh. So the prose is
+     * harvested from paragraphs and headings instead, inside `<article>` when the page has one, with
+     * the chrome cut first. A page that harvests nothing falls back to the old whole-page strip.
+     */
+    internal fun extractArticle(html: String): String {
+        var body = html
+        val article = ARTICLE.find(html)
+        if (article != null && article.groupValues[1].length > 800) body = article.groupValues[1]
+        CUT_CHROME.forEach { regex -> body = regex.replace(body, " ") }
+        val kept = StringBuilder()
+        for (match in PROSE.findAll(body)) {
+            val text = cleanProse(match.groupValues[2])
+            val tag = match.groupValues[1].lowercase()
+            val minimum = if (tag.startsWith("h")) 12 else 60
+            if (text.length < minimum) continue
+            if (kept.isNotEmpty()) kept.append('\n')
+            kept.append(text)
+            if (kept.length > MAX_ARTICLE_CHARS) break
+        }
+        if (kept.length >= 200) return kept.toString()
+        // Nothing paragraph-shaped: strip the page and keep the long lines, which is what a
+        // JS-built or table-shaped page leaves behind.
+        CUT_BLOCKS.forEach { regex -> body = regex.replace(body, " ") }
+        val flat = BLOCK_BREAK.replace(body, "\n")
+        val stripped = unescape(TAG.replace(flat, " "))
+        return stripped.lineSequence()
+            .map { it.replace(HSPACE, " ").trim() }
+            .filter { it.length > 40 }
+            .joinToString("\n")
+            .replace(MULTI_NEWLINE, "\n")
+    }
+
+    private fun cleanProse(value: String): String {
+        var text = TAG.replace(value, " ")
+        text = unescape(text)
+        text = CITATION.replace(text, "")
+        text = text.replace(Regex("\\[\\s*edit\\s*]"), "")
+        text = text.replace(Regex("\\s+"), " ")
+        // A stripped tag leaves a space in front of its punctuation: "Villeneuve , from".
+        text = text.replace(Regex("\\s+([,.;:!?])"), "$1")
+        return text.trim()
+    }
+
     // ── reading ──────────────────────────────────────────────────────────────────────────────
 
     private fun read(hit: Hit): Source? {
         val html = fetch(hit.url) ?: return null
         if (looksLikeChallenge(html)) return null
-        val body = readable(html)
+        val body = extractArticle(html)
         if (body.length < 200) return null
         return Source(hit.title, hit.url, body.take(MAX_CHARS).trim())
     }
@@ -527,7 +813,12 @@ object WebResearch {
             val source = body.source()
             source.request(MAX_BYTES)
             val buffer = source.buffer
-            if (buffer.size > MAX_BYTES) buffer.readUtf8(MAX_BYTES) else buffer.readUtf8()
+            val bytes = if (buffer.size > MAX_BYTES) buffer.readByteArray(MAX_BYTES) else buffer.readByteArray()
+            // Decoded by the charset the server says it used. `readUtf8` assumed UTF-8 and turned
+            // every Latin-1 or Shift-JIS page into mojibake — unreadable pages are worse than none,
+            // because the model still quotes them.
+            val charset = body.contentType()?.charset() ?: Charsets.UTF_8
+            String(bytes, charset)
         }
     }.getOrNull()
 
@@ -535,25 +826,6 @@ object WebResearch {
         val lower = html.lowercase()
         return lower.contains("captcha") || lower.contains("are you a robot") ||
             lower.contains("unusual traffic")
-    }
-
-    /**
-     * Everything that is not prose is cut before the tags are stripped: scripts and styles would
-     * otherwise contribute their source code to the context, and nav/footer chrome is repeated on
-     * every page and says nothing.
-     */
-    private fun readable(html: String): String {
-        var text = html
-        CUT_BLOCKS.forEach { regex -> text = regex.replace(text, " ") }
-        BLOCK_BREAK.replace(text, "\n")
-        text = TAG.replace(text, " ")
-        text = unescape(text)
-        return text
-            .lineSequence()
-            .map { it.replace(HSPACE, " ").trim() }
-            .filter { it.length > 40 }
-            .joinToString("\n")
-            .replace(MULTI_NEWLINE, "\n\n")
     }
 
     /**
@@ -593,6 +865,52 @@ object WebResearch {
     private val BLOCK_BREAK = Regex(
         """</(p|div|li|h[1-6]|tr|section|article|br)>|<br\s*/?>""",
         RegexOption.IGNORE_CASE,
+    )
+
+    /** Characters handed over per `open_url` chunk. A long read continues with `nextOffset`. */
+    private const val PAGE_CHARS = 6_000
+
+    /** The whole article is extracted up to here; chunking happens after that. */
+    private const val MAX_ARTICLE_CHARS = 40_000
+
+    private val ARTICLE = Regex(
+        """<article[^>]*>(.*?)</article>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    /** Paragraphs and headings: the shape prose has, as opposed to the shape chrome has. */
+    private val PROSE = Regex(
+        """<(p|h1|h2|h3|h4|blockquote)\b[^>]*>(.*?)</\1>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    private val TITLE = Regex(
+        """<title[^>]*>(.*?)</title>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    private val ANCHOR = Regex(
+        """<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    /** Wikipedia's `[12]` footnotes: noise in a prompt, never a fact. */
+    private val CITATION = Regex("""\[\s*\d{1,3}\s*]""")
+
+    /** The page around the article: menus, banners, footers, embeds. */
+    private val CUT_CHROME = listOf(
+        Regex("""<script[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<style[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<noscript[^>]*>.*?</noscript>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<svg[^>]*>.*?</svg>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<template[^>]*>.*?</template>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<iframe[^>]*>.*?</iframe>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<nav[^>]*>.*?</nav>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<header[^>]*>.*?</header>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<footer[^>]*>.*?</footer>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<aside[^>]*>.*?</aside>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<form[^>]*>.*?</form>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL)),
     )
 
     private val ITEM = Regex("""<item[^>]*>.*?</item>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))

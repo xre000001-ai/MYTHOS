@@ -15,6 +15,9 @@ import app.mythos.ai.domain.AiProviders
 import app.mythos.ai.domain.AiRateLimit
 import app.mythos.ai.domain.ChatTurn
 import app.mythos.ai.domain.ModelKind
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import javax.inject.Inject
@@ -49,7 +52,7 @@ class AiChatEngine @Inject constructor(
         /** Fallback ids to try when the user has not picked a model. */
         private const val MODELS_PER_PROVIDER = 8
         /** How many times a turn may go back to the model with tool results before it has to answer. */
-        private const val MAX_TOOL_ROUNDS = 3
+        private const val MAX_TOOL_ROUNDS = 5
     }
 
     /** Providers with a key on this device, free tiers first. */
@@ -383,14 +386,23 @@ class AiChatEngine @Inject constructor(
                             produced = false
                             failure = null
                             round++
-                            // Plain loops, not forEach/map: both take non-suspending lambdas and the
-                            // emit below and the tool itself are suspending.
+                            // A plain loop, not forEach: emit is suspending.
                             for (call in calls) emit(AiEvent.ToolCall(call))
-                            val results = ArrayList<AiToolResult>(calls.size)
-                            for (call in calls) {
-                                val answer = toolbox.execute(call.name, call.argumentsJson)
-                                AiLog.add("  🔧 ${call.name}(${call.argumentsJson.take(80)}) → ${answer.length} chars")
-                                results.add(AiToolResult(call.id, call.name, answer))
+                            // Browsing is the slow part, so several calls run at once: reading three
+                            // sources costs one round trip instead of three. awaitAll keeps the
+                            // results in the order the model asked for them, which is what the
+                            // transcript has to match.
+                            val results = coroutineScope {
+                                calls.map { call ->
+                                    async {
+                                        val answer = toolbox.execute(call.name, call.argumentsJson)
+                                        AiLog.add(
+                                            "  🔧 ${call.name}(${call.argumentsJson.take(80)}) → " +
+                                                "${answer.length} chars",
+                                        )
+                                        AiToolResult(call.id, call.name, answer)
+                                    }
+                                }.awaitAll()
                             }
                             val pressed = if (exhausted) {
                                 listOf(ChatTurn(

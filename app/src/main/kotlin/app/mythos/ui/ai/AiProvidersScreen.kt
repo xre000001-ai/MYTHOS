@@ -232,8 +232,140 @@ fun AiProvidersScreen(
                         )
                     }
 
+                    // Google's own web results, when the user brings a key. The row is at the end
+                    // because it is optional: everything above it makes the assistant work.
+                    item("gsearch") { GoogleSearchCard(state = state, viewModel = viewModel) }
+
                     item("diag") { AiDiagnosticsCard(state = state, viewModel = viewModel) }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Google Custom Search, optional.
+ *
+ * Google's search page answers a script with a JavaScript shell that contains no results — measured,
+ * 93 KB of it and not one result link — so the only honest way to ask Google itself is its Custom
+ * Search API, and that needs a key and an engine id of the user's own. Without them the assistant
+ * searches Google's news index, Bing, Wikipedia and IMDb, which is why this card is optional and
+ * says so.
+ */
+@Composable
+private fun GoogleSearchCard(state: AiUiState, viewModel: AiChatViewModel) {
+    val configured = state.googleSearchKey.isNotBlank() && state.googleSearchCx.isNotBlank()
+    var keyDraft by rememberSaveable { mutableStateOf(state.googleSearchKey) }
+    var cxDraft by rememberSaveable { mutableStateOf(state.googleSearchCx) }
+    var opened by rememberSaveable { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+
+    // The saved value lands after the first frame (it comes from DataStore), so the fields are
+    // refreshed when it arrives — otherwise the card would open empty over a configured pair.
+    LaunchedEffect(state.googleSearchKey, state.googleSearchCx) {
+        if (!opened) {
+            keyDraft = state.googleSearchKey
+            cxDraft = state.googleSearchCx
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aiCard()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Google Search",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    if (configured) "Google first, then Google News, Bing, Wikipedia" else
+                        "Optional · without a key the assistant uses Google News, Bing, Wikipedia and IMDb",
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp,
+                    color = if (configured) accent.copy(alpha = 0.9f) else muted,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { opened = !opened }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    if (opened) "Close" else if (configured) "Edit" else "Add",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+            }
+        }
+        AnimatedVisibility(visible = opened) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API key", fontSize = 11.sp) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = cxDraft,
+                    onValueChange = { cxDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Search engine id (cx)", fontSize = 11.sp) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.16f))
+                            .clickable {
+                                viewModel.setGoogleSearch(keyDraft, cxDraft)
+                                opened = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text("Save", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = accent)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (configured) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    keyDraft = ""
+                                    cxDraft = ""
+                                    viewModel.setGoogleSearch("", "")
+                                    opened = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                        ) {
+                            Text("Clear", fontSize = 11.5.sp, color = muted)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "console.cloud.google.com → enable Custom Search API → key. " +
+                        "programmablesearchengine.google.com → your engine's cx. Free tier: 100 searches a day.",
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.sp,
+                    color = muted.copy(alpha = 0.8f),
+                )
             }
         }
     }
