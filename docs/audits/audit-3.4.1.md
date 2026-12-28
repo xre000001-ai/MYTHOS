@@ -140,3 +140,11 @@ not back.
 `gradle testDebugUnitTest test`, `:app:lintDebug` and `:app:assembleDebug` on CI. The AI changes are
 pure state-machine ordering (no wire format touched), so the round-20 provider probes still describe
 the requests: one model id, `browser_search` only when grounded, reasoning separated from the answer.
+
+---
+
+## House style
+
+Written in English, top to bottom — release notes, audits, commit messages and replies. Bengali
+appears only where it is quoted (a report, a title). A release body is read by people skimming a
+version page, and by whatever model the user asks about it; one language is enough for both.

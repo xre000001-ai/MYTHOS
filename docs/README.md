@@ -28,7 +28,7 @@ alone.
 
 | Document | Covers |
 | --- | --- |
-| [audits/audit-3.4.1.md](audits/audit-3.4.1.md) | Round 21: provider/model switching that sticks, voice search in the Discover bar, the hero-to-page seam |
+| [audits/audit-3.4.1.md](audits/audit-3.4.1.md) | Round 21: provider/model switching that sticks, voice search in the Discover bar, the hero-to-page seam, house style |
 | [audits/audit-3.4.0.md](audits/audit-3.4.0.md) | Round 20: provider-native web search (Groq's browser tool), reasoning kept out of the answer |
 | [audits/audit-3.3.0.md](audits/audit-3.3.0.md) | Round 19: real search box, page reader, browsing — and why Google's web results need a key |
 | [audits/audit-3.2.0.md](audits/audit-3.2.0.md) | Round 18: the assistant's tool loop, catalog metadata, the details page restored |
