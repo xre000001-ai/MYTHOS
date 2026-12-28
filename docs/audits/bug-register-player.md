@@ -398,3 +398,50 @@ Checked and clean: the only `!!` force-unwraps left in `ui/ai/AiMarkdown.kt` are
 parses untrusted bytes (png-ts unwrapping, HLS repair, manifest XML, subtitle shifting) is bounds-checked
 and covered by 127 tests.
 
+---
+
+## P. End-to-end verification inventory (3.4.4)
+
+What was actually checked, and with what evidence, rather than by eye.
+
+### Gates that ran
+
+| Gate | Result |
+|---|---|
+| Unit tests, all modules (CI, Gradle) | **379 tests, 0 failures** — `app` 54, `core:model` 25, `core:player` 125, `core:sources` 168, `core:designsystem` 7 |
+| Android Lint, all modules (CI) | clean, `BUILD SUCCESSFUL` |
+| Debug APK assemble (CI) | builds |
+| Release workflow | green: 5 signed APKs + `.aab` + R8 mapping + `SHA256SUMS.txt` |
+| Local JVM suite (`.verify`) | 127 tests, 127 passed |
+
+### Network stack, read line by line
+
+`NetworkModule.provideOkHttpClient` — 96 max requests / 24 per host, 50 MB disk cache in
+`mythos_http_cache`, `DynamicDohResolver`, `SslHostRecoveryInterceptor`, `NetworkErrorInterceptor`,
+a network interceptor that rewrites 4xx/5xx to `no-store` so error bodies never pollute the cache,
+`ConnectionPool(20, 5 min)`, 30/60/30 s timeouts with a 65 s call cap. Nothing here needed changing.
+
+`MythosApplication`'s fallback client — no cache on purpose (image/metadata fallback), 16/8 dispatcher,
+15/20 s timeouts, 25 s call cap. It installs a trust-all `X509TrustManager` and a permissive
+`hostnameVerifier`; the interceptor that uses it is gated by `isSafePublicImageRequest` (GET, https, no
+Authorization/Cookie header, no sensitive query key). **Recorded as an accepted risk, not a bug** — it
+is a deliberate last-resort image path, but it is the one place in the app that does not verify TLS.
+
+### Crash classes swept
+
+`PendingIntent.get*` — absent. `registerReceiver` — absent. `!!` — only in `AiMarkdown`, each guarded by
+a `.matches()` on the line above. `require`/`check`/`requireNotNull` in the player UI — absent.
+Service creation paths — guarded (`PB-67`, `PB-68`). External-player chooser flags — fixed (`PB-69`).
+
+### Deliberately not claimed
+
+A target of "at least twenty more bugs" was not met, and the register is not padded to reach it. The
+items below are the real remaining work, each of which needs its own design pass rather than a patch:
+
+- **PB-66** — mpv playback has no media notification / lock-screen controls. Media3 needs a `Player`;
+  the mpv path needs an adapter that forwards position, state and transport commands.
+- **PB-44** — the error card is suppressed in Picture-in-Picture.
+- **PB-45** — the player screen updates position at 2 Hz at a level that recomposes more of the tree
+  than it needs to.
+- **PB-46** — an extensionless manifest URL is not recognised as a manifest for the thumbnail path.
+
