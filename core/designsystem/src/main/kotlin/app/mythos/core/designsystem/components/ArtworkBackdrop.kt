@@ -14,10 +14,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.BitmapImage
@@ -42,6 +46,9 @@ import android.graphics.Bitmap
 
 /** The size the artwork is fetched and blurred at. Large enough to keep shapes, tiny enough to blur. */
 private const val THUMBNAIL_PX = 128
+
+/** How far below a billboard the page wash takes to reach full strength, as a page fraction. */
+private const val WASH_FADE = 0.16f
 
 /** How many titles keep their prepared backdrop in memory. 128² × 4 B ≈ 64 KB each. */
 private const val CACHE_ENTRIES = 8
@@ -226,7 +233,35 @@ fun CinematicBackdrop(
     backdrop: ArtworkBackdrop,
     modifier: Modifier = Modifier,
     extraScrim: Float = 0f,
+    /**
+     * Where the wash is allowed to begin, as a fraction of the page height.
+     *
+     * A page that puts a sharp billboard across the top is showing the same artwork twice: sharp in
+     * the billboard, blurred behind the page. At the billboard's bottom edge the wash used to be at
+     * full strength already, so the eye caught one straight line where a photograph turned into a
+     * smear — "it suddenly goes blurry". With a start point the wash is held at zero under the
+     * billboard and grows in over [WASH_FADE] of the page below it, which is a cross-fade the eye
+     * reads as depth instead of as an edge. 0 keeps the whole-page wash every other screen wants.
+     */
+    washStartFraction: Float = 0f,
 ) {
+    val washMask = remember(washStartFraction) {
+        if (washStartFraction <= 0f) {
+            null
+        } else {
+            // Stops have to climb: a duplicate would be a malformed gradient, and a start this far
+            // down the page lands the end exactly on 1f.
+            val start = washStartFraction.coerceIn(0.02f, 0.86f)
+            val end = (start + WASH_FADE).coerceAtMost(1f)
+            val stops = buildList {
+                add(0f to Color.Transparent)
+                add(start to Color.Transparent)
+                if (end > start) add(end to Color.White)
+                if (end < 1f) add(1f to Color.White)
+            }
+            Brush.verticalGradient(*stops.toTypedArray())
+        }
+    }
     Box(modifier.fillMaxSize()) {
         Crossfade(
             targetState = backdrop.image,
@@ -238,7 +273,20 @@ fun CinematicBackdrop(
                     bitmap = image,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = if (washMask == null) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        // DstIn keeps the picture and multiplies its alpha by the mask, which needs
+                        // its own compositing layer — without Offscreen the mask would also eat the
+                        // page colour underneath.
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(brush = washMask, blendMode = BlendMode.DstIn)
+                            }
+                    },
                 )
             }
         }

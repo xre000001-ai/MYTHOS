@@ -451,11 +451,23 @@ fun DetailsScreen(
         animationSpec = tween(durationMillis = 320, easing = LinearOutSlowInEasing),
         label = "detailsDominantBackground",
     )
+    // What the content below the hero is actually drawn on, so the hero can fade into exactly it.
+    val heroMeltColor = when (backgroundMode) {
+        MetaBackgroundMode.DOMINANT_COLOR -> dominantPageColor
+        else -> tokens.canvasColor
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(tokens.canvasColor)) {
         when (backgroundMode) {
             MetaBackgroundMode.NORMAL -> Unit
-            MetaBackgroundMode.CINEMATIC -> CinematicBackdrop(pageArtwork)
+            // The wash begins where the billboard ends (see washStartFraction): holding it at zero
+            // under the picture and letting it rise below is what removes the "it suddenly goes
+            // blurry" line at the hero's bottom edge.
+            MetaBackgroundMode.CINEMATIC -> CinematicBackdrop(
+                backdrop = pageArtwork,
+                washStartFraction = (layout.detailsHeroHeight.value / layout.heightDp)
+                    .coerceIn(0f, 0.86f),
+            )
             MetaBackgroundMode.DOMINANT_COLOR -> Box(
                 modifier = Modifier.fillMaxSize().background(dominantPageColor),
             )
@@ -524,6 +536,28 @@ fun DetailsScreen(
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
                         forceDynamic = backgroundMode == MetaBackgroundMode.DOMINANT_COLOR,
+                    )
+                    // The picture ends here and the page starts. Without this the hero stopped on a
+                    // straight line, and on key art whose lower third is already soft that line is
+                    // exactly where the eye lands: the artwork looked like it blurred out of
+                    // nowhere. The last stretch of the picture now fades into the page colour the
+                    // content below actually sits on, in one continuous ramp, so the join is a
+                    // gradient with nothing to catch.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(if (isWide) 128.dp else 96.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to heroMeltColor.copy(alpha = 0f),
+                                    0.30f to heroMeltColor.copy(alpha = 0.16f),
+                                    0.55f to heroMeltColor.copy(alpha = 0.46f),
+                                    0.78f to heroMeltColor.copy(alpha = 0.78f),
+                                    0.92f to heroMeltColor.copy(alpha = 0.94f),
+                                    1.00f to heroMeltColor,
+                                ),
+                            ),
                     )
                     if (metaTrailerActive) {
                         HeroTrailerMuteChip(

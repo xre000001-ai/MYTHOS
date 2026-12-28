@@ -1,6 +1,12 @@
 package app.mythos.ui.discover
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -44,12 +50,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -142,6 +147,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import javax.inject.Inject
 
 data class AddonChipOption(
@@ -993,6 +999,66 @@ fun DiscoverScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
 
+    // --- voice search -----------------------------------------------------------------------
+    // The recogniser ships with the phone (Google, the OEM app, or the on-device service), so the
+    // system's own listening UI opens and hands back text: no RECORD_AUDIO permission of our own
+    // and no audio buffer to manage, which is what keeps this from failing on devices where the
+    // app was denied the microphone. A result that is empty, a phone with no recogniser installed
+    // and a blocked microphone are each reported in one short line under the bar, because a mic
+    // that does nothing when tapped is indistinguishable from a mic that is not wired up.
+    var voiceNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(voiceNotice) {
+        if (voiceNotice != null) {
+            delay(4_000L)
+            voiceNotice = null
+        }
+    }
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) {
+            // The sheet was dismissed, or nothing was heard. Both are silent on purpose: a user
+            // who cancelled does not need to be told what they just did.
+            Unit
+        } else {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.map { it.trim() }
+                ?.firstOrNull { it.isNotEmpty() }
+            if (spoken.isNullOrEmpty()) {
+                voiceNotice = "Nothing was heard — tap the mic and try again"
+            } else {
+                viewModel.updateQuery(spoken)
+                // A spoken title is already final, so a one-character query ("D") is not held
+                // back by the debounce the way typing it would be.
+                if (spoken.length == 1) viewModel.setForcedShortQuery(spoken)
+                keyboardController?.hide()
+            }
+        }
+    }
+    val startVoiceSearch: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
+            // The phone's own language, so a Bengali title is recognised as Bengali; the
+            // recogniser's sheet can still be switched to another language there.
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a movie, series or anime name")
+        }
+        keyboardController?.hide()
+        try {
+            voiceLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            voiceNotice = "No voice input on this device — type the title instead"
+        } catch (_: SecurityException) {
+            voiceNotice = "Voice input is blocked — allow the microphone in settings"
+        }
+    }
+
     LaunchedEffect(searchReselectTick) {
         // Long-press on the Easy Touch bubble re-lands here: focus the real search field, keypad up.
         if (viewModel.consumeReselectTick(searchReselectTick)) {
@@ -1205,17 +1271,21 @@ fun DiscoverScreen(
             .statusBarsPadding()
             .padding(horizontal = layout.edgePadding),
     ) {
-        Spacer(Modifier.height(14.dp))
+        // The bar IS the top of this screen now. The "Discover" heading and the round icon beside it
+        // (the grid / rows switch that turned the page into a wall of every title) are gone by
+        // request: the page opens on the search field and the trending rows, with nothing above
+        // them to scroll past. Search mode keeps its header, because Unified / Addons has to live
+        // somewhere and the word "Search" is what tells the two modes apart.
+        Spacer(Modifier.height(if (isSearchMode) 14.dp else 6.dp))
 
-        // === TOP HEADER (Title + Nuvio Mode Toggle) ===
-        Row(
+        if (isSearchMode) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isSearchMode) "Search" else "Discover",
+                    text = "Search",
                     style = MaterialTheme.typography.displaySmall,
                 )
             }
@@ -1224,62 +1294,36 @@ fun DiscoverScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (activeAddonCount > 0) {
-                    if (isSearchMode) {
-                        val isUnified = prefs.searchGroupingMode == SearchGroupingMode.UNIFIED
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(MythosColors.Mist)
-                                .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            SearchModePill(
-                                label = "Unified",
-                                selected = isUnified,
-                                accent = tokens.accent,
-                                onClick = {
-                                    viewModel.collapseExpanded()
-                                    viewModel.setSearchGroupingMode(SearchGroupingMode.UNIFIED)
-                                },
-                            )
-                            SearchModePill(
-                                label = "Addons",
-                                selected = !isUnified,
-                                accent = tokens.accent,
-                                onClick = {
-                                    viewModel.collapseExpanded()
-                                    viewModel.setSearchGroupingMode(SearchGroupingMode.PER_ADDON)
-                                },
-                            )
-                        }
-                    } else {
-                        val isGrid = prefs.discoverDefaultLayout == DiscoverLayoutMode.GRID
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(if (isGrid) tokens.accent.copy(alpha = 0.2f) else MythosColors.Mist)
-                                .border(
-                                    0.75.dp,
-                                    if (isGrid) tokens.accent.copy(alpha = 0.55f) else MythosColors.HairlineSubtle,
-                                    CircleShape,
-                                )
-                                .clickable {
-                                    viewModel.collapseExpanded()
-                                    viewModel.setDiscoverLayoutMode(
-                                        if (isGrid) DiscoverLayoutMode.ROWS else DiscoverLayoutMode.GRID,
-                                    )
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (isGrid) Icons.Rounded.ViewCarousel else Icons.Rounded.Layers,
-                                contentDescription = if (isGrid) "Switch to Rows" else "Switch to Grid",
-                                tint = if (isGrid) tokens.accent else Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    // Only reachable in search mode now (the whole row above is skipped in
+                    // Discover), so the grid / rows icon that used to sit here is gone with the
+                    // heading. Grid mode is still a setting; it is just not a button on this page.
+                    val isUnified = prefs.searchGroupingMode == SearchGroupingMode.UNIFIED
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MythosColors.Mist)
+                            .border(0.75.dp, MythosColors.HairlineSubtle, RoundedCornerShape(50))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        SearchModePill(
+                            label = "Unified",
+                            selected = isUnified,
+                            accent = tokens.accent,
+                            onClick = {
+                                viewModel.collapseExpanded()
+                                viewModel.setSearchGroupingMode(SearchGroupingMode.UNIFIED)
+                            },
+                        )
+                        SearchModePill(
+                            label = "Addons",
+                            selected = !isUnified,
+                            accent = tokens.accent,
+                            onClick = {
+                                viewModel.collapseExpanded()
+                                viewModel.setSearchGroupingMode(SearchGroupingMode.PER_ADDON)
+                            },
+                        )
                     }
                 }
             }
@@ -1310,19 +1354,41 @@ fun DiscoverScreen(
                     modifier = Modifier.size(20.dp),
                 )
             },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Clear search",
-                        tint = MythosColors.TextSecondary,
+            // Clear + mic share the trailing slot. The mic is always there, even with text in the
+            // bar: replacing what was typed with what was said is the common case, and hiding the
+            // mic behind an empty field made it disappear exactly when a mistake was noticed.
+            trailingIcon = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (query.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = MythosColors.TextSecondary,
+                            modifier = Modifier
+                                .size(19.dp)
+                                .clip(CircleShape)
+                                .clickable { viewModel.clearQuery() },
+                        )
+                    }
+                    Box(
                         modifier = Modifier
-                            .size(19.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
-                            .clickable { viewModel.clearQuery() },
-                    )
+                            .clickable(onClick = startVoiceSearch),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Mic,
+                            contentDescription = "Search by voice",
+                            tint = if (isSearchMode) tokens.accent else MythosColors.TextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
-            } else null,
+            },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
                 onSearch = {
@@ -1334,6 +1400,18 @@ fun DiscoverScreen(
             ),
             modifier = searchBoxModifier,
         )
+
+        // Only ever non-null for a voice attempt that could not produce a word.
+        AnimatedVisibility(visible = voiceNotice != null) {
+            Text(
+                text = voiceNotice.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MythosColors.TextMuted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, start = 2.dp),
+            )
+        }
 
         Spacer(Modifier.height(10.dp))
 

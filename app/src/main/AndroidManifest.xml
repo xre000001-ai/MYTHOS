@@ -15,6 +15,15 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="video/*" />
         </intent>
+        <!-- Voice search in the Discover bar: the recogniser is a separate app (Google, the OEM
+             one, or the on-device service). Without these two entries Android 11+ hides it from
+             this app and the mic would look dead on a phone that has it installed. -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application

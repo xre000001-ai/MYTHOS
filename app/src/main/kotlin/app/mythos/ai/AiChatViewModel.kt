@@ -200,20 +200,26 @@ class AiChatViewModel @Inject constructor(
             }
             val latest = conversations.all().firstOrNull()
 
+            // A saved model that cannot chat (an image or embedding id from before the picker
+            // filtered them) is not restored: the panel would open ready to send, and every send
+            // would come back empty.
+            val restoredModel = extended?.aiModel
+                ?.takeIf { m ->
+                    m.isNotBlank() && infoSnapshot[providerId]?.get(m)?.isTextChat != false
+                }
+                ?: snapshot[providerId]?.firstOrNull { m ->
+                    infoSnapshot[providerId]?.get(m)?.isTextChat != false
+                }
+                ?: AiProviders.byId(providerId).defaultModel
             _state.update {
                 it.copy(
                     providerId = providerId,
-                    // A saved model that cannot chat (an image or embedding id from before the
-                    // picker filtered them) is not restored: the panel would open ready to send,
-                    // and every send would come back empty.
-                    model = extended?.aiModel
-                        ?.takeIf { m ->
-                            m.isNotBlank() && infoSnapshot[providerId]?.get(m)?.isTextChat != false
-                        }
-                        ?: snapshot[providerId]?.firstOrNull { m ->
-                            infoSnapshot[providerId]?.get(m)?.isTextChat != false
-                        }
-                        ?: AiProviders.byId(providerId).defaultModel,
+                    model = restoredModel,
+                    // The model the panel opened on IS the user's pick — it was saved by the last
+                    // chooseModel. Without this, leaving the provider and coming back forgot it
+                    // (chosenModel started empty) and the first model in the list took over: the
+                    // "I switched and it switched itself back" report.
+                    chosenModel = mapOf(providerId to restoredModel),
                     customBaseUrl = extended?.aiCustomBaseUrl.orEmpty(),
                     webResearch = webResearch,
                     googleSearchKey = extended?.aiGoogleSearchKey.orEmpty(),
@@ -534,6 +540,8 @@ class AiChatViewModel @Inject constructor(
             val result = engine.refreshModels(spec, _state.value.customBaseUrl)
             result.fold(
                 onSuccess = { ids ->
+                    // What the provider says each id is, for the chat-only fallback below.
+                    val freshInfos = catalog.infos(spec).associateBy { it.id }
                     _state.update { current ->
                         // A model the USER picked must never be swapped out silently. A refresh that
                         // lands a moment after the pick used to snap the selector to the first live
@@ -544,16 +552,20 @@ class AiChatViewModel @Inject constructor(
                             !ids.contains(current.model)
                         val nextModel = when {
                             current.providerId != spec.id -> current.model
-                            ids.contains(current.model) -> current.model
-                            pickedNotOffered -> current.model
-                            else -> ids.firstOrNull() ?: spec.defaultModel
+                            // A model that is already chosen is never replaced by a listing. This
+                            // whole `when` used to end in `ids.firstOrNull()`, and a refresh that
+                            // landed one frame after a provider switch moved the selector to
+                            // whatever sorts first in the catalogue — often an image or embedding
+                            // id, which cannot answer at all. That is the selector "sticking".
+                            current.model.isNotBlank() -> current.model
+                            else -> freshInfos.entries.firstOrNull { it.value.isTextChat }?.key
+                                ?: ids.firstOrNull()
+                                ?: spec.defaultModel
                         }
                         current.copy(
                             loading = current.loading - spec.id,
                             catalog = current.catalog + (spec.id to ids),
-                            catalogInfo = current.catalogInfo + (
-                                spec.id to catalog.infos(spec).associateBy { it.id }
-                                ),
+                            catalogInfo = current.catalogInfo + (spec.id to freshInfos),
                             liveCatalog = current.liveCatalog + spec.id,
                             notes = current.notes + (spec.id to "${spec.label}: ${ids.size} models"),
                             // A listing is not a working account: keep a balance warning until a
@@ -1003,7 +1015,11 @@ class AiChatViewModel @Inject constructor(
 
             engine.chat(
                 preferredProviderId = spec.id,
-                preferredModel = _state.value.model,
+                // `requestedModel`, not `_state.value.model`: the web-research phase above can take
+                // seconds, and anything that re-read the state here sent the request out with a
+                // model the user had already moved away from — including the first id in the list
+                // when a catalogue refresh landed mid-send. The pick is captured once, at send.
+                preferredModel = requestedModel,
                 customBaseUrl = _state.value.customBaseUrl,
                 system = systemPrompt() + researchBlock,
                 turns = turns,

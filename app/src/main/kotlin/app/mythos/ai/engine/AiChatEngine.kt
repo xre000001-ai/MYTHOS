@@ -70,17 +70,21 @@ class AiChatEngine @Inject constructor(
     fun chain(preferredProviderId: String): List<AiProviderSpec> {
         val keyed = keyedProviders()
         if (keyed.isEmpty()) return emptyList()
-        val preferred = AiProviders.optional(preferredProviderId)
-        val ordered = if (preferred != null && keyed.any { it.id == preferred.id }) {
-            listOf(preferred) + keyed.filterNot { it.id == preferred.id }
-        } else {
-            keyed
-        }
+        val preferred = keyed.firstOrNull { it.id == preferredProviderId }
         // A provider that just said 429 or 500 waits at the back of the queue instead of being
         // asked the same question again one message later. It is never dropped: on a device with
         // one key, the cooling provider is still the only one that can answer.
-        val (healthy, cooling) = ordered.partition { !health.isCooling(it.id) }
-        return healthy + cooling
+        //
+        // The provider the user selected is the one exception, and it is sorted on its own. It used
+        // to be partitioned together with the rest, so one 429 in an earlier turn pushed the pick
+        // behind every other key on the device for the whole cooldown — and the reply then came
+        // from the first provider in the list on its first model, which is exactly the "it answered
+        // with the top provider's top model instead of mine" report. A cooling pick is tried first
+        // anyway: one attempt costs one round trip, and being told "try again in 20s" by the
+        // provider the user chose is honest, while a silent answer from somewhere else is not.
+        val rest = keyed.filter { it.id != preferred?.id }
+        val (healthy, cooling) = rest.partition { !health.isCooling(it.id) }
+        return listOfNotNull(preferred) + healthy + cooling
     }
 
     /**
