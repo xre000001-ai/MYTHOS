@@ -225,6 +225,9 @@ class AiHttp @Inject constructor(
                         )
                         emit(AiEvent.Reported(spec.id, reportedName, fingerprint))
                     }
+                    if (whole.contains("\"executed_tools\"")) {
+                        AiLog.add("   provider ran its own web search for this turn")
+                    }
                     val text = wire.extractWholeBody(whole)
                     if (text.isNotBlank()) {
                         emit(AiEvent.Delta(text))
@@ -247,6 +250,11 @@ class AiHttp @Inject constructor(
                 var midFailure: AiFailure? = null
                 // A round that only asked for a tool produced no text, and that is not a failure.
                 var toolCalled = false
+                // Reasoning models stream their thinking in a separate field. It is held here and
+                // shown only if no answer text ever arrives.
+                val thinking = StringBuilder()
+                // The provider searched on its own (Groq's built-in browser tool and friends).
+                var providerSearched = false
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     if (line.isBlank() || line.startsWith("event:") || line.startsWith(":")) continue
@@ -289,6 +297,10 @@ class AiHttp @Inject constructor(
                             toolCalled = true
                             emit(event)
                         }
+                        is AiEvent.Thinking -> {
+                            // Accumulated, never shown: the reader asked for the answer.
+                            thinking.append(event.text)
+                        }
                         // A provider can send an error frame in the middle of a stream. It used to be
                         // swallowed and replaced by the generic "no text" message below, so the only
                         // record of what actually went wrong was thrown away.
@@ -297,6 +309,13 @@ class AiHttp @Inject constructor(
                             emit(event)
                         }
                         else -> Unit
+                    }
+                    // The provider's own search ran inside this request. That is the difference
+                    // between an answer written from memory and one written from the live web, so
+                    // it is worth one line in Diagnostics.
+                    if (!providerSearched && payload.contains("\"executed_tools\"")) {
+                        providerSearched = true
+                        AiLog.add("   provider ran its own web search for this turn")
                     }
                     if (midFailure != null) break
                     if (payload.contains("\"message_stop\"") ||
@@ -311,11 +330,19 @@ class AiHttp @Inject constructor(
                     "   stream closed after $chunks chunks (text=$produced, error=${midFailure != null})",
                 )
                 if (!produced && !toolCalled && midFailure == null) {
-                    emit(AiEvent.Failure(AiFailure(
-                        AiFailure.Kind.SERVER,
-                        "${spec.label}: connected, but the model returned no text — it may have spent " +
-                            "the whole reply budget on reasoning.",
-                    )))
+                    if (thinking.isNotEmpty()) {
+                        // All thinking, no answer: a reasoning model that ran out of budget before
+                        // it wrote the summary. Showing the work beats an empty bubble.
+                        AiLog.add("   no answer text — showing ${thinking.length} chars of reasoning")
+                        emit(AiEvent.Delta(thinking.toString()))
+                        emit(AiEvent.Done)
+                    } else {
+                        emit(AiEvent.Failure(AiFailure(
+                            AiFailure.Kind.SERVER,
+                            "${spec.label}: connected, but the model returned no text — it may have " +
+                                "spent the whole reply budget on reasoning.",
+                        )))
+                    }
                 } else if (produced || toolCalled) {
                     emit(AiEvent.Done)
                 }

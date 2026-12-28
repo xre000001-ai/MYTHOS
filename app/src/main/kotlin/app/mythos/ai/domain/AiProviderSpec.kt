@@ -56,6 +56,14 @@ data class AiProviderSpec(
     val freeDailyLimit: Int? = null,
     /** Short one-liner shown on the capability strip in chat. */
     val speedLabel: String = "fast",
+    /**
+     * The provider runs a web search for the model, server-side, from a built-in tool the request
+     * asks for. Measured on Groq: `{"type":"browser_search"}` in `tools` makes the model search
+     * before it answers, with no round trip through this app and no key beyond the one already set.
+     * Gemini and Anthropic do the same through their own wires, which is why this flag is only for
+     * the OpenAI-shaped providers that have one.
+     */
+    val nativeSearch: Boolean = false,
 ) {
     /** Short label for dense chips, e.g. "Google Gemini" -> "Gemini". */
     val shortLabel: String
@@ -92,6 +100,8 @@ object AiProviders {
         accent = 0xFFF55036,
         freeDailyLimit = 1_000,
         speedLabel = "fastest",
+        // Verified against the live API: gpt-oss-20b and gpt-oss-120b both search when asked.
+        nativeSearch = true,
     )
 
     val GEMINI = AiProviderSpec(

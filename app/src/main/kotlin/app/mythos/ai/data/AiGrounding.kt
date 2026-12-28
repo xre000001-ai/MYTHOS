@@ -41,11 +41,18 @@ class AiGrounding @Inject constructor(
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val inFlight = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-    /** Providers whose API offers its own search tool. */
-    fun supportedBy(spec: AiProviderSpec): Boolean = when (spec.protocol) {
-        AiProtocol.GEMINI, AiProtocol.ANTHROPIC -> true
-        AiProtocol.OPENAI -> false
-    }
+    /**
+     * Providers whose API offers its own search tool.
+     *
+     * Gemini and Anthropic expose it as a server-side tool in their own dialects; Groq exposes it as
+     * a built-in tool type on the OpenAI-shaped API (`{"type":"browser_search"}`), which is why the
+     * flag lives on the provider rather than being inferred from the protocol.
+     */
+    fun supportedBy(spec: AiProviderSpec): Boolean =
+        spec.nativeSearch || (when (spec.protocol) {
+            AiProtocol.GEMINI, AiProtocol.ANTHROPIC -> true
+            AiProtocol.OPENAI -> false
+        })
 
     private fun key(spec: AiProviderSpec, model: String) = "${spec.id}::${model.trim().lowercase()}"
 
@@ -73,6 +80,13 @@ class AiGrounding @Inject constructor(
      */
     suspend fun usable(http: AiHttp, spec: AiProviderSpec, apiKey: String, model: String, baseUrl: String): Boolean {
         if (!supportedBy(spec) || apiKey.isBlank() || model.isBlank() || baseUrl.isBlank()) return false
+        // A provider that carries a built-in search tool needs no handshake: a probe would have to
+        // run a whole search to prove anything (the tool is executed server-side, so a 16-token
+        // request proves nothing), and a failed grounded turn already fails over in the engine.
+        if (spec.nativeSearch) {
+            AiLog.add("native web search · ${spec.label} · $model has a built-in browser tool")
+            return true
+        }
         val cacheKey = key(spec, model)
         cached(cacheKey)?.let { return it }
         inFlight[cacheKey]?.let { return it }

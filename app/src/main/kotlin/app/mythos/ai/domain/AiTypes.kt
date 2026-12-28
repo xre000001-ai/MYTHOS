@@ -87,6 +87,17 @@ sealed interface AiEvent {
     data class Delta(val text: String) : AiEvent
 
     /**
+     * The model thinking out loud, not the answer.
+     *
+     * Reasoning models (gpt-oss on Groq, DeepSeek R1, QwQ) stream their chain of thought in a
+     * separate field. It used to be spliced into the reply, so an answer began with paragraphs of
+     * the model arguing with itself — and with a built-in web search the thinking is long, because
+     * it includes deciding what to search for. It is kept apart here: [AiHttp] uses it as the reply
+     * only when nothing else was ever produced.
+     */
+    data class Thinking(val text: String) : AiEvent
+
+    /**
      * A tool the model wants run. Emitted once per call, after the stream that carried it has been
      * assembled — the fragments themselves arrive as [ToolCallDelta].
      */

@@ -107,12 +107,14 @@ class GroundedRequestTest {
 
     @Test
     fun anOpenAiCompatibleProviderIsNeverSentAToolItDoesNotHave() {
+        // OpenRouter (like most OpenAI-shaped APIs) has no built-in browser of its own; asking it
+        // for one is a 400 that costs the whole turn.
         val body = bodyOf(
             OpenAiWire.chatRequest(
-                spec = AiProviders.GROQ,
-                base = "https://api.groq.com/openai/v1",
+                spec = AiProviders.OPENROUTER,
+                base = "https://openrouter.ai/api/v1",
                 apiKey = "k",
-                model = "llama-3.3-70b-versatile",
+                model = "google/gemini-3.5-flash-lite",
                 system = "You are MYTHOS.",
                 turns = turns,
                 maxOutput = 100,
@@ -120,5 +122,58 @@ class GroundedRequestTest {
             ),
         )
         assertThat(body).doesNotContain("\"tools\"")
+    }
+
+    @Test
+    fun groqIsAskedForItsOwnBrowserOnlyWhenGrounded() {
+        fun request(grounded: Boolean) = bodyOf(
+            OpenAiWire.chatRequest(
+                spec = AiProviders.GROQ,
+                base = "https://api.groq.com/openai/v1",
+                apiKey = "k",
+                model = "openai/gpt-oss-20b",
+                system = "You are MYTHOS.",
+                turns = turns,
+                maxOutput = 100,
+                grounded = grounded,
+            ),
+        )
+
+        val grounded = request(true)
+        // Measured against the live API: this exact tool makes the model search before answering.
+        assertThat(grounded).contains("\"type\":\"browser_search\"")
+        // gpt-oss spends its budget on thinking first; low effort is what leaves room for an answer.
+        assertThat(grounded).contains("\"reasoning_effort\":\"low\"")
+
+        val plain = request(false)
+        assertThat(plain).doesNotContain("browser_search")
+        assertThat(plain).doesNotContain("\"tools\"")
+    }
+
+    @Test
+    fun groqsBrowserToolAndTheAppsOwnToolsCanTravelTogether() {
+        // Verified live: the API accepts a mixed tool list and the model uses the browser one.
+        val body = bodyOf(
+            OpenAiWire.chatRequest(
+                spec = AiProviders.GROQ,
+                base = "https://api.groq.com/openai/v1",
+                apiKey = "k",
+                model = "openai/gpt-oss-20b",
+                system = "You are MYTHOS.",
+                turns = turns,
+                maxOutput = 100,
+                grounded = true,
+                tools = listOf(
+                    app.mythos.ai.domain.AiToolSpec(
+                        name = "search_catalog",
+                        description = "Search the installed addons.",
+                        parametersJson = """{"type":"object","properties":{"query":{"type":"string"}}}""",
+                    ),
+                ),
+            ),
+        )
+        assertThat(body).contains("browser_search")
+        assertThat(body).contains("search_catalog")
+        assertThat(body).contains("\"tool_choice\":\"auto\"")
     }
 }

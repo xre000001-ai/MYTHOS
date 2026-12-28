@@ -95,27 +95,34 @@ object OpenAiWire : AiWire {
         }
         // Tools, in OpenAI's dialect. `tool_choice: auto` lets the model decide; a provider that
         // does not support tools answers with a 400 and the engine retries the turn without them.
-        if (tools.isNotEmpty()) {
-            body.put(
-                "tools",
-                JSONArray().apply {
-                    tools.forEach { tool ->
-                        put(
-                            JSONObject()
-                                .put("type", "function")
-                                .put(
-                                    "function",
-                                    JSONObject()
-                                        .put("name", tool.name)
-                                        .put("description", tool.description)
-                                        .put("parameters", runCatching { JSONObject(tool.parametersJson) }
-                                            .getOrDefault(JSONObject().put("type", "object"))),
-                                ),
-                        )
-                    }
-                },
+        val toolArray = JSONArray()
+        tools.forEach { tool ->
+            toolArray.put(
+                JSONObject()
+                    .put("type", "function")
+                    .put(
+                        "function",
+                        JSONObject()
+                            .put("name", tool.name)
+                            .put("description", tool.description)
+                            .put("parameters", runCatching { JSONObject(tool.parametersJson) }
+                                .getOrDefault(JSONObject().put("type", "object"))),
+                    ),
             )
-            body.put("tool_choice", "auto")
+        }
+        // Some providers run a search for the model themselves. Groq's built-in tool is measured:
+        // with `{"type":"browser_search"}` in `tools` the model searches before answering, from the
+        // provider's own index, and cites what it read. It mixes with function tools — verified — so
+        // a grounded turn still offers the app's catalog tools when the caller wants both.
+        if (grounded && spec.nativeSearch) {
+            toolArray.put(JSONObject().put("type", "browser_search"))
+        }
+        if (toolArray.length() > 0) {
+            body.put("tools", toolArray)
+            // Only the function tools are the model's to choose between in the usual sense; the
+            // provider's browser tool is invoked by the provider. Asking for `auto` alongside it is
+            // harmless and keeps the function tools callable.
+            if (tools.isNotEmpty()) body.put("tool_choice", "auto")
         }
         // gpt-oss on Groq is a reasoning model: at the default effort the thinking stream eats the
         // reply budget and `content` comes back empty (verified against the live API — 16 tokens of
@@ -182,13 +189,14 @@ object OpenAiWire : AiWire {
                 argumentsFragment = function?.opt("arguments") as? String,
             )
         }
-        // Some models — DeepSeek R1, QwQ, vLLM and Groq's gpt-oss at higher effort — stream their
-        // thinking in `reasoning_content` and the answer in `content`. When a reply is all thinking
-        // the bubble stayed empty and the model looked broken. Nothing is invented here: if the
-        // provider sent text under either reasoning key, that text is the reply.
+        // Some models — DeepSeek R1, QwQ, vLLM and Groq's gpt-oss — stream their thinking in
+        // `reasoning_content` and the answer in `content`. This used to be returned as answer text,
+        // so a reply opened with paragraphs of the model arguing with itself; with a built-in web
+        // search it is worse, because the thinking includes choosing the query. It is a separate
+        // event now, and [AiHttp] falls back to it only when no answer ever arrives.
         val thinking = (delta.opt("reasoning_content") as? String)
             ?: (delta.opt("reasoning") as? String)
-        return if (thinking.isNullOrEmpty()) null else AiEvent.Delta(thinking)
+        return if (thinking.isNullOrEmpty()) null else AiEvent.Thinking(thinking)
     }.getOrNull()
 
     override fun extractWholeBody(body: String): String = runCatching {

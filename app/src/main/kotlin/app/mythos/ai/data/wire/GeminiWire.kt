@@ -183,14 +183,21 @@ object GeminiWire : AiWire {
             ?.optJSONArray("parts")
             ?.let { parts ->
                 val builder = StringBuilder()
+                val thoughts = StringBuilder()
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
-                    // Thinking models stream their reasoning as parts flagged thought=true; those
-                    // were being appended to the answer, so the user read the model's own notes.
-                    if (part.optBoolean("thought", false)) continue
-                    builder.append((part.opt("text") as? String).orEmpty())
+                    val text = (part.opt("text") as? String).orEmpty()
+                    // Thinking models stream their reasoning as parts flagged thought=true. Those
+                    // were once appended to the answer; now they are held apart and only shown when
+                    // the model never gets as far as writing the reply.
+                    if (part.optBoolean("thought", false)) {
+                        thoughts.append(text)
+                        continue
+                    }
+                    builder.append(text)
                 }
                 if (builder.isNotEmpty()) return AiEvent.Delta(builder.toString())
+                if (thoughts.isNotEmpty()) return AiEvent.Thinking(thoughts.toString())
             }
         // No text this chunk. A candidate that ended on its own tool call, a safety block or a
         // recitation stop is not "nothing" — it is a specific reason, and saying it turns a

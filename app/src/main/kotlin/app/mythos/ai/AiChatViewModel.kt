@@ -941,13 +941,23 @@ class AiChatViewModel @Inject constructor(
                     withContext(Dispatchers.IO) { WebResearch.look(prompt) }
                 }.getOrNull()
                 researchBlock = bundle?.asPromptBlock().orEmpty()
+                val found = bundle?.sources?.size ?: 0
                 if (researchBlock.isNotEmpty()) {
-                    AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
+                    AiLog.add("web research · $found sources · ${prompt.take(48)}")
                     bundle?.sources?.take(4)?.forEach { source ->
                         AiLog.add("   · ${source.title.take(70)}")
                     }
-                } else {
-                    // Nothing local. Ask the provider to search, when its key allows it.
+                }
+                // Thin or empty local research, and the provider can search for itself — Groq's
+                // built-in browser tool, Gemini's google_search, Anthropic's web_search. Then the
+                // model searches inside the provider, from the provider's own index, in the same
+                // request: no round trip through this app and no second set of pages to read.
+                //
+                // This is an escalation, not a replacement. Running it on every turn cost a real
+                // failure once: a refused 429 tool left the turn with no research at all. One
+                // source is enough for the model to tell whether a question was covered, so the two
+                // source floor is where the provider's search takes over.
+                if (found < 2) {
                     val groundingOk = runCatching {
                         withContext(Dispatchers.IO) {
                             grounding.usable(
@@ -961,10 +971,18 @@ class AiChatViewModel @Inject constructor(
                     }.getOrDefault(false)
                     usedGrounding = groundingOk
                     if (groundingOk) {
-                        AiLog.add("web research · no local sources · provider search · ${spec.label}")
-                    } else {
+                        AiLog.add("web research · $found local · provider search · ${spec.label}")
+                        _state.update {
+                            it.copy(notice = "${spec.label} is searching the web for this one…")
+                        }
+                    } else if (researchBlock.isEmpty()) {
                         AiLog.add("web research · no sources · answering from the model's own knowledge")
-                        _state.update { it.copy(notice = "No live source answered — this answer comes from the model's own knowledge.") }
+                        _state.update {
+                            it.copy(
+                                notice = "No live source answered — this answer comes from the " +
+                                    "model's own knowledge.",
+                            )
+                        }
                     }
                 }
                 _state.update { it.copy(researching = false) }
@@ -1076,6 +1094,9 @@ class AiChatViewModel @Inject constructor(
                     }
                     // Fragments are assembled by the engine; the UI has nothing to show for them.
                     is AiEvent.ToolCallDelta -> Unit
+                    // The model's own reasoning. AiHttp shows it only if no answer ever arrives, so
+                    // by the time it is emitted the bubble has nothing else to show.
+                    is AiEvent.Thinking -> Unit
                     AiEvent.Done -> Unit
                 }
             }
@@ -1292,7 +1313,9 @@ class AiChatViewModel @Inject constructor(
                 "catalog first. open_url reads one page and hands back the links that lead on, " +
                 "so you can browse from a search result to the article to the interview it " +
                 "quotes; read_pages opens three at once when a question needs several sources. " +
-                "A long page continues from next_offset. Arguments stay short — a title, a " +
+                "A long page continues from next_offset. When the provider gives you a search " +
+                "tool of its own, use it the same way — it reads the web inside the provider, so " +
+                "it is the fastest source you have. Arguments stay short — a title, a " +
                 "year, a URL. When the research block already holds the facts you need, answer " +
                 "from it instead of searching again. When results come back, answer from them in " +
                 "your own words; never describe the call itself to the reader. " +

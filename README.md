@@ -12,7 +12,7 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
-[![Version](https://img.shields.io/badge/version-3.3.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
+[![Version](https://img.shields.io/badge/version-3.4.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 [Architecture](ARCHITECTURE.md) · [AI Design](docs/ai/design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
@@ -219,6 +219,7 @@ MYTHOS/
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
 | [docs/README.md](docs/README.md) | Index of every document in `docs/` |
 | [docs/BRAND.md](docs/BRAND.md) | The brand mark: palette, icon geometry, asset map |
+| [docs/audits/audit-3.4.0.md](docs/audits/audit-3.4.0.md) | Round-20 audit: the providers' own web search, and thinking that stays out of the answer |
 | [docs/audits/audit-3.3.0.md](docs/audits/audit-3.3.0.md) | Round-19 audit: a real search box, a page reader, and browsing from page to page |
 | [docs/audits/audit-3.2.0.md](docs/audits/audit-3.2.0.md) | Round-18 audit: the assistant's own tools, and the details page restored |
 | [docs/audits/audit-3.1.0.md](docs/audits/audit-3.1.0.md) | Round-17 audit: Wikimedia's 429, query resolution, Nuvio's hero geometry and feather |
@@ -239,10 +240,10 @@ MYTHOS/
 
 ## Version
 
-Current: **3.3.0** (`versionCode 297`) — the assistant searches the live web (Google News, Bing,
-Wikipedia, IMDb, or Google itself when a Custom Search key is set), reads any page as prose with the
-links that lead onward, and can walk from a search result to an article to the page it quotes.
-Last published build: [3.3.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v3.3.0). Every release is built by `.github/workflows/release.yml` on a
+Current: **3.4.0** (`versionCode 298`) — the providers' own web search is used where it exists
+(Groq's built-in browser tool, Gemini's grounding, Anthropic's web_search) before the app falls back
+to searching on the device, and a reasoning model's thinking no longer leaks into the answer.
+Last published build: [3.4.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v3.4.0). Every release is built by `.github/workflows/release.yml` on a
 `v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
 mapping are attached to the GitHub Release.
 
