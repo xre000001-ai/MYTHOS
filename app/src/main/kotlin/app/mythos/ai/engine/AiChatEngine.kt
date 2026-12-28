@@ -298,6 +298,8 @@ class AiChatEngine @Inject constructor(
                             val pending = LinkedHashMap<Int, StringBuilder>()
                             val names = LinkedHashMap<Int, String>()
                             val ids = LinkedHashMap<Int, String>()
+                            // Gemini's opaque per-call token; empty everywhere else.
+                            val signatures = LinkedHashMap<Int, String>()
                             http.stream(
                                 spec = spec,
                                 apiKey = key,
@@ -321,6 +323,7 @@ class AiChatEngine @Inject constructor(
                                 event.argumentsFragment?.let { fragment ->
                                     pending.getOrPut(event.index) { StringBuilder() }.append(fragment)
                                 }
+                                event.signature?.let { signatures[event.index] = it }
                             }
                             is AiEvent.Failure -> failure = event.failure
                             // Quota snapshots are for the UI, not for the ladder — pass them on.
@@ -344,6 +347,7 @@ class AiChatEngine @Inject constructor(
                                     id = ids[index] ?: "call_${round}_$index",
                                     name = name,
                                     argumentsJson = pending[index]?.toString().orEmpty().ifBlank { "{}" },
+                                    signature = signatures[index],
                                 )
                             }
                             if (calls.isEmpty()) {

@@ -180,6 +180,46 @@ class AppToolsTest {
     }
 
     @Test
+    fun geminiSignatureTravelsOutOfTheStreamAndBackIntoTheNextRequest() {
+        // Gemini 3.x signs every functionCall and rejects the follow-up request with a 400 if the
+        // call is sent back unsigned ("Function call is missing a thought_signature"). Measured
+        // against the live API: with the signature replayed, round two answers normally.
+        val event = GeminiWire.parseChunk(
+            """{"candidates":[{"content":{"parts":[{"functionCall":{"name":"web_search","args":{"query":"dune"}},"thoughtSignature":"EqQB+/sig=="}]}}]}""",
+        )
+        val call = event as AiEvent.ToolCallDelta
+        assertThat(call.signature).isEqualTo("EqQB+/sig==")
+
+        val body = gemini(
+            listOf(
+                asked,
+                ChatTurn(role = "assistant", text = "", toolCalls = listOf(
+                    AiToolCall(
+                        id = "call_1",
+                        name = "web_search",
+                        argumentsJson = """{"query":"dune"}""",
+                        signature = "EqQB+/sig==",
+                    ),
+                )),
+                ChatTurn(role = "tool", text = "", toolResults = listOf(
+                    AiToolResult(id = "call_1", name = "web_search", content = """{"results":[]}"""),
+                )),
+            ),
+            tools,
+        )
+        assertThat(body).contains("thoughtSignature")
+        assertThat(body).contains("EqQB+/sig==")
+    }
+
+    @Test
+    fun aCallWithNoSignatureIsReplayedWithoutOne() {
+        // Every other provider sends none, and an empty thoughtSignature field is not the same as
+        // no field at all.
+        val body = gemini(transcript, tools)
+        assertThat(body).doesNotContain("thoughtSignature")
+    }
+
+    @Test
     fun anthropicIsNotSentToolsItCannotRun() {
         // Its wire reads tool_use as content blocks and the app does not speak that back, so the app
         // offers it nothing and relies on the research block instead.

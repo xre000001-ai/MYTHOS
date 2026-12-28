@@ -58,15 +58,17 @@ object GeminiWire : AiWire {
             when {
                 // The model's own function call, replayed back to it so it can see what it asked.
                 turn.toolCalls.isNotEmpty() -> turn.toolCalls.forEach { call ->
-                    parts.put(
-                        JSONObject().put(
-                            "functionCall",
-                            JSONObject()
-                                .put("name", call.name)
-                                .put("args", runCatching { JSONObject(call.argumentsJson) }
-                                    .getOrDefault(JSONObject())),
-                        ),
+                    val part = JSONObject().put(
+                        "functionCall",
+                        JSONObject()
+                            .put("name", call.name)
+                            .put("args", runCatching { JSONObject(call.argumentsJson) }
+                                .getOrDefault(JSONObject())),
                     )
+                    // Gemini 3.x signed the call when it made it and rejects the pair without the
+                    // signature. It sits on the part, next to `functionCall`, not inside it.
+                    call.signature?.takeIf { it.isNotBlank() }?.let { part.put("thoughtSignature", it) }
+                    parts.put(part)
                 }
                 // The app's answer. Gemini has no `tool` role: results go back as a user turn.
                 turn.toolResults.isNotEmpty() -> turn.toolResults.forEach { result ->
@@ -214,14 +216,18 @@ object GeminiWire : AiWire {
         val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
         if (parts != null) {
             for (i in 0 until parts.length()) {
-                val call = parts.optJSONObject(i)?.optJSONObject("functionCall") ?: continue
+                val part = parts.optJSONObject(i) ?: continue
+                val call = part.optJSONObject("functionCall") ?: continue
                 val name = call.optString("name")
                 if (name.isBlank()) continue
+                // The signature travels with the call or the next request is refused.
+                val signature = part.optString("thoughtSignature").takeIf { it.isNotBlank() }
                 return AiEvent.ToolCallDelta(
                     index = i,
-                    id = null,
+                    id = (call.opt("id") as? String)?.takeIf { it.isNotBlank() },
                     name = name,
                     argumentsFragment = call.optJSONObject("args")?.toString() ?: "{}",
+                    signature = signature,
                 )
             }
         }

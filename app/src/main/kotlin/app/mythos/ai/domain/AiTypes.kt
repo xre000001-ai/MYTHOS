@@ -26,7 +26,20 @@ data class ChatTurn(
 }
 
 /** One tool the model asked to run. [argumentsJson] is the provider's own JSON for the arguments. */
-data class AiToolCall(val id: String, val name: String, val argumentsJson: String)
+data class AiToolCall(
+    val id: String,
+    val name: String,
+    val argumentsJson: String,
+    /**
+     * The provider's own opaque token for this call, replayed verbatim with the call.
+     *
+     * Gemini 3.x attaches a `thoughtSignature` to every `functionCall` and refuses the next request
+     * with a 400 if the call comes back without it ("Function call is missing a thought_signature in
+     * functionCall parts"). Measured against the live API — the call and its response cannot be sent
+     * as a pair without carrying it. OpenAI-compatible providers send nothing here.
+     */
+    val signature: String? = null,
+)
 
 /** The answer handed back to the model for one [AiToolCall]. */
 data class AiToolResult(val id: String, val name: String, val content: String)
@@ -92,6 +105,8 @@ sealed interface AiEvent {
         val id: String?,
         val name: String?,
         val argumentsFragment: String?,
+        /** See [AiToolCall.signature] — Gemini's `thoughtSignature`, when the frame carried one. */
+        val signature: String? = null,
     ) : AiEvent
     data object Done : AiEvent
     data class Failure(val failure: AiFailure) : AiEvent

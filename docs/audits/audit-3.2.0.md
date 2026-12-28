@@ -97,6 +97,13 @@ Two things worth recording. Gemini cannot take `google_search` and `functionDecl
 request — tools win, so grounding is off whenever the app offers tools. And a `functionResponse` filed
 under the model role is read by Gemini as a call the model made to itself; it goes back as a user turn.
 
+Gemini 3.x also **signs** every `functionCall` with a `thoughtSignature` and refuses the next request
+without it — `400 · Function call is missing a thought_signature in functionCall parts`. Measured live:
+a call replayed unsigned is rejected, and the same call replayed with its signature answers in round
+two. The signature therefore travels on `AiToolCall.signature`: read out of the stream, carried through
+the engine, put back on the part next to `functionCall`. OpenAI-compatible providers send none, and a
+call without one is replayed without the field rather than with an empty one.
+
 If a provider rejects the request for offering tools at all, that is recognised (`AiFailure.Kind.MODEL`
 mentioning "tool") and the turn is retried once without them instead of failing over to a provider with
 no tools.
@@ -114,12 +121,17 @@ that missed.
 
 ## Verification
 
-- `AppToolsTest` (9 cases), new: OpenAI declares the tools with their schemas and `tool_choice: auto`;
+- Live probes against Gemini 3.5 (the same key the app ships notes for): a `functionDeclarations`
+  request answers with `functionCall: web_search {query: "Dune Part Three release date"}`; replayed
+  with its signature and a `functionResponse` under the **user** role, round two answers in prose.
+  Without the signature, the same request is a 400.
+- `AppToolsTest` (11 cases), new: OpenAI declares the tools with their schemas and `tool_choice: auto`;
   no tools means no trace of them; the call and its answer are replayed on the right roles; a
   fragmented `delta.tool_calls` is read as `index / id / name / arguments`; Gemini declares
   `functionDeclarations` and *not* `google_search`, even on a grounded turn; the call is replayed as a
-  model turn and the response as a user turn (counted); a `functionCall` frame is read; Anthropic is
-  sent none of it and the conversation is untouched.
+  model turn and the response as a user turn (counted); a `functionCall` frame is read; Gemini's
+  `thoughtSignature` comes out of the stream and back into the next request; a call without one is
+  replayed without the field; Anthropic is sent none of it and the conversation is untouched.
 - `GroundedRequestTest` unchanged and still green: the provider's own search is asked for only when
   the caller asked for grounding.
 - CI green before tagging: unit tests debug + release, Android Lint, `assembleDebug`.
