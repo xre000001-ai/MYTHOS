@@ -180,6 +180,8 @@ class AiChatEngine @Inject constructor(
          * provider's different model, which would look like the pinned choice had been lost.
          */
         sameProviderOnly: Boolean = false,
+        /** Ground the turn with the provider's own web search, when it has one. */
+        grounded: Boolean = false,
     ): Flow<AiEvent> = flow {
         val providers = chain(preferredProviderId)
             .let { all -> if (sameProviderOnly) all.filter { it.id == preferredProviderId } else all }
@@ -280,6 +282,7 @@ class AiChatEngine @Inject constructor(
                             system = system,
                             turns = fitted,
                             maxOutput = answerRoomFor(spec, model, system, fitted),
+                            grounded = grounded,
                         )
                     }.collect { event ->
                         when (event) {

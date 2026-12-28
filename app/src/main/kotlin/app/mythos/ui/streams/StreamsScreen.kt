@@ -351,30 +351,15 @@ fun StreamsScreen(
             .filter { (_, entry) -> app.mythos.data.BadgePackCache.isStale(entry) }
             .map { (url, _) -> url }
         if (staleUrls.isNotEmpty()) {
-            val refreshed = coroutineScope {
+            // One fetch per pack at a time, a hard timeout each, and a failed pack left alone for
+            // half an hour — the cache owns all three so two screens cannot double-fetch and a
+            // dead URL cannot come back on every visit. Any exception stays inside the cache: a
+            // badge pack must never be able to take the Streams screen down with it.
+            val refreshedByUrl = coroutineScope {
                 staleUrls.map { url ->
-                    async {
-                        withTimeoutOrNull(8_000L) {
-                            val fetched = app.mythos.core.sources.remote.CustomStreamBadgeRules
-                                .fetchRulesWithDiagnostics(url)
-                            val freshJson = fetched.rawJson
-                            if (fetched.errorMessage == null && !freshJson.isNullOrBlank()) {
-                                withContext(Dispatchers.Default) {
-                                    app.mythos.data.BadgePackCache.savePack(
-                                        context,
-                                        fetched.resolvedUrl ?: url,
-                                        freshJson,
-                                    )
-                                }
-                                url to fetched.rules
-                            } else {
-                                null
-                            }
-                        }
-                    }
+                    async { url to runCatching { app.mythos.data.BadgePackCache.refresh(context, url) }.getOrNull() }
                 }.awaitAll()
-            }
-            val refreshedByUrl = refreshed.filterNotNull().toMap()
+            }.mapNotNull { (url, rules) -> rules?.let { url to it } }.toMap()
             if (refreshedByUrl.isNotEmpty()) {
                 val merged = ArrayList<app.mythos.core.sources.remote.StreamBadgeRule>()
                 for ((url, entry) in cachedEntries) {

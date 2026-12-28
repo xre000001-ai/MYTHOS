@@ -30,6 +30,8 @@ object OpenAiWire : AiWire {
         system: String,
         turns: List<ChatTurn>,
         maxOutput: Int,
+        @Suppress("UNUSED_PARAMETER")
+        grounded: Boolean,
     ): Request {
         val messages = JSONArray()
         if (system.isNotBlank()) {

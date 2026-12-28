@@ -28,6 +28,7 @@ alone.
 
 | Document | Covers |
 | --- | --- |
+| [audits/audit-2.8.0.md](audits/audit-2.8.0.md) | Round 14: provider-native web search, badge pack latency/stability, banner removal |
 | [audits/audit-2.7.0.md](audits/audit-2.7.0.md) | Round 13: web research path, Continue Watching artwork, Details background mode, screenshots |
 | [audits/audit-2.6.1.md](audits/audit-2.6.1.md) | Round 12: hero billboard mixes every chosen catalog instead of one |
 | [audits/audit-2.6.0.md](audits/audit-2.6.0.md) | Round 11: helmet brand identity, launcher icon set, art refresh, release verification |

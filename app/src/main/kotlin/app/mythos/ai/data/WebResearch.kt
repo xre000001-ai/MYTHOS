@@ -56,7 +56,7 @@ object WebResearch {
      * was too tight for a phone on mobile data: the search alone could spend the lot and the answer
      * went out with no context at all, which read as "the assistant cannot research anything".
      */
-    private const val DEADLINE_MS = 9_000L
+    private const val DEADLINE_MS = 6_000L
 
     /**
      * Research is a cost, not a free extra: three pages of text sit in the system prompt and are

@@ -6,6 +6,9 @@ import app.mythos.core.sources.remote.CustomStreamBadgeRules
 import app.mythos.core.sources.remote.ParsedBadgePack
 import app.mythos.core.sources.remote.StreamBadgeGroup
 import app.mythos.core.sources.remote.StreamBadgeRule
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 data class CachedBadgePackEntry(
@@ -26,7 +29,58 @@ object BadgePackCache {
     private const val PREFS_NAME = "mythos_badge_rules"
     private const val STALE_MS = 6L * 3_600_000L
 
+    /**
+     * A badge pack that is slow or dead used to be re-fetched on every visit to Streams — up to
+     * eight seconds of background work each time, repeated for as long as the pack stayed stale,
+     * with no result. Two guards fix that:
+     *
+     *  - one fetch per URL at a time, however many screens ask;
+     *  - a failed URL is left alone for half an hour. Badges already cached keep drawing, so the
+     *    only thing the cooldown costs is a retry that was going to fail anyway.
+     */
+    private const val FAIL_COOLDOWN_MS = 30L * 60_000L
+    private const val FETCH_TIMEOUT_MS = 8_000L
+
+    /** Bigger than any real pack; a "pack" larger than this is an error page or a redirect hole. */
+    private const val MAX_PACK_BYTES = 512 * 1024
+
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val failedAt = ConcurrentHashMap<String, Long>()
+
     private val parsedMemCache = ConcurrentHashMap<String, CachedBadgePackEntry>()
+
+    /**
+     * Fetches one pack unless it was tried recently and failed, and hands back its rules. `null`
+     * means "nothing new" — the caller keeps showing what is already cached.
+     */
+    suspend fun refresh(context: Context, rawUrl: String): List<StreamBadgeRule>? {
+        val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
+        if (!CustomStreamBadgeRules.isSafeRuleUrl(url)) return null
+        failedAt[url]?.let { at ->
+            if (System.currentTimeMillis() - at < FAIL_COOLDOWN_MS) return null else failedAt.remove(url)
+        }
+        if (!inFlight.add(url)) return null
+        return try {
+            val rules = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+                val fetched = CustomStreamBadgeRules.fetchRulesWithDiagnostics(url)
+                val json = fetched.rawJson
+                if (fetched.errorMessage != null || json.isNullOrBlank()) {
+                    null
+                } else {
+                    withContext(Dispatchers.Default) { savePack(context, fetched.resolvedUrl ?: url, json) }
+                    fetched.rules
+                }
+            }
+            if (rules == null) failedAt[url] = System.currentTimeMillis()
+            rules
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            failedAt[url] = System.currentTimeMillis()
+            null
+        } finally {
+            inFlight.remove(url)
+        }
+    }
 
     /**
      * Zero-I/O RAM lookup for already-parsed badge pack rules so Screens can display badges
@@ -95,6 +149,7 @@ object BadgePackCache {
     fun savePack(context: Context, rawUrl: String, rawJson: String, nowMs: Long = System.currentTimeMillis()) {
         val url = CustomStreamBadgeRules.normalizePackUrl(rawUrl)
         if (!CustomStreamBadgeRules.isSafeRuleUrl(url) || rawJson.isBlank()) return
+        if (rawJson.length > MAX_PACK_BYTES) return
         val key = CustomStreamBadgeRules.packCacheKey(url)
         val parsed = CustomStreamBadgeRules.parsePack(rawJson)
         val entry = CachedBadgePackEntry(
@@ -105,15 +160,17 @@ object BadgePackCache {
             compiledPack = CustomStreamBadgeRules.precompileRules(parsed.rules),
         )
         parsedMemCache[key] = entry
+        // One copy, not two: writing a 200 KB pack twice on every refresh was pure I/O for a
+        // mirror nothing reads any more. The legacy keys are still *read* (see [loadCachedPack]),
+        // so a device upgrading from an older build keeps its pack.
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString("url_$key", url)
             .putString("json_$key", rawJson)
             .putLong("ts_$key", nowMs)
-            // Keep legacy single-pack mirror updated for downgrade safety.
-            .putString("url", url)
-            .putString("json", rawJson)
-            .putLong("ts", nowMs)
+            .remove("url")
+            .remove("json")
+            .remove("ts")
             .apply()
     }
 

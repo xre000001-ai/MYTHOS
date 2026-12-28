@@ -33,6 +33,12 @@ interface AiWire {
         system: String,
         turns: List<ChatTurn>,
         maxOutput: Int = 0,
+        /**
+         * Ask the provider to run its **own** web search for this turn. Only providers whose API
+         * has such a tool honour it (Gemini's `google_search`, Anthropic's `web_search`); the
+         * others ignore it, and the caller falls back to the app's own research.
+         */
+        grounded: Boolean = false,
     ): Request
 
     fun modelsRequest(spec: AiProviderSpec, base: String, apiKey: String): Request

@@ -27,6 +27,7 @@ object AnthropicWire : AiWire {
         system: String,
         turns: List<ChatTurn>,
         maxOutput: Int,
+        grounded: Boolean,
     ): Request {
         // Anthropic requires strict user/assistant alternation starting with a user turn, while a
         // chat transcript can hold two assistant turns in a row (retry after an error). Merge them.
@@ -50,6 +51,19 @@ object AnthropicWire : AiWire {
             .put("stream", true)
             .put("messages", messages)
         if (system.isNotBlank()) body.put("system", system)
+        // Anthropic's own search tool, executed on their side: three searches per turn, results
+        // cited by the model. It is a server-side tool — nothing to execute on the phone.
+        if (grounded) {
+            body.put(
+                "tools",
+                JSONArray().put(
+                    JSONObject()
+                        .put("type", "web_search_20250305")
+                        .put("name", "web_search")
+                        .put("max_uses", 3),
+                ),
+            )
+        }
         return Request.Builder()
             .url("$base/v1/messages")
             .header("x-api-key", apiKey)

@@ -38,7 +38,6 @@ launcher icons.
 | `app/src/main/res/mipmap-*/ic_launcher_foreground.png` | Adaptive foreground (108→432 px) |
 | `app/src/main/res/mipmap-*/ic_launcher_monochrome.png` | Themed-icon layer |
 | `docs/assets/mythos_icon_512.png` | Store / README mark, 512² |
-| `docs/assets/mythos_banner.jpg` | README hero banner, 1280×500 |
 | `preview-web/public/assets/mythos_icon.jpg` | Web showcase favicon / logo |
 
 Regenerating: keep the delivered tile as the master, crop the outer border, and scale — do not

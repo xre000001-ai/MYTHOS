@@ -149,6 +149,8 @@ class AiHttp @Inject constructor(
         system: String,
         turns: List<ChatTurn>,
         maxOutput: Int = 0,
+        /** Let the provider run its own web search for this turn, when its API has one. */
+        grounded: Boolean = false,
     ): Flow<AiEvent> = flow {
         if (apiKey.isBlank()) {
             emit(AiEvent.Failure(AiFailure(AiFailure.Kind.AUTH, "${spec.label}: no API key set.")))
@@ -164,7 +166,7 @@ class AiHttp @Inject constructor(
         }
 
         val wire = AiWires.of(spec.protocol)
-        val request = wire.chatRequest(spec, baseUrl, apiKey, model, system, turns, maxOutput)
+        val request = wire.chatRequest(spec, baseUrl, apiKey, model, system, turns, maxOutput, grounded)
         AiLog.add("→ POST ${request.url.host}${request.url.encodedPath}  $model")
         val startedAt = System.currentTimeMillis()
         val call = streamClient.newCall(request)

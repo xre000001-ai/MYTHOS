@@ -34,6 +34,7 @@ object GeminiWire : AiWire {
         system: String,
         turns: List<ChatTurn>,
         maxOutput: Int,
+        grounded: Boolean,
     ): Request {
         // Gemini rejects a conversation that does not begin with a user turn, and (like Anthropic)
         // two turns of the same role in a row. A transcript being regenerated can hold both.
@@ -66,6 +67,12 @@ object GeminiWire : AiWire {
         // Gemini states the ceiling per model (outputTokenLimit) and defaults to 8192 when we do
         // not know it, so this is the model's own number rather than a constant of ours.
         body.put("generationConfig", JSONObject().put("maxOutputTokens", if (maxOutput > 0) maxOutput else 8_192))
+        // Google's own search, run server-side: the model searches, reads and cites inside one
+        // request. Free-tier keys may refuse the tool (429), which is why AiGrounding measures it
+        // before any turn depends on it.
+        if (grounded) {
+            body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        }
         val bare = model.removePrefix("models/")
         return Request.Builder()
             .url("$base/models/$bare:streamGenerateContent?alt=sse")

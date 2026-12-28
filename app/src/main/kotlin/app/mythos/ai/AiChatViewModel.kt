@@ -19,6 +19,8 @@ import app.mythos.ai.domain.ProviderHealth
 import app.mythos.ai.engine.AiChatEngine
 import app.mythos.core.preferences.MythosPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import app.mythos.ai.data.AiGrounding
+import app.mythos.ai.data.AiHttp
 import app.mythos.ai.data.WebResearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,6 +163,8 @@ class AiChatViewModel @Inject constructor(
     private val usageStore: AiUsageStore,
     private val conversations: AiConversationStore,
     private val repo: MythosPreferencesRepository,
+    private val grounding: AiGrounding,
+    private val http: AiHttp,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AiUiState())
@@ -886,17 +890,49 @@ class AiChatViewModel @Inject constructor(
             // fetched for the previous question are already part of the history the model is
             // reading, so re-fetching and re-appending them spends quota to say the same thing
             // again. A question about something else still gets its own search.
-            if (_state.value.webResearch && WebResearch.worth(prompt) && !sameTopicAsLastLook(prompt)) {
+            // Two ways to reach the live web, best first.
+            //
+            // 1. The provider's own search tool (Gemini `google_search`, Anthropic `web_search`):
+            //    the model searches and cites inside one request, so this is both the better answer
+            //    and the cheaper one. Whether it is allowed is measured — free tiers refuse it with
+            //    a real 429 — so the probe is cached and a refusal simply falls to (2).
+            // 2. The app's own search, on the device: Bing RSS + Google News RSS, top pages read in
+            //    parallel. Slower, works everywhere, and is what every non-grounding provider gets.
+            var usedGrounding = false
+            val wantsResearch = _state.value.webResearch && WebResearch.worth(prompt) && !sameTopicAsLastLook(prompt)
+            if (wantsResearch) {
                 _state.update { it.copy(researching = true) }
-                val bundle = runCatching {
-                    withContext(Dispatchers.IO) { WebResearch.look(prompt) }
-                }.getOrNull()
-                _state.update { it.copy(researching = false) }
-                researchBlock = bundle?.asPromptBlock().orEmpty()
-                if (researchBlock.isNotEmpty()) {
-                    lastLookQuery = prompt
-                    AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
+                val groundingOk = runCatching {
+                    withContext(Dispatchers.IO) {
+                        // The same base URL the turn itself will use, so the probe measures the
+                        // endpoint that actually has to answer.
+                        grounding.usable(
+                            http = http,
+                            spec = spec,
+                            apiKey = keyStore.get(spec.id),
+                            model = requestedModel,
+                            baseUrl = engine.baseUrlFor(spec, _state.value.customBaseUrl),
+                        )
+                    }
+                }.getOrDefault(false)
+                usedGrounding = groundingOk
+                if (groundingOk) {
+                    AiLog.add("web research · provider search · ${spec.label} ${requestedModel.take(40)}")
+                } else {
+                    val bundle = runCatching {
+                        withContext(Dispatchers.IO) { WebResearch.look(prompt) }
+                    }.getOrNull()
+                    researchBlock = bundle?.asPromptBlock().orEmpty()
+                    if (researchBlock.isNotEmpty()) {
+                        lastLookQuery = prompt
+                        AiLog.add("web research · ${bundle?.sources?.size ?: 0} sources · ${prompt.take(48)}")
+                    } else {
+                        // Silent failure was the whole complaint: say it, in Diagnostics and on screen.
+                        AiLog.add("web research · no sources · answering from the model's own knowledge")
+                        _state.update { it.copy(notice = "Live research found nothing — answering without it.") }
+                    }
                 }
+                _state.update { it.copy(researching = false) }
             }
             val turns = trimmedHistory(history)
             // A StringBuilder, not `accumulated += delta`: string concatenation copies the whole
@@ -918,6 +954,7 @@ class AiChatViewModel @Inject constructor(
                 customBaseUrl = _state.value.customBaseUrl,
                 system = systemPrompt() + researchBlock,
                 turns = turns,
+                grounded = usedGrounding,
             ).collect { event ->
                 when (event) {
                     is AiEvent.Reported -> {
@@ -1068,6 +1105,10 @@ class AiChatViewModel @Inject constructor(
                 _state.update { current ->
                     current.copy(
                         sending = false,
+                        // A cancelled turn — Stop, leaving the panel, a provider that died mid
+                        // answer — could leave the research globe spinning forever, which reads as
+                        // "research failed". Cleared here, on every exit path.
+                        researching = false,
                         messages = current.messages.map { if (it.streaming) it.copy(streaming = false) else it },
                     )
                 }
