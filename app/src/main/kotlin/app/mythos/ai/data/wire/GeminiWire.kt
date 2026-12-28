@@ -56,6 +56,7 @@ object GeminiWire : AiWire {
                     .put("parts", JSONArray().put(JSONObject().put("text", turn.text))),
             )
         }
+        val bare = model.removePrefix("models/")
         val body = JSONObject().put("contents", contents)
         if (system.isNotBlank()) {
             body.put(
@@ -82,7 +83,6 @@ object GeminiWire : AiWire {
                 JSONObject().put("functionCallingConfig", JSONObject().put("mode", "NONE")),
             )
         }
-        val bare = model.removePrefix("models/")
         return Request.Builder()
             .url("$base/models/$bare:streamGenerateContent?alt=sse")
             .header("x-goog-api-key", apiKey)
