@@ -323,3 +323,14 @@ Service.startForeground()` on a WALTON WALPAD_8G running Android 11, twice in tw
 Known gap, unchanged: mpv playback still has no media notification or lock-screen controls — Media3
 needs a `Player` and the mpv path is not one.
 
+## 14. 3.4.4 — crash hardening around the playback service
+
+- **A failure to build the player or the media session no longer crashes the app.** Both are created on
+  the service's main thread, where an exception is uncaught; the service now gives up quietly instead.
+- **The player-swap collector cannot take the process down.** Its scope has no exception handler, and
+  swapping a player into a live session is exactly what throws when an engine is torn down mid-swap.
+- **"Open in external player" works from an application context.** `Intent.createChooser` returns a new
+  intent and drops the flags set on the inner one, so the chooser threw instead of opening anything.
+
+Verified: **127 tests, 127 passed, 0 failed** in `/home/user/.verify`; CI green on the commit.
+

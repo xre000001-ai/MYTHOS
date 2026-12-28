@@ -63,9 +63,16 @@ object ExternalPlayerLauncher {
                 }
                 externalPackage?.takeIf { it.isNotBlank() }?.let { pkg -> setPackage(pkg) }
             }
+            // `Intent.createChooser` returns a brand-new intent: flags set on the inner intent do
+            // not travel with it, so a non-Activity context (the player holds the application
+            // context) needs NEW_TASK here as well or the chooser throws.
+            val needsNewTask = context !is android.app.Activity
             if (externalPackage.isNullOrBlank()) {
-                context.startActivity(Intent.createChooser(intent, "Open in external player"))
+                val chooser = Intent.createChooser(intent, "Open in external player")
+                if (needsNewTask) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(chooser)
             } else {
+                if (needsNewTask) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
             }
             true
@@ -76,7 +83,9 @@ object ExternalPlayerLauncher {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     putExtra("title", title)
                 }
-                context.startActivity(Intent.createChooser(fallback, "Open in external player"))
+                val chooser = Intent.createChooser(fallback, "Open in external player")
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(chooser)
                 true
             }.getOrDefault(false)
         }

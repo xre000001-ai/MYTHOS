@@ -46,13 +46,31 @@ class MythosMediaSessionService : MediaSessionService() {
         // the deadline immediately; Media3 replaces it as soon as it has the real one.
         claimForegroundImmediately()
 
-        val player = playerController.getOrCreatePlayer()
-        mediaSession = MediaSession.Builder(this, player).build()
+        // Creating the player or the session can throw (a decoder or codec failure, a released
+        // engine, a bad stored preference). On a service's main thread that is an uncaught
+        // exception and the whole app dies - the user sees a crash while the screen still shows a
+        // loading player. Give the service up quietly instead: there is nothing to control.
+        val player = runCatching { playerController.getOrCreatePlayer() }.getOrNull()
+        if (player == null) {
+            stopSelf()
+            return
+        }
+        mediaSession = runCatching { MediaSession.Builder(this, player).build() }.getOrNull()
+        if (mediaSession == null) {
+            stopSelf()
+            return
+        }
         serviceScope.launch {
-            playerController.playerFlow.filterNotNull().collect { activePlayer ->
-                val session = mediaSession ?: return@collect
-                if (session.player !== activePlayer) {
-                    session.player = activePlayer
+            // This scope has no exception handler of its own, so anything thrown inside the
+            // collector would reach the default uncaught-exception handler and take the app down.
+            // Swapping a player into a session is exactly the kind of call that can throw when the
+            // engine is torn down mid-swap.
+            runCatching {
+                playerController.playerFlow.filterNotNull().collect { activePlayer ->
+                    val session = mediaSession ?: return@collect
+                    if (session.player !== activePlayer) {
+                        session.player = activePlayer
+                    }
                 }
             }
         }

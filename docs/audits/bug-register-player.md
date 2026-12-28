@@ -381,3 +381,20 @@ Service.startForeground()` for `MythosMediaSessionService`.
 
 - **PB-66 (open):** the media session service is only started when **ExoPlayer** is playing (`exoPlayer?.isPlaying == true`). Playback on mpv gets no notification and no lock-screen / Bluetooth controls. Media3 needs a `Player`, and the mpv path is not one, so this needs a small adapter rather than a flag — not attempted here.
 
+---
+
+## O. Crash hardening pass (3.4.4)
+
+| # | Bug | Why it matters | Status |
+|---|---|---|---|
+| PB-67 | `MythosMediaSessionService.onCreate` built the player and the `MediaSession` without protection. A throw there (decoder/codec failure, a released engine, a corrupt stored preference) happens on the service's main thread, so it is uncaught and takes the whole process down — the user sees a crash while the screen still shows a loading player. | **fixed** — creation is wrapped; if either the player or the session cannot be built the service stops itself quietly. |
+| PB-68 | The session's player-swap collector ran in a `CoroutineScope(SupervisorJob())` with no handler. `session.player = activePlayer` can throw when the engine is torn down mid-swap; a `SupervisorJob` does not catch, it reports to the default uncaught-exception handler. | **fixed** — the collector body is guarded. |
+| PB-69 | `ExternalPlayerLauncher` used `Intent.createChooser(...)`, which returns a *new* intent: flags set on the inner intent do not travel with it. The player holds an application context, so from a non-Activity context the chooser threw and "open in external player" silently did nothing; the fallback path put `FLAG_ACTIVITY_NEW_TASK` on the inner intent and failed the same way. | **fixed** — `FLAG_ACTIVITY_NEW_TASK` is added to the chooser itself, and to the direct intent, whenever the context is not an `Activity`. |
+
+Checked and clean: the only `!!` force-unwraps left in `ui/ai/AiMarkdown.kt` are each on the next line after
+`.matches(...)`, so the `find` cannot be null; `PendingIntent.get*` does not appear in the codebase at all
+(no mutability-flag crash on Android 12+); `registerReceiver` does not appear either (no Android 14
+`RECEIVER_EXPORTED` crash); no `require`/`check`/`requireNotNull` in the player UI; the JVM layer that
+parses untrusted bytes (png-ts unwrapping, HLS repair, manifest XML, subtitle shifting) is bounds-checked
+and covered by 127 tests.
+
