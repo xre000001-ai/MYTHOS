@@ -31,11 +31,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -127,7 +127,7 @@ fun AiProvidersScreen(
                 // a content colour, and the default one is black on a black canvas.
                 IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                     Icon(
-                        Icons.Rounded.ArrowBack,
+                        Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
                         modifier = Modifier.size(21.dp),
                         tint = MaterialTheme.colorScheme.onSurface,
@@ -604,7 +604,7 @@ private fun ExpandedKeyCard(
                     Text("Get key", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = accent)
                     Spacer(Modifier.width(3.dp))
                     Icon(
-                        Icons.Rounded.OpenInNew,
+                        Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = "Open ${spec.label} console",
                         modifier = Modifier.size(12.dp),
                         tint = accent,

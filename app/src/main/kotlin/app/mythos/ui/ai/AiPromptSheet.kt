@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -220,7 +220,7 @@ fun AiPromptSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.Send,
+                        Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "Ask",
                         tint = if (draft.isBlank()) Color.White.copy(alpha = 0.5f) else Color.White,
                         modifier = Modifier.size(15.dp),

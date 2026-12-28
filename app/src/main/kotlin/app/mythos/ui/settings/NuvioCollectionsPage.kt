@@ -789,7 +789,7 @@ private fun FolderEditorDialog(
                                 ) {
                                     (listOf("All") + cat.genres.take(20)).forEach { g ->
                                         val isAll = g == "All"
-                                        val active = if (isAll) existing?.genre.isNullOrBlank() else existing?.genre.equals(g, true)
+                                        val active = if (isAll) existing.genre.isNullOrBlank() else existing.genre.equals(g, true)
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))

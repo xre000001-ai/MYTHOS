@@ -178,6 +178,12 @@ fun PlayerScreen(
     val isCompactPlayerWidth = configuration.screenWidthDp < 600
     val view = LocalView.current
     val activity = context as? Activity
+
+    /** Screen brightness is a property of the window, and the window dies with the activity. */
+    fun Activity?.setScreenBrightness(value: Float) {
+        val window = this?.window ?: return
+        window.attributes = window.attributes.apply { screenBrightness = value }
+    }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val maxSystemVol = remember(audioManager) { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1 }
     val tokens = LocalMythosTokens.current
@@ -273,9 +279,7 @@ fun PlayerScreen(
         if (prefs.extended.rememberBrightness && brightnessPrefs.contains("saved_brightness_pct")) {
             val saved = brightnessPrefs.getFloat("saved_brightness_pct", 65f).coerceIn(5f, 100f)
             brightnessPercent = saved
-            activity?.window?.attributes = activity?.window?.attributes?.apply {
-                screenBrightness = saved / 100f
-            }
+            activity.setScreenBrightness(saved / 100f)
         }
     }
     var nightMode by remember { mutableStateOf(prefs.player.nightMode) }
@@ -549,9 +553,7 @@ fun PlayerScreen(
             } else {
                 runCatching { latestPlayer.pause() }
             }
-            activity?.window?.attributes = activity?.window?.attributes?.apply {
-                screenBrightness = prevBrightness
-            }
+            activity.setScreenBrightness(prevBrightness)
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity?.requestedOrientation = prevOrientation
             insets?.show(WindowInsetsCompat.Type.systemBars())
@@ -1152,9 +1154,7 @@ fun PlayerScreen(
                                     val deltaY = ch.position.y - lastY
                                     lastY = ch.position.y
                                     brightnessPercent = (brightnessPercent - deltaY * 0.2f).coerceIn(5f, 100f)
-                                    activity?.window?.attributes = activity?.window?.attributes?.apply {
-                                        screenBrightness = brightnessPercent / 100f
-                                    }
+                                    activity.setScreenBrightness(brightnessPercent / 100f)
                                     if (latestPrefs.extended.rememberBrightness) {
                                         brightnessPrefs.edit().putFloat("saved_brightness_pct", brightnessPercent).apply()
                                     }
@@ -2417,7 +2417,7 @@ fun PlayerScreen(
                             }
                             if (!session?.releaseInfo.isNullOrBlank()) {
                                 Text(
-                                    text = session?.releaseInfo.orEmpty(),
+                                    text = session.releaseInfo.orEmpty(),
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                                     color = Color.White.copy(alpha = 0.68f),
                                     maxLines = 1,

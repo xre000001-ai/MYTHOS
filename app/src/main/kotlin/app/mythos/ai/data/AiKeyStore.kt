@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 @Singleton
 class AiKeyStore @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) {
 
     enum class SecurityLevel { KEYSTORE, APP_PRIVATE }

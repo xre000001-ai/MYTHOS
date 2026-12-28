@@ -319,8 +319,11 @@ object TmdbParser {
                 ?: o.str("original_name")
                 ?: return@mapNotNull null
             val backdrop = imageUrl(o.str("backdrop_path"), IMAGE_W1280)
+            // The fallback has to be parenthesised: `?: if (..) a else null ?: return` binds the
+            // second elvis to the else branch, so a title with neither poster nor backdrop was
+            // kept with a null poster instead of being skipped.
             val poster = imageUrl(o.str("poster_path"), IMAGE_W780)
-                ?: if (allowBackdropFallback) backdrop else null
+                ?: (if (allowBackdropFallback) backdrop else null)
                 ?: return@mapNotNull null
             val genreMap = if (isSeries) tvGenres else movieGenres
             val genres = (o["genre_ids"] as? JsonArray)?.mapNotNull { g ->
@@ -399,8 +402,11 @@ object TmdbParser {
             if (!isReleased(dateStr, todayIso)) return@mapNotNull null
             val title = o.str("title") ?: o.str("original_title") ?: return@mapNotNull null
             val backdrop = imageUrl(o.str("backdrop_path"), IMAGE_W1280)
+            // The fallback has to be parenthesised: `?: if (..) a else null ?: return` binds the
+            // second elvis to the else branch, so a title with neither poster nor backdrop was
+            // kept with a null poster instead of being skipped.
             val poster = imageUrl(o.str("poster_path"), IMAGE_W780)
-                ?: if (allowBackdropFallback) backdrop else null
+                ?: (if (allowBackdropFallback) backdrop else null)
                 ?: return@mapNotNull null
             MediaItem(
                 id = "tmdb:$id",

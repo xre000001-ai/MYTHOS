@@ -40,7 +40,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Upload
@@ -756,7 +756,7 @@ internal fun NuvioDebugLogsContent(
             NuvioSettingsCard(surfaceColor = surfaceColor) {
                 NuvioNavigationRow(
                     title = "Copy Logs to Clipboard",
-                    description = if (hasCrash) "Copy captured crash report (${crashLogText?.length ?: 0} chars)." else "No crash report captured yet.",
+                    description = if (hasCrash) "Copy captured crash report (${crashLogText.orEmpty().length} chars)." else "No crash report captured yet.",
                     icon = Icons.Rounded.ContentCopy,
                     isTablet = isTablet,
                     enabled = hasCrash,
@@ -1021,7 +1021,7 @@ internal fun NuvioAboutContent(
                 NuvioNavigationRow(
                     title = "Playback Stack",
                     description = "NuvioTV Media3 1.8.0 (FFmpeg/AV1/IAMF/MPEG-H/libass) + MPV 0.2.2",
-                    icon = Icons.Rounded.OpenInNew,
+                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
                     isTablet = isTablet,
                     onClick = { onNotice("MYTHOS v${BuildConfig.VERSION_NAME} · Media3 1.8.0 + MPV 0.2.2") },
                 )

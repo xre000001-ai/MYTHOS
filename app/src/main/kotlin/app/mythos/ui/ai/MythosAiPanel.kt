@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -239,7 +239,7 @@ private fun Header(state: AiUiState, onDismiss: () -> Unit, onOpenChats: () -> U
         // existed in the view model with no caller. 44dp, next to the close target.
         IconButton(onClick = onOpenChats, modifier = Modifier.size(44.dp)) {
             Icon(
-                Icons.Rounded.List,
+                Icons.AutoMirrored.Rounded.List,
                 contentDescription = "Saved chats",
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,

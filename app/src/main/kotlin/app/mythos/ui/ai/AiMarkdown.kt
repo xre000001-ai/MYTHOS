@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Done
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -331,7 +331,7 @@ private fun LinkCard(url: String, linkColor: Color, color: Color) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        Icon(Icons.Rounded.OpenInNew, "Open link", Modifier.size(13.dp), tint = linkColor)
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open link", Modifier.size(13.dp), tint = linkColor)
     }
 }
 

@@ -79,7 +79,7 @@ class ArtworkFallbackInterceptor : Interceptor {
                     is UnknownHostException,
                     is SSLException -> return true
                 }
-                cur = cur?.cause
+                cur = cur.cause
             }
             return false
         }

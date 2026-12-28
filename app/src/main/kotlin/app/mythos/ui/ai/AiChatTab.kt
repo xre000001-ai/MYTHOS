@@ -29,7 +29,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Done
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
@@ -279,7 +279,7 @@ internal fun AiChatTab(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    if (state.sending) Icons.Rounded.Stop else Icons.Rounded.Send,
+                    if (state.sending) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
                     contentDescription = if (state.sending) "Stop" else "Send",
                     tint = Color.White,
                     modifier = Modifier.size(18.dp),
