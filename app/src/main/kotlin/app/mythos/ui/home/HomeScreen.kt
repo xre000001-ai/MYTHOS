@@ -143,6 +143,7 @@ fun HomeScreen(
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val cwItems by viewModel.continueWatching.collectAsStateWithLifecycle()
     val libraryMap by viewModel.libraryByMediaId.collectAsStateWithLifecycle()
+    val cwMeta by viewModel.continueWatchingMeta.collectAsStateWithLifecycle()
     val loadingMoreRails by viewModel.loadingMoreRails.collectAsStateWithLifecycle()
     val exhaustedRails by viewModel.exhaustedRails.collectAsStateWithLifecycle()
     val tokens = LocalMythosTokens.current
@@ -821,8 +822,10 @@ fun HomeScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (ext.cwResumePromptOnLaunch && !resumeBannerDismissed) {
                             val topRec = sortedCwItems.first()
-                            val topMeta = viewModel.resolveCachedItem(topRec.mediaId, libraryMap)
-                            val topTitle = topMeta?.title ?: topRec.episodeKey.takeIf { it.isNotBlank() && it != "main" } ?: topRec.mediaId
+                            val topMeta = viewModel.resolveCachedItem(topRec.mediaId, libraryMap, cwMeta)
+                            val topTitle = topMeta?.title
+                                ?: topRec.episodeKey.takeIf { it.isNotBlank() && it != "main" }
+                                ?: ""
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -878,11 +881,13 @@ fun HomeScreen(
                         ) {
                             items(sortedCwItems, key = { "${it.mediaId}_${it.episodeKey}" }) { rec ->
                                 val pct = if (rec.durationMs > 0L) (rec.positionMs.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId, libraryMap)
+                                val cachedMeta = viewModel.resolveCachedItem(rec.mediaId, libraryMap, cwMeta)
+                                // Never the raw media id: a row whose metadata has not arrived yet
+                                // shows its artwork slot instead of "tt6464664" in the corner.
                                 val displayLabel = when {
                                     rec.episodeKey.isNotBlank() && rec.episodeKey != "main" -> rec.episodeKey
                                     cachedMeta != null -> cachedMeta.title
-                                    else -> rec.mediaId
+                                    else -> ""
                                 }
                                 val cwShape = RoundedCornerShape(ext.posterCornerRadiusDp.coerceIn(0, 28).dp)
                                 val directStream = ext.cwClickAction == CwClickAction.OPEN_STREAM
@@ -988,7 +993,7 @@ fun HomeScreen(
                                                 color = Color.White.copy(alpha = 0.68f),
                                             )
                                         }
-                                        if (prefs.cwShowTitle) {
+                                        if (prefs.cwShowTitle && displayLabel.isNotBlank()) {
                                             Text(
                                                 text = displayLabel,
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),

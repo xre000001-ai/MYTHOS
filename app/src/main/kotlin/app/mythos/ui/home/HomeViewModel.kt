@@ -84,10 +84,23 @@ class HomeViewModel @Inject constructor(
         .map { list -> list.associateBy { it.mediaId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    /**
+     * Artwork and titles recovered for Continue Watching rows whose catalog metadata is not in
+     * memory any more (a cold start, or an item that was played straight from Streams and never
+     * opened on Details). Without this the rail fell back to drawing the raw media id — "tt6464664"
+     * — with a blank card, which is the "Continue Watching has lost its posters" report.
+     */
+    private val _continueWatchingMeta = MutableStateFlow<Map<String, MediaItem>>(emptyMap())
+    val continueWatchingMeta: StateFlow<Map<String, MediaItem>> = _continueWatchingMeta.asStateFlow()
+    private val cwHydrating = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     private var catalogConfigInitialized = false
     private var latestEnabledAddonsSignature: List<String>? = null
 
     init {
+        viewModelScope.launch {
+            continueWatching.collect { rows -> hydrateContinueWatching(rows) }
+        }
         viewModelScope.launch {
             addonRepo.installedAddons
                 .map { list -> list.filter { it.enabled }.map { "${it.id}:${it.manifestUrl}" } }
@@ -158,8 +171,10 @@ class HomeViewModel @Inject constructor(
     fun resolveCachedItem(
         mediaId: String,
         libraryMap: Map<String, LibraryItemEntity> = libraryByMediaId.value,
+        hydrated: Map<String, MediaItem> = _continueWatchingMeta.value,
     ): MediaItem? {
         addonRepo.getCachedItem(mediaId)?.let { return it }
+        hydrated[mediaId]?.let { return it }
         val lib = libraryMap[mediaId] ?: return null
         return MediaItem(
             id = lib.mediaId,
@@ -174,6 +189,51 @@ class HomeViewModel @Inject constructor(
             posterUrl = lib.posterUrl,
             backdropUrl = null,
         )
+    }
+
+    /**
+     * Looks up the metadata the rail needs for rows it cannot resolve on its own.
+     *
+     * Two at a time, eight rows a pass, and every id is remembered once tried so a network that
+     * cannot answer does not turn into a lookup loop. Nothing is awaited by the UI: the rails draw
+     * first and the artwork drops in when the addon answers.
+     */
+    private fun hydrateContinueWatching(rows: List<WatchProgressEntity>) {
+        val known = _continueWatchingMeta.value
+        val pending = rows
+            .filter { it.mediaId.isNotBlank() }
+            .filter { addonRepo.getCachedItem(it.mediaId) == null && it.mediaId !in known }
+            .distinctBy { it.mediaId }
+            .take(HYDRATE_CW_MAX)
+            .filter { cwHydrating.add(it.mediaId) }
+        if (pending.isEmpty()) return
+        viewModelScope.launch {
+            val concurrency = Semaphore(2)
+            val resolved = java.util.concurrent.ConcurrentHashMap<String, MediaItem>()
+            // coroutineScope, not a bare forEach: without it the update below ran before the
+            // lookups it was waiting for had answered and the rail stayed blank.
+            kotlinx.coroutines.coroutineScope {
+                pending.forEach { rec ->
+                    launch(Dispatchers.IO) {
+                        concurrency.withPermit {
+                            val type = rec.genreTag.trim().ifBlank { "movie" }
+                            val item = runCatching { addonRepo.fetchMeta(type = type, id = rec.mediaId) }
+                                .getOrNull()
+                                ?: runCatching { addonRepo.fetchMeta(type = "series", id = rec.mediaId) }.getOrNull()
+                            if (item != null && (item.title.isNotBlank() || item.posterUrl != null)) {
+                                resolved[rec.mediaId] = item
+                            }
+                        }
+                    }
+                }
+            }
+            if (resolved.isNotEmpty()) {
+                _continueWatchingMeta.update { it + resolved }
+            }
+            // An id that got no answer — addons not loaded yet on a cold start, no network — goes
+            // back on the queue so the next emission can try again instead of being written off.
+            cwHydrating.removeAll(pending.map { it.mediaId }.filter { it !in resolved }.toSet())
+        }
     }
 
     fun removeFromContinueWatching(rec: WatchProgressEntity) {
@@ -557,6 +617,8 @@ class HomeViewModel @Inject constructor(
     }
 
     companion object {
+        /** Rows hydrated per pass. The rail shows 15; eight lookups is already a generous start. */
+        private const val HYDRATE_CW_MAX = 8
         private const val HERO_META_DEBOUNCE_MS = 400L
         private const val HERO_META_MAX_ITEMS = 4
         private const val EPISODE_ALERT_CHANNEL_ID = "mythos_episodes"

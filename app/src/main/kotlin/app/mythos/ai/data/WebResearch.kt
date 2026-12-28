@@ -30,6 +30,9 @@ object WebResearch {
     /** How many pages to open. Three fills the context without drowning the model. */
     private const val MAX_PAGES = 3
 
+    /** How many headlines/snippets are kept. Short by design — they are context, not an article. */
+    private const val MAX_SNIPPETS = 6
+
     /** Characters kept per page, roughly 350 words. */
     private const val MAX_CHARS = 1800
 
@@ -42,14 +45,18 @@ object WebResearch {
      * seconds to say nothing is worse than no search at all.
      */
     private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(9, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
-    /** The whole job — search, then three pages — gets this long and no longer. */
-    private const val DEADLINE_MS = 4_000L
+    /**
+     * The whole job — search, then a couple of pages — gets this long and no longer. Four seconds
+     * was too tight for a phone on mobile data: the search alone could spend the lot and the answer
+     * went out with no context at all, which read as "the assistant cannot research anything".
+     */
+    private const val DEADLINE_MS = 9_000L
 
     /**
      * Research is a cost, not a free extra: three pages of text sit in the system prompt and are
@@ -89,7 +96,11 @@ object WebResearch {
     /** One page that was opened, trimmed to the part worth reading. */
     data class Source(val title: String, val url: String, val text: String)
 
-    data class Bundle(val query: String, val sources: List<Source>) {
+    data class Bundle(
+        val query: String,
+        val sources: List<Source>,
+        val fetchedAtMs: Long = System.currentTimeMillis(),
+    ) {
         /**
          * The context block that goes into the system prompt. Sources are numbered and their URLs
          * spelled out, so the model can cite them and the reader can check them.
@@ -98,7 +109,9 @@ object WebResearch {
             if (sources.isEmpty()) return ""
             return buildString {
                 append("\n\n---\n")
-                append("Live web research, fetched just now for this question. ")
+                append("Live web research, fetched ")
+                append(java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.US).format(java.util.Date(fetchedAtMs)))
+                append(", for this question. ")
                 append("Use it as the current facts; prefer it to your training data where they disagree, ")
                 append("and cite the pages by their URLs.\n")
                 sources.forEachIndexed { index, source ->
@@ -116,14 +129,28 @@ object WebResearch {
      */
     fun worth(query: String): Boolean {
         val text = query.trim()
-        if (text.length < 12) return false
+        if (text.length < 8) return false
         if (text.startsWith("/")) return false
         val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.size < 3) return false
+        if (words.size < 2) return false
         val lower = text.lowercase()
         if (SMALL_TALK.any { lower.trim(' ', '?', '!', '.') == it }) return false
+        // "hello there", "hey MYTHOS, how are you": a greeting with a word or two after it is still
+        // a greeting. Anything that asks about the world — a news word, a question mark — is not.
+        if (GREETING_OPENERS.any { lower.startsWith(it) } &&
+            NEWS_WORDS.none { lower.contains(it) } &&
+            !lower.contains('?')
+        ) {
+            return false
+        }
         return true
     }
+
+    private val GREETING_OPENERS = listOf(
+        "hi", "hey", "hello", "yo", "thanks", "thank you", "ok", "okay",
+        "good morning", "good afternoon", "good evening", "good night",
+        "how are you", "who are you", "what can you do",
+    )
 
     private val SMALL_TALK = setOf(
         "hi", "hey", "hello", "yo", "thanks", "thank you", "ok", "okay", "cool", "nice",
@@ -147,23 +174,117 @@ object WebResearch {
     }
 
     private suspend fun research(query: String): Bundle? = withTimeoutOrNull(DEADLINE_MS) {
-        val hits = runCatching { search(query) }.getOrDefault(emptyList())
-        // The pages are read at the same time, not one after another. Three sequential fetches put
-        // the whole budget behind the slowest-to-open host, so a single slow page spent the deadline
-        // on its own and the answer started with nothing; in parallel the cost is the slowest page
-        // instead of their sum. Order is kept, because the first result should still read first.
-        val fromWeb = coroutineScope {
-            hits.take(MAX_PAGES)
-                .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
-                .awaitAll()
-                .filterNotNull()
+        // Two search engines at the same time, because the one this used to rely on stopped
+        // answering browsers: html.duckduckgo.com replies HTTP 202 with an anti-bot page and no
+        // results, so any answer that needed the web came back with nothing. Bing's RSS form
+        // (format=rss) and Google News' RSS feed are machine-readable, need no key and cannot be
+        // "challenged" into an empty page.
+        coroutineScope {
+            val newsy = looksLikeNews(query)
+            val openChannel = async(Dispatchers.IO) { runCatching { bingRss(query) }.getOrDefault(emptyList()) }
+            val newsChannel = async(Dispatchers.IO) {
+                if (newsy) runCatching { googleNewsRss(query) }.getOrDefault(emptyList()) else emptyList()
+            }
+            val fromNews = newsChannel.await()
+            val openHits = openChannel.await()
+
+            // The snippets alone are often enough (a headline and two sentences is what a question
+            // about "the latest" actually needs), but the top two pages are opened in parallel for
+            // the ones that answer better with prose.
+            val deepened = coroutineScope {
+                openHits.take(2)
+                    .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
+                    .awaitAll()
+            }
+            val deepByUrl = deepened.filterNotNull().associateBy { it.url }
+
+            val fromWeb = buildList {
+                // Google News ships its description as a link, not a sentence, so a headline with no
+                // body still counts: the headline is the fact (who, what, when) the model needs.
+                fromNews.take(3).forEach { hit ->
+                    add(Source(hit.title, hit.url, hit.snippet.ifBlank { hit.title }.take(MAX_CHARS).trim()))
+                }
+                openHits.take(MAX_PAGES).forEach { hit ->
+                    val deep = deepByUrl[hit.url]
+                    if (deep != null) {
+                        add(deep)
+                    } else if (hit.snippet.isNotBlank()) {
+                        add(Source(hit.title, hit.url, hit.snippet.take(MAX_CHARS).trim()))
+                    }
+                }
+            }.distinctBy { it.url }.take(MAX_SNIPPETS)
+
+            if (fromWeb.isNotEmpty()) return@coroutineScope Bundle(query, fromWeb)
+
+            // Everything above is machine-readable, so this is the "nothing answered" path: the
+            // HTML engine as it used to be tried first, then the encyclopaedia.
+            val hits = runCatching { search(query) }.getOrDefault(emptyList())
+            val fromHtml = coroutineScope {
+                hits.take(MAX_PAGES)
+                    .map { hit -> async(Dispatchers.IO) { runCatching { read(hit) }.getOrNull() } }
+                    .awaitAll()
+                    .filterNotNull()
+            }
+            if (fromHtml.isNotEmpty()) return@coroutineScope Bundle(query, fromHtml)
+            val fromWiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
+            if (fromWiki.isEmpty()) null else Bundle(query, fromWiki)
         }
-        if (fromWeb.isNotEmpty()) return@withTimeoutOrNull Bundle(query, fromWeb)
-        val fromWiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
-        if (fromWiki.isEmpty()) null else Bundle(query, fromWiki)
     }
 
-    private data class Hit(val title: String, val url: String)
+    /** Questions that want a headline rather than an encyclopaedia entry. */
+    private fun looksLikeNews(query: String): Boolean {
+        val lower = query.lowercase()
+        return NEWS_WORDS.any { lower.contains(it) }
+    }
+
+    private val NEWS_WORDS = listOf(
+        "latest", "news", "today", "tonight", "yesterday", "this week", "this month", "right now",
+        "current", "currently", "release date", "released", "coming out", "box office", "update",
+        "announced", "trailer", "review", "score", "rating", "when is", "when will", "how much",
+        "election", "price", "stock", "weather", "won", "winner", "died", "arrested", "match",
+    )
+
+    /**
+     * Bing's RSS surface. Every `<item>` carries a real URL, a title and a description, which is
+     * exactly a source with nobody to strip and no bot wall to get past.
+     */
+    private fun bingRss(query: String): List<Hit> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val xml = fetch("https://www.bing.com/search?q=$encoded&format=rss&count=10") ?: return emptyList()
+        return rssHits(xml)
+    }
+
+    /**
+     * Google News' RSS search. The links are Google's own redirect URLs, so they are used for
+     * citation only — the description is what goes into the prompt.
+     */
+    private fun googleNewsRss(query: String): List<Hit> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val xml = fetch("https://news.google.com/rss/search?q=$encoded&hl=en-US&gl=US&ceid=US:en")
+            ?: return emptyList()
+        return rssHits(xml)
+    }
+
+    internal fun rssHits(xml: String): List<Hit> {
+        if (!xml.contains("<item")) return emptyList()
+        return ITEM.findAll(xml).mapNotNull { match ->
+            val block = match.value
+            val title = strip(xmlTag(block, "title")).trim()
+            val link = xmlTag(block, "link").trim().ifBlank { CDATA_LINK.find(block)?.groupValues?.get(1).orEmpty() }
+            val description = strip(xmlTag(block, "description")).replace(Regex("\\s+"), " ").trim()
+            if (title.isBlank() || link.isBlank()) return@mapNotNull null
+            // "x", "Read more", a bare link: too short to be context, so the headline carries it.
+            Hit(title, link, if (description.length >= 25) description else "")
+        }.distinctBy { it.title.lowercase() }.take(8).toList()
+    }
+
+    private fun xmlTag(block: String, tag: String): String =
+        Regex("<$tag[^>]*>(.*?)</$tag>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(block)?.groupValues?.get(1).orEmpty()
+            .replace("<![CDATA[", "")
+            .replace("]]>", "")
+
+    internal data class Hit(val title: String, val url: String, val snippet: String = "")
 
     // ── search ────────────────────────────────────────────────────────────────────────────────
 
@@ -328,7 +449,14 @@ object WebResearch {
             .replace(MULTI_NEWLINE, "\n\n")
     }
 
-    private fun strip(html: String): String = unescape(TAG.replace(html, " ")).trim()
+    /**
+     * Text out of markup, entities first: feeds escape their HTML, so stripping tags before
+     * decoding leaves the tags behind in the prompt ("&lt;a href=…" survived as a link).
+     */
+    private fun strip(html: String): String {
+        val decoded = unescape(html)
+        return unescape(TAG.replace(decoded, " ")).replace(HSPACE, " ").trim()
+    }
 
     private fun decode(value: String): String =
         runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
@@ -367,6 +495,9 @@ object WebResearch {
         """</(p|div|li|h[1-6]|tr|section|article|br)>|<br\s*/?>""",
         RegexOption.IGNORE_CASE,
     )
+
+    private val ITEM = Regex("""<item[^>]*>.*?</item>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val CDATA_LINK = Regex("""<link>\s*(?:<!\[CDATA\[)?([^\]<]+)""", RegexOption.IGNORE_CASE)
 
     private val TAG = Regex("""<[^>]+>""")
     private val HSPACE = Regex("""[ \t\u00A0]+""")

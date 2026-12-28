@@ -84,9 +84,15 @@ fun HeroAtmosphericScrim(
     ambientTint: Color,
     isWideBillboard: Boolean = false,
     isDetailsBackdrop: Boolean = false,
+    /**
+     * Details' own Background Mode says when the ambient wash is wanted. Without this the wash
+     * also needed Home's global "Dynamic Hero Background Tint" switch, so Normal and Cinematic
+     * looked identical for anyone who had that off — the toggle appeared dead.
+     */
+    forceDynamic: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val dynamicEnabled = LocalMythosTokens.current.dynamicBackgroundEnabled
+    val dynamicEnabled = forceDynamic || LocalMythosTokens.current.dynamicBackgroundEnabled
     val strongTint = if (dynamicEnabled && ambientTint != Color.Transparent) {
         ambientTint.copy(alpha = if (isDetailsBackdrop && !isWideBillboard) 0.24f else 0.34f)
     } else {

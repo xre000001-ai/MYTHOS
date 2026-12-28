@@ -16,7 +16,7 @@ Clean-room synthesis of modern mobile streaming architecture in **Kotlin**, **Je
 [![Release](https://img.shields.io/badge/Release-APK%20%2F%20AAB-E50914?style=flat-square&logo=android&logoColor=white)](.github/workflows/release.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.8.0-3DDC84?style=flat-square&logo=android&logoColor=white)](core/player)
-[![Version](https://img.shields.io/badge/version-2.6.1-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.7.0-E50914?style=flat-square)](https://github.com/xre000001-ai/MYTHOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 [Architecture](ARCHITECTURE.md) · [AI Design](docs/ai/design-review.md) · [Audits](docs/README.md) · [Reverse-Engineering Notes](docs/REVERSE_ENGINEERING_NOTES.md) · [Plugin Spec](docs/PLUGIN_SPEC.md) · [Contributing](CONTRIBUTING.md) · [DMCA](DMCA.md)
@@ -44,14 +44,16 @@ MYTHOS strips away rigid card borders, heavy grey containers, and visual clutter
 ## Zero-Box Visual Showcase
 
 <div align="center">
-  <img src="docs/screenshots/home_desktop.jpg" alt="MYTHOS Home Theater UI" width="100%" />
+  <img src="docs/screenshots/home_desktop.jpg" alt="MYTHOS Home UI" width="100%" />
   <br />
-  <sub>Home — cinematic hero, Trending rails and the floating glass dock.</sub>
+  <sub>Every picture below is a capture of the running app — Home, Details, Streams and MYTHOS AI.</sub>
   <br /><br />
-  <img src="docs/screenshots/home_mobile.jpg" alt="MYTHOS Mobile Android Preview" width="32%" />
-  <img src="docs/screenshots/smart_streams.jpg" alt="MYTHOS Smart Stream Ranker" width="32%" />
-  <img src="docs/screenshots/player_dsp.jpg" alt="MYTHOS Player Audio DSP & Subtitles" width="32%" />
-  <img src="docs/screenshots/livetv_epg.jpg" alt="MYTHOS Live TV & EPG" width="32%" />
+  <img src="docs/screenshots/home_mobile.jpg" alt="MYTHOS Home — hero billboard and rails" width="24%" />
+  <img src="docs/screenshots/home_rails.jpg" alt="MYTHOS Home — catalog rails and dock" width="24%" />
+  <img src="docs/screenshots/details.jpg" alt="MYTHOS Details page" width="24%" />
+  <img src="docs/screenshots/streams.jpg" alt="MYTHOS Streams — resolution, HDR and audio per source" width="24%" />
+  <br />
+  <img src="docs/screenshots/ai_chat.jpg" alt="MYTHOS AI chat" width="24%" />
 </div>
 
 ---
@@ -221,6 +223,7 @@ MYTHOS/
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module responsibilities, threading model, state flows |
 | [docs/README.md](docs/README.md) | Index of every document in `docs/` |
 | [docs/BRAND.md](docs/BRAND.md) | The brand mark: palette, icon geometry, asset map |
+| [docs/audits/audit-2.7.0.md](docs/audits/audit-2.7.0.md) | Round-13 audit: web research, Continue Watching artwork, Details background mode, real screenshots |
 | [docs/audits/audit-2.6.1.md](docs/audits/audit-2.6.1.md) | Round-12 audit: hero billboard source mixing — the bug, the fix, the tests |
 | [docs/audits/audit-2.6.0.md](docs/audits/audit-2.6.0.md) | Round-11 audit: helmet brand identity, art refresh, release verification |
 | [docs/ai/design-review.md](docs/ai/design-review.md) | How the assistant is put together: engine, ladder, keys, storage, UI |
@@ -234,9 +237,10 @@ MYTHOS/
 
 ## Version
 
-Current: **2.6.1** (`versionCode 290`) — the helmet launcher identity, refreshed store art, and a
-fixed hero billboard that mixes every catalog it is given. Last published build:
-[2.6.1](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.6.1). Every release is built by `.github/workflows/release.yml` on a
+Current: **2.7.0** (`versionCode 291`) — live web research that actually reaches the web, Continue
+Watching artwork that survives a cold start, a Details Background Mode that makes a visible
+difference, and real device screenshots. Last published build:
+[2.7.0](https://github.com/xre000001-ai/MYTHOS/releases/tag/v2.7.0). Every release is built by `.github/workflows/release.yml` on a
 `v*` tag; the APK split per ABI, the universal APK, the `.aab`, `SHA256SUMS.txt` and the ProGuard
 mapping are attached to the GitHub Release.
 

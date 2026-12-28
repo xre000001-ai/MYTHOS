@@ -916,7 +916,7 @@ class AiChatViewModel @Inject constructor(
                 preferredProviderId = spec.id,
                 preferredModel = _state.value.model,
                 customBaseUrl = _state.value.customBaseUrl,
-                system = SYSTEM_PROMPT + researchBlock,
+                system = systemPrompt() + researchBlock,
                 turns = turns,
             ).collect { event ->
                 when (event) {
@@ -1196,7 +1196,27 @@ class AiChatViewModel @Inject constructor(
                 "![description](https://url.png) when a picture helps, pipe tables for comparisons, " +
                 "and fenced code blocks with a language tag. " +
                 "Never invent a URL or an image address; only link what you know exists. " +
-                "If you do not know something, say so plainly."
+                "If you do not know something, say so plainly. " +
+                // A model without today's date answers "what is the latest" from its training
+                // cutoff and sounds broken, so the date goes in on every turn and the rule for
+                // using it is spelled out. When the app has fetched live pages they are appended
+                // to this prompt as their own block; that block outranks memory.
+                "Today is %TODAY%. " +
+                "For anything that changes over time — news, releases, release dates, cast, " +
+                "ratings, box office, prices, schedules, who currently holds a role — treat the " +
+                "live web research block, when present, as the truth and your memory as a " +
+                "fallback. Say plainly when a fact may be out of date instead of guessing, and " +
+                "never invent a date for something you cannot date. " +
+                "Films, series and anime from every catalogue are fair game: answer what you know " +
+                "about the title itself (year, cast, plot, where it fits in a franchise) and do " +
+                "not refuse because a title is obscure or because it is not in the app."
+
+        /** The system prompt with today's date stamped in, in the device's own calendar. */
+        fun systemPrompt(): String = SYSTEM_PROMPT.replace(
+            "%TODAY%",
+            java.text.SimpleDateFormat("EEEE d MMMM yyyy", java.util.Locale.US)
+                .format(java.util.Date()),
+        )
 
         /**
          * Words that say how a question is asked rather than what it is about. They are ignored

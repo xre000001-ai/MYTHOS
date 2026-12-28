@@ -556,7 +556,14 @@ private fun ProgressGrid(
                     "S${parts[parts.lastIndex - 1]}E${parts[parts.lastIndex]}"
                 } else raw
             }
-            val label = if (epSuffix != null && baseTitle != rec.mediaId) "$baseTitle · $epSuffix" else epSuffix ?: baseTitle
+            // A row the metadata lookup could not name shows a placeholder, never the raw id.
+            val named = baseTitle != rec.mediaId && baseTitle.isNotBlank()
+            val label = when {
+                epSuffix != null && named -> "$baseTitle · $epSuffix"
+                epSuffix != null -> epSuffix
+                named -> baseTitle
+                else -> "Unknown title"
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

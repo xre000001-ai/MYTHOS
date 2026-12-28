@@ -450,8 +450,10 @@ fun DetailsScreen(
                     } else null
                     var detailsAmbientColor by remember(item.id) { mutableStateOf<Color?>(null) }
                     val animatedDetailsAmbient by animateColorAsState(
+                        // The mode decides, not Home's tint switch: Cinematic always carries the
+                        // film's own colour, Normal never does.
                         targetValue = when {
-                            !prefs.dynamicBackground || prefs.extended.metaBackgroundMode != MetaBackgroundMode.CINEMATIC -> Color.Transparent
+                            prefs.extended.metaBackgroundMode != MetaBackgroundMode.CINEMATIC -> Color.Transparent
                             else -> detailsAmbientColor ?: tokens.accent
                         },
                         animationSpec = tween(durationMillis = 550),
@@ -469,7 +471,7 @@ fun DetailsScreen(
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
-                        extractAmbientColor = prefs.dynamicBackground && prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC,
+                        extractAmbientColor = prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC,
                         onAmbientColor = { detailsAmbientColor = it },
                         onBackdropLoadError = { err ->
                             val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
@@ -491,6 +493,7 @@ fun DetailsScreen(
                         ambientTint = animatedDetailsAmbient,
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
+                        forceDynamic = prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC,
                     )
                     if (metaTrailerActive) {
                         HeroTrailerMuteChip(
