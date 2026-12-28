@@ -73,7 +73,12 @@ fun SeekPreviewThumbnailBubble(
         // Covers the extensionless and relay manifests too: a `/vh/<tok>` or `/proxy/hls/<id>` URL
         // has no extension, and a retriever asked for a frame there just stalls on the network once
         // per scrub tick.
-        val unsupportedContainer = path.endsWith(".m3u8") || path.endsWith(".mpd") ||
+        // A path whose last segment carries no extension at all is a relay or an API endpoint far
+        // more often than it is a file: asking MediaMetadataRetriever for a frame there blocks the
+        // scrub for a whole network timeout. Treat it like a manifest.
+        val lastSegment = path.substringAfterLast('/', "")
+        val extensionless = lastSegment.isNotEmpty() && !lastSegment.contains('.')
+        val unsupportedContainer = extensionless || path.endsWith(".m3u8") || path.endsWith(".mpd") ||
             path.endsWith(".ism") || path.endsWith(".isml") ||
             StreamPlaybackPolicy.looksLikeManifestRelayUrl(clean) ||
             StreamPlaybackPolicy.guessContainerMimeType(clean).let {

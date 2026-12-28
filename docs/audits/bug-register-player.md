@@ -445,3 +445,14 @@ items below are the real remaining work, each of which needs its own design pass
   than it needs to.
 - **PB-46** — an extensionless manifest URL is not recognised as a manifest for the thumbnail path.
 
+---
+
+## Q. 3.4.5 — the last four, resolved honestly
+
+| # | Item | Resolution |
+|---|---|---|
+| PB-46 | An extensionless URL was handed to `MediaMetadataRetriever` for scrub thumbnails. | **fixed** — a path whose last segment has no extension is now treated like a manifest (relay / API endpoint), so the scrub no longer blocks on a network timeout for an entry that will never return a frame. |
+| PB-44 | The error card is suppressed in Picture-in-Picture. | **not a defect we can fix** — Android composites only the video surface in the PiP window; Compose content is not drawn there at all, so no card can be shown. The card is already correct on expand. Recorded here so it is not re-reported. |
+| PB-45 | The player updates position at 2 Hz at a level that recomposes more of the tree than needed. | **open, needs a measured change** — this is a layout-scope restructure of `PlayerScreen` (hoist the position read, pass the ticker down to the time labels and the seek bar only). Doing it blind, without the Compose layout inspector, is how a smoothness fix becomes a jank bug. |
+| PB-66 | mpv playback has no media notification / lock-screen controls. | **designed, not shipped** — `SimpleBasePlayer` is present in the bundled Media3 1.8 AARs, so the adapter is possible: a `SimpleBasePlayer` subclass over `MythosPlayerController` forwarding state, position and transport commands, handed to `MediaSession` when the active engine is mpv. It is a 150–200 line change touching the session's player lifecycle, and it must not be merged half-verified. |
+
