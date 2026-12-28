@@ -3,6 +3,7 @@ package app.mythos.ui.details
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,12 +56,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.runtime.State
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,7 +86,10 @@ import app.mythos.core.designsystem.components.HairlineProgressBar
 import app.mythos.core.designsystem.components.DetailsLoadingSkeleton
 import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.CinematicBackdrop
 import app.mythos.core.designsystem.components.MythosHeroArtwork
+import app.mythos.core.designsystem.components.dominantBackgroundColor
+import app.mythos.core.designsystem.components.rememberArtworkBackdrop
 import app.mythos.ui.ai.AiPromptSheet
 import app.mythos.ui.ai.SparkOrb
 import app.mythos.ui.ai.titlePrompts
@@ -435,7 +433,33 @@ fun DetailsScreen(
         label = "metaPosterTransition",
     )
 
+    // Background Mode, as Nuvio defines it: Normal leaves the page on the plain surface,
+    // Cinematic puts the artwork behind the whole page as a blurred wash, Dominant Color paints
+    // the page with the artwork's own colour. The artwork is fetched once at thumbnail size and
+    // blurred off the main thread, so switching modes can never stutter the scroll.
+    val backgroundMode = prefs.extended.metaBackgroundMode
+    val artworkUrl = remember(item.id, item.backdropUrl, item.posterUrl) {
+        item.backdropUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: item.posterUrl?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    val pageArtwork = rememberArtworkBackdrop(
+        url = artworkUrl,
+        enabled = backgroundMode != MetaBackgroundMode.NORMAL,
+    )
+    val dominantPageColor by animateColorAsState(
+        targetValue = dominantBackgroundColor(pageArtwork.dominant, tokens.canvasColor),
+        animationSpec = tween(durationMillis = 320, easing = LinearOutSlowInEasing),
+        label = "detailsDominantBackground",
+    )
+
     Box(modifier = Modifier.fillMaxSize().background(tokens.canvasColor)) {
+        when (backgroundMode) {
+            MetaBackgroundMode.NORMAL -> Unit
+            MetaBackgroundMode.CINEMATIC -> CinematicBackdrop(pageArtwork)
+            MetaBackgroundMode.DOMINANT_COLOR -> Box(
+                modifier = Modifier.fillMaxSize().background(dominantPageColor),
+            )
+        }
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 52.dp)) {
             item(key = "details_hero", contentType = "hero") {
                 Box(
@@ -454,30 +478,13 @@ fun DetailsScreen(
                             isSquare = false,
                         )
                     } else null
-                    val cinematic = prefs.extended.metaBackgroundMode == MetaBackgroundMode.CINEMATIC
-                    // Cinematic is not a colour: it is a moving picture. A slow push-in on the
-                    // backdrop is the difference a reader can actually see between the two modes,
-                    // where a 20% tint on a dark still looked identical to Normal.
-                    val kenBurns: State<Float> = if (cinematic) {
-                        rememberInfiniteTransition(label = "detailsKenBurns").animateFloat(
-                            initialValue = 1f,
-                            targetValue = 1.08f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 18_000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Reverse,
-                            ),
-                            label = "detailsKenBurnsScale",
-                        )
-                    } else {
-                        remember(item.id) { mutableStateOf(1f) }
-                    }
-                    var detailsAmbientColor by remember(item.id) { mutableStateOf<Color?>(null) }
+                    // The hero keeps the picture sharp in every mode — the blurred copy belongs
+                    // to the page behind it, not to the artwork itself. Dominant Color is the one
+                    // mode that tints the hero, because the whole page is already that colour.
                     val animatedDetailsAmbient by animateColorAsState(
-                        // The mode decides, not Home's tint switch: Cinematic always carries the
-                        // film's own colour, Normal never does.
                         targetValue = when {
-                            prefs.extended.metaBackgroundMode != MetaBackgroundMode.CINEMATIC -> Color.Transparent
-                            else -> detailsAmbientColor ?: tokens.accent
+                            backgroundMode != MetaBackgroundMode.DOMINANT_COLOR -> Color.Transparent
+                            else -> pageArtwork.dominant ?: tokens.accent
                         },
                         animationSpec = tween(durationMillis = 550),
                         label = "detailsDynamicAmbient",
@@ -494,18 +501,12 @@ fun DetailsScreen(
                         alignmentBiasX = 0f,
                         alignmentBiasY = if (isWide) -0.74f else -0.78f,
                         mediaId = item.id,
-                        extractAmbientColor = cinematic,
-                        onAmbientColor = { detailsAmbientColor = it },
                         onBackdropLoadError = { err ->
                             val swapped = if (err != null) viewModel.useTmdbArtworkFallback() else false
                             backdropLoadError = if (swapped) null else err
                         },
-                        // The scale is read inside graphicsLayer, not in composition: an animated
-                        // value read in composition would recompose the whole hero every frame.
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             alpha = heroRevealAlpha
-                            scaleX = kenBurns.value
-                            scaleY = kenBurns.value
                         },
                     )
                     HeroTrailerLayer(
@@ -522,7 +523,7 @@ fun DetailsScreen(
                         ambientTint = animatedDetailsAmbient,
                         isWideBillboard = isWide,
                         isDetailsBackdrop = true,
-                        forceDynamic = cinematic,
+                        forceDynamic = backgroundMode == MetaBackgroundMode.DOMINANT_COLOR,
                     )
                     if (metaTrailerActive) {
                         HeroTrailerMuteChip(

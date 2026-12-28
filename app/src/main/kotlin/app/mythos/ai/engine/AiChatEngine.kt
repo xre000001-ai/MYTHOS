@@ -4,6 +4,7 @@ import app.mythos.ai.AiLog
 import app.mythos.ai.data.AiHttp
 import app.mythos.ai.data.AiKeyStore
 import app.mythos.ai.data.AiModelCatalog
+import app.mythos.ai.data.AiProviderHealth
 import app.mythos.ai.domain.AiEvent
 import app.mythos.ai.domain.AiFailure
 import app.mythos.ai.domain.AiProviderSpec
@@ -35,6 +36,7 @@ class AiChatEngine @Inject constructor(
     private val http: AiHttp,
     private val catalog: AiModelCatalog,
     private val keyStore: AiKeyStore,
+    private val health: AiProviderHealth,
 ) {
 
     companion object {
@@ -60,11 +62,16 @@ class AiChatEngine @Inject constructor(
         val keyed = keyedProviders()
         if (keyed.isEmpty()) return emptyList()
         val preferred = AiProviders.optional(preferredProviderId)
-        return if (preferred != null && keyed.any { it.id == preferred.id }) {
+        val ordered = if (preferred != null && keyed.any { it.id == preferred.id }) {
             listOf(preferred) + keyed.filterNot { it.id == preferred.id }
         } else {
             keyed
         }
+        // A provider that just said 429 or 500 waits at the back of the queue instead of being
+        // asked the same question again one message later. It is never dropped: on a device with
+        // one key, the cooling provider is still the only one that can answer.
+        val (healthy, cooling) = ordered.partition { !health.isCooling(it.id) }
+        return healthy + cooling
     }
 
     /**
@@ -308,8 +315,10 @@ class AiChatEngine @Inject constructor(
                 }
 
                 if (produced) {
-                    // Remember the key that worked; the next message starts from it.
+                    // Remember the key that worked; the next message starts from it, and the
+                    // provider goes back to the front of the ladder.
                     keyStore.promoteKey(spec.id, key)
+                    health.recordSuccess(spec.id)
                     AiLog.add("✔ answered by ${spec.label} · $model")
                     emit(AiEvent.Done)
                     return@flow
@@ -321,6 +330,11 @@ class AiChatEngine @Inject constructor(
                 )
                 lastFailure = problem
                 AiLog.add("✕ ${spec.label} · $model · ${problem.kind} · ${problem.message.take(120)}")
+                // Provider-wide failures (bad key, no quota, server down) put the provider at the
+                // back of the next ladder for a while, growing if it keeps failing.
+                health.recordFailure(spec.id, problem).takeIf { it > 0 }?.let { seconds ->
+                    AiLog.add("⏸ ${spec.label} cooling down ${seconds}s after ${problem.kind}")
+                }
 
                 // AUTH / QUOTA with another key left: the key is the problem, not the provider.
                 if ((problem.kind == AiFailure.Kind.AUTH || problem.kind == AiFailure.Kind.QUOTA) &&
@@ -420,8 +434,19 @@ class AiChatEngine @Inject constructor(
             .distinct()
         val lines = hosts.map { host -> http.reachable(host) }
         val ok = lines.count { it.startsWith("ok") }
-        return lines + "network check · $ok/${hosts.size} hosts reachable"
+        val cooling = health.cooling()
+        val coolingLine = if (cooling.isEmpty()) {
+            "providers · none cooling down"
+        } else {
+            "providers · cooling down: " + cooling.joinToString(", ") { (id, seconds) ->
+                "$id for ${seconds}s (${health.reasonFor(id) ?: "unknown"})"
+            }
+        }
+        return lines + "network check · $ok/${hosts.size} hosts reachable" + coolingLine
     }
+
+    /** Cooldowns, for the Test button's "try anyway" and for a fresh start. */
+    fun forgetProviderCooldowns() = health.reset()
 
     /** Fetches and caches one provider's live model list. */
     suspend fun refreshModels(spec: AiProviderSpec, customBaseUrl: String, key: String = ""): Result<List<String>> {

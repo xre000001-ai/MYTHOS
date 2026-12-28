@@ -89,6 +89,7 @@ import app.mythos.core.designsystem.components.HeroAtmosphericScrim
 import app.mythos.core.designsystem.components.HomeLoadingSkeleton
 import app.mythos.core.designsystem.components.ImageUrlUpgrader
 import app.mythos.core.designsystem.components.MythosHeroArtwork
+import app.mythos.core.designsystem.components.rememberArtworkBackdrop
 import app.mythos.core.designsystem.components.MythosPosterCard
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
@@ -476,6 +477,17 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxSize(),
                         ) { idx ->
                             val item = heroItems[idx]
+                            // The tint is sampled from a 128 px copy of the same artwork. It used to
+                            // come from the hero decode itself, which forced a 2048 px software
+                            // bitmap (no hardware acceleration) for a 5x5 colour average — the most
+                            // expensive thing on the busiest screen in the app.
+                            val heroTintSource = rememberArtworkBackdrop(
+                                url = item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl,
+                                enabled = prefs.dynamicBackground,
+                            )
+                            LaunchedEffect(item.id, heroTintSource.dominant) {
+                                heroTintSource.dominant?.let { color -> heroAmbientColors[item.id] = color }
+                            }
                             MythosHeroArtwork(
                                 backdropUrl = item.backdropUrl,
                                 posterUrl = item.posterUrl,
@@ -484,8 +496,6 @@ fun HomeScreen(
                                 alignmentBiasX = if (isWide) biasX else 0f,
                                 alignmentBiasY = biasY,
                                 mediaId = item.id,
-                                extractAmbientColor = prefs.dynamicBackground,
-                                onAmbientColor = { color -> heroAmbientColors[item.id] = color },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

@@ -74,8 +74,14 @@ enum class StreamBadgePosition(val label: String) {
 
 @Serializable
 enum class MetaBackgroundMode(val label: String) {
-    CINEMATIC("Cinematic"),
+    /** The film's backdrop only where it belongs: sharp, at the top of the page. */
     NORMAL("Normal"),
+
+    /** The backdrop blurred and stretched behind the whole page (Nuvio's Cinematic). */
+    CINEMATIC("Cinematic"),
+
+    /** The page painted with the artwork's own colour, pulled a little way out of black. */
+    DOMINANT_COLOR("Dominant Color"),
 }
 
 @Serializable

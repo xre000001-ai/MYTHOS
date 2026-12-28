@@ -666,6 +666,9 @@ class AiChatViewModel @Inject constructor(
             // a chat turn. A reachability probe has nothing to do with either.
             _state.update { it.copy(checkingNetwork = true, notice = "Checking reachability…") }
             try {
+                // A human asked for a fresh look, so nothing stays benched from an earlier turn:
+                // the cooldown is a shortcut, not a verdict.
+                engine.forgetProviderCooldowns()
                 val lines = engine.networkCheck()
                 lines.forEach { AiLog.add(it) }
                 bumpLog()

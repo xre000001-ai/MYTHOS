@@ -92,7 +92,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -114,9 +113,10 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.mythos.core.designsystem.components.ImageUrlUpgrader
+import app.mythos.core.designsystem.components.CinematicBackdrop
 import app.mythos.core.designsystem.components.MythosTitleLogo
 import app.mythos.core.designsystem.components.PortraitSafeLandscapeArtwork
+import app.mythos.core.designsystem.components.rememberArtworkBackdrop
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
@@ -140,7 +140,6 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
-import coil3.size.Scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -694,27 +693,14 @@ fun StreamsScreen(
                 ?: item?.posterUrl?.takeIf { it.isNotBlank() }
         }
     }
-    val backdropBgRequest = remember(backdropBgUrl) {
-        val targetUrl = if (ArtworkPolicy.isMetahubMediumBackdrop(backdropBgUrl)) {
-            backdropBgUrl
-        } else {
-            ImageUrlUpgrader.upgrade(
-                backdropBgUrl,
-                preferHighResBackdrop = true,
-                preferOriginalBackdrop = false,
-            )
-        }
-        targetUrl?.let { url ->
-            // Heavily blurred (24.dp) + darkened (80-88%) scrim backdrop — decoding 640x360 cuts memory
-            // ~9x and avoids stalling mid-range GPUs during 120 Hz LazyColumn scrolling.
-            ImageRequest.Builder(context)
-                .data(url)
-                .size(640, 360)
-                .scale(Scale.FILL)
-                .precision(Precision.INEXACT)
-                .build()
-        }
-    }
+    // The blurred background of this list. It used to be a 640x360 texture blurred by the GPU at
+    // 24.dp on every frame, which is a per-frame cost on top of a 120 Hz list. The shared backdrop
+    // fetches the artwork once at thumbnail size and blurs it off the main thread instead.
+    val streamBackgroundMode = prefs.extended.streamBackgroundMode
+    val backdropArtwork = rememberArtworkBackdrop(
+        url = backdropBgUrl,
+        enabled = streamBackgroundMode == MetaBackgroundMode.CINEMATIC,
+    )
 
     val playStream: (StreamCandidate) -> Unit = { candidate ->
         val safeTitle = label.ifBlank { item?.title ?: "Stream" }
@@ -830,21 +816,12 @@ fun StreamsScreen(
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
-        // Full-screen blurred backdrop (respects Settings -> Streams -> Background Style: Cinematic vs Normal).
-        if (prefs.extended.streamBackgroundMode == MetaBackgroundMode.CINEMATIC && backdropBgRequest != null) {
-            AsyncImage(
-                model = backdropBgRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { }
-                    .blur(24.dp),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (isEpisode) 0.88f else 0.80f)),
+        // Full-screen blurred backdrop (Settings -> Streams -> Background Style: Cinematic vs Normal).
+        if (streamBackgroundMode == MetaBackgroundMode.CINEMATIC) {
+            // The list is dense text over a picture, so it keeps the extra scrim it always had.
+            CinematicBackdrop(
+                backdrop = backdropArtwork,
+                extraScrim = if (isEpisode) 0.72f else 0.62f,
             )
         }
 

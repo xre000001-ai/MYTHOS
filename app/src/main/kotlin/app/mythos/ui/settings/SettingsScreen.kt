@@ -396,6 +396,12 @@ class SettingsViewModel @Inject constructor(
  * indented text-aligned dividers, collapsible Theme picker, nested Playback & Integrations sub-pages,
  * instant cross-page search, two-pane tablet sidebar, and local crash log viewer.
  */
+/**
+ * The background modes a stream list can use. Dominant Color paints the page one flat colour, which
+ * is right for a detail page and wrong for a dense list of links.
+ */
+private val STREAM_BACKGROUND_MODES = listOf(MetaBackgroundMode.NORMAL, MetaBackgroundMode.CINEMATIC)
+
 @OptIn(ExperimentalLayoutApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -1321,8 +1327,9 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 4.dp)) {
                                     NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.metaBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(metaBackgroundMode = v) } }
                                     Text(
-                                        text = "Cinematic: the backdrop slowly pushes in and is tinted with the film's own colour. " +
-                                            "Normal: a still backdrop, no tint.",
+                                        text = "Normal: the artwork stays where it belongs, sharp at the top of the page. " +
+                                            "Cinematic: the same artwork, blurred and stretched behind the whole page. " +
+                                            "Dominant Color: the page painted with the artwork's own colour.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MythosColors.TextMuted,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -2240,7 +2247,15 @@ fun SettingsScreen(
                                     ToggleRow("Show Stream Search Bar", prefs.showStreamSearchBar) { viewModel.toggleShowStreamSearchBar(it) }
                                     NuvioChipGroup("Custom Badge Position", StreamBadgePosition.entries, ext.streamBadgePosition, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBadgePosition = v) } }
                                     ToggleRow("Show Custom Badges in Player", ext.streamBadgesInPlayer) { v -> viewModel.updateExtended { it.copy(streamBadgesInPlayer = v) } }
-                                    NuvioChipGroup("Background Mode", MetaBackgroundMode.entries, ext.streamBackgroundMode, { it.label }, tokens.accent) { v -> viewModel.updateExtended { it.copy(streamBackgroundMode = v) } }
+                                    // The stream list carries dense text over a picture, so it offers the two modes
+                                    // that make sense there — a blurred wash or nothing. Nuvio's stream list is the same.
+                                    NuvioChipGroup(
+                                        "Background Mode",
+                                        STREAM_BACKGROUND_MODES,
+                                        ext.streamBackgroundMode,
+                                        { it.label },
+                                        tokens.accent,
+                                    ) { v -> viewModel.updateExtended { it.copy(streamBackgroundMode = v) } }
                                     ToggleRow("Show Addon Logo", ext.streamShowAddonLogo, showDivider = false) { v -> viewModel.updateExtended { it.copy(streamShowAddonLogo = v) } }
                                 }
                             }

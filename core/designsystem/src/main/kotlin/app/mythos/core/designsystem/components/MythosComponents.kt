@@ -74,10 +74,8 @@ import app.mythos.core.designsystem.theme.LocalMythosLayout
 import app.mythos.core.designsystem.theme.LocalMythosTokens
 import app.mythos.core.designsystem.theme.MythosColors
 import app.mythos.core.model.ArtworkPolicy
-import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
 
@@ -487,8 +485,6 @@ fun MythosHeroArtwork(
     alignmentBiasY: Float = if (isWideViewport) -0.74f else -0.78f,
     modifier: Modifier = Modifier,
     mediaId: String? = null,
-    extractAmbientColor: Boolean = false,
-    onAmbientColor: ((Color) -> Unit)? = null,
     onBackdropLoadError: ((String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -538,17 +534,13 @@ fun MythosHeroArtwork(
     }
     val decodeW = if (isWideViewport) 2048 else 1920
     val decodeH = if (isWideViewport) 1152 else 1080
-    val needsSoftwareBitmap = extractAmbientColor && onAmbientColor != null
-    val request = remember(resolvedUrl, decodeW, decodeH, needsSoftwareBitmap) {
+    val request = remember(resolvedUrl, decodeW, decodeH) {
         resolvedUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
                 .size(decodeW, decodeH)
                 .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
-                .apply {
-                    if (needsSoftwareBitmap) allowHardware(false)
-                }
                 .build()
         }
     }
@@ -577,12 +569,6 @@ fun MythosHeroArtwork(
                             loadedIsPortrait = isPortrait
                             if (!isPortrait && activeCandidate?.second == false) {
                                 onBackdropLoadError?.invoke(null)
-                            }
-                            if (needsSoftwareBitmap) {
-                                val bmp = (im as? BitmapImage)?.bitmap
-                                extractAmbientArtworkColor(bmp)?.let { color ->
-                                    onAmbientColor?.invoke(color)
-                                }
                             }
                         }
                     }

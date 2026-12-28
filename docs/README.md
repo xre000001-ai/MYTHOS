@@ -28,6 +28,7 @@ alone.
 
 | Document | Covers |
 | --- | --- |
+| [audits/audit-3.0.0.md](audits/audit-3.0.0.md) | Round 16: Nuvio's three background modes, thumbnail-blur backdrop, provider cooldowns |
 | [audits/audit-2.9.0.md](audits/audit-2.9.0.md) | Round 15: Gemini's hidden tool call, live IMDb/News facts, visible Cinematic mode |
 | [audits/audit-2.8.0.md](audits/audit-2.8.0.md) | Round 14: provider-native web search, badge pack latency/stability, banner removal |
 | [audits/audit-2.7.0.md](audits/audit-2.7.0.md) | Round 13: web research path, Continue Watching artwork, Details background mode, screenshots |
