@@ -50,6 +50,8 @@ told to search the way a search box wants, not the way a sentence reads.
   `javascript:` links are dropped: they are decoration, not navigation.
 - **Chunks with a continuation.** 6,000 characters at a time plus `next_offset`; a 20,000-character
   feature is read in three calls instead of being silently cut in half.
+- **Entities, including the numeric ones.** `&#8217;` and `&#x2014;` are everywhere; a reader that
+  knows only `&amp;` hands the model `director&#8217;s cut` to quote.
 - **The right charset.** Decoded from the response's own `Content-Type`; `readUtf8` on a Latin-1 or
   Bangla page was producing mojibake the model would then quote.
 - **An honest note** when a page is a JS shell or a bot wall ("little prose — it is a list or an
@@ -81,11 +83,12 @@ told to search the way a search box wants, not the way a sentence reads.
 
 ## Verification
 
-- `WebBrowseTest` (8 cases), new and offline: chrome/script/footer are cut and prose survives;
+- `WebBrowseTest` (9 cases), new and offline: chrome/script/footer are cut and prose survives;
   stripper artefacts and `[12]` footnotes are cleaned; short paragraphs are dropped; links are made
   absolute, deduplicated, and `javascript:`/text-less anchors dropped; a JS-built index still yields
   its links; Custom Search JSON parses to openable hits and an error body parses to nothing; Wikipedia
-  snippets lose their HTML; RSS items keep their date and lose their markup.
+  snippets lose their HTML; numeric and named entities are decoded; RSS items keep their date and
+  lose their markup.
 - `AppToolsTest` (11 cases) and `ResearchQueryTest` (5 cases) unchanged and green.
 - The extraction was prototyped against live pages before any Kotlin was written: Wikipedia
   (`Dune: Part Three`), Rotten Tomatoes, MovieWeb, BBC News, Prothom Alo and Variety — prose came back
@@ -101,5 +104,6 @@ told to search the way a search box wants, not the way a sentence reads.
   setting. Google News (Google's index) always runs.
 - IMDb, TMDB and Reddit refuse scripted readers; IMDb facts still arrive through its suggestion API,
   and the reader reports the refusal instead of inventing content.
-- A page built entirely by JavaScript returns its links and a note, not its prose. Rendering it would
-  mean shipping a browser engine.
+- A page built entirely by JavaScript returns its links and a note, not its prose — measured on
+  Prothom Alo's front page, which is built client-side and yields zero paragraphs. Rendering such a
+  page would mean shipping a browser engine; the links and the note are the honest alternative.

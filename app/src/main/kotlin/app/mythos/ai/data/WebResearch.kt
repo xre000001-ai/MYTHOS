@@ -842,17 +842,36 @@ object WebResearch {
     private fun decode(value: String): String =
         runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
 
-    private fun unescape(text: String): String = text
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&mdash;", "—")
-        .replace("&ndash;", "–")
-        .replace("&#x27;", "'")
+    private fun unescape(text: String): String {
+        val named = text
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&mdash;", "—")
+            .replace("&ndash;", "–")
+            .replace("&hellip;", "…")
+            .replace("&rsquo;", "’")
+            .replace("&lsquo;", "‘")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+        // Every other numeric entity: `&#8217;` and `&#x2019;` sit in the middle of sentences on
+        // half the web, and a prompt that quotes them looks broken to the reader.
+        return NUMERIC_ENTITY.replace(named) { match ->
+            val raw = match.groupValues[1]
+            val code = if (raw.startsWith("x") || raw.startsWith("X")) {
+                raw.drop(1).toIntOrNull(16)
+            } else {
+                raw.toIntOrNull()
+            }
+            val decoded = code?.takeIf { it in 1..0x10FFFF }?.let { point ->
+                runCatching { String(Character.toChars(point)) }.getOrNull()
+            }
+            decoded ?: match.value
+        }
+    }
 
     private val CUT_BLOCKS = listOf(
         Regex("""<script[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
@@ -897,6 +916,9 @@ object WebResearch {
     )
 
     /** Wikipedia's `[12]` footnotes: noise in a prompt, never a fact. */
+    /** `&#8217;`, `&#x2019;`, `&#39;` — numeric character references, in either base. */
+    private val NUMERIC_ENTITY = Regex("""&#([xX]?[0-9a-fA-F]{1,6});""")
+
     private val CITATION = Regex("""\[\s*\d{1,3}\s*]""")
 
     /** The page around the article: menus, banners, footers, embeds. */

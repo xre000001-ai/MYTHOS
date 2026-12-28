@@ -71,6 +71,18 @@ class WebBrowseTest {
     }
 
     @Test
+    fun entitiesAreDecodedIncludingTheNumericOnes() {
+        // Half the web writes a curly quote as `&#8217;`; quoted raw, the answer looks broken.
+        val emoji = """<article><p>The director&#8217;s cut runs three hours&#x2014;and it earns every
+        minute of them, which is not what anyone expected after the second film.</p></article>"""
+        val text = WebResearch.extractArticle(emoji)
+        assertThat(text).contains("director\u2019s cut")
+        assertThat(text).contains("\u2014")
+        assertThat(text).doesNotContain("&#8217;")
+        assertThat(text).doesNotContain("&#x2014;")
+    }
+
+    @Test
     fun aPageWithNoProseStillGivesTheLinks() {
         // A JS-built index: no paragraphs, plenty of links. The note in `browse` says so, and the
         // links are what the model browses with.
