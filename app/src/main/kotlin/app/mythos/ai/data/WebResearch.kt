@@ -612,7 +612,9 @@ object WebResearch {
                 val item = hits.optJSONObject(index) ?: return@mapNotNull null
                 val title = item.optString("title").trim()
                 if (title.isBlank()) return@mapNotNull null
-                val page = URLEncoder.encode(title.replace(' ', '_'), "UTF-8")
+                // ':' is legal in a path segment, and a percent-encoded colon in every citation the
+                // model writes is noise; the rest still has to be escaped.
+                val page = URLEncoder.encode(title.replace(' ', '_'), "UTF-8").replace("%3A", ":")
                 Hit(
                     title = "$title — Wikipedia",
                     url = "https://en.wikipedia.org/wiki/$page",
