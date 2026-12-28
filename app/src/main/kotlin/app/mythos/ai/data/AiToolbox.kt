@@ -165,16 +165,17 @@ class AiToolbox @Inject constructor(
         val id = args.optString("id").trim()
         val title = args.optString("title").trim()
         val type = args.optString("type").trim().ifBlank { "movie" }
-        val item: MediaItem? = when {
+        // Explicitly non-null: the elvis below is the only way out with nothing, so everything
+        // after this point may read the fields without a safe call on every line.
+        val item: MediaItem = when {
             id.isNotEmpty() -> addons.fetchMeta(type, id)
-            title.isNotEmpty() -> {
-                val found = addons.search(title).firstOrNull()
-                found?.let { candidate ->
-                    addons.fetchMeta(
-                        if (candidate.kind.name == "SERIES" || candidate.kind.name == "ANIME") "series" else "movie",
-                        candidate.id,
-                    ) ?: candidate
+            title.isNotEmpty() -> addons.search(title).firstOrNull()?.let { candidate ->
+                val kind = if (candidate.kind.name == "SERIES" || candidate.kind.name == "ANIME") {
+                    "series"
+                } else {
+                    "movie"
                 }
+                addons.fetchMeta(kind, candidate.id) ?: candidate
             }
             else -> null
         } ?: return JSONObject().put("error", "No addon knew that title.").toString()
