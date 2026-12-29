@@ -779,6 +779,13 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         // Forcing seekability makes mpv probe with Range requests anyway, which such panels do
         // honour (they return 206), so duration and scrubbing come back.
         instance.setOptionString("force-seekable", "yes")
+        // Start showing frames as soon as the first ones are decoded instead of waiting for the
+        // cache to fill, and stop the cache from growing without bound on a fast link.
+        instance.setOptionString("cache", "yes")
+        instance.setOptionString("cache-pause", "no")
+        instance.setOptionString("cache-secs", "15")
+        instance.setOptionString("demuxer-max-bytes", "67108864")
+        instance.setOptionString("demuxer-readahead-secs", "20")
         instance.setOptionString("sub-ass-override", "no")
         instance.setOptionString("sub-codepage", "auto:utf-8")
         instance.setOptionString("sub-font", "Roboto")
@@ -992,7 +999,11 @@ internal fun mpvPlaybackPositionSec(
 }
 
 internal const val MPV_HLS_DISGUISED_EXT_LAVF_OPTIONS =
-    "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0"
+    "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0," +
+        // ffmpeg probes 5 MB over 5 seconds before it reports format and duration. On a slow
+        // panel that is exactly the wait the user sees before the range appears. 2 MB / 3 s is
+        // still enough for MKV, MP4, TS and HLS manifests, and lets playback start much sooner.
+        "probesize=2000000,analyzeduration=3000000"
 
 internal fun clearKeyLavfOptions(clearKeys: String): String {
     val keys = clearKeys.split(',').joinToString(":") { it.replace(':', '=') }
