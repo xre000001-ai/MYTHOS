@@ -32,16 +32,17 @@ class NuvioMpvPortHelpersTest {
 
     @Test
     fun buildMpvLavfOptions_alwaysAllowsDisguisedHlsExtensions() {
-        assertThat(buildMpvLavfOptions(null)).isEqualTo(
-            "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0",
-        )
-        assertThat(buildMpvLavfOptions("   ")).isEqualTo(
-            "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0",
-        )
-        assertThat(buildMpvLavfOptions("abcd:1234")).isEqualTo(
-            "allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0," +
-                "cenc_decryption_keys=%9%abcd=1234,decryption_keys=%9%abcd=1234",
-        )
+        val defaults = buildMpvLavfOptions(null)
+        assertThat(defaults).contains("allowed_extensions=ALL")
+        assertThat(defaults).contains("allowed_segment_extensions=ALL")
+        assertThat(defaults).contains("extension_picky=0")
+        // A capped probe is what makes the duration appear quickly on slow hosts.
+        assertThat(defaults).contains("probesize=2000000")
+        assertThat(defaults).contains("analyzeduration=3000000")
+        assertThat(buildMpvLavfOptions("   ")).isEqualTo(buildMpvLavfOptions(null))
+        val withKey = buildMpvLavfOptions("abcd:1234")
+        assertThat(withKey).contains("cenc_decryption_keys=%9%abcd=1234")
+        assertThat(withKey).contains("decryption_keys=%9%abcd=1234")
     }
 
     @Test
