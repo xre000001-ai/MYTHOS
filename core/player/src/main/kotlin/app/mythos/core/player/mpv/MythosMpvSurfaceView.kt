@@ -772,6 +772,13 @@ class MythosMpvSurfaceView @JvmOverloads constructor(
         // and allowed_segment_extensions (segments) with extension_picky=1 by default — allow disguised
         // .jpg/.png/.jpeg/.webp/extensionless HLS playlists and segments.
         instance.setOptionString("demuxer-lavf-o", buildMpvLavfOptions())
+        // Servers that answer with a malformed `Accept-Ranges` (they send a byte range such as
+        // "0-608093676" instead of "bytes") make ffmpeg treat the file as unseekable: no
+        // duration is reported, the timeline stays at 0:00, the buffer indicator never clears
+        // and playback stalls in stops and starts because the reader can only go forward.
+        // Forcing seekability makes mpv probe with Range requests anyway, which such panels do
+        // honour (they return 206), so duration and scrubbing come back.
+        instance.setOptionString("force-seekable", "yes")
         instance.setOptionString("sub-ass-override", "no")
         instance.setOptionString("sub-codepage", "auto:utf-8")
         instance.setOptionString("sub-font", "Roboto")
