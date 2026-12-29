@@ -22,6 +22,8 @@ import java.util.concurrent.TimeoutException
  * through, including the `data:` init segment, which [upstream] must therefore be able to open
  * (a DefaultDataSource can).
  */
+internal const val PARAMETER_SET_INIT_REWRITE_ENABLED = false
+
 @OptIn(UnstableApi::class)
 internal class HlsParameterSetInitDataSource(
     private val upstream: DataSource,
@@ -51,7 +53,13 @@ internal class HlsParameterSetInitDataSource(
         // Only a finished playlist without an init segment, ranges or discontinuities can be
         // rewritten. Testing that on the text is free; spawning the checking thread is not, and a
         // live playlist pays for it on every refresh even though it can never qualify.
-        val canNeedInit = text.contains("#EXT-X-ENDLIST") &&
+        // Off by default. Injecting an EXT-X-MAP with a synthesised init segment rewrote healthy
+        // playlists too, and when the injected URI did not resolve the way the parser resolved it,
+        // the player asked for a URL that does not exist - the reported "the file is not on the
+        // server" on a VOD ladder that serves fine to every other client. Repair (quoting, blank
+        // lines, CRLF) stays on: it only ever fixes text, never invents a URI.
+        val canNeedInit = PARAMETER_SET_INIT_REWRITE_ENABLED &&
+            text.contains("#EXT-X-ENDLIST") &&
             !text.contains("#EXT-X-MAP") &&
             !text.contains("#EXT-X-DISCONTINUITY")
         // Healthy streams pay for this check too, so a slow segment host must not hold up the start.
