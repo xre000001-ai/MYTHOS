@@ -456,3 +456,26 @@ items below are the real remaining work, each of which needs its own design pass
 | PB-45 | The player updates position at 2 Hz at a level that recomposes more of the tree than needed. | **open, needs a measured change** — this is a layout-scope restructure of `PlayerScreen` (hoist the position read, pass the ticker down to the time labels and the seek bar only). Doing it blind, without the Compose layout inspector, is how a smoothness fix becomes a jank bug. |
 | PB-66 | mpv playback has no media notification / lock-screen controls. | **designed, not shipped** — `SimpleBasePlayer` is present in the bundled Media3 1.8 AARs, so the adapter is possible: a `SimpleBasePlayer` subclass over `MythosPlayerController` forwarding state, position and transport commands, handed to `MediaSession` when the active engine is mpv. It is a 150–200 line change touching the session's player lifecycle, and it must not be merged half-verified. |
 
+
+## §R — PB-71: image-segment "fail fast" swallowed the auto-skip
+
+**Symptom (field, 3.4.9).** A stream with png2webp placeholder segments showed the fatal card
+*"This source is broken — the CDN replaces the video with a placeholder image"*. Manual
+Retry + a 10 s forward seek resumed playback immediately, proving the source was playable.
+
+**Root cause.** `onPlayerError` in `MythosPlayerController` returned early for
+`isUnrecoverableImageSegmentError` — a deliberate "fail fast" added to stop the controller wasting
+time switching decoders and transports. The 3.4.9 auto-skip branch lived later in the same handler,
+so it was unreachable for exactly the error class it was written for. Two mechanisms for the same
+error, and the earlier one won.
+
+**Fix.** The early return now first calls `recoverFromImageSegment()`, which:
+1. shows no card and no message;
+2. waits `IMAGE_SEGMENT_GRACE_MS` (2.5 s) — if the position advanced or the player is playing, the
+   failure was cosmetic and nothing happens;
+3. only if genuinely stuck, seeks `+IMAGE_SEGMENT_SKIP_MS` (10 s, raised from 8 s), prepares and
+   resumes;
+4. stays bounded by `MAX_IMAGE_SEGMENT_SKIPS` (8), never fires on live, never before 0:00, and the
+   pending grace callback is cancelled by `cancelPendingCallbacks()` when the stream changes.
+
+If any of those preconditions fail the old fatal card is shown unchanged.

@@ -352,9 +352,11 @@ class MythosPlayerController @Inject constructor(
     // with a real error once the budget is spent (a stream made of image segments is broken, not
     // skippable, and an unbounded seek loop would be worse than an error).
     private var imageSegmentSkipsThisStream = 0
+    private var pendingImageGraceRunnable: Runnable? = null
 
     private companion object {
-        const val IMAGE_SEGMENT_SKIP_MS = 8_000L
+        const val IMAGE_SEGMENT_SKIP_MS = 10_000L
+        const val IMAGE_SEGMENT_GRACE_MS = 2_500L
         const val MAX_IMAGE_SEGMENT_SKIPS = 8
     }
 
@@ -896,7 +898,60 @@ class MythosPlayerController @Inject constructor(
         selector.setParameters(paramsBuilder)
     }
 
+    /**
+     * Keeps playback alive across a placeholder/image segment without showing an error card.
+     *
+     * The segment cannot be decoded, so "just keep playing" only works if the player moves past it
+     * by itself -- which it often does, because the failure is frequently cosmetic (the CDN swapped
+     * one segment, the rest of the stream is fine). So stay silent for [IMAGE_SEGMENT_GRACE_MS]:
+     * if the position advanced, do nothing at all. If it is still stuck, seek forward once by
+     * [IMAGE_SEGMENT_SKIP_MS] and resume. Bounded by [MAX_IMAGE_SEGMENT_SKIPS] so a stream that is
+     * nothing but placeholders still ends in a real error instead of an endless seek loop.
+     *
+     * @return true when playback was kept alive and no error card should be shown.
+     */
+    private fun recoverFromImageSegment(): Boolean {
+        val exo = player as? ExoPlayer ?: return false
+        if (exo.currentMediaItem == null) return false
+        if (exo.isCurrentMediaItemLive) return false
+        val from = exo.currentPosition
+        if (from <= 0L) return false
+        if (imageSegmentSkipsThisStream >= MAX_IMAGE_SEGMENT_SKIPS) return false
+
+        cancelImageGraceCallback()
+        _errorMessage.value = null
+        _isBuffering.value = true
+        _decoderNotice.value = "Skipped a placeholder segment"
+        val runnable = Runnable {
+            pendingImageGraceRunnable = null
+            if (player !== exo) return@Runnable
+            // The player moved on by itself: the failure was cosmetic, nothing to skip.
+            if (exo.isPlaying || exo.currentPosition != from) {
+                _isBuffering.value = false
+                return@Runnable
+            }
+            imageSegmentSkipsThisStream++
+            totalRecoveriesThisStream++
+            runCatching {
+                exo.seekTo(from + IMAGE_SEGMENT_SKIP_MS)
+                exo.prepare()
+                exo.playWhenReady = true
+            }
+            _isBuffering.value = false
+            _decoderNotice.value = "Skipped a placeholder segment"
+        }
+        pendingImageGraceRunnable = runnable
+        mainHandler.postDelayed(runnable, IMAGE_SEGMENT_GRACE_MS)
+        return true
+    }
+
+    private fun cancelImageGraceCallback() {
+        pendingImageGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingImageGraceRunnable = null
+    }
+
     private fun cancelPendingCallbacks() {
+        cancelImageGraceCallback()
         pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingFallbackRunnable = null
         pendingIoRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -1165,11 +1220,15 @@ class MythosPlayerController @Inject constructor(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (exoPlayer !== player) return
-                // Fail fast on permanently corrupted CDN image segments (e.g. Polaris png2webp 72 B):
-                // never waste time switching decoders, transports, or retrying manifest sniffs.
+                // Permanently corrupted CDN image segments (e.g. Polaris png2webp 72 B): never waste
+                // time switching decoders, transports, or retrying manifest sniffs -- but do not give
+                // up either. Stay silent for a grace window: if the player advances on its own the
+                // failure was cosmetic, and only if it is genuinely stuck do we step past the
+                // placeholder and keep playing.
                 val deepCauseMsg = findDeepCauseMessage(error)
                 if (PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg)) {
                     cancelPendingCallbacks()
+                    if (recoverFromImageSegment()) return
                     _isBuffering.value = false
                     _errorMessage.value = formatPlaybackError(error)
                     return
