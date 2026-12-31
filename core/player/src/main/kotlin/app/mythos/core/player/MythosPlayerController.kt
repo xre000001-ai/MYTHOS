@@ -347,6 +347,17 @@ class MythosPlayerController @Inject constructor(
     // - callTimeout(0) so continuous streams / slow ISPs never abort after 65s
     // - HTTP/1.1 default with automatic HTTPS 403/426 HTTP/2 retry
     // - Automatic SSLException fallback to trustAllStreamingClient for self-signed LAN servers
+    // png2webp / PNG-in-TS segments cannot be decoded as video. Skipping over one by hand always
+    // resumed playback, so the player now does it itself: forward only, bounded, and it gives up
+    // with a real error once the budget is spent (a stream made of image segments is broken, not
+    // skippable, and an unbounded seek loop would be worse than an error).
+    private var imageSegmentSkipsThisStream = 0
+
+    private companion object {
+        const val IMAGE_SEGMENT_SKIP_MS = 8_000L
+        const val MAX_IMAGE_SEGMENT_SKIPS = 8
+    }
+
     private val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder()
         .cache(null)
         .dns(IPv4FirstDns(okHttpClient.dns))
@@ -1333,6 +1344,24 @@ class MythosPlayerController @Inject constructor(
 
                 // 3) Malformed/non-standard progressive containers: try tolerant Media3 extractors first
                 //    (ignore broken edit lists / TFDT / MKV cues, multi-PMT TS, 564 KB sync scan, always-CBR seek).
+                if (
+                    lastUrl.isNotBlank() &&
+                    PngTsChunkStream.isUnrecoverableImageSegmentError(deepCauseMsg) &&
+                    imageSegmentSkipsThisStream < MAX_IMAGE_SEGMENT_SKIPS &&
+                    !player.isCurrentMediaItemLive &&
+                    player.currentPosition > 0L
+                ) {
+                    imageSegmentSkipsThisStream++
+                    totalRecoveriesThisStream++
+                    val target = player.currentPosition + IMAGE_SEGMENT_SKIP_MS
+                    _isBuffering.value = true
+                    _errorMessage.value = null
+                    _decoderNotice.value = "Skipped an image segment"
+                    player.seekTo(target)
+                    player.playWhenReady = true
+                    return
+                }
+
                 if (
                     lastUrl.isNotBlank() &&
                     !isManifestSpecificError &&
