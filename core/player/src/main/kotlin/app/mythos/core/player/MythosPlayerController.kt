@@ -911,7 +911,7 @@ class MythosPlayerController @Inject constructor(
      * @return true when playback was kept alive and no error card should be shown.
      */
     private fun recoverFromImageSegment(): Boolean {
-        val exo = player as? ExoPlayer ?: return false
+        val exo = exoPlayer ?: return false
         if (exo.currentMediaItem == null) return false
         if (exo.isCurrentMediaItemLive) return false
         val from = exo.currentPosition
@@ -924,7 +924,7 @@ class MythosPlayerController @Inject constructor(
         _decoderNotice.value = "Skipped a placeholder segment"
         val runnable = Runnable {
             pendingImageGraceRunnable = null
-            if (player !== exo) return@Runnable
+            if (exoPlayer !== exo) return@Runnable
             // The player moved on by itself: the failure was cosmetic, nothing to skip.
             if (exo.isPlaying || exo.currentPosition != from) {
                 _isBuffering.value = false
