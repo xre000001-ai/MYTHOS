@@ -28,6 +28,12 @@ import java.io.IOException
 internal class HeaderFallbackDataSource(
     private val primary: DataSource,
     private val alternate: DataSource,
+    /**
+     * Last resort, used only when both header sets above are answered with an HTTP error -- e.g. a
+     * CDN that rejects the app user agent even with the right Referer/Origin but accepts a browser
+     * one. Null keeps the original two-way behaviour.
+     */
+    private val lastResort: DataSource? = null,
 ) : DataSource {
 
     private var active: DataSource = primary
@@ -35,6 +41,7 @@ internal class HeaderFallbackDataSource(
     override fun addTransferListener(transferListener: TransferListener) {
         primary.addTransferListener(transferListener)
         alternate.addTransferListener(transferListener)
+        lastResort?.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long = runWithFallback { it.open(dataSpec) }
@@ -52,7 +59,14 @@ internal class HeaderFallbackDataSource(
         } catch (_: HttpDataSource.InvalidResponseCodeException) {
             runCatching { primary.close() }
             active = alternate
-            attempt(alternate)
+            try {
+                attempt(alternate)
+            } catch (alternateFailure: HttpDataSource.InvalidResponseCodeException) {
+                val rescue = lastResort ?: throw alternateFailure
+                runCatching { alternate.close() }
+                active = rescue
+                attempt(rescue)
+            }
         }
     }
 

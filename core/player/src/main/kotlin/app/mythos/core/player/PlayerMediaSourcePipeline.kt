@@ -359,6 +359,20 @@ internal object PlayerMediaSourcePipeline {
             val useVideoHeaders = StreamPlaybackPolicy.shouldUseVideoHeadersForSubtitle(videoUrl, subUrl)
             val primarySubFactory = if (useVideoHeaders) rawVideoDataSourceFactory else crossHostSubDataSourceFactory
             val alternateSubFactory = if (useVideoHeaders) crossHostSubDataSourceFactory else rawVideoDataSourceFactory
+            // Last resort for subtitle hosts that answer both header sets with an HTTP error: the
+            // stream's Referer/Origin with a browser user agent. Adding an attempt only widens what
+            // can succeed; every subtitle that loads today still loads from the first source.
+            val lastResortSubFactory = DataSource.Factory {
+                buildDataSourceFactory(
+                    context = context,
+                    requestUrl = videoUrl,
+                    userAgent = StreamPlaybackPolicy.BROWSER_USER_AGENT,
+                    headers = sanitized.headers,
+                    useFallbackHttp = useFallbackHttp,
+                    okHttpClient = okHttpClient,
+                    cache = null,
+                ).createDataSource()
+            }
             // HeaderFallbackDataSource: the policy's header set first (today's behavior for every
             // subtitle that already works), the other set retried once when the origin answers
             // with an HTTP error. Cinejoy subtitles live on lightspeed.st/nebula (not the
@@ -369,6 +383,7 @@ internal object PlayerMediaSourcePipeline {
                 HeaderFallbackDataSource(
                     primary = primarySubFactory.createDataSource(),
                     alternate = alternateSubFactory.createDataSource(),
+                    lastResort = lastResortSubFactory.createDataSource(),
                 )
             }
             runCatching {
