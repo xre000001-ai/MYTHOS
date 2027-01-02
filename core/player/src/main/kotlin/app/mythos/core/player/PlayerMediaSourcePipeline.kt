@@ -254,10 +254,34 @@ internal object PlayerMediaSourcePipeline {
             okHttpClient = okHttpClient,
             cache = null,
         )
+        // Some CDNs answer the first media request with Cloudflare's "blocked" page (HTTP 403,
+        // text/html) when the client introduces itself with a non-browser user agent, even though
+        // the master and variant playlists load fine. Field evidence: a proxy ladder returned
+        // 200/200 for both playlists and 403 for every segment, while the same ladder played in
+        // another player. Retrying once with a browser UA and clean headers keeps the policy's
+        // headers authoritative (they are tried first) and stops the 403 reaching the player as
+        // ERROR_CODE_IO_BAD_HTTP_STATUS.
+        val browserUaVideoDataSourceFactory by lazy {
+            buildDataSourceFactory(
+                context = context,
+                requestUrl = videoUrl,
+                userAgent = StreamPlaybackPolicy.BROWSER_USER_AGENT,
+                headers = emptyMap(),
+                useFallbackHttp = useFallbackHttp,
+                okHttpClient = okHttpClient,
+                cache = null,
+            )
+        }
+        val resilientVideoDataSourceFactory = DataSource.Factory {
+            HeaderFallbackDataSource(
+                primary = rawVideoDataSourceFactory.createDataSource(),
+                alternate = browserUaVideoDataSourceFactory.createDataSource(),
+            )
+        }
         // Layer NuvioTV's HlsParameterSetInitDataSource (SPS/PPS init segment injection for mid-stream seek/resume)
         // over PngTsUnwrapDataSource so both quirks work transparently on HLS streams.
         val hlsDataSourceFactory = HlsParameterSetInitDataSource.Factory(
-            PngTsUnwrapDataSource.Factory(rawVideoDataSourceFactory),
+            PngTsUnwrapDataSource.Factory(resilientVideoDataSourceFactory),
         )
         val hlsMediaItem = if (local.subtitleConfigurations.isEmpty()) {
             mediaItem
